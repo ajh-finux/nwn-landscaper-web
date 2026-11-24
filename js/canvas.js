@@ -177,8 +177,12 @@ export async function initCanvas(ctx) {
             people = state.contributors;
             check = state.check ?? check;
             if (state.snapshot && !shared.host) {
-                if (state.view) camera(state.view);
+                // setArea frames a new document. A reconnect must not publish that
+                // automatic framing as this contributor's camera input.
+                applyingCamera = true;
                 ctx.setArea(Area.fromJSON(state.snapshot));
+                if (state.view) camera(state.view);
+                applyingCamera = false;
                 doc = new CanvasDocument(ctx.area(), state.originals || []);
                 await ctx.thingsTool.loadOriginals();
                 cursor = state.cursor;
