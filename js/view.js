@@ -887,6 +887,125 @@ export class View {
      * at each corner. The one selected (`selectedId`/`selectedKey`) is white. `draft` is an outline being drawn. `inert`:
      * to look at only, nothing can be picked.
      */
+    queueOriginalPreview(load) {
+        this.previewQueue ??= [];
+        this.previewQueue.push(load);
+        const pump = () => {
+            this.previewLoading ??= 0;
+            while (this.previewLoading < 2 && this.previewQueue.length) {
+                this.previewLoading++;
+                this.previewQueue
+                    .shift()()
+                    .finally(() => {
+                        this.previewLoading--;
+                        pump();
+                    });
+            }
+        };
+        pump();
+    }
+
+    setOriginalPreviews(ghosts) {
+        if (!this.models || !this.area) return;
+        if (this.previewArea !== this.area) {
+            if (this.originalPreviewGroup) this.scene.remove(this.originalPreviewGroup);
+            this.originalPreviewGroup = new THREE.Group();
+            this.scene.add(this.originalPreviewGroup);
+            this.originalPreviews = new Map();
+            this.previewArea = this.area;
+        }
+        const area = this.area,
+            group = this.originalPreviewGroup,
+            seen = new Set();
+        for (const g of ghosts.filter(g => ['placeable', 'door'].includes(g.kind))) {
+            seen.add(g.key);
+            let entry = this.originalPreviews.get(g.key);
+            if (!entry) {
+                const container = new THREE.Group();
+                group.add(container);
+                const label = makeLabel(`${g.name || g.tag || g.key} · ${g.preview?.error || 'loading preview'}`, 0xffcf81);
+                label.position.y = 3;
+                container.add(label);
+                entry = { container, label, object: g };
+                this.originalPreviews.set(g.key, entry);
+                if (g.preview?.model) {
+                    this.queueOriginalPreview(() =>
+                        this.models
+                            .group(`@original:${area.name}:${g.key}`)
+                            .then(model => {
+                                if (this.previewArea !== area || !this.originalPreviews.has(g.key)) return;
+                                const inst = model.clone();
+                                inst.traverse(c => {
+                                    c.userData.thing = g.key;
+                                });
+                                container.add(inst);
+                                container.remove(label);
+                                label.material.map.dispose();
+                                label.material.dispose();
+                                entry.model = inst;
+                                entry.label = null;
+                                entry.status = 'rendered';
+                            })
+                            .catch(err => {
+                                entry.status = 'fallback';
+                                entry.error = err.message;
+                                container.remove(label);
+                                label.material.map.dispose();
+                                label.material.dispose();
+                                entry.label = makeLabel(`${g.name || g.tag || g.key} · preview unavailable: ${g.preview.model}`, 0xffa080);
+                                entry.label.position.y = 3;
+                                container.add(entry.label);
+                            }),
+                    );
+                } else entry.status = 'fallback';
+            }
+            entry.object = g;
+            entry.container.position.set(g.x, g.z ?? area.heightAt(g.x, g.y), area.sizeY - g.y);
+            entry.container.rotation.y = g.bearing || 0;
+        }
+        for (const [key, e] of this.originalPreviews)
+            if (!seen.has(key)) {
+                group.remove(e.container);
+                if (e.label) {
+                    e.label.material.map.dispose();
+                    e.label.material.dispose();
+                }
+                this.originalPreviews.delete(key);
+            }
+    }
+
+    setContributors(people, self) {
+        this.contributorGroup ??= new THREE.Group();
+        if (!this.contributorGroup.parent) this.scene.add(this.contributorGroup);
+        this.contributorEntries ??= new Map();
+        const seen = new Set();
+        for (const p of people.filter(p => p.id !== self && p.connected && p.presence?.cursor)) {
+            seen.add(p.id);
+            let entry = this.contributorEntries.get(p.id);
+            const text = `${p.name} · ${p.presence.tool || 'select'}${p.presence.selection?.identity ? ` · ${p.presence.selection.identity}` : ''}`;
+            if (!entry || entry.text !== text) {
+                if (entry) {
+                    this.contributorGroup.remove(entry.label);
+                    entry.label.material.map.dispose();
+                    entry.label.material.dispose();
+                }
+                const label = makeLabel(text, 0x75e6e0);
+                this.contributorGroup.add(label);
+                entry = { label, text };
+                this.contributorEntries.set(p.id, entry);
+            }
+            const c = p.presence.cursor;
+            entry.label.position.set(c.x, this.area.heightAt(c.x, c.y) + 3, this.area.sizeY - c.y);
+        }
+        for (const [id, entry] of this.contributorEntries)
+            if (!seen.has(id)) {
+                this.contributorGroup.remove(entry.label);
+                entry.label.material.map.dispose();
+                entry.label.material.dispose();
+                this.contributorEntries.delete(id);
+            }
+    }
+
     setThings(things, selectedId = null, draft = null, ghosts = [], selectedKey = null, inert = false) {
         // An outline's fill and ribbon are kept while its shape, colour, selection and the ground stay the same: a drag
         // makes only the dragged one again (500 triggers took 72 ms a frame).
@@ -1190,7 +1309,9 @@ export class View {
         this.raycaster.params.Line.threshold = 0.6;
         // (a marker in a batch picks as its copy's thing)
         const thing = h => h.object.userData.thing ?? h.object.userData.things?.[h.instanceId] ?? null;
-        const hit = this.raycaster.intersectObject(this.thingGroup, true).find(h => thing(h) != null);
+        const hit = this.raycaster
+            .intersectObjects([this.thingGroup, this.originalPreviewGroup].filter(Boolean), true)
+            .find(h => thing(h) != null);
         this.raycaster.params.Line.threshold = 1;
         return hit ? thing(hit) : null;
     }

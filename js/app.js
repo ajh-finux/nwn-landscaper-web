@@ -8,6 +8,8 @@
 // water (water.js), entrances (entrancetool.js), activity and publish (activity.js, publish.js),
 // autosave (save.js), the live path check (live.js), New area (newarea.js), and Export and Check paths (export.js).
 
+import { shared } from './canvas-state.js';
+import { initCanvas } from './canvas.js';
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
 import { TOOLS } from './tools.js';
@@ -75,7 +77,7 @@ let tool = 'raise';
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
  *  read each time they are needed. */
-const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: () => readOnly, view };
+const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: () => readOnly || shared.active, view };
 
 for (const [id, t] of Object.entries(TOOLS)) {
     const b = document.createElement('button');
@@ -128,7 +130,7 @@ const thingsTool = new ThingsTool({
     $,
     area: () => area,
     view,
-    readOnly: () => readOnly,
+    readOnly: () => readOnly || shared.active,
     saveSoon: () => saveSoon(),
     say,
 });
@@ -580,10 +582,12 @@ $('btnCeiling').onclick = async () => {
     say(area.clearance ? `The ceiling stays ${area.clearance} m over the floor.` : 'One flat roof.');
 };
 $('btnUndo').onclick = () => {
-    if (area?.undo()) refreshAll();
+    if (shared.active) shared.command({ type: 'undo' });
+    else if (area?.undo()) refreshAll();
 };
 $('btnRedo').onclick = () => {
-    if (area?.redo()) refreshAll();
+    if (shared.active) shared.command({ type: 'redo' });
+    else if (area?.redo()) refreshAll();
 };
 
 // The New area dialog (newarea.js).
@@ -640,7 +644,7 @@ window.addEventListener('keydown', e => {
         updatePanels();
         return;
     }
-    if (tool === 'things' && !readOnly && thingsTool.key(e)) {
+    if (tool === 'things' && !readOnly && !shared.active && thingsTool.key(e)) {
         e.preventDefault();
         return;
     }
@@ -648,6 +652,7 @@ window.addEventListener('keydown', e => {
         if (transformer.key(e)) e.preventDefault();
         return;
     }
+    if (shared.active && !['1', '2', '3', '8', 't', 'z', 'y'].includes(key)) return;
     // The selected placeable (Place tool).
     if (tool === 'place' && view.selected) {
         const start = { g: 'move', r: 'rotate', s: 'scale' }[e.key.toLowerCase()];
@@ -747,3 +752,5 @@ if (!readOnly) await moveBrowserAreas();
     if (opened) setArea(opened);
     else showBlank();
 }
+
+await initCanvas({ ...editor, thingsTool, setArea, refreshAll, selectTool, sizeIn, strengthIn });

@@ -3,6 +3,7 @@
 
 // The live path check: Check paths again a moment after each edit, its result on the Live button and as markers on the map.
 
+import { shared } from './canvas-state.js';
 import { api, engine, NEEDS_ENGINE } from './api.js';
 import { $, store } from './dom.js';
 import { showError } from './report.js';
@@ -36,16 +37,16 @@ export function showLive(state, text, title) {
 
 /** Counts an edit and checks paths again a moment after the last one, when Live is on and the engine is there. */
 export function checkSoon() {
-    if (ctx.readOnly()) return;
+    if (shared.active || ctx.readOnly()) return;
     live.edits++;
     clearTimeout(live.timer);
-    if (!live.on || !ctx.area() || !engine.up) return;
+    if (shared.active || !live.on || !ctx.area() || !engine.up) return;
     showLive('busy', 'Live …', 'Waiting for you to stop editing.');
     live.timer = setTimeout(liveCheck, LIVE_DELAY);
 }
 
 async function liveCheck() {
-    if (!live.on || !ctx.area() || !engine.up) return;
+    if (shared.active || !live.on || !ctx.area() || !engine.up) return;
     if (ctx.stroke()) return; // its end schedules one
     if (live.running) {
         live.again = true;

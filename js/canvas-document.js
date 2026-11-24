@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-License-Identifier: MIT
+
+// The same bounded semantic commands for human pointers and AI. Only the host
+// calls apply(); guests receive its patches, including the outcome of global undo.
+import { stamp } from './tools.js';
+const copy = x => structuredClone(x);
+const finite = (x, lo, hi, label) => {
+    if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
+    return x;
+};
+export class CanvasDocument {
+    constructor(area, originals = []) {
+        this.area = area;
+        this.originals = originals;
+    }
+    objects() {
+        const a = this.area;
+        return [
+            ...a.objects.map(o => ({ ...o, identity: `object:${o.id}`, name: o.name || o.model, kind: 'placeable' })),
+            ...a.things.map(o => ({ ...o, identity: `thing:${o.id}`, name: o.name || o.tag || o.blueprint })),
+            ...this.originals
+                .filter(o => !a.originals.removed.includes(o.key))
+                .map(o => ({
+                    ...o,
+                    ...a.originals.moved[o.key],
+                    identity: `original:${o.key}`,
+                })),
+        ];
+    }
+    find(identity) {
+        const all = this.objects();
+        const exact = all.find(o => o.identity === identity);
+        if (exact) return exact;
+        const named = all.filter(o => [o.name, o.tag].some(n => n && n.toLowerCase() === identity?.toLowerCase()));
+        if (named.length !== 1) throw new Error(named.length ? 'ambiguous name: use stable identity' : 'object not found');
+        return named[0];
+    }
+    apply(c) {
+        const a = this.area;
+        if (!c || typeof c.type !== 'string') throw new Error('command type required');
+        if (c.type === 'select' || c.type === 'focus') return { changed: false, selection: this.find(c.identity) };
+        if (c.type === 'camera') {
+            for (const key of ['position', 'target']) {
+                if (!Array.isArray(c[key]) || c[key].length !== 3) throw new Error('camera needs position and target');
+                for (const n of c[key]) finite(n, -4000, 4000, 'camera coordinate');
+            }
+            return { changed: false, camera: { position: c.position, target: c.target } };
+        }
+        if (c.type === 'presence') {
+            const cursor = c.cursor ? { x: finite(c.cursor.x, 0, a.sizeX, 'east'), y: finite(c.cursor.y, 0, a.sizeY, 'north') } : null;
+            return {
+                changed: false,
+                cursor,
+                selection: c.selection || null,
+                tool: String(c.tool || '').slice(0, 40),
+                radius: c.radius,
+                strength: c.strength,
+            };
+        }
+        if (c.type === 'check' || c.type === 'checkpoint') return { changed: false };
+        let object;
+        if (c.type === 'move') {
+            object = this.find(c.identity);
+            finite(c.x, 0, a.sizeX, 'east');
+            finite(c.y, 0, a.sizeY, 'north');
+            if (c.bearing != null) finite(c.bearing, -Math.PI * 2, Math.PI * 2, 'bearing');
+        } else if (c.type === 'terrain') {
+            if (!['raise', 'lower', 'smooth'].includes(c.tool)) throw new Error('shared terrain supports Raise, Lower and Smooth');
+            finite(c.radius, 0.625, 25, 'radius');
+            finite(c.strength, 0, 1, 'strength');
+            if (!Array.isArray(c.points) || !c.points.length || c.points.length > 64) throw new Error('1 to 64 points required');
+            let extent = 0;
+            for (let i = 0; i < c.points.length; i++) {
+                const pt = c.points[i];
+                finite(pt.x, 0, a.sizeX, 'east');
+                finite(pt.y, 0, a.sizeY, 'north');
+                finite(pt.dt, 0.001, 0.1, 'seconds per point');
+                if (i) extent += Math.hypot(pt.x - c.points[i - 1].x, pt.y - c.points[i - 1].y);
+            }
+            finite(extent, 0, 64, 'stroke extent in metres');
+        } else if (!['undo', 'redo'].includes(c.type)) throw new Error('unsupported shared command');
+        const before = a.snapshot();
+        let changed = true;
+        if (c.type === 'undo') changed = a.undo();
+        else if (c.type === 'redo') changed = a.redo();
+        else {
+            a.beginStroke(before);
+            if (c.type === 'move') {
+                const bearing = c.bearing ?? object.bearing ?? 0;
+                if (object.identity.startsWith('original:')) {
+                    const old = a.originals.moved[object.key] || {};
+                    const dx = c.x - object.x,
+                        dy = c.y - object.y;
+                    a.originals.moved[object.key] = {
+                        ...old,
+                        x: c.x,
+                        y: c.y,
+                        bearing,
+                        ...(object.outline ? { outline: object.outline.map(([x, y]) => [x + dx, y + dy]) } : {}),
+                    };
+                } else {
+                    const list = object.identity.startsWith('object:') ? a.objects : a.things;
+                    const o = list.find(o => o.id === object.id);
+                    if (o.outline) o.outline = o.outline.map(([x, y]) => [x + c.x - o.x, y + c.y - o.y]);
+                    if (Number.isFinite(o.z)) o.z += a.heightAt(c.x, c.y) - a.heightAt(o.x, o.y);
+                    Object.assign(o, { x: c.x, y: c.y, bearing });
+                }
+            } else for (const pt of c.points) stamp(a, c.tool, pt.x, pt.y, c.radius, c.strength, pt.dt);
+        }
+        if (!changed) return { changed: false };
+        a.floodWater();
+        a.noteChange(before);
+        const rect = a.lastChange.rect;
+        const heights = [];
+        if (rect) for (let j = rect.j0; j <= rect.j1; j++) for (let i = rect.i0; i <= rect.i1; i++) heights.push(a.heights[j * a.nx + i]);
+        return {
+            changed: true,
+            patch: {
+                rect,
+                heights,
+                objects: copy(a.objects),
+                things: copy(a.things),
+                originals: copy(a.originals),
+            },
+            object: c.type === 'move' ? this.find(object.identity) : undefined,
+        };
+    }
+    patch(p) {
+        const a = this.area;
+        if (p.rect) {
+            let k = 0;
+            for (let j = p.rect.j0; j <= p.rect.j1; j++)
+                for (let i = p.rect.i0; i <= p.rect.i1; i++) a.heights[j * a.nx + i] = p.heights[k++];
+        }
+        a.objects = copy(p.objects);
+        a.things = copy(p.things);
+        a.originals = copy(p.originals);
+        a.lastChange = { rect: p.rect, heights: p.rect, entrances: [], shadow: !!p.rect };
+        a.floodWater();
+    }
+}

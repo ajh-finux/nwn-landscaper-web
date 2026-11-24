@@ -1,0 +1,50 @@
+/* SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors */
+/* SPDX-License-Identifier: MIT */
+#canvasPanel {
+    position: fixed;
+    right: 14px;
+    top: 64px;
+    width: 310px;
+    max-height: 85vh;
+    overflow: auto;
+    background: #1d252fef;
+    color: #eee;
+    border: 1px solid #687b8d;
+    border-radius: 8px;
+    padding: 12px;
+    z-index: 25;
+    font-size: 13px;
+    box-shadow: 0 4px 20px #0008;
+}
+#canvasPanel[hidden] {
+    display: none;
+}
+#canvasPanel input,
+#canvasPanel select {
+    width: 100%;
+}
+#canvasPeople {
+    margin: 8px 0;
+    white-space: pre-line;
+}
+#canvasPanel p {
+    margin: 8px 0;
+}
+#canvasPanel button {
+    margin: 4px 0;
+    padding: 5px 8px;
+}
+#canvasPanel label {
+    display: block;
+}
+.canvas-coordinates {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+#canvasStatus[data-failed] {
+    color: #ffab91;
+}
+#canvasJoin {
+    max-width: 500px;
+}

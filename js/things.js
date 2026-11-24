@@ -781,6 +781,7 @@ export class ThingsTool {
     refresh() {
         const a = this.area();
         if (!a) return;
+        this.ctx.view.setOriginalPreviews(this.ghosts());
         // Out of the Things tool, the kinds ticked in the Show menu: the editor's own and the original's, as plain markers
         // (nothing to grab, no selection, no panel).
         if (!this.active) {

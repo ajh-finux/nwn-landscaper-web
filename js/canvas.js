@@ -1,0 +1,491 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-License-Identifier: MIT
+
+import { Area } from './area.js';
+import { CanvasDocument } from './canvas-document.js';
+import { shared } from './canvas-state.js';
+import { api, failure } from './api.js';
+import { $, say } from './dom.js';
+import { flushSave } from './save.js';
+import { sendArea } from './export.js';
+import { live } from './live.js';
+
+/** Personal editor shared mode: HTTP polling keeps the transport small and behind
+ * the engine's existing request gate. A host alone applies commands and saves. */
+export async function initCanvas(ctx) {
+    let lostHost = false,
+        hostPump = false;
+    let doc,
+        cursor = 0,
+        selected = null,
+        people = [],
+        pendingAck = null,
+        busy = false,
+        check = null;
+    let applyingCamera = false,
+        lastCamera = '',
+        drag = null,
+        pointer = null,
+        lastPresence = 0;
+    const disabled = new Map();
+    const originalDamping = ctx.view.controls.enableDamping;
+    const setStatus = text => {
+        $('canvasStatus').textContent = text;
+    };
+    const url = path => `${path}?session=${encodeURIComponent(shared.session)}`;
+    async function request(path, body, suffix = '') {
+        const r = await api(url(path) + suffix, {
+            ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+            headers: { 'Content-Type': 'application/json', 'X-Canvas-Token': shared.token },
+        });
+        if (!r.ok) throw new Error(await failure(r));
+        return r.json();
+    }
+    function frozen(err) {
+        shared.connected = false;
+        drag = null;
+        $('canvasStatus').dataset.failed = '1';
+        setStatus(`Disconnected — edits frozen: ${err.message}`);
+    }
+    async function command(c, op = crypto.randomUUID()) {
+        if (lostHost) throw new Error('the host document was reloaded; recover the saved map explicitly');
+        if (!shared.active || !shared.connected) throw new Error('shared session is disconnected; reconnect first');
+        try {
+            return await request('/api/canvas/command', { op, command: c });
+        } catch (err) {
+            frozen(err);
+            throw err;
+        }
+    }
+    shared.command = c => command(c).catch(err => say(err.message));
+    const action = f => async () => {
+        try {
+            await f();
+        } catch (err) {
+            say(err.message);
+        }
+    };
+    function objects() {
+        const query = $('canvasSearch').value.toLowerCase();
+        const list = $('canvasObjects'),
+            old = list.value;
+        list.textContent = '';
+        for (const o of doc
+            .objects()
+            .filter(o => `${o.name} ${o.tag} ${o.identity}`.toLowerCase().includes(query))
+            .slice(0, 250)) {
+            const e = document.createElement('option');
+            e.value = o.identity;
+            e.textContent = `${o.name || o.tag || o.identity} · ${o.tag || o.kind}`;
+            list.append(e);
+        }
+        list.value = [...list.options].some(e => e.value === old) ? old : list.options[0]?.value || '';
+    }
+    function select(o) {
+        selected = o.identity;
+        $('canvasSelection').textContent = `${o.name || o.tag || o.identity} · ${o.identity}`;
+        $('canvasEast').value = o.x.toFixed(2);
+        $('canvasNorth').value = o.y.toFixed(2);
+        if (o.identity.startsWith('object:')) ctx.view.select(ctx.area().objects.find(x => x.id === o.id));
+        else {
+            ctx.thingsTool.selectedId = o.identity.startsWith('thing:') ? o.id : null;
+            ctx.thingsTool.selectedKey = o.key ?? null;
+            ctx.thingsTool.refresh();
+        }
+    }
+    function camera(c) {
+        applyingCamera = true;
+        ctx.view.camera.position.fromArray(c.position);
+        ctx.view.controls.target.fromArray(c.target);
+        ctx.view.controls.update();
+        lastCamera = JSON.stringify(c);
+        $('canvasPanel').dataset.view = lastCamera;
+        applyingCamera = false;
+    }
+    function showResult(input, result) {
+        if (result.selection && Number.isFinite(result.selection.x) && input.contributor === shared.contributor) select(result.selection);
+        if (result.camera) camera(result.camera);
+        if (result.check) check = result.check;
+    }
+    function checkStatus() {
+        if (!check) return;
+        const stale = check.revision !== shared.revision;
+        $('canvasCheckStatus').textContent =
+            `Paths r${check.revision}${stale ? ' — obsolete' : ''}: ${check.error || check.status || ''}` +
+            (check.report?.routes ? ` · ${check.report.routes.ok}/${check.report.routes.total} routes` : '');
+        if (!stale && check.report) ctx.view.setMarkers(check.report.warnings || []);
+        else if (stale) ctx.view.setMarkers([]);
+    }
+    async function apply(input) {
+        const c = input.command;
+        let result;
+        try {
+            result = doc.apply(c);
+            if (c.type === 'focus') {
+                const o = result.selection,
+                    h = ctx.area().heightAt(o.x, o.y),
+                    z = ctx.area().sizeY - o.y;
+                result.camera = { position: [o.x, h + 24, z + 28], target: [o.x, h, z] };
+            }
+            if (c.type === 'checkpoint') {
+                await flushSave();
+                result.checkpoint = await request('/api/canvas/checkpoint', { label: c.label || 'Shared checkpoint' });
+            }
+            if (c.type === 'check') {
+                const revision = shared.revision;
+                result.check = { status: 'running', revision };
+                // areaRequest captures this exact revision synchronously; edits may
+                // continue while the engine checks. All clients label stale results.
+                sendArea('check')
+                    .then(
+                        report => request('/api/canvas/check-result', { revision, report, status: 'complete' }),
+                        err => request('/api/canvas/check-result', { revision, error: err.message, status: 'failed' }),
+                    )
+                    .catch(err => frozen(err));
+            }
+            if (result.changed) ctx.refreshAll();
+            showResult(input, result);
+        } catch (err) {
+            result = { changed: false, error: err.message };
+        }
+        const patch = result.patch;
+        delete result.patch;
+        pendingAck = {
+            seq: input.seq,
+            changed: result.changed,
+            error: result.error || null,
+            result,
+            patch: patch || null,
+            ...(result.changed ? { snapshot: ctx.area().toJSON() } : {}),
+        };
+        await ack();
+    }
+    async function ack() {
+        const r = await request('/api/canvas/ack', pendingAck);
+        cursor = r.cursor;
+        shared.revision = r.revision;
+        pendingAck = null;
+    }
+    async function poll(snapshot = false) {
+        if (busy || !shared.active || lostHost) return;
+        busy = true;
+        try {
+            if (pendingAck) await ack(); // retry acknowledgement, never reapply
+            const state = await request('/api/canvas', null, `&after=${cursor}${snapshot ? '&snapshot=1' : ''}`);
+            shared.connected = true;
+            delete $('canvasStatus').dataset.failed;
+            people = state.contributors;
+            check = state.check ?? check;
+            if (state.snapshot && !shared.host) {
+                if (state.view) camera(state.view);
+                ctx.setArea(Area.fromJSON(state.snapshot));
+                doc = new CanvasDocument(ctx.area(), state.originals || []);
+                await ctx.thingsTool.loadOriginals();
+                cursor = state.cursor;
+                objects();
+                if (selected) {
+                    try {
+                        select(doc.find(selected));
+                    } catch {
+                        selected = null;
+                    }
+                }
+            } else if (!shared.host) {
+                for (const event of state.events) {
+                    if (event.seq <= cursor) continue;
+                    if (event.patch) {
+                        doc.patch(event.patch);
+                        ctx.refreshAll();
+                    }
+                    showResult({ contributor: event.receipt.contributor }, event.receipt.result || {});
+                    if (event.receipt.error && event.receipt.contributor === shared.contributor) say(event.receipt.error);
+                    cursor = event.seq;
+                }
+            }
+            shared.revision = state.revision;
+            if (shared.host && state.pending) await apply(state.pending);
+            setStatus(`${shared.host ? 'Hosting' : 'Connected'} ${state.area} · revision ${shared.revision}`);
+            $('btnCanvas').textContent = `Shared · r${shared.revision}`;
+            $('canvasPeople').textContent = people
+                .map(
+                    p =>
+                        `${p.connected ? '●' : '○'} ${p.name}${p.id === shared.contributor ? ' (you)' : ''} · ${p.presence?.tool || 'select'}${p.presence?.selection?.identity ? ` · ${p.presence.selection.name || p.presence.selection.identity}` : ''}`,
+                )
+                .join('\n');
+            ctx.view.setContributors?.(people, shared.contributor);
+            if (selected) {
+                try {
+                    const o = doc.find(selected),
+                        preview = ctx.view.originalPreviews?.get(o.key);
+                    $('canvasSelection').textContent =
+                        `${o.name || o.tag || o.identity} · ${o.identity}` +
+                        (o.preview
+                            ? ` · Preview: ${preview?.status || o.preview.error || 'loading'} (${o.preview.model || 'marker'})`
+                            : '');
+                    if (![$('canvasEast'), $('canvasNorth')].includes(document.activeElement)) {
+                        $('canvasEast').value = o.x.toFixed(2);
+                        $('canvasNorth').value = o.y.toFixed(2);
+                    }
+                } catch {
+                    selected = null;
+                }
+            }
+            checkStatus();
+        } catch (err) {
+            frozen(err);
+        } finally {
+            busy = false;
+        }
+    }
+    async function pumpHost() {
+        if (hostPump || lostHost || !shared.host) return;
+        hostPump = true;
+        try {
+            while (shared.active && shared.host && !lostHost) {
+                await request('/api/canvas/wake');
+                await poll();
+                if (!shared.connected) break;
+            }
+        } catch (err) {
+            frozen(err);
+        } finally {
+            hostPump = false;
+        }
+    }
+    function lock() {
+        ctx.view.controls.enableDamping = false;
+        for (const id of [
+            'btnNew',
+            'btnOpen',
+            'btnImport',
+            'btnDelete',
+            'btnExport',
+            'btnSettings',
+            'btnCeiling',
+            'btnSky',
+            'btnVersion',
+            'btnLive',
+        ]) {
+            const e = $(id);
+            if (e) {
+                disabled.set(e, e.disabled);
+                e.disabled = true;
+            }
+        }
+        for (const e of document.querySelectorAll('[data-tool]'))
+            if (!['raise', 'lower', 'smooth', 'things', 'place'].includes(e.dataset.tool)) {
+                disabled.set(e, e.disabled);
+                e.disabled = true;
+            }
+        ctx.selectTool('raise');
+        ctx.thingsTool.refresh();
+        clearTimeout(live.timer);
+        $('canvasEnd').hidden = !shared.host;
+    }
+    async function enter(credentials, host) {
+        Object.assign(shared, credentials, { host, active: true, connected: true, revision: 0 });
+        cursor = 0;
+        selected = null;
+        pendingAck = null;
+        doc = new CanvasDocument(ctx.area(), ctx.thingsTool.originals);
+        if (host) {
+            ctx.area().undoStack = [];
+            ctx.area().redoStack = [];
+        }
+        $('canvasJoin').close();
+        $('canvasPanel').hidden = false;
+        lock();
+        sessionStorage.setItem('landscaper.canvas', JSON.stringify({ ...credentials, host }));
+        await poll(!host);
+        objects();
+        if (host) {
+            pumpHost();
+            const v = ctx.view;
+            await command({ type: 'camera', position: v.camera.position.toArray(), target: v.controls.target.toArray() });
+        }
+    }
+    $('btnCanvas').onclick = () => {
+        if (shared.active) $('canvasPanel').hidden = !$('canvasPanel').hidden;
+        else $('canvasJoin').showModal();
+    };
+    $('canvasClose').onclick = () => $('canvasJoin').close();
+    $('canvasStart').onclick = action(async () => {
+        await flushSave();
+        await ctx.thingsTool.loadOriginals();
+        const r = await api('/api/canvas/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: $('canvasName').value, snapshot: ctx.area().toJSON(), originals: ctx.thingsTool.originals }),
+        });
+        if (!r.ok) throw new Error(await failure(r));
+        await enter(await r.json(), true);
+    });
+    $('canvasFind').onclick = action(async () => {
+        const r = await api('/api/canvas/sessions');
+        if (!r.ok) throw new Error(await failure(r));
+        const list = $('canvasSessions');
+        list.textContent = '';
+        for (const s of (await r.json()).sessions) {
+            const b = document.createElement('button');
+            b.textContent = `Join ${s.area} (${s.contributors.length} contributors)`;
+            b.onclick = action(async () => {
+                await flushSave();
+                shared.session = s.session;
+                const creds = await request('/api/canvas/join', { name: $('canvasName').value });
+                await enter(creds, false);
+            });
+            list.append(b);
+        }
+        if (!list.children.length) list.textContent = 'No active shared session. Open a saved map and host it.';
+    });
+    $('canvasSearch').oninput = () => objects();
+    $('canvasSelect').onclick = action(() => command({ type: 'select', identity: $('canvasObjects').value }));
+    $('canvasFocus').onclick = action(() => command({ type: 'focus', identity: $('canvasObjects').value }));
+    $('canvasMove').onclick = action(() =>
+        command({ type: 'move', identity: selected || $('canvasObjects').value, x: +$('canvasEast').value, y: +$('canvasNorth').value }),
+    );
+    $('canvasSave').onclick = action(() => command({ type: 'checkpoint', label: 'Save through host' }));
+    $('canvasCheckpoint').onclick = action(() => command({ type: 'checkpoint', label: 'Explicit checkpoint' }));
+    $('canvasCheck').onclick = action(() => command({ type: 'check' }));
+    $('btnCheck').addEventListener(
+        'click',
+        e => {
+            if (shared.active) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                shared.command({ type: 'check' });
+            }
+        },
+        true,
+    );
+    $('canvasReconnect').onclick = action(async () => {
+        await poll(!shared.host);
+        if (shared.host) pumpHost();
+    });
+    $('canvasEnd').onclick = action(async () => {
+        await flushSave();
+        await request('/api/canvas/end', {});
+        sessionStorage.removeItem('landscaper.canvas');
+        lostHost = false;
+        ctx.view.controls.enableDamping = originalDamping;
+        Object.assign(shared, { active: false, host: false, connected: false });
+        for (const [e, value] of disabled) e.disabled = value;
+        disabled.clear();
+        $('canvasPanel').hidden = true;
+        $('btnCanvas').textContent = 'Shared canvas';
+        ctx.thingsTool.refresh();
+    });
+    const canvas = ctx.view.renderer.domElement;
+    const stop = e => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    };
+    canvas.addEventListener(
+        'pointerdown',
+        e => {
+            if (!shared.active || e.button !== 0) return;
+            stop(e);
+            if (!shared.connected) return;
+            const p = ctx.view.pick(e.clientX, e.clientY);
+            if (!p) return;
+            pointer = p;
+            if (['raise', 'lower', 'smooth'].includes(ctx.tool())) {
+                drag = { tool: ctx.tool(), radius: Math.min(25, +ctx.sizeIn.value), strength: +ctx.strengthIn.value };
+                dab();
+            } else {
+                const o = ctx.view.pickObject(e.clientX, e.clientY),
+                    t = ctx.view.pickThing(e.clientX, e.clientY, true);
+                const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
+                if (identity) {
+                    shared.command({ type: 'select', identity });
+                    drag = { identity, start: p };
+                }
+            }
+            try {
+                canvas.setPointerCapture(e.pointerId);
+            } catch {
+                /* released pointer */
+            }
+        },
+        true,
+    );
+    canvas.addEventListener(
+        'pointermove',
+        e => {
+            if (!shared.active) return;
+            const p = ctx.view.pick(e.clientX, e.clientY);
+            if (p) pointer = p;
+            if (drag) stop(e);
+        },
+        true,
+    );
+    function end(e) {
+        if (!shared.active || !drag) return;
+        stop(e);
+        if (drag.identity && pointer && Math.hypot(pointer.x - drag.start.x, pointer.y - drag.start.y) > 0.05)
+            shared.command({ type: 'move', identity: drag.identity, x: pointer.x, y: pointer.y });
+        drag = null;
+    }
+    canvas.addEventListener('pointerup', end, true);
+    canvas.addEventListener('pointercancel', end, true);
+    canvas.addEventListener(
+        'lostpointercapture',
+        () => {
+            drag = null;
+        },
+        true,
+    );
+    function dab() {
+        if (drag?.tool && pointer && shared.connected)
+            shared.command({ type: 'terrain', ...drag, points: [{ x: pointer.x, y: pointer.y, dt: 0.1 }] });
+    }
+    setInterval(() => {
+        if (!shared.active) return;
+        dab();
+        if (shared.connected && Date.now() - lastPresence > 1500) {
+            lastPresence = Date.now();
+            shared.command({
+                type: 'presence',
+                cursor: pointer ? { x: pointer.x, y: pointer.y } : null,
+                selection: selected ? { identity: selected } : null,
+                tool: ctx.tool(),
+                radius: +ctx.sizeIn.value,
+                strength: +ctx.strengthIn.value,
+            });
+        }
+    }, 120);
+    // OrbitControls changes are commands too; applying a remote camera never echoes it.
+    ctx.view.controls.addEventListener('change', () => {
+        if (!shared.active || !shared.connected || applyingCamera) return;
+        const c = { position: ctx.view.camera.position.toArray(), target: ctx.view.controls.target.toArray() },
+            key = JSON.stringify(c);
+        if (key === lastCamera) return;
+        lastCamera = key;
+        // Coalesce only locally generated camera frames; server order remains explicit.
+        clearTimeout(shared.cameraTimer);
+        shared.cameraTimer = setTimeout(() => shared.command({ type: 'camera', ...c }), 80);
+    });
+    setInterval(() => {
+        if (!shared.host) poll();
+    }, 180);
+    addEventListener('beforeunload', e => {
+        if (shared.active && shared.host) {
+            e.preventDefault();
+            e.returnValue = 'Keep the authoritative host tab open.';
+        }
+    });
+    const kept = JSON.parse(sessionStorage.getItem('landscaper.canvas') || 'null');
+    if (kept && !kept.host) await enter(kept, false);
+    else if (kept?.host) {
+        lostHost = true;
+        // Reload is deliberately not host migration: undo/pending operations lived in
+        // the old host. Recover the saved map by explicitly ending the old session.
+        Object.assign(shared, kept, { active: true, host: true, connected: false });
+        doc = new CanvasDocument(ctx.area(), ctx.thingsTool.originals);
+        lock();
+        $('canvasPanel').hidden = false;
+        frozen(new Error('host tab reloaded; end this session, then reopen its saved map before hosting again'));
+        shared.active = true; // keep all writes guarded until explicit recovery
+    }
+    return shared;
+}

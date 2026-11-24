@@ -12,6 +12,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-kGkDpilfc1u3Vrr22vTtgpEiH28fRD0yuSrJdcXBNDE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
     <title>NWN Landscaper</title>
     <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/canvas.css">
     <link rel="stylesheet" href="css/dialogs.css">
     <link rel="stylesheet" href="css/panels.css">
     <link rel="stylesheet" href="css/areas.css">
@@ -46,6 +47,7 @@
             </div>
         </div>
         <div id="areaInfo"></div>
+        <button type="button" class="top-btn" id="btnCanvas">Shared canvas</button>
         <div class="menu" id="menuArea">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Area</button>
             <div class="menu-list" hidden>
@@ -411,5 +413,28 @@
     </div>
 
     <script type="module" src="js/app.js"></script>
+<dialog id="canvasJoin">
+    <h2>Shared canvas</h2>
+    <p>One map and shared camera. Your tools and brush settings stay yours.</p>
+    <label>Contributor name <input id="canvasName" maxlength="80" value="Builder"></label>
+    <p><button type="button" id="canvasStart">Host this map</button> <button type="button" id="canvasFind">Find sessions</button> <button type="button" id="canvasClose">Close</button></p>
+    <div id="canvasSessions"></div>
+</dialog>
+<aside id="canvasPanel" hidden>
+    <strong id="canvasStatus" role="status"></strong>
+    <div id="canvasPeople"></div>
+    <details><summary>Objects and shared actions</summary>
+        <label>Find named object <input id="canvasSearch" placeholder="Name, tag or stable identity"></label>
+        <select id="canvasObjects" size="5" aria-label="Map objects"></select>
+        <p id="canvasSelection">No selection</p>
+        <button type="button" id="canvasSelect">Select</button> <button type="button" id="canvasFocus">Focus</button>
+        <div class="canvas-coordinates"><label>East m <input id="canvasEast" type="number" step="0.1"></label><label>North m <input id="canvasNorth" type="number" step="0.1"></label><button type="button" id="canvasMove">Move</button></div>
+        <p>Raise / Lower / Smooth: drag the ground. Each bounded dab is one global undo step. Place / Things: pick and drag an object.</p>
+        <button type="button" id="canvasSave">Save through host</button> <button type="button" id="canvasCheckpoint">Checkpoint</button>
+        <button type="button" id="canvasCheck">Check paths</button> <button type="button" id="canvasReconnect">Reconnect</button>
+        <button type="button" id="canvasEnd">End session</button>
+        <p id="canvasCheckStatus"></p>
+    </details>
+</aside>
 </body>
 </html>

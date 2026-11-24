@@ -5,6 +5,7 @@
 // moved to disk at start or when opened, opening an area in turn with the saves, Save a version (into the team's history), and
 // Delete area.
 
+import { shared } from './canvas-state.js';
 import { Area } from './area.js';
 import { api, engine, failure, json } from './api.js';
 import { ask } from './ask.js';
@@ -47,7 +48,7 @@ const refused = new WeakSet();
  *  waiting (an area opened or made within the moment), that one is written first. */
 export function saveSoon() {
     // Looking at someone else's workspace: nothing is saved (not into yours either).
-    if (ctx.readOnly()) return;
+    if (shared.active ? !shared.host || !shared.connected : ctx.readOnly()) return;
     const a = ctx.area();
     if (pending && pending !== a) flushSave();
     clearTimeout(saveTimer);
@@ -286,9 +287,10 @@ async function replaced(a, json, moved) {
  */
 async function putArea(name, text, also = '', base = engineVersion.get(name)) {
     const since = base && !also.includes('new=1') ? `&base=${encodeURIComponent(base)}` : '';
+    if (shared.active && (!shared.host || !shared.connected)) throw new Error('only the connected shared host may save');
     const res = await api(`/api/save?name=${encodeURIComponent(name)}${also}${since}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(shared.active && shared.host ? { 'X-Canvas-Host': shared.token } : {}) },
         body: text,
     });
     if (!res.ok) {

@@ -53,9 +53,14 @@ export class ModelLibrary {
         if (!this.flats.has(model)) {
             this.flats.set(
                 model,
-                api(`/api/model/${encodeURIComponent(model)}`).then(r =>
-                    r.ok ? r.json() : Promise.reject(new Error(`no model ${model}`)),
-                ),
+                api(
+                    model.startsWith('@original:')
+                        ? (() => {
+                              const [name, ...key] = model.slice(10).split(':');
+                              return `/api/original-model?name=${encodeURIComponent(name)}&key=${encodeURIComponent(key.join(':'))}`;
+                          })()
+                        : `/api/model/${encodeURIComponent(model)}`,
+                ).then(r => (r.ok ? r.json() : Promise.reject(new Error(`no model ${model}`)))),
             );
         }
         return this.flats.get(model);
@@ -71,7 +76,12 @@ export class ModelLibrary {
                 }),
             );
             const t = new THREE.TextureLoader().load(
-                `/api/texture/${encodeURIComponent(name)}`,
+                name.startsWith('@original:')
+                    ? (() => {
+                          const [area, texture] = name.slice(10).split(':');
+                          return `/api/original-texture?name=${encodeURIComponent(area)}&texture=${encodeURIComponent(texture)}`;
+                      })()
+                    : `/api/texture/${encodeURIComponent(name)}`,
                 () => done(),
                 undefined,
                 () => done(),
