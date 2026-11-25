@@ -682,11 +682,37 @@ window.addEventListener('keydown', e => {
         if (transformer.key(e)) e.preventDefault();
         return;
     }
-    if (shared.active && !['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 't', 'p', 'd', 'r', 'z', 'y'].includes(key)) return;
+    if (
+        shared.active &&
+        ![
+            '1',
+            '2',
+            '3',
+            '4',
+            '5',
+            '6',
+            '7',
+            '8',
+            '9',
+            '0',
+            't',
+            'p',
+            'd',
+            'r',
+            'z',
+            'y',
+            'q',
+            'e',
+            'Delete',
+            'Backspace',
+            'Escape',
+        ].includes(key)
+    )
+        return;
     // The selected placeable (Place tool).
     if (tool === 'place' && view.selected) {
         const start = { g: 'move', r: 'rotate', s: 'scale' }[e.key.toLowerCase()];
-        if (start && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (start && !shared.active && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
             transformer.begin(start);
             return;

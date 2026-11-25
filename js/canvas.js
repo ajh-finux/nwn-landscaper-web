@@ -12,7 +12,7 @@ import { live } from './live.js';
 import { mapFile, rememberMap } from './canvas-files.js';
 import { canvasInput } from './canvas-input.js';
 import { ask } from './ask.js';
-import { models, groundUnder, appearanceOf, selectObject } from './place.js';
+import { models, groundUnder, appearanceOf, selectObject, transformer } from './place.js';
 
 /** Personal editor shared mode: HTTP polling keeps the transport small and behind
  * the engine's existing request gate. A host alone applies commands and saves. */
@@ -486,6 +486,7 @@ export async function initCanvas(ctx) {
         $('canvasEnd').hidden = !shared.host;
     }
     async function enter(credentials, host) {
+        if (!host && transformer.active) transformer.cancel();
         Object.assign(shared, credentials, { host, active: true, connected: true, revision: 0 });
         cursor = 0;
         chatLast = 0;
@@ -518,6 +519,7 @@ export async function initCanvas(ctx) {
     };
     $('canvasClose').onclick = () => $('canvasJoin').close();
     $('canvasStart').onclick = action(async () => {
+        if (transformer.active) transformer.confirm();
         await flushSave();
         await ctx.thingsTool.loadOriginals();
         const r = await api('/api/canvas/start', {

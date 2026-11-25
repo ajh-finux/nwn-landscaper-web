@@ -64,3 +64,9 @@ Open offers deletion for other saved maps; the current shared map cannot be
 deleted. Local export/package writes are separate from map undo. Scripts,
 conversations and custom blueprints also have read/write AI interfaces; authoring
 those separate files does not export or deploy the map.
+
+In shared mode, use the object panel for numeric rotation and scale; Q/E turn a
+selected placed object and Delete removes it through shared commands. The G/R/S
+local transform handles stay inactive while sharing. Starting a host commits any
+active local transform first; joining cancels a pending local transform before
+accepting the authoritative snapshot.
