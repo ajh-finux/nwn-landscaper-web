@@ -7,6 +7,7 @@
 
 // biome-ignore-all lint/complexity/useArrowFunction: these are ThingsTool methods, written as functions like the rest so that `this` works in them
 
+import { shared } from './canvas-state.js';
 import { ThingsTool } from './things.js';
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
@@ -277,7 +278,7 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
         if (type === 'checkbox') i.checked = !!value;
         else i.value = value ?? '';
         i.onchange = () => {
-            this.area().beginStroke();
+            this.beginEdit();
             apply(type === 'checkbox' ? i.checked : i.value);
             this.changed();
         };
@@ -403,7 +404,7 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 for (const tr of this.lists.traps) sel.add(new Option(`${tr.name}`, String(tr.row)));
                 sel.value = t.fields.TrapType !== undefined ? String(t.fields.TrapType) : '';
                 sel.onchange = () => {
-                    this.area().beginStroke();
+                    this.beginEdit();
                     setv(sel.value === '' ? undefined : +sel.value);
                     this.changed();
                 };
@@ -425,7 +426,7 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 const v = t.fields[f.label];
                 sel.value = v === undefined || v === '' ? (original ? '0' : '') : v ? '1' : '0';
                 sel.onchange = () => {
-                    this.area().beginStroke();
+                    this.beginEdit();
                     setv(sel.value === '' ? undefined : +sel.value);
                     this.changed();
                 };
@@ -474,7 +475,7 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
     vh.textContent = 'Local variables';
     box.appendChild(vh);
     t.vars ??= [];
-    renderVars(box, t.vars, { before: () => this.area().beginStroke(), after: () => this.changed(), keep: String(t.id) });
+    renderVars(box, t.vars, { before: () => this.beginEdit(), after: () => this.changed(), keep: String(t.id) });
 };
 
 /** Draws the properties panel again for what is selected; in someone else's workspace (read-only) with every control off,
@@ -516,6 +517,10 @@ ThingsTool.prototype.drawProps = function () {
             back.textContent = 'Put it back where it was';
             back.onclick = () => {
                 const a = this.area();
+                if (shared.active) {
+                    shared.command({ type: 'revert', identity: `original:${g.key}`, part: 'movement' });
+                    return;
+                }
                 a.beginStroke();
                 delete a.originals.moved[g.key];
                 this.changed();
@@ -527,6 +532,7 @@ ThingsTool.prototype.drawProps = function () {
         const k = this.kindOf({ kind: g.kind });
         const t = this.workingCopy(g);
         this.workOrig = { g, t };
+        if (shared.active) this.workShared = { identity: `original:${g.key}`, t, base: structuredClone(t) };
         this.propsForm(box, t, k, true);
         if (edited) {
             const reset = document.createElement('button');
@@ -534,6 +540,10 @@ ThingsTool.prototype.drawProps = function () {
             reset.textContent = 'Put its properties back';
             reset.onclick = () => {
                 const a = this.area();
+                if (shared.active) {
+                    shared.command({ type: 'revert', identity: `original:${g.key}`, part: 'properties' });
+                    return;
+                }
                 a.beginStroke();
                 this.workOrig = null;
                 delete a.originals.edited[g.key];
@@ -555,7 +565,9 @@ ThingsTool.prototype.drawProps = function () {
     box.textContent = '';
     this.workOrig = null;
     const k = this.kindOf(t);
-    this.propsForm(box, t, k, false);
+    const target = shared.active ? structuredClone(t) : t;
+    if (shared.active) this.workShared = { identity: `thing:${t.id}`, t: target, base: structuredClone(target) };
+    this.propsForm(box, target, k, false);
 };
 
 /** What a container, creature or store holds, or what an encounter spawns: the list the blueprint has to start from, changed
@@ -601,7 +613,7 @@ ThingsTool.prototype.contentsSection = function (box, t, original = false) {
         return;
     }
     const edit = fn => {
-        this.area().beginStroke();
+        this.beginEdit();
         const next = (mine ?? (encounter ? base?.creatures : base?.items) ?? []).map(i => ({ ...i }));
         fn(next);
         t[field] = next;
@@ -690,7 +702,7 @@ ThingsTool.prototype.contentsSection = function (box, t, original = false) {
             textContent: original ? 'Put its contents back' : "Use the blueprint's",
         });
         back.onclick = () => {
-            this.area().beginStroke();
+            this.beginEdit();
             delete t[field];
             this.changed();
         };
@@ -729,7 +741,7 @@ ThingsTool.prototype.equipmentSection = function (box, t, original = false) {
     const list = mine ?? base?.equipment ?? [];
     sum.textContent = `Worn and wielded (${base || mine ? list.length : '…'})${mine ? ' · changed' : ''}`;
     const edit = fn => {
-        this.area().beginStroke();
+        this.beginEdit();
         const next = (mine ?? base?.equipment ?? []).map(i => ({ ...i }));
         fn(next);
         t.equipment = next;
@@ -810,7 +822,7 @@ ThingsTool.prototype.equipmentSection = function (box, t, original = false) {
             textContent: original ? 'Put its gear back' : "Use the blueprint's",
         });
         back.onclick = () => {
-            this.area().beginStroke();
+            this.beginEdit();
             delete t.equipment;
             this.changed();
         };
@@ -878,7 +890,7 @@ ThingsTool.prototype.destinationPicker = function (t, _input) {
     };
     wps.onchange = () => {
         if (!wps.value) return;
-        this.area().beginStroke();
+        this.beginEdit();
         t.fields ??= {};
         t.fields.LinkedTo = wps.value;
         t.fields.LinkedToFlags = 2;

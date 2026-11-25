@@ -6,6 +6,7 @@
 // (tag, name, scripts, variables). The area keeps them in `area.things`; landscaper writes them into the
 // area's GIT on export. Blueprints (what a creature, door or sound is) are searched on the server.
 
+import { shared } from './canvas-state.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { creaturePreview, itemPreview, modelPreview } from './preview.js';
 import { api, failure, json } from './api.js';
@@ -630,6 +631,10 @@ export class ThingsTool {
 
     remove(t) {
         if (!t) return;
+        if (shared.active) {
+            shared.command({ type: 'remove', identity: `thing:${t.id}` });
+            return;
+        }
         const a = this.area();
         a.beginStroke();
         a.things = a.things.filter(x => x !== t);
@@ -702,6 +707,10 @@ export class ThingsTool {
     }
 
     takeOut(key) {
+        if (shared.active) {
+            shared.command({ type: 'remove', identity: `original:${key}` });
+            return;
+        }
         const a = this.area();
         a.beginStroke();
         if (!a.originals.removed.includes(key)) a.originals.removed.push(key);
@@ -711,13 +720,34 @@ export class ThingsTool {
     }
 
     putBack(key) {
+        if (shared.active) {
+            shared.command({ type: 'restore', identity: `original:${key}` });
+            return;
+        }
         const a = this.area();
         a.beginStroke();
         a.originals.removed = a.originals.removed.filter(k => k !== key);
         this.changed();
     }
 
+    beginEdit() {
+        if (!shared.active) this.area().beginStroke();
+    }
     changed() {
+        if (shared.active) {
+            const work = this.workShared;
+            if (work) {
+                const properties = Object.fromEntries(
+                    Object.entries(work.t).filter(
+                        ([k, v]) => !['id', 'label'].includes(k) && JSON.stringify(v) !== JSON.stringify(work.base[k]),
+                    ),
+                );
+                for (const key of ['inventory', 'equipment', 'creatures']) if (key in work.base && !(key in work.t)) properties[key] = null;
+                if (Object.keys(properties).length) shared.command({ type: 'edit', identity: work.identity, properties });
+                work.base = structuredClone(work.t);
+            }
+            return;
+        }
         if (this.workOrig) this.syncOriginal();
         this.refresh();
         this.ctx.saveSoon();
@@ -805,6 +835,10 @@ export class ThingsTool {
 
     /** A read-only session (someone else's workspace) can look but not change: the tool's controls are turned off. */
     lockReadOnly() {
+        if (shared.active) {
+            for (const el of document.querySelectorAll('#thingMake button')) el.disabled = true;
+            return;
+        }
         if (!this.ctx.readOnly?.()) return;
         for (const el of document.querySelectorAll(
             '#thingProps input, #thingProps select, #thingProps textarea, #thingProps button, #thingOrigs button, #thingMake button, #thingFinish, #thingDelete',

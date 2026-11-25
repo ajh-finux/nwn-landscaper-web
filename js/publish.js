@@ -5,6 +5,7 @@
 // package of its files to download. Its dialog checks first and says what would be sent.
 
 import { api, failure, json } from './api.js';
+import { shared } from './canvas-state.js';
 import { $ } from './dom.js';
 import { initTrial, trialChecked, trialClosed, trialOpen } from './trial.js';
 
@@ -16,6 +17,10 @@ let ctx = null;
 async function publishCall(dry) {
     const note = encodeURIComponent($('pubNote').value.trim());
     const whole = $('pubWhole').checked;
+    if (shared.active) {
+        if (!ctx.me().package) throw new Error('Publishing to a team service is outside shared personal editing');
+        return (await shared.run({ type: 'file', action: 'package', whole })).result.package;
+    }
     const url = whole
         ? `/api/publish-module?module=${encodeURIComponent(ctx.area().module || ctx.area().name)}`
         : `/api/publish?name=${encodeURIComponent(ctx.area().name)}`;
@@ -129,7 +134,7 @@ export function initPublish(c) {
     initTrial({ area: () => ctx.area(), me: () => ctx.me(), whole: () => $('pubWhole').checked, show: pubShow });
     $('pubWhole').onchange = pubCheck;
     $('btnPublish').onclick = async () => {
-        if (ctx.readOnly() || !ctx.area()) return;
+        if ((!shared.active && ctx.readOnly()) || !ctx.area()) return;
         const dlg = $('publishDialog');
         $('pubLinks').textContent = '';
         $('pubGo').disabled = false;

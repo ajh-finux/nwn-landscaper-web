@@ -102,7 +102,7 @@ export function openCopy(name) {
 
 /** Notes that area `name` is open, so the next start opens it (not while looking at someone else's workspace). */
 export function noteOpen(name) {
-    if (!ctx.readOnly()) store.set(currentKey(), name);
+    if (shared.active ? shared.host : !ctx.readOnly()) store.set(currentKey(), name);
 }
 
 /** The area this user last had open in this browser (its name), or null. */

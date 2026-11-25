@@ -65,3 +65,128 @@ test('original instance movement preserves identity, fields, outline and provena
     doc.apply({ type: 'undo' });
     assert.equal(doc.find('Home').x, 2);
 });
+
+function synced(host, guest, command) {
+    const result = host.apply(command);
+    assert.equal(result.changed, true);
+    guest.patch(result.patch);
+    assert.deepEqual(guest.area.toJSON(), host.area.toJSON());
+}
+test('water uses existing flood fill and stays identical through undo, redo and guest reconnect', () => {
+    const host = setup(),
+        guest = setup();
+    synced(host, guest, { type: 'water', action: 'set', x: 4, y: 4, level: 5.3 });
+    assert(host.area.depth(8, 8) > 0);
+    synced(host, guest, { type: 'water', action: 'set', x: 4, y: 4, level: 6 });
+    assert.equal(host.area.water.length, 1);
+    synced(host, guest, { type: 'water', action: 'remove', x: 4, y: 4 });
+    synced(host, guest, { type: 'undo' });
+    assert.equal(host.area.water[0].level, 6);
+    synced(host, guest, { type: 'redo' });
+    assert.equal(host.area.water.length, 0);
+});
+test('paint, flatten, properties, placement, scatter and removal share patches and chronological undo', () => {
+    const host = setup(),
+        guest = setup();
+    const commands = [
+        { type: 'brush', tool: 'paint', texture: 'dirtDark', radius: 3, strength: 1, points: [{ x: 8, y: 8, dt: 0.1 }] },
+        { type: 'brush', tool: 'flatten', level: 3, radius: 3, strength: 1, points: [{ x: 8, y: 8, dt: 0.1 }] },
+        {
+            type: 'properties',
+            properties: { shadow: 0.2, settings: { tag: 'changed' }, atmosphere: { time: 'night', sun: { ambient: '#112233' } } },
+        },
+        { type: 'create', kind: 'object', properties: { model: 'rock', x: 10, y: 10, scale: 2 } },
+        { type: 'create', kind: 'thing', properties: { kind: 'waypoint', x: 12, y: 12, tag: 'arrival', fields: { HasMapNote: 1 } } },
+        { type: 'edit', identity: 'thing:1', properties: { name: 'Arrival', fields: { HasMapNote: 0 } } },
+        {
+            type: 'scatter',
+            action: 'add',
+            x: 10,
+            y: 10,
+            radius: 5,
+            count: 4,
+            seed: 32,
+            spacing: 1,
+            minScale: 0.5,
+            maxScale: 1.5,
+            models: [{ model: 'rock' }],
+        },
+        { type: 'remove', identity: 'thing:1' },
+    ];
+    // IDs are monotonic, including in fixtures.
+    host.area.nextObjectId = guest.area.nextObjectId = 2;
+    for (const c of commands) synced(host, guest, c);
+    for (const c of commands) {
+        void c;
+        synced(host, guest, { type: 'undo' });
+    }
+    for (const c of commands) {
+        void c;
+        synced(host, guest, { type: 'redo' });
+    }
+    assert.deepEqual(new CanvasDocument(Area.fromJSON(host.area.toJSON())).area.toJSON(), host.area.toJSON());
+});
+test('cave dig, rooms, ramps, descents, ceilings and entrances use existing editor algorithms', () => {
+    const a = Area.create('cave', 12, 'cave'),
+        host = new CanvasDocument(a),
+        guest = new CanvasDocument(Area.fromJSON(a.toJSON()));
+    for (const c of [
+        { type: 'brush', tool: 'dig', radius: 4, strength: 1, level: 0, texture: 'dirtDark', points: [{ x: 20, y: 20, dt: 0.1 }] },
+        { type: 'room', from: { x: 10, y: 10 }, to: { x: 30, y: 30 }, level: 0, texture: 'dirtDark' },
+        { type: 'ramp', from: { x: 12, y: 15 }, to: { x: 28, y: 15 }, width: 6, rise: 3, carve: true },
+        { type: 'descent', from: { x: 10, y: 10 }, to: { x: 100, y: 100 }, floors: 3, drop: 3, clearance: 4, texture: 'dirtDark' },
+        { type: 'properties', properties: { roof: 12, clearance: 5 } },
+        { type: 'entrance', action: 'create', properties: { x: 15, y: 15, dir: 0, width: 3, depth: 4, floor: 0, rock: 'dirtDark' } },
+        { type: 'entrance', action: 'remove', id: 1 },
+        { type: 'undo' },
+        { type: 'undo' },
+        { type: 'redo' },
+    ])
+        synced(host, guest, c);
+});
+test('new command validation is atomic and leaves undo and redo unchanged', () => {
+    const doc = setup(),
+        before = doc.area.toJSON();
+    for (const c of [
+        { type: 'water', action: 'set', x: 4, y: 4, level: 4 },
+        { type: 'water', action: 'remove', x: 4, y: 4 },
+        { type: 'brush', tool: 'paint', texture: 'bad/path', radius: 3, strength: 1, points: [{ x: 4, y: 4, dt: 0.1 }] },
+        { type: 'brush', tool: 'dig', level: 0, radius: 3, strength: 1, points: [{ x: 4, y: 4, dt: 0.1 }] },
+        { type: 'create', kind: 'thing', properties: { kind: 'bad', x: 4, y: 4 } },
+        { type: 'edit', identity: 'object:1', properties: { id: 99 } },
+        { type: 'properties', properties: { name: 'overwrite' } },
+        { type: 'properties', properties: { atmosphere: { sun: { ambient: 'red' } } } },
+        { type: 'entrance', action: 'create', properties: { x: 4, y: 4, dir: 0, width: 99, depth: 4, floor: 0 } },
+    ])
+        assert.throws(() => doc.apply(c), JSON.stringify(c));
+    assert.deepEqual(doc.area.toJSON(), before);
+    assert.equal(doc.area.undoStack.length, 0);
+});
+
+test('unchanged water preserves undo/redo and invalid structured properties cannot corrupt a map', () => {
+    const doc = setup();
+    doc.apply({ type: 'water', action: 'set', x: 4, y: 4, level: 6 });
+    const count = doc.area.undoStack.length;
+    assert.equal(doc.apply({ type: 'water', action: 'set', x: 4, y: 4, level: 6 }).changed, false);
+    assert.equal(doc.area.undoStack.length, count);
+    const before = doc.area.toJSON();
+    for (const properties of [{ vars: 'bad' }, { vars: [{ name: 'v', type: 'bad', value: 1 }] }, { fields: [] }, { inventory: 'bad' }])
+        assert.throws(() => doc.apply({ type: 'edit', identity: 'object:1', properties }));
+    assert.throws(() => doc.apply({ type: 'properties', properties: { settings: { vars: 'bad' } } }));
+    assert.deepEqual(doc.area.toJSON(), before);
+});
+test('link-only entrance edits leave later terrain work intact, and original restore/revert preserves identity', () => {
+    const doc = setup();
+    doc.apply({ type: 'entrance', action: 'create', properties: { x: 5, y: 5, dir: 0, width: 3, depth: 4, floor: 5 } });
+    doc.apply({ type: 'terrain', tool: 'raise', radius: 2, strength: 1, points: [{ x: 5, y: 5, dt: 0.1 }] });
+    const heights = doc.area.heights.slice();
+    doc.apply({ type: 'entrance', action: 'update', id: 1, properties: { link: 'destination' } });
+    assert.deepEqual(doc.area.heights, heights);
+    doc.originals = [{ key: 'Placeable List:1', name: 'Original', kind: 'placeable', x: 4, y: 4 }];
+    doc.apply({ type: 'edit', identity: 'Original', properties: { name: 'Changed' } });
+    assert.equal(doc.find('Changed').identity, 'original:Placeable List:1');
+    doc.apply({ type: 'remove', identity: 'Changed' });
+    doc.apply({ type: 'restore', identity: 'original:Placeable List:1' });
+    doc.apply({ type: 'revert', identity: 'original:Placeable List:1', part: 'all' });
+    assert.equal(doc.find('Original').name, 'Original');
+});

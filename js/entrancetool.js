@@ -5,6 +5,7 @@
 // entrance's door leads.
 
 import { TILE } from './area.js';
+import { shared } from './canvas-state.js';
 import { carve, fitInTile, rockFor, groundBehind, nearest as nearestEntrance } from './entrance.js';
 import { api } from './api.js';
 import { $, el, say } from './dom.js';
@@ -53,6 +54,10 @@ export async function showEntrances() {
                 showEntrances();
                 return;
             }
+            if (shared.active) {
+                shared.command({ type: 'entrance', action: 'update', id: e.id, properties: { link: ev.target.value || '' } });
+                return;
+            }
             ctx.area().beginStroke();
             now.link = ev.target.value || undefined;
             saveSoon();
@@ -92,6 +97,24 @@ function nearestWall(p) {
     return best;
 }
 
+/** Prepare an entrance with the same direction/rock rules as the pointer tool. */
+export function entranceSettings(p) {
+    const a = ctx.area(),
+        sample = a.sampleAt(p.x, p.y);
+    if (a.void(sample.i, sample.j)) throw new Error('Click the floor beside a wall');
+    const gx = a.heightAt(p.x + 1, p.y) - a.heightAt(p.x - 1, p.y),
+        gy = a.heightAt(p.x, p.y + 1) - a.heightAt(p.x, p.y - 1);
+    const wall = a.enclosed() ? nearestWall(p) : null,
+        camera = ctx.view.camera.position;
+    const dir = wall ?? (Math.hypot(gx, gy) > 0.1 ? Math.atan2(gy, gx) : Math.atan2(a.sizeY - camera.z - p.y, camera.x - p.x) + Math.PI);
+    const e = { x: p.x, y: p.y, dir, width: Math.min(8, Math.max(2.5, +ctx.sizeIn.value)), depth: 4, floor: 0 };
+    fitInTile(e, TILE, a.sizeX, a.sizeY);
+    e.floor = a.heightAt(e.x, e.y);
+    const ground = groundBehind(a, e);
+    e.rock = rockFor(ctx.library.byId.get(ground)?.category, ground, id => ctx.library.byId.has(id));
+    if (!e.rock) delete e.rock;
+    return e;
+}
 /** The Entrance tool's press on the ground at `p` (metres): adds a cave entrance there, or with Shift removes the nearest.
  *  `e` is the pointer event. */
 export function entranceDown(e, p) {

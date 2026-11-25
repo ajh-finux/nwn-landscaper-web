@@ -4,6 +4,7 @@
 // The same bounded semantic commands for human pointers and AI. Only the host
 // calls apply(); guests receive its patches, including the outcome of global undo.
 import { stamp } from './tools.js';
+import { prepareEdit } from './canvas-edits.js';
 const copy = x => structuredClone(x);
 const finite = (x, lo, hi, label) => {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
@@ -24,6 +25,8 @@ export class CanvasDocument {
                 .map(o => ({
                     ...o,
                     ...a.originals.moved[o.key],
+                    ...a.originals.edited[o.key],
+                    fields: { ...o.fields, ...a.originals.edited[o.key]?.fields },
                     identity: `original:${o.key}`,
                 })),
         ];
@@ -59,6 +62,8 @@ export class CanvasDocument {
             };
         }
         if (c.type === 'check' || c.type === 'checkpoint') return { changed: false };
+        const edit = prepareEdit(this, c);
+        if (edit?.noop) return { changed: false };
         let object;
         if (c.type === 'move') {
             object = this.find(c.identity);
@@ -79,14 +84,15 @@ export class CanvasDocument {
                 if (i) extent += Math.hypot(pt.x - c.points[i - 1].x, pt.y - c.points[i - 1].y);
             }
             finite(extent, 0, 64, 'stroke extent in metres');
-        } else if (!['undo', 'redo'].includes(c.type)) throw new Error('unsupported shared command');
+        } else if (!edit && !['undo', 'redo'].includes(c.type)) throw new Error('unsupported shared command');
         const before = a.snapshot();
         let changed = true;
         if (c.type === 'undo') changed = a.undo();
         else if (c.type === 'redo') changed = a.redo();
         else {
             a.beginStroke(before);
-            if (c.type === 'move') {
+            if (edit) edit();
+            else if (c.type === 'move') {
                 const bearing = c.bearing ?? object.bearing ?? 0;
                 if (object.identity.startsWith('original:')) {
                     const old = a.originals.moved[object.key] || {};
@@ -112,18 +118,42 @@ export class CanvasDocument {
         a.floodWater();
         a.noteChange(before);
         const rect = a.lastChange.rect;
-        const heights = [];
-        if (rect) for (let j = rect.j0; j <= rect.j1; j++) for (let i = rect.i0; i <= rect.i1; i++) heights.push(a.heights[j * a.nx + i]);
+        const heights = [],
+            materials = [];
+        if (rect)
+            for (let j = rect.j0; j <= rect.j1; j++)
+                for (let i = rect.i0; i <= rect.i1; i++) {
+                    heights.push(a.heights[j * a.nx + i]);
+                    materials.push(a.materials[j * a.nx + i]);
+                }
         return {
             changed: true,
             patch: {
                 rect,
                 heights,
+                materials,
+                palette: copy(a.palette),
+                water: copy(a.water),
+                entrances: copy(a.entrances),
+                atmosphere: copy(a.atmosphere),
+                settings: copy(a.settings),
+                shadow: a.shadow,
+                roof: a.roof,
+                clearance: a.clearance,
+                module: a.module,
+                nextObjectId: a.nextObjectId,
+                nextThingId: a.nextThingId,
+                entranceNextId: a.entranceNextId,
                 objects: copy(a.objects),
                 things: copy(a.things),
                 originals: copy(a.originals),
             },
-            object: c.type === 'move' ? this.find(object.identity) : undefined,
+            object:
+                c.type === 'move'
+                    ? this.find(object.identity)
+                    : c.type === 'create'
+                      ? this.find(`${c.kind}:${c.kind === 'object' ? a.nextObjectId - 1 : a.nextThingId - 1}`)
+                      : undefined,
         };
     }
     patch(p) {
@@ -131,12 +161,35 @@ export class CanvasDocument {
         if (p.rect) {
             let k = 0;
             for (let j = p.rect.j0; j <= p.rect.j1; j++)
-                for (let i = p.rect.i0; i <= p.rect.i1; i++) a.heights[j * a.nx + i] = p.heights[k++];
+                for (let i = p.rect.i0; i <= p.rect.i1; i++) {
+                    a.heights[j * a.nx + i] = p.heights[k];
+                    if (p.materials) a.materials[j * a.nx + i] = p.materials[k];
+                    k++;
+                }
         }
+        const before = a.snapshot();
+        for (const key of [
+            'palette',
+            'water',
+            'entrances',
+            'atmosphere',
+            'settings',
+            'shadow',
+            'roof',
+            'clearance',
+            'module',
+            'nextObjectId',
+            'nextThingId',
+            'entranceNextId',
+        ])
+            if (key in p) a[key] = copy(p[key]);
         a.objects = copy(p.objects);
         a.things = copy(p.things);
         a.originals = copy(p.originals);
-        a.lastChange = { rect: p.rect, heights: p.rect, entrances: [], shadow: !!p.rect };
+        a.noteChange(before);
+        a.lastChange.rect = p.rect || a.lastChange.rect;
+        a.lastChange.heights = p.rect;
+        a.lastChange.shadow ||= !!p.rect;
         a.floodWater();
     }
 }

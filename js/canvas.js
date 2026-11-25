@@ -9,12 +9,17 @@ import { $, say, store } from './dom.js';
 import { flushSave } from './save.js';
 import { sendArea } from './export.js';
 import { live } from './live.js';
+import { mapFile, rememberMap } from './canvas-files.js';
+import { canvasInput } from './canvas-input.js';
+import { ask } from './ask.js';
+import { models, groundUnder, appearanceOf, selectObject } from './place.js';
 
 /** Personal editor shared mode: HTTP polling keeps the transport small and behind
  * the engine's existing request gate. A host alone applies commands and saves. */
 export async function initCanvas(ctx) {
     let lostHost = false,
-        hostPump = false;
+        hostPump = false,
+        switchingMap = false;
     let doc,
         cursor = 0,
         selected = null,
@@ -44,7 +49,7 @@ export async function initCanvas(ctx) {
             ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
             headers: { 'Content-Type': 'application/json', 'X-Canvas-Token': shared.token },
         });
-        if (!r.ok) throw new Error(await failure(r));
+        if (!r.ok) throw Object.assign(new Error(await failure(r)), { status: r.status });
         return r.json();
     }
     function frozen(err) {
@@ -56,16 +61,36 @@ export async function initCanvas(ctx) {
         $('canvasChatStatus').textContent = 'Disconnected — messages are not being sent. Your draft is kept.';
     }
     async function command(c, op = crypto.randomUUID()) {
+        if (switchingMap) throw new Error('Map switch is in progress; retry after it opens');
         if (lostHost) throw new Error('the host document was reloaded; recover the saved map explicitly');
         if (!shared.active || !shared.connected) throw new Error('shared session is disconnected; reconnect first');
         try {
-            return await request('/api/canvas/command', { op, command: c });
+            return await request('/api/canvas/command', { op, area: ctx.area().name, command: c });
         } catch (err) {
+            if (err.status === 409 && err.message.includes('map changed')) {
+                if (['presence', 'camera'].includes(c.type)) return { changed: false };
+                poll(true);
+                throw err;
+            }
             frozen(err);
             throw err;
         }
     }
     shared.command = c => command(c).catch(err => say(err.message));
+    const inputs = canvasInput(ctx, shared.command);
+    shared.run = async c => {
+        const op = crypto.randomUUID();
+        await command(c, op);
+        for (let n = 0; n < 1800; n++) {
+            const r = await request('/api/canvas/result', null, `&op=${encodeURIComponent(op)}`);
+            if (r.status === 'applied') {
+                if (r.error) throw new Error(r.error);
+                return r;
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error(`Host has not finished; operation ${op}`);
+    };
     const action = f => async () => {
         try {
             await f();
@@ -199,7 +224,7 @@ export async function initCanvas(ctx) {
         $('canvasSelection').textContent = `${o.name || o.tag || o.identity} · ${o.identity}`;
         $('canvasEast').value = o.x.toFixed(2);
         $('canvasNorth').value = o.y.toFixed(2);
-        if (o.identity.startsWith('object:')) ctx.view.select(ctx.area().objects.find(x => x.id === o.id));
+        if (o.identity.startsWith('object:')) selectObject(ctx.area().objects.find(x => x.id === o.id));
         else {
             ctx.thingsTool.selectedId = o.identity.startsWith('thing:') ? o.id : null;
             ctx.thingsTool.selectedKey = o.key ?? null;
@@ -233,7 +258,60 @@ export async function initCanvas(ctx) {
         const c = input.command;
         let result;
         try {
-            result = doc.apply(c);
+            if (input.area && input.area !== ctx.area().name) {
+                if (['presence', 'camera'].includes(c.type)) result = { changed: false };
+                else throw new Error('map changed since this command was sent; inspect and retry');
+            }
+            if (result) {
+                /* stale presence is ignored after a map switch */
+            } else if (c.type === 'file') {
+                switchingMap = c.action === 'open';
+                result = await mapFile(c, ctx);
+                if (result.replacement) {
+                    const a = result.replacement;
+                    applyingCamera = true;
+                    ctx.setArea(a);
+                    applyingCamera = false;
+                    rememberMap(a);
+                    await ctx.thingsTool.loadOriginals();
+                    doc = new CanvasDocument(a, ctx.thingsTool.originals);
+                    result.patch = { replacement: a.toJSON(), originals: ctx.thingsTool.originals };
+                    result.camera = { position: ctx.view.camera.position.toArray(), target: ctx.view.controls.target.toArray() };
+                    delete result.replacement;
+                    inputs.cancel();
+                    drag = null;
+                    selected = null;
+                    check = null;
+                    objects();
+                }
+            } else {
+                if (c.texture && !ctx.library.byId.has(c.texture) && !ctx.area().palette.includes(c.texture))
+                    throw new Error('Unknown texture; choose one from the resource catalogue');
+                if (
+                    c.type === 'entrance' &&
+                    c.properties?.rock &&
+                    !ctx.library.byId.has(c.properties.rock) &&
+                    !ctx.area().palette.includes(c.properties.rock)
+                )
+                    throw new Error('Unknown entrance rock texture');
+                // Resolve model geometry before the undo boundary. Unknown models
+                // fail without leaving a half-created object or a consumed ID.
+                if ((c.type === 'create' && c.kind === 'object') || (c.type === 'edit' && c.identity.startsWith('object:'))) {
+                    const base = c.type === 'edit' ? doc.find(c.identity) : {};
+                    const o = { ...base, ...c.properties };
+                    if (o.model) {
+                        const flat = await models.flat(o.model);
+                        const pose = { bearing: 0, scale: 1, ...o };
+                        c.properties = {
+                            ...c.properties,
+                            appearance: appearanceOf(o.model) ?? o.appearance ?? 0,
+                            z: flat.fixed ? (o.z ?? 0) : groundUnder(pose, flat),
+                        };
+                    }
+                }
+                if (c.type === 'scatter' && c.action === 'add') for (const model of c.models || []) await models.flat(model.model);
+                result = doc.apply(c);
+            }
             if (c.type === 'focus') {
                 const o = result.selection,
                     h = ctx.area().heightAt(o.x, o.y),
@@ -256,7 +334,10 @@ export async function initCanvas(ctx) {
                     )
                     .catch(err => frozen(err));
             }
-            if (result.changed) ctx.refreshAll();
+            if (result.changed) {
+                ctx.refreshAll();
+                if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(c.type)) objects();
+            }
             showResult(input, result);
         } catch (err) {
             result = { changed: false, error: err.message };
@@ -272,6 +353,7 @@ export async function initCanvas(ctx) {
             ...(result.changed ? { snapshot: ctx.area().toJSON() } : {}),
         };
         await ack();
+        switchingMap = false;
     }
     async function ack() {
         const r = await request('/api/canvas/ack', pendingAck);
@@ -318,8 +400,18 @@ export async function initCanvas(ctx) {
                 for (const event of state.events) {
                     if (event.seq <= cursor) continue;
                     if (event.patch) {
-                        doc.patch(event.patch);
+                        if (event.patch.replacement) {
+                            applyingCamera = true;
+                            ctx.setArea(Area.fromJSON(event.patch.replacement));
+                            applyingCamera = false;
+                            doc = new CanvasDocument(ctx.area(), event.patch.originals || []);
+                            await ctx.thingsTool.loadOriginals();
+                            selected = null;
+                            check = null;
+                            objects();
+                        } else doc.patch(event.patch);
                         ctx.refreshAll();
+                        if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(event.command.type)) objects();
                     }
                     showResult({ contributor: event.receipt.contributor }, event.receipt.result || {});
                     if (event.receipt.error && event.receipt.contributor === shared.contributor) say(event.receipt.error);
@@ -352,6 +444,7 @@ export async function initCanvas(ctx) {
                     }
                 } catch {
                     selected = null;
+                    $('canvasSelection').textContent = 'No selection';
                 }
             }
             checkStatus();
@@ -374,33 +467,19 @@ export async function initCanvas(ctx) {
             frozen(err);
         } finally {
             hostPump = false;
+            switchingMap = false;
         }
     }
     function lock() {
         ctx.view.controls.enableDamping = false;
-        for (const id of [
-            'btnNew',
-            'btnOpen',
-            'btnImport',
-            'btnDelete',
-            'btnExport',
-            'btnSettings',
-            'btnCeiling',
-            'btnSky',
-            'btnVersion',
-            'btnLive',
-        ]) {
+        for (const id of ['btnDelete', 'btnVersion', 'btnLive']) {
             const e = $(id);
             if (e) {
                 disabled.set(e, e.disabled);
                 e.disabled = true;
             }
         }
-        for (const e of document.querySelectorAll('[data-tool]'))
-            if (!['raise', 'lower', 'smooth', 'things', 'place'].includes(e.dataset.tool)) {
-                disabled.set(e, e.disabled);
-                e.disabled = true;
-            }
+        $('btnCanvasCopy').hidden = false;
         ctx.selectTool('raise');
         ctx.thingsTool.refresh();
         clearTimeout(live.timer);
@@ -446,12 +525,12 @@ export async function initCanvas(ctx) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: $('canvasName').value, snapshot: ctx.area().toJSON(), originals: ctx.thingsTool.originals }),
         });
-        if (!r.ok) throw new Error(await failure(r));
+        if (!r.ok) throw Object.assign(new Error(await failure(r)), { status: r.status });
         await enter(await r.json(), true);
     });
     $('canvasFind').onclick = action(async () => {
         const r = await api('/api/canvas/sessions');
-        if (!r.ok) throw new Error(await failure(r));
+        if (!r.ok) throw Object.assign(new Error(await failure(r)), { status: r.status });
         const list = $('canvasSessions');
         list.textContent = '';
         for (const s of (await r.json()).sessions) {
@@ -501,11 +580,66 @@ export async function initCanvas(ctx) {
         for (const [e, value] of disabled) e.disabled = value;
         disabled.clear();
         $('canvasPanel').hidden = true;
+        $('btnCanvasCopy').hidden = true;
         $('canvasChat').hidden = true;
         layoutChat();
         $('btnCanvas').textContent = 'Shared canvas';
         ctx.thingsTool.refresh();
     });
+    $('btnCanvasCopy').onclick = action(async () => {
+        const name = await ask({
+            title: 'Save shared map as',
+            text: 'Make a separate copy and open it for everyone. An existing map is never replaced.',
+            ok: 'Save copy',
+            input: { label: 'New map name', value: '', placeholder: '1–9 letters, digits or _' },
+            submit: v => (/^[a-z0-9_]{1,9}$/.test(v) ? undefined : 'Use 1–9 lower case letters, digits or _.'),
+        });
+        if (name === null) return;
+        await shared.run({ type: 'file', action: 'copy', name });
+        await shared.run({ type: 'file', action: 'open', name });
+    });
+    $('btnExport').addEventListener(
+        'click',
+        e => {
+            if (!shared.active) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            shared
+                .run({ type: 'file', action: 'export' })
+                .then(r => say(`Export completed for ${ctx.area().name}: ${JSON.stringify(r.result?.report?.routes || {})}`))
+                .catch(err => say(err.message));
+        },
+        true,
+    );
+    $('thingFinish').addEventListener(
+        'click',
+        e => {
+            if (!shared.active) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            try {
+                inputs.finishShape();
+            } catch (err) {
+                say(err.message);
+            }
+        },
+        true,
+    );
+    document.addEventListener(
+        'keydown',
+        e => {
+            if (!shared.active || e.target.closest?.('input,textarea,select,dialog')) return;
+            try {
+                if (inputs.key(e)) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                }
+            } catch (err) {
+                say(err.message);
+            }
+        },
+        true,
+    );
     const canvas = ctx.view.renderer.domElement;
     const stop = e => {
         e.preventDefault();
@@ -520,17 +654,21 @@ export async function initCanvas(ctx) {
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (!p) return;
             pointer = p;
-            if (['raise', 'lower', 'smooth'].includes(ctx.tool())) {
-                drag = { tool: ctx.tool(), radius: Math.min(25, +ctx.sizeIn.value), strength: +ctx.strengthIn.value };
-                dab();
-            } else {
-                const o = ctx.view.pickObject(e.clientX, e.clientY),
-                    t = ctx.view.pickThing(e.clientX, e.clientY, true);
-                const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
-                if (identity) {
-                    shared.command({ type: 'select', identity });
-                    drag = { identity, start: p };
+            try {
+                if (!inputs.down(e, p)) {
+                    const o = ctx.view.pickObject(e.clientX, e.clientY),
+                        t = ctx.view.pickThing(e.clientX, e.clientY, true);
+                    const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
+                    if (identity) {
+                        if (e.shiftKey) shared.command({ type: 'remove', identity });
+                        else {
+                            shared.command({ type: 'select', identity });
+                            drag = { identity, start: p };
+                        }
+                    }
                 }
+            } catch (err) {
+                say(err.message);
             }
             try {
                 canvas.setPointerCapture(e.pointerId);
@@ -546,14 +684,20 @@ export async function initCanvas(ctx) {
             if (!shared.active) return;
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) pointer = p;
-            if (drag) stop(e);
+            inputs.move(e, p);
+            if (drag || inputs.dragging) stop(e);
         },
         true,
     );
     function end(e) {
-        if (!shared.active || !drag) return;
+        if (!shared.active || (!drag && !inputs.dragging)) return;
         stop(e);
-        if (drag.identity && pointer && Math.hypot(pointer.x - drag.start.x, pointer.y - drag.start.y) > 0.05)
+        try {
+            inputs.up();
+        } catch (err) {
+            say(err.message);
+        }
+        if (drag?.identity && pointer && Math.hypot(pointer.x - drag.start.x, pointer.y - drag.start.y) > 0.05)
             shared.command({ type: 'move', identity: drag.identity, x: pointer.x, y: pointer.y });
         drag = null;
     }
@@ -563,17 +707,14 @@ export async function initCanvas(ctx) {
         'lostpointercapture',
         () => {
             drag = null;
+            inputs.release();
         },
         true,
     );
-    function dab() {
-        if (drag?.tool && pointer && shared.connected)
-            shared.command({ type: 'terrain', ...drag, points: [{ x: pointer.x, y: pointer.y, dt: 0.1 }] });
-    }
     setInterval(() => {
         if (!shared.active) return;
-        dab();
-        if (shared.connected && Date.now() - lastPresence > 1500) {
+        if (shared.connected && !switchingMap) inputs.dab();
+        if (shared.connected && !switchingMap && Date.now() - lastPresence > 1500) {
             lastPresence = Date.now();
             shared.command({
                 type: 'presence',

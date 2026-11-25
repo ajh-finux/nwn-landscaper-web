@@ -312,6 +312,8 @@ export class Area {
             c: this.clearance,
             a: structuredClone(this.atmosphere),
             sh: this.shadow,
+            roof: this.roof,
+            module: this.module,
         };
     }
     restore(s) {
@@ -328,6 +330,8 @@ export class Area {
         if ('c' in s) this.clearance = s.c;
         if (s.a) this.atmosphere = structuredClone(s.a);
         if ('sh' in s) this.shadow = s.sh;
+        if ('roof' in s) this.roof = s.roof;
+        if ('module' in s) this.module = s.module;
         this.floodWater();
     }
 

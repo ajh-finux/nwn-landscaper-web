@@ -299,7 +299,29 @@ $('btnOpen').onclick = async () => {
             openArea(a);
         };
         row.appendChild(b);
-        if (a.imported && !readOnly) {
+        if (shared.active && !a.local && a.name !== area.name) {
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = 'Delete…';
+            remove.className = 'danger';
+            remove.onclick = async () => {
+                const yes = await ask({
+                    title: `Delete ${a.name}?`,
+                    text: 'The engine sets the working map aside in its deleted folder. The open shared map stays open.',
+                    ok: `Delete ${a.name}`,
+                    danger: true,
+                });
+                if (yes !== true) return;
+                try {
+                    await shared.run({ type: 'file', action: 'delete', name: a.name, confirm: a.name });
+                    row.remove();
+                } catch (err) {
+                    say(err.message);
+                }
+            };
+            row.appendChild(remove);
+        }
+        if (a.imported && !readOnly && !shared.active) {
             // Import it again from the original it was imported from (with
             // whatever the importer now does better).
             const re = document.createElement('button');
@@ -323,6 +345,10 @@ let opening = 0;
  *  saved again: nothing has changed. `settle` false leaves the copy in this browser as it is (see loadArea). */
 async function openArea(a, settle = true) {
     try {
+        if (shared.active) {
+            await shared.run({ type: 'file', action: 'open', name: a.name });
+            return;
+        }
         // (an area opened after this one, whose answer came first, stays open)
         const mine = ++opening;
         const opened = a.local ? openCopy(a.name) : await loadArea(a.name, settle);
@@ -576,6 +602,10 @@ $('btnCeiling').onclick = async () => {
         submit: v => (v === '' || (+v >= 2 && +v <= 20) ? undefined : 'Between 2 and 20 metres, or empty.'),
     });
     if (text === null) return;
+    if (shared.active) {
+        shared.command({ type: 'properties', properties: { clearance: text === '' ? null : +text } });
+        return;
+    }
     area.clearance = text === '' ? null : +text;
     view.markDirty(view.everything(), false);
     saveSoon();
@@ -652,7 +682,7 @@ window.addEventListener('keydown', e => {
         if (transformer.key(e)) e.preventDefault();
         return;
     }
-    if (shared.active && !['1', '2', '3', '8', 't', 'z', 'y'].includes(key)) return;
+    if (shared.active && !['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 't', 'p', 'd', 'r', 'z', 'y'].includes(key)) return;
     // The selected placeable (Place tool).
     if (tool === 'place' && view.selected) {
         const start = { g: 'move', r: 'rotate', s: 'scale' }[e.key.toLowerCase()];
@@ -753,4 +783,4 @@ if (!readOnly) await moveBrowserAreas();
     else showBlank();
 }
 
-await initCanvas({ ...editor, thingsTool, setArea, refreshAll, selectTool, sizeIn, strengthIn });
+await initCanvas({ ...editor, thingsTool, setArea, refreshAll, selectTool, sizeIn, strengthIn, library, paintTexture: () => paintTexture });

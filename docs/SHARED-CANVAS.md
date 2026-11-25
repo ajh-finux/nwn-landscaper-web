@@ -12,8 +12,8 @@ move by east/north metres, checkpoint and check paths. Unsupported original geom
 stays explicitly labelled and selectable. Focus changes the shared camera.
 
 Each bounded terrain dab is one chronological global undo step. Undo/Redo affect
-all contributors, including AI edits. Other mutation tools are disabled while
-sharing; end the session to return to the full single-user editor. A path result
+all contributors, including AI edits. Painting, water, placement/scatter, cave entrances, Dig, rooms, ramps/stairs,
+descents and properties also use the shared command path. A path result
 identifies its checked revision and becomes obsolete after another edit.
 
 Guests receive a snapshot at join/reconnect and apply the host's patches. A missing
@@ -25,7 +25,7 @@ engine restart; the live session itself is in memory.
 The matching engine's docs/SHARED-CANVAS.md documents the protocol, input/resource
 bounds, localhost/access boundary and official-SDK local MCP adapter. Speech,
 procedural planning, permissions/region locks and tile-building group placement are
-separate future work. No export or game deployment is part of shared design commands.
+separate future work. Local file/export/package operations are supported; game-server deployment is separate.
 
 ## Session chat
 
@@ -48,3 +48,19 @@ to resize, or use Up/Down, Home/End with the separator focused. Minimising retur
 space to the map without changing the shared camera target. Height is local and
 remembered. The chat footer shows the connected notification adapter's heartbeat,
 queued/working state and delivery errors; stale adapters are shown as offline.
+
+## Editing and files
+
+Use the normal toolbar for all map editing tools. Water uses the existing flood
+fill: click a hollow and drag upward to raise its water level; Shift-click drains
+that body. All map edits, including properties, use chronological shared undo.
+Object properties are edited on local drafts before submitting a command.
+
+New/Open/Import/Export and Save As run through the host. Save As requires a new
+name, copies retained import resources and opens the copy for everyone. A shared
+map switch keeps the session chat. Commands sent against the prior map fail
+rather than changing the new map. New maps and imports never overwrite a name.
+Open offers deletion for other saved maps; the current shared map cannot be
+deleted. Local export/package writes are separate from map undo. Scripts,
+conversations and custom blueprints also have read/write AI interfaces; authoring
+those separate files does not export or deploy the map.

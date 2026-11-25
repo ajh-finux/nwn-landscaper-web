@@ -4,6 +4,7 @@
 // The Sky & fog panel: the area's light and fog by day and by night (presets, or its own colours), and the strength of the
 // shadows baked into its tiles. The panel opening and closing is app.js's (one panel at a time over the view).
 
+import { shared } from './canvas-state.js';
 import { PRESETS, copyPreset } from './atmosphere.js';
 import { $, el, store } from './dom.js';
 
@@ -72,6 +73,13 @@ function skyChanged() {
 
 // Hand edits make it the area's own look. `e`: the field's event (`input` events are part of a drag).
 function editSky(e, change) {
+    if (shared.active) {
+        const a = structuredClone(ctx.area().atmosphere);
+        change(a, skyNight ? a.moon : a.sun);
+        a.preset = 'custom';
+        shared.command({ type: 'properties', properties: { atmosphere: a } });
+        return;
+    }
     step(e.target, e.type === 'input');
     change(ctx.area().atmosphere, currentSky());
     ctx.area().atmosphere.preset = 'custom';
@@ -92,6 +100,11 @@ export function initSky(c) {
         look.style.background = `linear-gradient(${s.diffuse}, ${s.fog} 70%, ${s.ambient})`;
         b.append(look, el('span', { textContent: p.name }));
         b.onclick = () => {
+            if (shared.active) {
+                skyNight = p.time === 'night';
+                shared.command({ type: 'properties', properties: { atmosphere: copyPreset(p) } });
+                return;
+            }
             step(b, false);
             ctx.area().atmosphere = copyPreset(p);
             skyNight = p.time === 'night';
@@ -126,6 +139,10 @@ export function initSky(c) {
         });
     // Not part of the .are's settings: baked into the tiles.
     $('shadowStrength').oninput = e => {
+        if (shared.active) {
+            shared.command({ type: 'properties', properties: { shadow: +e.target.value } });
+            return;
+        }
         step(e.target, true);
         ctx.area().shadow = +e.target.value;
         showSky();

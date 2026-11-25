@@ -4,6 +4,7 @@
 // The Place tool: placeables found by a search and put down one at a time (baked into the tiles or as game objects), and the
 // selected one moved, turned, sized or removed (G / R / S, the handles, the numbers in its panel).
 
+import { shared } from './canvas-state.js';
 import { ModelLibrary } from './models.js';
 import { Transformer } from './transform.js';
 import { engine, NEEDS_ENGINE } from './api.js';
@@ -13,6 +14,17 @@ import { saveSoon } from './save.js';
 /** What app.js gives this file (initPlace): `area()`, `tool()` and `view`. */
 let ctx = null;
 
+/** Contributor-local placement settings, captured as a semantic command. */
+export function placementSettings() {
+    return {
+        model: placeModel,
+        appearance: appearanceOf(placeModel),
+        scale: +$('placeScale').value,
+        solid: $('placeSolid').checked,
+        baked: placeBaked(),
+        bearing: $('placeRandom').checked ? Math.random() * Math.PI * 2 : 0,
+    };
+}
 /** The placeables the engine found in the game (placeables.2da), and their models. */
 export let models = null;
 /** Moves, turns and sizes the selected object. */
@@ -88,6 +100,10 @@ export function groundUnder(o, flat) {
 
 /** Removes placed object `o` from the area (undoable), and deselects it. */
 export function removeObject(o) {
+    if (shared.active) {
+        shared.command({ type: 'remove', identity: `object:${o.id}` });
+        return;
+    }
     ctx.area().beginStroke();
     ctx.area().objects = ctx.area().objects.filter(x => x !== o);
     if (ctx.view.selected === o) selectObject(null);
@@ -209,6 +225,15 @@ export function placeDrag(e, s) {
 export async function changeSelected(change, step = true) {
     const o = ctx.view.selected;
     if (!o) return false;
+    if (shared.active) {
+        const draft = structuredClone(o);
+        change(draft);
+        const properties = Object.fromEntries(
+            Object.entries(draft).filter(([k, v]) => k !== 'id' && JSON.stringify(v) !== JSON.stringify(o[k])),
+        );
+        shared.command({ type: 'edit', identity: `object:${o.id}`, properties });
+        return true;
+    }
     if (step) ctx.area().beginStroke();
     change(o);
     o.z = settle(o, await models.flat(o.model));

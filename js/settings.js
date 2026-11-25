@@ -7,6 +7,7 @@
 // An area without settings (made before this existed) is shown the standard template, but only what the
 // builder changes is kept: the rest stays what the area has.
 
+import { shared } from './canvas-state.js';
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
 import { $ } from './dom.js';
@@ -155,6 +156,10 @@ export function openSettings(area, template, lists, onSave) {
         // An empty name keeps the original's (and a new area's own).
         if (!out.name) delete out.name;
         if (varsChanged || area.settings) out.vars = vars.filter(v => v.name?.trim());
+        if (shared.active) {
+            shared.command({ type: 'properties', properties: { settings: out } });
+            return;
+        }
         area.beginStroke();
         area.settings = out;
         onSave?.();

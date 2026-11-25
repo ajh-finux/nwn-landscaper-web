@@ -5,6 +5,7 @@
 // builder's own .mod or .erf files uploaded here) and Re-import in the Open dialog. Both open the area when done; while one
 // runs, its dialog can't be closed.
 
+import { shared } from './canvas-state.js';
 import { ask } from './ask.js';
 import { api, engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
@@ -136,7 +137,7 @@ let reimporting = false;
 export function initImport(c) {
     ctx = c;
     $('btnImport').onclick = async () => {
-        if (ctx.readOnly()) return;
+        if (!shared.active && ctx.readOnly()) return;
         $('openDialog').close();
         $('importStatus').textContent = '';
         $('importDialog').showModal();
@@ -207,6 +208,20 @@ export function initImport(c) {
         $('importStatus').textContent =
             `Importing ${importChosen.tag || importChosen.area} as ${name}… (reading its tiles and the module's haks takes a little while)`;
         try {
+            if (shared.active) {
+                await shared.run({
+                    type: 'file',
+                    action: 'import',
+                    name,
+                    area: importChosen.area,
+                    ...(importChosen.upload ? { upload: importChosen.upload } : {}),
+                });
+                await shared.run({ type: 'file', action: 'open', name });
+                setImporting(false);
+                $('importDialog').close();
+                say(`Imported ${name}`);
+                return;
+            }
             const res = await api(
                 `/api/import?area=${encodeURIComponent(importChosen.area)}&name=${encodeURIComponent(name)}${importChosen.upload ? `&upload=${encodeURIComponent(importChosen.upload)}` : ''}`,
                 { method: 'POST' },

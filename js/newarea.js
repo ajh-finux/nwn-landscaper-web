@@ -4,6 +4,7 @@
 // The New area dialog: its size, what kind of ground it starts as (hills, a cave, an interior, a sample descent), its module.
 
 import { Area, TILE } from './area.js';
+import { shared } from './canvas-state.js';
 import { descentPlan, cutDescent } from './tools.js';
 import { $, el, say } from './dom.js';
 import { api, engine } from './api.js';
@@ -22,7 +23,7 @@ const showSize = () => {
 // Sample starts: a switchback descent already laid, to show what it is and to change. How many floors depends on the size.
 // `floor` is the halls' texture where the library has it (a team's own library may); otherwise the first of `stock` it has,
 // from the engine's starter library (src/starter_textures.json), which every install builds from the game's files.
-const DESCENT_STARTERS = {
+export const DESCENT_STARTERS = {
     crypt: {
         from: 'interior',
         floors: 6,
@@ -55,11 +56,11 @@ const DESCENT_STARTERS = {
 /** The texture a starter's halls are painted with: its own when the library has it, else its first stock one the library
  *  has, else none (the halls keep the rock's texture), as the Room and Descent tools choose (strokes.js). An id the library
  *  doesn't have draws grey and fails the export. */
-function starterFloor(starter, library) {
+export function starterFloor(starter, library) {
     return [starter.floor, ...starter.stock].find(id => library.byId.has(id));
 }
 
-function seedDescent(created, starter, floor) {
+export function seedDescent(created, starter, floor) {
     const floors = Math.min(starter.floors, Math.floor(Math.min(created.tiles, created.tilesY) / 2));
     const plan = descentPlan(created, { x: 0, y: 0 }, { x: created.sizeX, y: created.sizeY }, { floors, drop: starter.drop });
     if (plan.error) {
@@ -134,6 +135,21 @@ const replaceIt = name =>
  *  and this browser's copies are looked at here, and the engine refuses (409) a new area's first save over one it has
  *  unless `replace=1` says the builder agreed. */
 async function create(name, form) {
+    if (shared.active) {
+        await shared.run({
+            type: 'file',
+            action: 'create',
+            name,
+            start: new FormData(form).get('start'),
+            tiles: Math.round(+$('newW').value),
+            tilesY: Math.round(+$('newH').value),
+            base: +$('newBase').value,
+            module: $('newModule').value.trim().toLowerCase() || name,
+        });
+        await shared.run({ type: 'file', action: 'open', name });
+        $('newDialog').close('ok');
+        return;
+    }
     let replace = false;
     if (await nameTaken(name)) {
         if (!(await replaceIt(name))) {
