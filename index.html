@@ -436,5 +436,17 @@
         <p id="canvasCheckStatus"></p>
     </details>
 </aside>
+<section id="canvasChat" aria-label="Shared session chat" hidden>
+    <header><strong>Session chat</strong><span id="canvasChatHint">Last 100 messages · this session only</span><button type="button" id="canvasChatToggle" aria-expanded="true" aria-controls="canvasChatBody">Minimize chat</button></header>
+    <div id="canvasChatBody">
+        <div id="canvasChatLog" role="log" aria-label="Chat messages" aria-live="polite" aria-relevant="additions"></div>
+        <form id="canvasChatForm">
+            <label for="canvasChatText" class="chat-label">Message everyone</label>
+            <textarea id="canvasChatText" rows="1" maxlength="1000" placeholder="Message everyone… (Enter to send, Shift+Enter for a new line)"></textarea>
+            <button type="submit" id="canvasChatSend">Send</button>
+        </form>
+        <div id="canvasChatStatus" role="status"></div>
+    </div>
+</section>
 </body>
 </html>

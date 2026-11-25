@@ -27,6 +27,10 @@ export async function initCanvas(ctx) {
         drag = null,
         pointer = null,
         lastPresence = 0;
+    let chatLast = 0,
+        chatSending = false,
+        chatRetry = null,
+        chatUnread = 0;
     const disabled = new Map();
     const originalDamping = ctx.view.controls.enableDamping;
     const setStatus = text => {
@@ -46,6 +50,8 @@ export async function initCanvas(ctx) {
         drag = null;
         $('canvasStatus').dataset.failed = '1';
         setStatus(`Disconnected — edits frozen: ${err.message}`);
+        $('canvasChatSend').disabled = true;
+        $('canvasChatStatus').textContent = 'Disconnected — messages are not being sent. Your draft is kept.';
     }
     async function command(c, op = crypto.randomUUID()) {
         if (lostHost) throw new Error('the host document was reloaded; recover the saved map explicitly');
@@ -65,6 +71,70 @@ export async function initCanvas(ctx) {
             say(err.message);
         }
     };
+    function renderChat(messages) {
+        const log = $('canvasChatLog');
+        const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+        for (const m of messages) {
+            if (m.id <= chatLast) continue;
+            const row = document.createElement('p'),
+                time = document.createElement('time'),
+                name = document.createElement('strong'),
+                text = document.createElement('span');
+            row.className = 'canvas-chat-message';
+            row.dataset.messageId = m.id;
+            time.dateTime = new Date(m.sent_at * 1000).toISOString();
+            time.textContent = new Date(m.sent_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            name.textContent = `<${m.name}>`;
+            text.textContent = m.text;
+            row.append(time, name, text);
+            log.append(row);
+            chatLast = m.id;
+            if ($('canvasChatBody').hidden) chatUnread++;
+        }
+        while (log.children.length > 100) log.firstElementChild.remove();
+        if (atBottom) log.scrollTop = log.scrollHeight;
+        if ($('canvasChatBody').hidden) $('canvasChatToggle').textContent = `Show chat${chatUnread ? ` (${chatUnread} new)` : ''}`;
+    }
+    $('canvasChatToggle').onclick = () => {
+        const body = $('canvasChatBody');
+        body.hidden = !body.hidden;
+        $('canvasChatToggle').setAttribute('aria-expanded', String(!body.hidden));
+        $('canvasChatToggle').textContent = body.hidden ? 'Show chat' : 'Minimize chat';
+        if (!body.hidden) {
+            chatUnread = 0;
+            $('canvasChatLog').scrollTop = $('canvasChatLog').scrollHeight;
+        }
+    };
+    $('canvasChatForm').onsubmit = async e => {
+        e.preventDefault();
+        if (chatSending || !shared.active || !shared.connected || lostHost) return;
+        const text = $('canvasChatText').value.trim();
+        if (!text) return;
+        if (!chatRetry || chatRetry.text !== text) chatRetry = { text, op: crypto.randomUUID() };
+        chatSending = true;
+        $('canvasChatSend').disabled = true;
+        $('canvasChatStatus').textContent = 'Sending…';
+        try {
+            await request('/api/canvas/chat', chatRetry);
+            await poll();
+            if ($('canvasChatText').value.trim() === text) $('canvasChatText').value = '';
+            chatRetry = null;
+            $('canvasChatStatus').textContent = '';
+        } catch (err) {
+            $('canvasChatStatus').textContent = `Send failed — ${err.message}. Your draft is kept; Send retries the same message.`;
+        } finally {
+            chatSending = false;
+            $('canvasChatSend').disabled = !shared.connected;
+        }
+    };
+    $('canvasChatText').addEventListener('keydown', e => {
+        // Typing, including Ctrl+Z, belongs to the draft rather than the map.
+        e.stopPropagation();
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            $('canvasChatForm').requestSubmit();
+        }
+    });
     function objects() {
         const query = $('canvasSearch').value.toLowerCase();
         const list = $('canvasObjects'),
@@ -175,6 +245,9 @@ export async function initCanvas(ctx) {
             shared.connected = true;
             delete $('canvasStatus').dataset.failed;
             people = state.contributors;
+            renderChat(state.chat || []);
+            $('canvasChatSend').disabled = chatSending;
+            if ($('canvasChatStatus').textContent.startsWith('Disconnected')) $('canvasChatStatus').textContent = '';
             check = state.check ?? check;
             if (state.snapshot && !shared.host) {
                 // setArea frames a new document. A reconnect must not publish that
@@ -289,6 +362,10 @@ export async function initCanvas(ctx) {
     async function enter(credentials, host) {
         Object.assign(shared, credentials, { host, active: true, connected: true, revision: 0 });
         cursor = 0;
+        chatLast = 0;
+        chatUnread = 0;
+        $('canvasChatLog').textContent = '';
+        $('canvasChat').hidden = false;
         selected = null;
         pendingAck = null;
         doc = new CanvasDocument(ctx.area(), ctx.thingsTool.originals);
@@ -376,6 +453,7 @@ export async function initCanvas(ctx) {
         for (const [e, value] of disabled) e.disabled = value;
         disabled.clear();
         $('canvasPanel').hidden = true;
+        $('canvasChat').hidden = true;
         $('btnCanvas').textContent = 'Shared canvas';
         ctx.thingsTool.refresh();
     });
@@ -488,6 +566,7 @@ export async function initCanvas(ctx) {
         doc = new CanvasDocument(ctx.area(), ctx.thingsTool.originals);
         lock();
         $('canvasPanel').hidden = false;
+        $('canvasChat').hidden = false;
         frozen(new Error('host tab reloaded; end this session, then reopen its saved map before hosting again'));
         shared.active = true; // keep all writes guarded until explicit recovery
     }

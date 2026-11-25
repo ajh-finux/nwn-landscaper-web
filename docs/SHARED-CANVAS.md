@@ -26,3 +26,19 @@ The matching engine's docs/SHARED-CANVAS.md documents the protocol, input/resour
 bounds, localhost/access boundary and official-SDK local MCP adapter. Speech,
 procedural planning, permissions/region locks and tile-building group placement are
 separate future work. No export or game deployment is part of shared design commands.
+
+## Session chat
+
+A collapsible IRC-style chat panel sits at the bottom while sharing. Messages show
+contributor names and timestamps. Enter sends; Shift+Enter inserts a line break.
+Typing and draft undo do not operate the map. Failed sends retain the draft and
+retry with the same operation ID. The relay attributes senders from their joined
+identity, retains the last 100 messages (up to 1,000 characters each), and returns
+them to authenticated contributors on join/reconnect. Session discovery does not
+expose chat. Messages are plain text, not HTML.
+
+Chat uses its own ordered IDs and never changes the map revision, map undo or
+autosave. History is in memory for this session only and ends with the session or
+engine restart. The MCP inspect_session result includes chat; send_chat_message
+posts to the same conversation. Chat is coordination text, not an automatic edit
+instruction or a voice service.

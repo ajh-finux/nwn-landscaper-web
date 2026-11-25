@@ -48,3 +48,97 @@
 #canvasJoin {
     max-width: 500px;
 }
+
+#canvasChat {
+    position: fixed;
+    left: 170px;
+    right: 14px;
+    bottom: 32px;
+    z-index: 24;
+    color: #eee;
+    background: #151d27f5;
+    border: 1px solid #687b8d;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px #0008;
+    font-size: 13px;
+}
+#canvasChat[hidden],
+#canvasChatBody[hidden] {
+    display: none;
+}
+#canvasChat header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 10px;
+    border-bottom: 1px solid #687b8d55;
+}
+#canvasChatHint {
+    color: #9facbd;
+    font-size: 11px;
+}
+#canvasChatToggle {
+    margin-left: auto;
+    padding: 3px 8px;
+}
+#canvasChatLog {
+    height: 112px;
+    overflow: auto;
+    padding: 6px 10px;
+    font-family: ui-monospace, monospace;
+    overflow-wrap: anywhere;
+}
+.canvas-chat-message {
+    margin: 3px 0;
+    white-space: pre-wrap;
+}
+.canvas-chat-message time {
+    color: #94a3b8;
+    margin-right: 8px;
+}
+.canvas-chat-message strong {
+    color: #92cfff;
+    margin-right: 8px;
+}
+#canvasChatForm {
+    display: flex;
+    gap: 8px;
+    padding: 6px 10px;
+    border-top: 1px solid #687b8d55;
+}
+#canvasChatText {
+    flex: 1;
+    min-width: 0;
+    max-height: 90px;
+    resize: vertical;
+    color: #eee;
+    background: #0f1722;
+    border: 1px solid #687b8d;
+    border-radius: 4px;
+    padding: 7px;
+    font: inherit;
+}
+#canvasChatStatus {
+    padding: 0 10px 4px;
+    color: #ffcc91;
+    font-size: 12px;
+}
+.chat-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+@media (max-width: 700px) {
+    #canvasChat {
+        left: 8px;
+        right: 8px;
+    }
+    #canvasChatHint {
+        display: none;
+    }
+    #canvasChatLog {
+        height: 84px;
+    }
+}
