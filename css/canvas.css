@@ -49,28 +49,48 @@
     max-width: 500px;
 }
 
+/* Reserve a real grid row: the renderer's existing ResizeObserver keeps the
+   camera centred in the visible map, including after minimising/resizing. */
+body.canvas-chat-open {
+    grid-template-rows: 64px minmax(100px, 1fr) var(--canvas-chat-height, 220px) 30px;
+    grid-template-areas: "top top" "tools view" "tools chat" "status status";
+}
 #canvasChat {
-    position: fixed;
-    left: 170px;
-    right: 14px;
-    bottom: 32px;
-    z-index: 24;
+    grid-area: chat;
+    position: relative;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin: 0 10px 4px;
     color: #eee;
-    background: #151d27f5;
+    background: #151d27;
     border: 1px solid #687b8d;
     border-radius: 8px;
-    box-shadow: 0 4px 20px #0008;
     font-size: 13px;
+    overflow: hidden;
 }
 #canvasChat[hidden],
-#canvasChatBody[hidden] {
+#canvasChatBody[hidden],
+#canvasChatResize[hidden] {
     display: none;
+}
+#canvasChatResize {
+    height: 8px;
+    flex: none;
+    cursor: ns-resize;
+    touch-action: none;
+    background: #687b8d55;
+}
+#canvasChatResize:hover,
+#canvasChatResize:focus-visible {
+    background: #d8a24a;
 }
 #canvasChat header {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 12px;
-    padding: 6px 10px;
+    padding: 5px 10px;
     border-bottom: 1px solid #687b8d55;
 }
 #canvasChatHint {
@@ -81,8 +101,15 @@
     margin-left: auto;
     padding: 3px 8px;
 }
+#canvasChatBody {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
 #canvasChatLog {
-    height: 112px;
+    flex: 1;
+    min-height: 0;
     overflow: auto;
     padding: 6px 10px;
     font-family: ui-monospace, monospace;
@@ -102,6 +129,7 @@
 }
 #canvasChatForm {
     display: flex;
+    flex: none;
     gap: 8px;
     padding: 6px 10px;
     border-top: 1px solid #687b8d55;
@@ -109,7 +137,7 @@
 #canvasChatText {
     flex: 1;
     min-width: 0;
-    max-height: 90px;
+    max-height: 65px;
     resize: vertical;
     color: #eee;
     background: #0f1722;
@@ -118,10 +146,15 @@
     padding: 7px;
     font: inherit;
 }
-#canvasChatStatus {
+#canvasChatStatus,
+#canvasChatAgent {
+    flex: none;
     padding: 0 10px 4px;
     color: #ffcc91;
     font-size: 12px;
+}
+#canvasChatAgent[data-state="ready"] {
+    color: #7ec46a;
 }
 .chat-label {
     position: absolute;
@@ -131,14 +164,7 @@
     clip-path: inset(50%);
 }
 @media (max-width: 700px) {
-    #canvasChat {
-        left: 8px;
-        right: 8px;
-    }
     #canvasChatHint {
         display: none;
-    }
-    #canvasChatLog {
-        height: 84px;
     }
 }

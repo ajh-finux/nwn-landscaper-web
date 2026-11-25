@@ -5,7 +5,7 @@ import { Area } from './area.js';
 import { CanvasDocument } from './canvas-document.js';
 import { shared } from './canvas-state.js';
 import { api, failure } from './api.js';
-import { $, say } from './dom.js';
+import { $, say, store } from './dom.js';
 import { flushSave } from './save.js';
 import { sendArea } from './export.js';
 import { live } from './live.js';
@@ -31,6 +31,8 @@ export async function initCanvas(ctx) {
         chatSending = false,
         chatRetry = null,
         chatUnread = 0;
+    let chatHeight = Number(store.get('landscaper.chat.height')) || 220,
+        resizingChat = null;
     const disabled = new Map();
     const originalDamping = ctx.view.controls.enableDamping;
     const setStatus = text => {
@@ -71,6 +73,46 @@ export async function initCanvas(ctx) {
             say(err.message);
         }
     };
+    function layoutChat() {
+        const collapsed = $('canvasChatBody').hidden;
+        const maximum = Math.max(160, innerHeight - 240);
+        chatHeight = Math.min(maximum, Math.max(160, chatHeight));
+        document.body.classList.toggle('canvas-chat-open', shared.active && !$('canvasChat').hidden);
+        document.body.style.setProperty('--canvas-chat-height', `${collapsed ? 42 : chatHeight}px`);
+        const handle = $('canvasChatResize');
+        handle.hidden = collapsed;
+        handle.setAttribute('aria-valuemin', '160');
+        handle.setAttribute('aria-valuemax', String(maximum));
+        handle.setAttribute('aria-valuenow', String(Math.round(chatHeight)));
+    }
+    const resizeChat = $('canvasChatResize');
+    resizeChat.onpointerdown = e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        resizingChat = { id: e.pointerId, y: e.clientY, height: chatHeight };
+        resizeChat.setPointerCapture(e.pointerId);
+    };
+    resizeChat.onpointermove = e => {
+        if (!resizingChat || e.pointerId !== resizingChat.id) return;
+        chatHeight = resizingChat.height + resizingChat.y - e.clientY;
+        layoutChat();
+    };
+    resizeChat.onpointerup =
+        resizeChat.onpointercancel =
+        resizeChat.onlostpointercapture =
+            () => {
+                if (resizingChat) store.set('landscaper.chat.height', String(chatHeight));
+                resizingChat = null;
+            };
+    resizeChat.onkeydown = e => {
+        if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        chatHeight = e.key === 'Home' ? 160 : e.key === 'End' ? innerHeight - 240 : chatHeight + (e.key === 'ArrowUp' ? 20 : -20);
+        layoutChat();
+        store.set('landscaper.chat.height', String(chatHeight));
+    };
+    addEventListener('resize', layoutChat);
     function renderChat(messages) {
         const log = $('canvasChatLog');
         const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -98,6 +140,7 @@ export async function initCanvas(ctx) {
     $('canvasChatToggle').onclick = () => {
         const body = $('canvasChatBody');
         body.hidden = !body.hidden;
+        layoutChat();
         $('canvasChatToggle').setAttribute('aria-expanded', String(!body.hidden));
         $('canvasChatToggle').textContent = body.hidden ? 'Show chat' : 'Minimize chat';
         if (!body.hidden) {
@@ -246,6 +289,10 @@ export async function initCanvas(ctx) {
             delete $('canvasStatus').dataset.failed;
             people = state.contributors;
             renderChat(state.chat || []);
+            const assistant = state.assistant,
+                available = assistant && Date.now() / 1000 - assistant.updated_at < 12;
+            $('canvasChatAgent').textContent = available ? `AI ${assistant.state}: ${assistant.detail}` : 'AI bridge not connected';
+            $('canvasChatAgent').dataset.state = available ? assistant.state : 'offline';
             $('canvasChatSend').disabled = chatSending;
             if ($('canvasChatStatus').textContent.startsWith('Disconnected')) $('canvasChatStatus').textContent = '';
             check = state.check ?? check;
@@ -366,6 +413,7 @@ export async function initCanvas(ctx) {
         chatUnread = 0;
         $('canvasChatLog').textContent = '';
         $('canvasChat').hidden = false;
+        layoutChat();
         selected = null;
         pendingAck = null;
         doc = new CanvasDocument(ctx.area(), ctx.thingsTool.originals);
@@ -454,6 +502,7 @@ export async function initCanvas(ctx) {
         disabled.clear();
         $('canvasPanel').hidden = true;
         $('canvasChat').hidden = true;
+        layoutChat();
         $('btnCanvas').textContent = 'Shared canvas';
         ctx.thingsTool.refresh();
     });
@@ -567,6 +616,7 @@ export async function initCanvas(ctx) {
         lock();
         $('canvasPanel').hidden = false;
         $('canvasChat').hidden = false;
+        layoutChat();
         frozen(new Error('host tab reloaded; end this session, then reopen its saved map before hosting again'));
         shared.active = true; // keep all writes guarded until explicit recovery
     }

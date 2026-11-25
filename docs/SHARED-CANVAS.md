@@ -42,3 +42,9 @@ autosave. History is in memory for this session only and ends with the session o
 engine restart. The MCP inspect_session result includes chat; send_chat_message
 posts to the same conversation. Chat is coordination text, not an automatic edit
 instruction or a voice service.
+
+Chat reserves its own row, keeping the map centred above it. Drag the top edge
+to resize, or use Up/Down, Home/End with the separator focused. Minimising returns
+space to the map without changing the shared camera target. Height is local and
+remembered. The chat footer shows the connected notification adapter's heartbeat,
+queued/working state and delivery errors; stale adapters are shown as offline.
