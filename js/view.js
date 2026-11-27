@@ -1757,6 +1757,8 @@ export class View {
             pts.push(new THREE.Vector3(x, this.area.heightAt(x, y) + 0.15, this.area.sizeY - y));
         }
         this.cursor.geometry.setFromPoints(pts);
+        // setFromPoints updates the vertices without invalidating the cached culling bounds.
+        this.cursor.geometry.computeBoundingSphere();
         this.cursor.visible = true;
     }
 
