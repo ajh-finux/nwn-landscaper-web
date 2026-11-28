@@ -7,6 +7,7 @@ const svg = body =>
     `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 
 export const ICONS = {
+    select: svg('<path d="M10 5 L10 36 L19 28 L27 43 L34 39 L26 25 L38 24 Z" fill="currentColor" fill-opacity="0.25"/>'),
     raise: svg(
         '<path d="M4 40 L18 20 L26 30 L32 22 L44 40 Z" fill="currentColor" fill-opacity="0.25"/><path d="M36 16 V4 M30 10 L36 4 L42 10"/>',
     ),

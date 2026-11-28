@@ -106,6 +106,7 @@ function selectTool(id) {
     $('btnPick')?.classList.remove('active');
     for (const b of document.querySelectorAll('#toolButtons .tool')) b.classList.toggle('active', b.dataset.tool === id);
     updatePanels();
+    shared.refreshSelection?.();
 }
 
 // One panel over the left of the view: the sky's when open, else the
@@ -113,6 +114,7 @@ function selectTool(id) {
 let skyOpen = false;
 function updatePanels() {
     $('skyPanel').hidden = !skyOpen;
+    $('selectionPanel').hidden = skyOpen || tool !== 'select';
     $('palette').hidden = skyOpen || !['paint', 'pullRoad'].includes(tool);
     $('streamReshapePanel').hidden = skyOpen || !shared.active || !['water', 'pullStream'].includes(tool);
     $('roadReshapePanel').hidden = !shared.active;
@@ -509,6 +511,7 @@ function setArea(a, blank = false) {
     $('areaInfo').textContent = `${a.name} · ${a.tiles}×${a.tilesY} tiles (${a.sizeX}×${a.sizeY} m)`;
     $('report').hidden = true;
     showAreaSky(a);
+    shared.refreshSelection?.();
     if (tool === 'entrance' && !skyOpen) showEntrances();
     if (!blank) checkSoon();
 }
@@ -612,6 +615,7 @@ function refreshAll() {
     view.syncPalette();
     if (groundSwatches !== secondaryGrounds().join(',')) buildPalette();
     thingsTool.refreshAll();
+    shared.refreshSelection?.();
     // (its rows hold the entrances they were drawn for, which undo and redo replace with copies)
     if (tool === 'entrance' && !skyOpen) showEntrances();
     refreshSky();
@@ -745,6 +749,7 @@ window.addEventListener('keydown', e => {
             '9',
             '0',
             't',
+            'v',
             'p',
             'd',
             'r',

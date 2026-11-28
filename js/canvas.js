@@ -11,6 +11,7 @@ import { sendArea } from './export.js';
 import { live } from './live.js';
 import { mapFile, rememberMap } from './canvas-files.js';
 import { paintCurveEditor } from './paint-curve-editor.js';
+import { selectSpines, roadSpines, waterHandles } from './select-spines.js';
 import { canvasInput } from './canvas-input.js';
 import { ask } from './ask.js';
 import { reshapeHandle } from './reshape-handle.js';
@@ -85,10 +86,26 @@ export async function initCanvas(ctx) {
     }
     shared.command = c => command(c).catch(err => say(err.message));
     const inputs = canvasInput(ctx, shared.command);
-    const curve = paintCurveEditor(ctx, c => shared.run(c));
+    const curve = paintCurveEditor(ctx, async c => {
+        if (shared.active) return shared.run(c);
+        if (ctx.readOnly()) throw new Error('This map is read-only');
+        const result = new CanvasDocument(ctx.area(), ctx.thingsTool.originals).apply(c);
+        if (result.changed) ctx.refreshAll();
+        return result;
+    });
+    const selection = selectSpines(ctx, [roadSpines(ctx, curve), waterHandles(ctx)]);
+    shared.refreshSelection = () => {
+        selection.refresh();
+        curve.refresh();
+    };
+    const cancelCurve = $('paintCurveCancel').onclick;
+    $('paintCurveCancel').onclick = () => (ctx.tool() === 'select' ? selection.deselect() : cancelCurve());
+    const chooseCurve = $('paintCurveList').onchange;
+    $('paintCurveList').onchange = () => (ctx.tool() === 'select' ? selection.select(`road:${$('paintCurveList').value}`) : chooseCurve());
     shared.paintTextureChanged = curve.selectMaterial;
     shared.resetPaint = () => {
         inputs.resetPaint();
+        selection.clear();
         curve.reset();
     };
     for (const [mode, base] of [
@@ -359,7 +376,6 @@ export async function initCanvas(ctx) {
             }
             if (result.changed) {
                 ctx.refreshAll();
-                curve.refresh();
                 if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(c.type)) objects();
             }
             showResult(input, result);
@@ -435,7 +451,6 @@ export async function initCanvas(ctx) {
                             objects();
                         } else doc.patch(event.patch);
                         ctx.refreshAll();
-                        curve.refresh();
                         if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(event.command.type)) objects();
                     }
                     showResult({ command: event.command, contributor: event.receipt.contributor }, event.receipt.result || {});
@@ -677,9 +692,9 @@ export async function initCanvas(ctx) {
     document.addEventListener(
         'keydown',
         e => {
-            if (!shared.active || e.target.closest?.('input,textarea,select,dialog')) return;
+            if ((!shared.active && ctx.tool() !== 'select') || e.target.closest?.('input,textarea,select,dialog')) return;
             try {
-                if (curve.key(e) || inputs.key(e)) {
+                if (selection.key(e) || curve.key(e) || inputs.key(e)) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
                 }
@@ -697,9 +712,9 @@ export async function initCanvas(ctx) {
     canvas.addEventListener(
         'dblclick',
         e => {
-            if (!shared.active || !shared.connected || e.button !== 0) return;
+            if ((!shared.active && ctx.tool() !== 'select') || (shared.active && !shared.connected) || e.button !== 0) return;
             try {
-                if (curve.doubleClick(e)) stop(e);
+                if (curve.doubleClick(e) || ctx.tool() === 'select') stop(e);
             } catch (err) {
                 say(err.message);
             }
@@ -709,20 +724,25 @@ export async function initCanvas(ctx) {
     canvas.addEventListener(
         'pointerdown',
         e => {
-            if (!shared.active || e.button !== 0) return;
+            if ((!shared.active && ctx.tool() !== 'select') || e.button !== 0) return;
             stop(e);
-            if (!shared.connected) return;
+            if (shared.active && !shared.connected) return;
+            const selectionHit = ctx.tool() === 'select' ? selection.down(e) : null;
+            if (selectionHit === true) return;
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (!p) return;
             pointer = p;
             try {
                 if (['pullRoad', 'pullStream'].includes(ctx.tool()))
                     pull.down(p, ctx.tool(), Math.min(25, +ctx.sizeIn.value), shared.revision);
-                else if (!curve.down(e, p) && !inputs.down(e, p)) {
+                else if (selectionHit === 'empty' || (!curve.down(e, p) && !inputs.down(e, p))) {
                     const o = ctx.view.pickObject(e.clientX, e.clientY),
                         t = ctx.view.pickThing(e.clientX, e.clientY, true);
                     const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
-                    if (identity) {
+                    if (identity && !shared.active) {
+                        if (o) selectObject(o);
+                        else ctx.thingsTool.pick(t);
+                    } else if (identity) {
                         if (e.shiftKey) shared.command({ type: 'remove', identity });
                         else {
                             shared.command({ type: 'select', identity });
@@ -744,7 +764,7 @@ export async function initCanvas(ctx) {
     canvas.addEventListener(
         'pointermove',
         e => {
-            if (!shared.active) return;
+            if (!shared.active && ctx.tool() !== 'select') return;
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) pointer = p;
             if (pull.active) {
@@ -762,7 +782,7 @@ export async function initCanvas(ctx) {
         true,
     );
     function end(e) {
-        if (!shared.active) return;
+        if (!shared.active && ctx.tool() !== 'select') return;
         if (pull.active) {
             stop(e);
             const p = e.type === 'pointerup' ? ctx.view.pick(e.clientX, e.clientY) : null;

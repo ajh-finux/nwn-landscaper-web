@@ -227,18 +227,31 @@
             <p class="note">Click a slope (or a cave wall) to carve one; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
             <div id="entranceList"></div>
         </section>
+        <section id="paintCurveTools" class="side-panel right" hidden>
+                    <h3>Road options</h3>
+                    <label>Road <select id="paintCurveList"></select></label>
+                    <label>Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
+                    <label>Road material <select id="paintCurveMaterial"></select></label>
+                    <div class="chips"><button id="paintCurveAddNode" type="button">Add node</button><button id="paintCurveRemoveNode" type="button">Remove node</button></div>
+                    <div class="chips"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button></div>
+                    <p class="note">Use Add node or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node takes out the selected anchor. Enter applies; Escape discards the draft. In Paint, click ground to extend a new road.</p>
+        </section>
+        <section id="selectionPanel" class="side-panel" hidden>
+            <h3>Select</h3>
+            <p class="note">Click a line or handle to open its options. Click empty ground to deselect. Changes stay in preview until Apply.</p>
+            <p id="selectionSummary" class="note"></p>
+            <div id="selectionWater" hidden>
+                <h4>Water body</h4>
+                <p id="selectionWaterInfo" class="note"></p>
+                <div class="chips"><button id="selectionWaterEdit" type="button">Open Water tool</button></div>
+                <p class="note">Water has flood seeds and bounds, without a saved centreline. Open the Water tool to change its level.</p>
+            </div>
+        </section>
         <section id="palette" class="side-panel" hidden>
             <h3>Textures</h3>
             <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button></div>
             <div id="sharedCurvePanel" hidden>
                 <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road options</button>
-                <div id="paintCurveTools" hidden>
-                    <label>Road <select id="paintCurveList"></select></label>
-                    <label>Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
-                    <label>Road material <select id="paintCurveMaterial"></select></label>
-                    <div class="chips"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button></div>
-                    <p class="note">Click ground to add anchors. Drag a segment to bend it. Double-click the line to insert an anchor. Drag anchors or their orange handles to reshape it. Enter applies the curve. Escape discards the draft.</p>
-                </div>
             </div>
             <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
             <div id="roadReshapePanel" hidden>

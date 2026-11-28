@@ -27,6 +27,9 @@ export function paintCurveEditor(ctx, submit) {
         pending = null,
         listed = null;
     const sheet = ctx.area;
+    const editing = () => ['paint', 'select'].includes(ctx.tool());
+    const addNode = $('paintCurveAddNode'),
+        removeNode = $('paintCurveRemoveNode');
     function clearPreview() {
         group.removeFromParent();
         for (const child of group.children) {
@@ -55,6 +58,8 @@ export function paintCurveEditor(ctx, submit) {
     }
     function redraw() {
         clearPreview();
+        addNode.disabled = anchors.length < 2 || anchors.length >= MAX_ANCHORS;
+        removeNode.disabled = anchors.length <= 2 || selected < 0;
         if (!anchors.length) return;
         const a = sheet();
         const spacing = Math.max(0.625, (anchors.length * Math.hypot(a.sizeX, a.sizeY) * 9) / 16000);
@@ -79,7 +84,7 @@ export function paintCurveEditor(ctx, submit) {
     function refreshList() {
         if (listed === sheet().paintCurves) return;
         listed = sheet().paintCurves;
-        list.replaceChildren(el('option', { value: '', textContent: 'New road' }));
+        list.replaceChildren(el('option', { value: '', textContent: ctx.tool() === 'select' ? 'Choose a road' : 'New road' }));
         for (const [i, c] of listed.entries())
             list.append(el('option', { value: c.id, textContent: `${c.name || `Road ${i + 1}`} · ${c.texture}` }));
         list.value = id || '';
@@ -137,8 +142,7 @@ export function paintCurveEditor(ctx, submit) {
         if (ctx.tool() !== 'paint') ctx.selectTool('paint');
         mode(!enabled);
     };
-    list.onchange = () => {
-        const c = sheet().paintCurves.find(s => s.id === list.value);
+    function load(c) {
         clear();
         if (!c) return;
         id = c.id;
@@ -152,6 +156,20 @@ export function paintCurveEditor(ctx, submit) {
         ctx.strengthIn.value = c.strength;
         ctx.sizeIn.oninput();
         showWidth();
+        redraw();
+    }
+    list.onchange = () => load(sheet().paintCurves.find(s => s.id === list.value));
+    addNode.onclick = () => {
+        if (anchors.length < 2 || anchors.length >= MAX_ANCHORS) return;
+        const index = Math.max(0, Math.min(selected, anchors.length - 2));
+        anchors = insertAnchor(anchors, index, 0.5);
+        selected = index + 1;
+        redraw();
+    };
+    removeNode.onclick = () => {
+        if (anchors.length <= 2 || selected < 0) return;
+        anchors.splice(selected, 1);
+        selected = Math.min(selected, anchors.length - 1);
         redraw();
     };
     function screen(p, rect) {
@@ -191,12 +209,13 @@ export function paintCurveEditor(ctx, submit) {
         return hit;
     }
     function down(e, p) {
-        if (!enabled || ctx.tool() !== 'paint' || e.altKey || ctx.picking()) return false;
+        if (!enabled || !editing() || e.altKey || ctx.picking()) return false;
         if (pending || !p) return true;
         canvas.tabIndex = -1;
         canvas.focus({ preventScroll: true });
         const hit = nearest(e);
         if (!hit) {
+            if (ctx.tool() === 'select') return true;
             if (anchors.length >= MAX_ANCHORS) throw new Error('A curve can have up to 48 anchors');
             selected = anchors.length;
             anchors.push({ x: p.x, y: p.y });
@@ -221,7 +240,7 @@ export function paintCurveEditor(ctx, submit) {
         return true;
     }
     function doubleClick(e) {
-        if (!enabled || pending || ctx.tool() !== 'paint' || e.altKey || ctx.picking()) return false;
+        if (!enabled || pending || !editing() || e.altKey || ctx.picking()) return false;
         const hit = nearest(e, true);
         if (!hit || hit.t <= 0.001 || hit.t >= 0.999) return false;
         if (anchors.length >= MAX_ANCHORS) throw new Error('A curve can have up to 48 anchors');
@@ -271,7 +290,9 @@ export function paintCurveEditor(ctx, submit) {
                 curve: { id: id ?? crypto.randomUUID(), base, version, anchors: structuredClone(anchors) },
             });
             if (pending === version) {
-                clear();
+                const saved = id;
+                if (ctx.tool() === 'select' && saved) load(sheet().paintCurves.find(c => c.id === saved));
+                else clear();
                 refreshList();
                 say('Curve applied. Choose it from the list to edit it again.');
             }
@@ -282,6 +303,16 @@ export function paintCurveEditor(ctx, submit) {
         }
     }
     return {
+        open(identity) {
+            const record = sheet().paintCurves.find(c => c.id === identity);
+            if (!record) return false;
+            mode(true);
+            load(record);
+            return true;
+        },
+        hit(e) {
+            return enabled && editing() && !!nearest(e);
+        },
         down,
         doubleClick,
         move,
@@ -302,7 +333,7 @@ export function paintCurveEditor(ctx, submit) {
             }
         },
         key(e) {
-            if (!enabled || !anchors.length || ctx.tool() !== 'paint') return false;
+            if (!enabled || !anchors.length || !editing()) return false;
             if (e.key === 'Enter') {
                 if (anchors.length < 2) say('Click a second anchor to apply the curve.');
                 else commit();

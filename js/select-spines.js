@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-License-Identifier: MIT
+
+import * as THREE from 'three';
+import { SPACING } from './area.js';
+import { handles, sampleCurve } from './paint-curve.js';
+import { $ } from './dom.js';
+
+// Providers expose real saved geometry and activate its existing editor. Keeping
+// the list here small lets another genuine spine join without changing picking.
+export function roadSpines(ctx, editor) {
+    return () =>
+        ctx.area().paintCurves.map((curve, index) => {
+            const lines = [sampleCurve(curve.anchors, 0.625, ctx.area())],
+                markers = [...curve.anchors];
+            for (let i = 0; i < curve.anchors.length; i++) {
+                const h = handles(curve.anchors, i);
+                for (const part of ['incoming', 'outgoing']) {
+                    if (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1) continue;
+                    lines.push([curve.anchors[i], h[part]]);
+                    markers.push(h[part]);
+                }
+            }
+            return {
+                id: `road:${curve.id}`,
+                label: curve.name || `Road ${index + 1}`,
+                lines,
+                markers,
+                editable: true,
+                hit: e => editor.hit(e),
+                activate: () => editor.open(curve.id),
+                clear: () => editor.reset(),
+            };
+        });
+}
+export function waterHandles(ctx) {
+    return () =>
+        ctx.area().water.map((body, index) => {
+            const point = { x: body.i * SPACING, y: body.j * SPACING, height: body.level + 0.18 },
+                lines = [];
+            if (body.bounds) {
+                const [i0, j0, i1, j1] = body.bounds;
+                lines.push(
+                    [
+                        [i0, j0],
+                        [i1, j0],
+                        [i1, j1],
+                        [i0, j1],
+                        [i0, j0],
+                    ].map(([i, j]) => ({ x: i * SPACING, y: j * SPACING, height: body.level + 0.18 })),
+                );
+            }
+            return {
+                id: `water:${body.i}:${body.j}:${body.bounds?.join(',') ?? ''}`,
+                label: `Water ${index + 1}`,
+                lines,
+                markers: [point],
+                activate() {
+                    $('selectionWater').hidden = false;
+                    $('selectionWaterInfo').textContent =
+                        `Seed ${point.x.toFixed(2)}, ${point.y.toFixed(2)} m · Level ${body.level.toFixed(2)} m${body.bounds ? ' · Imported flood bounds shown' : ''}`;
+                    $('selectionWaterEdit').onclick = () => ctx.selectTool('water');
+                },
+                clear() {
+                    $('selectionWater').hidden = true;
+                },
+            };
+        });
+}
+export function selectSpines(ctx, providers) {
+    const group = new THREE.Group(),
+        view = ctx.view,
+        canvas = view.renderer.domElement;
+    let entries = [],
+        selected = null;
+    function dispose() {
+        group.removeFromParent();
+        for (const child of group.children) {
+            child.geometry.dispose();
+            child.material.dispose();
+        }
+        group.clear();
+    }
+    function ground(p) {
+        const a = ctx.area(),
+            x = Math.max(0, Math.min(a.sizeX, p.x)),
+            y = Math.max(0, Math.min(a.sizeY, p.y));
+        return new THREE.Vector3(x, p.height ?? a.heightAt(x, y) + 0.18, a.sizeY - y);
+    }
+    function draw(points, color, size = 0) {
+        if (!points.length) return;
+        const geometry = new THREE.BufferGeometry().setFromPoints(points.map(ground));
+        const material = size
+            ? new THREE.PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false })
+            : new THREE.LineBasicMaterial({ color, depthTest: false });
+        material.depthWrite = false;
+        material.transparent = true;
+        material.opacity = 0.65;
+        const item = size ? new THREE.Points(geometry, material) : new THREE.Line(geometry, material);
+        item.renderOrder = 6;
+        group.add(item);
+    }
+    function clear() {
+        entries.find(e => e.id === selected)?.clear?.();
+        selected = null;
+        $('selectionWater').hidden = true;
+    }
+    function refresh() {
+        dispose();
+        if (ctx.tool() !== 'select') {
+            clear();
+            entries = [];
+            return;
+        }
+        const previous = entries.find(e => e.id === selected);
+        entries = providers.flatMap(provider => provider());
+        if (selected && !entries.some(e => e.id === selected)) {
+            previous?.clear?.();
+            clear();
+        }
+        for (const entry of entries) {
+            if (entry.id === selected && entry.editable) continue;
+            const color = entry.id === selected ? 0xffdc75 : entry.id.startsWith('water:') ? 0x6598b5 : 0x7da9a4;
+            for (const line of entry.lines) draw(line, color);
+            draw(entry.markers, color, 6);
+        }
+        entries.find(e => e.id === selected && !e.editable)?.activate();
+        if (entries.length) view.scene.add(group);
+        $('selectionSummary').textContent =
+            `${entries.length} editable lines or water bodies. ${selected ? (entries.find(e => e.id === selected)?.label ?? '') : 'Nothing selected.'}`;
+    }
+    function nearest(e) {
+        const rect = canvas.getBoundingClientRect(),
+            mouse = new THREE.Vector2(e.clientX, e.clientY);
+        const screen = p => {
+            const v = ground(p).project(view.camera);
+            return new THREE.Vector2(rect.left + ((1 + v.x) * rect.width) / 2, rect.top + ((1 - v.y) * rect.height) / 2);
+        };
+        let hit = null,
+            distance = 10;
+        for (const entry of entries)
+            for (const p of entry.markers) {
+                const d = screen(p).distanceTo(mouse);
+                if (d < distance) {
+                    distance = d;
+                    hit = entry;
+                }
+            }
+        if (hit) return hit;
+        distance = 7;
+        for (const entry of entries)
+            for (const line of entry.lines)
+                for (let i = 1; i < line.length; i++) {
+                    const start = screen(line[i - 1]),
+                        end = screen(line[i]),
+                        delta = end.clone().sub(start);
+                    const t = Math.max(0, Math.min(1, mouse.clone().sub(start).dot(delta) / (delta.lengthSq() || 1)));
+                    const d = start.addScaledVector(delta, t).distanceTo(mouse);
+                    if (d < distance) {
+                        distance = d;
+                        hit = entry;
+                    }
+                }
+        return hit;
+    }
+    function choose(identity) {
+        clear();
+        const entry = entries.find(e => e.id === identity);
+        selected = entry?.id ?? null;
+        entry?.activate();
+        refresh();
+    }
+    return {
+        refresh,
+        clear,
+        select: choose,
+        deselect() {
+            clear();
+            refresh();
+        },
+        down(e) {
+            if (ctx.tool() !== 'select') return false;
+            const current = entries.find(entry => entry.id === selected);
+            if (current?.editable && current.hit(e)) return false;
+            const hit = nearest(e);
+            if (hit?.id === selected) return !hit.editable;
+            choose(hit?.id);
+            return hit ? true : 'empty';
+        },
+        key(e) {
+            if (ctx.tool() !== 'select' || e.key !== 'Escape') return false;
+            clear();
+            refresh();
+            return true;
+        },
+    };
+}

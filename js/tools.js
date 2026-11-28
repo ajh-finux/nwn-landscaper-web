@@ -9,6 +9,7 @@ import { protectPaintCurves } from './paint-ownership.js';
 import { SPACING, TILE, MAX_RISE, CAVE_ROCK } from './area.js';
 
 export const TOOLS = {
+    select: { label: 'Select', key: 'v', hint: 'Show editable lines and handles; click one to open its options' },
     raise: { label: 'Raise', key: '1', hint: 'Build up the ground' },
     lower: { label: 'Lower', key: '2', hint: 'Dig down' },
     smooth: { label: 'Smooth', key: '3', hint: 'Soften bumps and edges' },
