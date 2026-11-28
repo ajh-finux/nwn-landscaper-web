@@ -511,6 +511,8 @@ export async function initCanvas(ctx) {
         ctx.thingsTool.refresh();
         clearTimeout(live.timer);
         $('canvasEnd').hidden = !shared.host;
+        $('canvasEnd').textContent = lostHost ? 'Recover saved map' : 'End session';
+        $('canvasReconnect').disabled = lostHost;
     }
     async function enter(credentials, host) {
         if (!host && transformer.active) transformer.cancel();
@@ -601,7 +603,14 @@ export async function initCanvas(ctx) {
     });
     $('canvasEnd').onclick = action(async () => {
         await flushSave();
-        await request('/api/canvas/end', {});
+        try {
+            await request('/api/canvas/end', {});
+        } catch (err) {
+            // A restarted engine may have no session left to end. Authentication,
+            // network and unrelated conflicts must keep the host guarded.
+            if (err.status !== 409 || !/^(authoritative session is gone(?:;|$)|session was replaced or ended$)/.test(err.message))
+                throw err;
+        }
         inputs.cancel();
         sessionStorage.removeItem('landscaper.canvas');
         lostHost = false;
@@ -622,7 +631,9 @@ export async function initCanvas(ctx) {
         $('canvasChat').hidden = true;
         layoutChat();
         $('btnCanvas').textContent = 'Shared canvas';
+        $('canvasReconnect').disabled = false;
         ctx.thingsTool.refresh();
+        say(`Saved map ${ctx.area().name} remains open. Choose Shared canvas to host it again.`);
     });
     $('btnCanvasCopy').onclick = action(async () => {
         const name = await ask({
@@ -839,7 +850,7 @@ export async function initCanvas(ctx) {
         $('canvasPanel').hidden = false;
         $('canvasChat').hidden = false;
         layoutChat();
-        frozen(new Error('host tab reloaded; end this session, then reopen its saved map before hosting again'));
+        frozen(new Error('host tab reloaded; choose Recover saved map, then host the saved map again'));
         shared.active = true; // keep all writes guarded until explicit recovery
     }
     return shared;

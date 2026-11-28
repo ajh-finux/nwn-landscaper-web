@@ -40,6 +40,7 @@ import {
     initSave,
     saveSoon,
     flushSave,
+    reloadEditor,
     moveBrowserAreas,
     browserCopy,
     browserCopies,
@@ -693,14 +694,20 @@ function cameraKey(e) {
     return false;
 }
 
+// Capture reload keys before the chat draft stops key propagation. A shared host stays open.
+window.addEventListener(
+    'keydown',
+    e => {
+        if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            reloadEditor();
+        }
+    },
+    true,
+);
+
 window.addEventListener('keydown', e => {
-    // F5 / Ctrl+R reload. A browser tab does that itself; a window opened with `--app` (Chrome, Edge) has no reload key.
-    if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) {
-        e.preventDefault();
-        // The last change first: a reload stops a save that is still waiting or on its way.
-        flushSave().then(() => location.reload());
-        return;
-    }
     // Not while typing or choosing (a box, a list, a text area, an editor, a dialog).
     if (e.target.closest?.('input, select, textarea, dialog, [contenteditable]:not([contenteditable="false"])')) return;
     // Letters work with Caps Lock on: the shortcuts compare lower case (Ctrl+Shift+Z still reads e.key's capital).
