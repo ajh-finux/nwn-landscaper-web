@@ -176,3 +176,10 @@ body.canvas-chat-open {
     color: #b5c7d9;
     font-size: 12px;
 }
+/* Screen-space marquees stay clipped to the rendered map and never take input. */
+.object-selection-overlay {
+    position: fixed;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 5;
+}

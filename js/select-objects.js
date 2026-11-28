@@ -1,0 +1,406 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-License-Identifier: MIT
+
+import * as THREE from 'three';
+import { CanvasDocument } from './canvas-document.js';
+import { $, say } from './dom.js';
+import { bindings } from './keybindings.js';
+
+const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+function hull(points) {
+    const sorted = points.sort((a, b) => a.x - b.x || a.y - b.y),
+        half = [];
+    for (const p of sorted) {
+        while (half.length > 1 && cross(half.at(-2), half.at(-1), p) <= 0) half.pop();
+        half.push(p);
+    }
+    const lower = half.slice();
+    half.length = 0;
+    for (const p of sorted.reverse()) {
+        while (half.length > 1 && cross(half.at(-2), half.at(-1), p) <= 0) half.pop();
+        half.push(p);
+    }
+    return lower.slice(0, -1).concat(half.slice(0, -1));
+}
+function onSegment(p, a, b) {
+    return (
+        Math.abs(cross(a, b, p)) < 1e-6 &&
+        p.x >= Math.min(a.x, b.x) - 1e-6 &&
+        p.x <= Math.max(a.x, b.x) + 1e-6 &&
+        p.y >= Math.min(a.y, b.y) - 1e-6 &&
+        p.y <= Math.max(a.y, b.y) + 1e-6
+    );
+}
+export function inside(p, polygon) {
+    let yes = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const a = polygon[i],
+            b = polygon[j];
+        if (onSegment(p, a, b)) return true;
+        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) yes = !yes;
+    }
+    return yes;
+}
+function intersects(a, b, c, d) {
+    return (
+        (cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) ||
+        onSegment(a, c, d) ||
+        onSegment(b, c, d) ||
+        onSegment(c, a, b) ||
+        onSegment(d, a, b)
+    );
+}
+export function overlaps(a, b) {
+    if (!a.length || !b.length) return false;
+    if (a.some(p => inside(p, b)) || b.some(p => inside(p, a))) return true;
+    return a.some((p, i) => b.some((q, j) => intersects(p, a[(i + 1) % a.length], q, b[(j + 1) % b.length])));
+}
+export function marquee(shape, points) {
+    const a = points[0],
+        b = points.at(-1);
+    if (shape === 'lasso') return points;
+    if (shape === 'circle') {
+        const r = Math.hypot(b.x - a.x, b.y - a.y);
+        return Array.from({ length: 64 }, (_, i) => ({
+            x: a.x + Math.cos((i * Math.PI) / 32) * r,
+            y: a.y + Math.sin((i * Math.PI) / 32) * r,
+        }));
+    }
+    return [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
+}
+export function enclosed(inner, outer) {
+    return (
+        inner.length > 0 &&
+        inner.every(p => inside(p, outer)) &&
+        !inner.some((a, i) =>
+            outer.some((c, j) => {
+                const b = inner[(i + 1) % inner.length],
+                    d = outer[(j + 1) % outer.length];
+                return cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
+            }),
+        )
+    );
+}
+const pose = o => Object.fromEntries(['x', 'y', 'z', 'bearing'].filter(k => Number.isFinite(o[k])).map(k => [k, o[k]]));
+export function staleMembers(members, objects) {
+    const byId = new Map(objects.map(o => [o.identity, o]));
+    return [...members]
+        .filter(([id, expected]) => !byId.has(id) || Object.keys(expected).some(k => byId.get(id)[k] !== expected[k]))
+        .map(([id]) => id);
+}
+
+/** Project visible model/marker bounds, matched only to current document IDs.
+ * Instanced Things markers contribute their own instance's bounds, never the
+ * bounds of the whole batch. No origin-only fallback selects hidden objects. */
+export function projectedObjects(view, objects, dx = 0, dy = 0) {
+    const rect = view.renderer.domElement.getBoundingClientRect(),
+        known = new Set(objects.map(o => o.identity)),
+        points = new Map();
+    view.camera.updateMatrixWorld();
+    const visible = node => {
+        for (let n = node; n; n = n.parent) if (n.visible === false) return false;
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        return materials.some(m => m && m.visible !== false && !(m.transparent && m.opacity === 0));
+    };
+    function add(node, identity, matrix = node.matrixWorld) {
+        if (!known.has(identity) || !node.geometry || !visible(node) || node.isSprite) return;
+        if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+        const box = node.geometry.boundingBox;
+        if (!box || box.isEmpty()) return;
+        const out = points.get(identity) || [];
+        for (const x of [box.min.x, box.max.x])
+            for (const y of [box.min.y, box.max.y])
+                for (const z of [box.min.z, box.max.z]) {
+                    const v = new THREE.Vector3(x, y, z).applyMatrix4(matrix);
+                    v.x += dx;
+                    v.z -= dy;
+                    v.project(view.camera);
+                    if (Number.isFinite(v.x) && Number.isFinite(v.y) && v.z >= -1 && v.z <= 1)
+                        out.push({ x: rect.left + ((1 + v.x) * rect.width) / 2, y: rect.top + ((1 - v.y) * rect.height) / 2 });
+                }
+        points.set(identity, out);
+    }
+    view.objectGroup?.updateMatrixWorld(true);
+    for (const root of view.objectGroup?.children || []) {
+        if (root.userData.decal) continue;
+        root.traverse(node => add(node, `object:${root.userData.object?.id}`));
+    }
+    view.originalPreviewGroup?.updateMatrixWorld(true);
+    for (const [key, entry] of view.originalPreviews || []) entry.container.traverse(node => add(node, `original:${key}`));
+    view.thingGroup?.updateMatrixWorld(true);
+    view.thingGroup?.traverse(node => {
+        if (node.isInstancedMesh) {
+            const instance = new THREE.Matrix4();
+            for (const [i, id] of (node.userData.things || []).entries()) {
+                if (id == null) continue;
+                node.getMatrixAt(i, instance);
+                add(
+                    node,
+                    typeof id === 'string' ? `original:${id}` : `thing:${id}`,
+                    new THREE.Matrix4().multiplyMatrices(node.matrixWorld, instance),
+                );
+            }
+        } else if (node.userData.thing != null) {
+            const id = node.userData.thing;
+            add(node, typeof id === 'string' ? `original:${id}` : `thing:${id}`);
+        }
+    });
+    return new Map(
+        [...points]
+            .map(([id, ps]) => [id, hull(ps)])
+            .filter(
+                ([, ps]) =>
+                    ps.length >= 3 &&
+                    overlaps(ps, [
+                        { x: rect.left, y: rect.top },
+                        { x: rect.right ?? rect.left + rect.width, y: rect.top },
+                        { x: rect.right ?? rect.left + rect.width, y: rect.bottom ?? rect.top + rect.height },
+                        { x: rect.left, y: rect.bottom ?? rect.top + rect.height },
+                    ]),
+            ),
+    );
+}
+
+export function selectObjects(ctx, submit, changeMode) {
+    const view = ctx.view,
+        canvas = view.renderer.domElement,
+        shape = $('selectionShape'),
+        operation = $('selectionOperation'),
+        match = $('selectionMatch'),
+        mode = $('selectionObjectMode'),
+        east = $('selectionDeltaEast'),
+        north = $('selectionDeltaNorth'),
+        apply = $('selectionObjectsApply'),
+        cancel = $('selectionObjectsCancel'),
+        svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.classList.add('object-selection-overlay');
+    svg.setAttribute('aria-hidden', 'true');
+    document.body.append(svg);
+    let areaName = ctx.area().name,
+        members = new Map(),
+        gesture = null,
+        pending = false,
+        wasActive = false;
+    shape.value = 'lines';
+    operation.value = 'replace';
+    match.value = 'touching';
+    mode.value = 'select';
+    east.value = north.value = '0';
+    const active = () => ctx.tool() === 'select' && shape.value !== 'lines';
+    const objects = () => new CanvasDocument(ctx.area(), ctx.thingsTool.originals).objects();
+    const delta = () => ({ dx: Number(east.value), dy: Number(north.value) });
+    const hasDelta = () => Number(east.value) !== 0 || Number(north.value) !== 0;
+    function resetDelta() {
+        east.value = north.value = '0';
+    }
+    function polygon(points, colour, fill = 'none', dashed = false) {
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'polygon'),
+            rect = canvas.getBoundingClientRect();
+        p.setAttribute('points', points.map(p => `${p.x - rect.left},${p.y - rect.top}`).join(' '));
+        p.setAttribute('stroke', colour);
+        p.setAttribute('stroke-width', '2');
+        p.setAttribute('fill', fill);
+        if (dashed) p.setAttribute('stroke-dasharray', '6 4');
+        svg.append(p);
+    }
+    function refresh() {
+        if (areaName !== ctx.area().name) {
+            areaName = ctx.area().name;
+            members.clear();
+            gesture = null;
+            resetDelta();
+        }
+        if (!active() && wasActive) {
+            gesture = null;
+            resetDelta();
+        }
+        wasActive = active();
+        svg.replaceChildren();
+        svg.hidden = !active();
+        $('selectionObjects').hidden = !active();
+        $('selectionLinesHelp').hidden = active();
+        $('selectionSummary').hidden = active();
+        if (!active()) return;
+        for (const control of [shape, operation, match, mode, east, north]) control.disabled = pending;
+        $('selectionObjectsClear').disabled = pending || !members.size;
+        const rect = canvas.getBoundingClientRect();
+        Object.assign(svg.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+        svg.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
+        const all = objects(),
+            stale = staleMembers(members, all),
+            { dx, dy } = delta();
+        $('selectionObjectsCount').textContent =
+            `${members.size} selected${stale.length ? ` · ${stale.length} changed or removed; reselect before moving` : ''}`;
+        const invalid = !Number.isFinite(dx) || !Number.isFinite(dy);
+        $('selectionObjectsPreview').textContent = invalid
+            ? 'Enter a finite east and north offset.'
+            : `Preview: Δ east ${dx.toFixed(2)} m · Δ north ${dy.toFixed(2)} m. Apply moves the selection together in one Undo step.`;
+        apply.disabled =
+            pending || !members.size || !hasDelta() || invalid || !!stale.length || ctx.readOnly() || (ctx.connected && !ctx.connected());
+        cancel.disabled = pending || (!gesture && !hasDelta());
+        for (const [id, outline] of projectedObjects(view, all)) if (members.has(id)) polygon(outline, '#ffe17c');
+        if (hasDelta() && !invalid)
+            for (const [id, outline] of projectedObjects(view, all, dx, dy)) if (members.has(id)) polygon(outline, '#61e5ea', 'none', true);
+        if (gesture?.points) polygon(marquee(shape.value, gesture.points), '#61e5ea', '#61e5ea22', true);
+    }
+    function cancelGesture() {
+        if (gesture?.move) {
+            east.value = String(gesture.dx);
+            north.value = String(gesture.dy);
+        }
+        gesture = null;
+        refresh();
+    }
+    function clear() {
+        if (pending) return;
+        members.clear();
+        gesture = null;
+        resetDelta();
+        refresh();
+    }
+    shape.onchange = () => {
+        if (pending) return;
+        cancelGesture();
+        resetDelta();
+        changeMode(active());
+        refresh();
+    };
+    mode.onchange = () => {
+        cancelGesture();
+        refresh();
+    };
+    east.oninput = north.oninput = refresh;
+    $('selectionObjectsClear').onclick = clear;
+    cancel.onclick = () => {
+        cancelGesture();
+        resetDelta();
+        refresh();
+    };
+    async function commit() {
+        if (pending || !members.size || !hasDelta()) return;
+        if (ctx.readOnly()) throw new Error('This map is read-only');
+        if (staleMembers(members, objects()).length) throw new Error('Selection changed or was removed. Reselect before moving.');
+        const { dx, dy } = delta();
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('Enter a finite east and north offset');
+        pending = true;
+        refresh();
+        try {
+            const result = await submit({
+                type: 'move',
+                members: [...members].map(([identity, expected]) => ({ identity, expected })),
+                dx,
+                dy,
+            });
+            const updated = result?.result?.objects || result?.objects || [];
+            members = new Map(
+                [...members].map(([id, expected]) => [
+                    id,
+                    pose(updated.find(o => o.identity === id) || { ...expected, x: expected.x + dx, y: expected.y + dy }),
+                ]),
+            );
+            resetDelta();
+        } finally {
+            pending = false;
+            refresh();
+        }
+    }
+    apply.onclick = () => commit().catch(err => say(err.message));
+    view.controls?.addEventListener('change', refresh);
+    // Model previews load asynchronously; pickability follows the visible view.
+    const timer = setInterval(() => {
+        if (active() && members.size) refresh();
+    }, 500);
+    timer.unref?.();
+    return {
+        active,
+        refresh,
+        clear,
+        cancelGesture,
+        get dragging() {
+            return !!gesture;
+        },
+        down(e) {
+            if (!active()) return false;
+            if (pending) return true;
+            const point = { x: e.clientX, y: e.clientY };
+            if (mode.value === 'move') {
+                const start = view.pick(e.clientX, e.clientY);
+                if (start && members.size) gesture = { move: true, start, ...delta() };
+            } else {
+                resetDelta();
+                gesture = { points: [point], operation: e.altKey ? 'subtract' : e.shiftKey ? 'add' : operation.value };
+            }
+            try {
+                canvas.setPointerCapture(e.pointerId);
+            } catch {
+                /* released pointer */
+            }
+            refresh();
+            return true;
+        },
+        move(e) {
+            if (!gesture) return false;
+            if (gesture.move) {
+                const p = view.pick(e.clientX, e.clientY);
+                if (p) {
+                    east.value = String(gesture.dx + p.x - gesture.start.x);
+                    north.value = String(gesture.dy + p.y - gesture.start.y);
+                }
+            } else {
+                const p = { x: e.clientX, y: e.clientY };
+                if (shape.value === 'lasso') {
+                    if (Math.hypot(p.x - gesture.points.at(-1).x, p.y - gesture.points.at(-1).y) >= 2) gesture.points.push(p);
+                } else gesture.points = [gesture.points[0], p];
+            }
+            refresh();
+            return true;
+        },
+        up(e) {
+            if (!gesture) return false;
+            if (e.type !== 'pointerup') {
+                cancelGesture();
+                return true;
+            }
+            this.move(e);
+            if (gesture.points) {
+                const all = objects(),
+                    outlines = projectedObjects(view, all),
+                    start = gesture.points[0],
+                    end = gesture.points.at(-1),
+                    click = Math.hypot(end.x - start.x, end.y - start.y) < 3 && gesture.points.length < 3,
+                    boundary = marquee(shape.value, gesture.points),
+                    hits = [...outlines]
+                        .filter(([, ps]) =>
+                            click ? inside(end, ps) : match.value === 'enclosed' ? enclosed(ps, boundary) : overlaps(boundary, ps),
+                        )
+                        .map(([id]) => id),
+                    next = gesture.operation === 'replace' ? new Map() : new Map(members);
+                for (const id of hits)
+                    if (gesture.operation === 'subtract') next.delete(id);
+                    else if (!next.has(id)) next.set(id, pose(all.find(o => o.identity === id)));
+                if (next.size > 1024) say('Select at most 1024 objects at a time. Use a smaller shape.');
+                else members = next;
+            }
+            gesture = null;
+            refresh();
+            return true;
+        },
+        key(e) {
+            if (!active()) return false;
+            if (bindings.is('cancel', e)) {
+                if (pending) return true;
+                if (gesture || hasDelta()) {
+                    cancelGesture();
+                    resetDelta();
+                    refresh();
+                } else clear();
+                return true;
+            }
+            if (e.key === 'Enter' && hasDelta()) {
+                commit().catch(err => say(err.message));
+                return true;
+            }
+            return false;
+        },
+    };
+}

@@ -239,8 +239,23 @@
         </section>
         <section id="selectionPanel" class="side-panel" hidden>
             <h3>Select</h3>
-            <p class="note">Click a line or handle to open its options. Click empty ground to deselect. Changes stay in preview until Apply.</p>
+            <label>Selection shape <select id="selectionShape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
+            <p id="selectionLinesHelp" class="note">Click a line or handle to open its options. Click empty ground to deselect. Changes stay in preview until Apply.</p>
             <p id="selectionSummary" class="note"></p>
+            <div id="selectionObjects" hidden>
+                <label>Action <select id="selectionObjectMode"><option value="select">Select objects</option><option value="move">Move selection</option></select></label>
+                <label>Selection operation <select id="selectionOperation"><option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
+                <label>Match objects <select id="selectionMatch"><option value="touching">Touching the shape</option><option value="enclosed">Fully enclosed</option></select></label>
+                <p class="note">Drag a shape across visible objects. Circle starts at its centre; Lasso follows your pointer. Match against visible object bounds. Shift adds; Alt subtracts. Lines and water handles are separate.</p>
+                <p id="selectionObjectsCount" class="note" role="status">0 selected</p>
+                <button id="selectionObjectsClear" type="button">Clear selection</button>
+                <h4>Move together</h4>
+                <p class="note">Choose Move selection and drag the ground to preview a move, or enter offsets below. Yellow outlines mark selected objects; dashed cyan outlines preview their destination. Bearings and the arrangement stay together.</p>
+                <label>Δ east (m) <input id="selectionDeltaEast" type="number" step="any" value="0"></label>
+                <label>Δ north (m) <input id="selectionDeltaNorth" type="number" step="any" value="0"></label>
+                <p id="selectionObjectsPreview" class="note"></p>
+                <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply move</button><button id="selectionObjectsCancel" type="button" disabled>Cancel move</button></div>
+            </div>
             <div id="selectionWater" hidden>
                 <h4>Water body</h4>
                 <p id="selectionWaterInfo" class="note"></p>

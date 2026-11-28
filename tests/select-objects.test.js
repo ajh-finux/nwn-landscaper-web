@@ -1,0 +1,317 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-License-Identifier: MIT
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import './browser.js';
+const THREE = await import('three');
+const { Area } = await import('../js/area.js');
+const { CanvasDocument } = await import('../js/canvas-document.js');
+const { selectObjects, projectedObjects, marquee, overlaps, enclosed, staleMembers } = await import('../js/select-objects.js');
+
+const $ = id => document.getElementById(id);
+const rect = (x0, y0, x1, y1) => [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+];
+document.body = document.createElement('body');
+document.createElementNS = (_, name) => {
+    const node = document.createElement(name);
+    node.attributes = {};
+    node.setAttribute = (name, value) => {
+        node.attributes[name] = value;
+    };
+    return node;
+};
+
+function fixture() {
+    const area = Area.create('objects', 4, 'flat'),
+        scene = new THREE.Scene(),
+        camera = new THREE.OrthographicCamera(-20, 20, 20, -20, 0.1, 120),
+        bounds = { left: 100, top: 50, width: 400, height: 400 },
+        canvas = { getBoundingClientRect: () => bounds, setPointerCapture() {} },
+        objectGroup = new THREE.Group(),
+        thingGroup = new THREE.Group(),
+        originalPreviewGroup = new THREE.Group(),
+        originalPreviews = new Map(),
+        originals = [{ key: 'door:7', kind: 'door', x: 30, y: 30, z: 0, bearing: 0.4, fields: { tag: 'entrance' } }];
+    camera.position.set(20, 50, 20);
+    camera.up.set(0, 0, -1);
+    camera.lookAt(20, 0, 20);
+    camera.updateMatrixWorld();
+    scene.add(objectGroup, thingGroup, originalPreviewGroup);
+    const first = { id: 1, model: 'house', x: 12, y: 12, z: 0, scale: 1, bearing: 0.7, metadata: { keep: true } },
+        second = { id: 2, model: 'sign', x: 20, y: 20, z: 0, scale: 1, bearing: -0.3 },
+        hidden = { id: 3, model: 'hidden', x: 5, y: 5, z: 0, scale: 1, bearing: 0 };
+    area.objects.push(first, second, hidden);
+    area.things.push(
+        { id: 8, kind: 'waypoint', x: 25, y: 10, z: 0, bearing: 0 },
+        { id: 9, kind: 'creature', x: 35, y: 10, z: 0, bearing: 0 },
+    );
+    function model(o, width, depth = width) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, 3, depth), new THREE.MeshBasicMaterial());
+        mesh.position.set(o.x, 1.5, area.sizeY - o.y);
+        mesh.userData.object = o;
+        objectGroup.add(mesh);
+        return mesh;
+    }
+    model(first, 8, 6);
+    model(second, 2);
+    model(hidden, 2).visible = false;
+    model({ id: 999, x: 6, y: 30 }, 3); // stale renderer entry has no document identity
+    const door = new THREE.Mesh(new THREE.BoxGeometry(2, 3, 1), new THREE.MeshBasicMaterial());
+    door.position.set(30, 1.5, area.sizeY - 30);
+    originalPreviewGroup.add(door);
+    originalPreviews.set('door:7', { container: door });
+    const markers = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 2);
+    for (const [i, x] of [25, 35].entries()) markers.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0.5, area.sizeY - 10));
+    markers.userData.things = [8, 9];
+    thingGroup.add(markers);
+    let tool = 'select',
+        readOnly = false,
+        connected = true;
+    const view = {
+        scene,
+        camera,
+        renderer: { domElement: canvas },
+        objectGroup,
+        originalPreviewGroup,
+        originalPreviews,
+        thingGroup,
+        controls: { addEventListener() {} },
+        pick: (x, y) => {
+            const v = new THREE.Vector3(
+                ((x - bounds.left) / bounds.width) * 2 - 1,
+                1 - ((y - bounds.top) / bounds.height) * 2,
+                0,
+            ).unproject(camera);
+            return { x: v.x, y: area.sizeY - v.z };
+        },
+    };
+    const ctx = {
+        area: () => area,
+        tool: () => tool,
+        readOnly: () => readOnly,
+        connected: () => connected,
+        view,
+        thingsTool: { originals },
+    };
+    const sent = [],
+        modes = [];
+    const controller = selectObjects(
+        ctx,
+        async c => {
+            sent.push(c);
+            return {};
+        },
+        on => modes.push(on),
+    );
+    function event(x, y, extra = {}) {
+        const v = new THREE.Vector3(x, 0, area.sizeY - y).project(camera);
+        return {
+            clientX: bounds.left + ((1 + v.x) * bounds.width) / 2,
+            clientY: bounds.top + ((1 - v.y) * bounds.height) / 2,
+            pointerId: 1,
+            type: 'pointerup',
+            ...extra,
+        };
+    }
+    function shape(value = 'box') {
+        $('selectionShape').value = value;
+        $('selectionShape').onchange();
+    }
+    function drag(x0, y0, x1, y1, extra = {}) {
+        controller.down(event(x0, y0, extra));
+        controller.move(event(x1, y1, extra));
+        controller.up(event(x1, y1, extra));
+    }
+    return {
+        area,
+        first,
+        second,
+        ctx,
+        view,
+        controller,
+        sent,
+        modes,
+        event,
+        shape,
+        drag,
+        setTool: t => (tool = t),
+        setReadOnly: on => (readOnly = on),
+        setConnected: on => (connected = on),
+    };
+}
+
+test('shape intersection handles crossed edges, touching bounds and concave lasso cutouts', () => {
+    assert(overlaps(rect(0, 4, 10, 6), rect(4, 0, 6, 10))); // no corner is inside the other shape
+    assert(overlaps(rect(0, 0, 2, 2), rect(2, 2, 3, 3)));
+    assert(!overlaps(rect(0, 0, 1, 1), rect(2, 2, 3, 3)));
+    const lasso = [
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+        { x: 10, y: 10 },
+        { x: 7, y: 10 },
+        { x: 7, y: 3 },
+        { x: 3, y: 3 },
+        { x: 3, y: 10 },
+        { x: 0, y: 10 },
+    ];
+    assert(!overlaps(rect(4, 4, 6, 8), lasso));
+    assert(!enclosed(rect(2, 2, 8, 8), lasso)); // all corners inside, but the edge crosses the notch
+    assert(enclosed(rect(1, 1, 2, 2), lasso));
+    assert(
+        overlaps(
+            marquee('circle', [
+                { x: 0, y: 0 },
+                { x: 5, y: 0 },
+            ]),
+            rect(4, -1, 6, 1),
+        ),
+    );
+    assert(
+        !overlaps(
+            marquee('circle', [
+                { x: 0, y: 0 },
+                { x: 5, y: 0 },
+            ]),
+            rect(4.5, 4.5, 5, 5),
+        ),
+    );
+});
+
+test('real THREE projection selects model edges, native door previews and individual marker instances only', () => {
+    const f = fixture(),
+        objects = new CanvasDocument(f.area, f.ctx.thingsTool.originals).objects(),
+        projected = projectedObjects(f.view, objects);
+    assert.deepEqual([...projected.keys()].sort(), ['object:1', 'object:2', 'original:door:7', 'thing:8', 'thing:9']);
+    const edge = f.event(8.5, 12),
+        origin = f.event(12, 12);
+    assert(overlaps(projected.get('object:1'), rect(edge.clientX - 1, edge.clientY - 1, edge.clientX + 1, edge.clientY + 1)));
+    assert(Math.abs(edge.clientX - origin.clientX) > 20);
+    const thing = projected.get('thing:8');
+    assert(Math.max(...thing.map(p => p.x)) - Math.min(...thing.map(p => p.x)) < 11);
+    f.view.thingGroup.visible = false;
+    f.view.originalPreviewGroup.visible = false;
+    assert.deepEqual([...projectedObjects(f.view, objects).keys()], ['object:1', 'object:2']);
+});
+
+test('Lines and handles stays default; box touching/enclosed, Shift Add and Alt Subtract do not change the map', () => {
+    const f = fixture(),
+        before = structuredClone(f.area.toJSON());
+    assert.equal(f.controller.active(), false);
+    assert.equal(f.controller.down(f.event(12, 12)), false);
+    f.shape();
+    f.drag(8.2, 11, 9, 13); // bounds touched, model origin outside
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    $('selectionMatch').value = 'enclosed';
+    f.drag(8.2, 11, 9, 13);
+    assert.match($('selectionObjectsCount').textContent, /^0 selected/);
+    f.drag(7, 8, 17, 16);
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    f.drag(18, 18, 22, 22, { shiftKey: true });
+    assert.match($('selectionObjectsCount').textContent, /^2 selected/);
+    f.drag(7, 8, 17, 16, { altKey: true });
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    assert.deepEqual(f.area.toJSON(), before);
+    assert.equal(f.sent.length, 0);
+    f.shape('lines');
+    assert.equal(f.controller.active(), false);
+    assert.deepEqual(f.modes, [true, false]);
+});
+
+test('circle and freehand lasso choose actual visible footprints', () => {
+    const f = fixture();
+    f.shape('circle');
+    f.drag(6, 12, 9, 12); // radius3 touches house atx8; originx12 is outside
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    f.shape('lasso');
+    f.controller.down(f.event(18, 18));
+    for (const [x, y] of [
+        [22, 18],
+        [22, 22],
+        [18, 22],
+        [18, 18],
+    ])
+        f.controller.move(f.event(x, y));
+    f.controller.up(f.event(18, 18));
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    $('selectionDeltaEast').value = '2';
+    f.controller.key({ key: 'Enter' });
+    assert.equal(f.sent[0].members[0].identity, 'object:2');
+});
+
+test('drag group preview and Cancel are mutation free; Apply submits one stale-guarded delta for all members', async () => {
+    const f = fixture(),
+        before = structuredClone(f.area.toJSON());
+    f.shape();
+    f.drag(7, 8, 32, 32); // two placeables, door and waypoint
+    assert.match($('selectionObjectsCount').textContent, /^4 selected/);
+    $('selectionObjectMode').value = 'move';
+    f.drag(2, 2, 5, 6);
+    assert.equal(+$('selectionDeltaEast').value, 3);
+    assert(Math.abs(+$('selectionDeltaNorth').value - 4) < 1e-8);
+    assert.equal(f.sent.length, 0);
+    assert.deepEqual(f.area.toJSON(), before);
+    assert(document.body.children.at(-1).children.some(n => n.attributes['stroke-dasharray']));
+    $('selectionObjectsCancel').onclick();
+    assert.equal(+$('selectionDeltaEast').value, 0);
+    f.controller.down(f.event(2, 2));
+    f.controller.move(f.event(5, 6));
+    f.controller.up(f.event(5, 6, { type: 'pointercancel' }));
+    assert.equal(+$('selectionDeltaEast').value, 0);
+    assert.deepEqual(f.area.toJSON(), before);
+    f.drag(2, 2, 5, 6);
+    await $('selectionObjectsApply').onclick();
+    assert.equal(f.sent.length, 1);
+    const c = f.sent[0];
+    assert.equal(c.type, 'move');
+    assert.equal(c.dx, 3);
+    assert(Math.abs(c.dy - 4) < 1e-8);
+    assert.deepEqual(c.members.map(m => m.identity).sort(), ['object:1', 'object:2', 'original:door:7', 'thing:8']);
+    assert.deepEqual(c.members.find(m => m.identity === 'object:1').expected, { x: 12, y: 12, z: 0, bearing: 0.7 });
+    assert.equal(+$('selectionDeltaEast').value, 0);
+    assert.deepEqual(f.area.toJSON(), before); // stub transport never mutates local preview state
+});
+
+test('stale and removed members block submission; tool switch cancels only the preview', async () => {
+    const f = fixture();
+    f.shape();
+    f.drag(7, 8, 17, 16);
+    f.first.x += 1;
+    $('selectionDeltaEast').value = '2';
+    f.controller.refresh();
+    assert.match($('selectionObjectsCount').textContent, /1 changed or removed/);
+    assert($('selectionObjectsApply').disabled);
+    await $('selectionObjectsApply').onclick();
+    assert.equal(f.sent.length, 0);
+    assert.deepEqual(staleMembers(new Map([['object:missing', { x: 1, y: 1 }]]), []), ['object:missing']);
+    f.setTool('paint');
+    f.controller.refresh();
+    assert.equal(+$('selectionDeltaEast').value, 0);
+    assert.equal($('selectionObjects').hidden, true);
+    f.setTool('select');
+    f.controller.refresh();
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    $('selectionObjectsClear').onclick();
+    assert.match($('selectionObjectsCount').textContent, /^0 selected/);
+});
+
+test('read-only and disconnected states keep previews available but disable Apply', () => {
+    const f = fixture();
+    f.shape();
+    f.drag(7, 8, 17, 16);
+    $('selectionDeltaEast').value = '2';
+    f.setReadOnly(true);
+    f.controller.refresh();
+    assert($('selectionObjectsApply').disabled);
+    f.setReadOnly(false);
+    f.setConnected(false);
+    f.controller.refresh();
+    assert($('selectionObjectsApply').disabled);
+    f.setConnected(true);
+    f.controller.refresh();
+    assert(!$('selectionObjectsApply').disabled);
+});

@@ -14,6 +14,7 @@ import { live } from './live.js';
 import { mapFile, rememberMap } from './canvas-files.js';
 import { paintCurveEditor } from './paint-curve-editor.js';
 import { selectSpines, roadSpines, waterHandles } from './select-spines.js';
+import { selectObjects } from './select-objects.js';
 import { canvasInput } from './canvas-input.js';
 import { ask } from './ask.js';
 import { reshapeHandle } from './reshape-handle.js';
@@ -133,10 +134,35 @@ export async function initCanvas(ctx) {
         if (result.changed) ctx.refreshAll();
         return result;
     });
-    const selection = selectSpines(ctx, [roadSpines(ctx, curve), waterHandles(ctx)]);
+    const selection = selectSpines(ctx, [
+        () => (objectSelection.active() ? [] : roadSpines(ctx, curve)()),
+        () => (objectSelection.active() ? [] : waterHandles(ctx)()),
+    ]);
+    const objectSelection = selectObjects(
+        { ...ctx, connected: () => !shared.active || shared.connected },
+        async c => {
+            if (shared.active) return shared.run(c);
+            if (ctx.readOnly()) throw new Error('This map is read-only');
+            const result = new CanvasDocument(ctx.area(), ctx.thingsTool.originals).apply(c);
+            if (result.changed) ctx.refreshAll();
+            return result;
+        },
+        shapeMode => {
+            if (shapeMode) {
+                selection.clear();
+                curve.reset();
+                selectObject(null);
+                ctx.thingsTool.selectedId = ctx.thingsTool.selectedKey = null;
+                ctx.thingsTool.refresh();
+            }
+            shared.refreshSelection();
+        },
+    );
     shared.refreshSelection = () => {
+        if (objectSelection.active()) selection.clear();
         selection.refresh();
-        curve.refresh();
+        if (!objectSelection.active()) curve.refresh();
+        objectSelection.refresh();
     };
     const cancelCurve = $('paintCurveCancel').onclick;
     $('paintCurveCancel').onclick = () => (ctx.tool() === 'select' ? selection.deselect() : cancelCurve());
@@ -146,6 +172,7 @@ export async function initCanvas(ctx) {
     shared.resetPaint = () => {
         inputs.resetPaint();
         selection.clear();
+        objectSelection.clear();
         curve.reset();
     };
     for (const [mode, base] of [
@@ -782,7 +809,7 @@ export async function initCanvas(ctx) {
         e => {
             if ((!shared.active && ctx.tool() !== 'select') || textFocus(e)) return;
             try {
-                if (selection.key(e) || curve.key(e) || inputs.key(e)) {
+                if (objectSelection.key(e) || (!objectSelection.active() && (selection.key(e) || curve.key(e) || inputs.key(e)))) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
                 }
@@ -815,6 +842,7 @@ export async function initCanvas(ctx) {
             if ((!shared.active && ctx.tool() !== 'select') || e.button !== 0) return;
             stop(e);
             if (shared.active && !shared.connected) return;
+            if (objectSelection.down(e)) return;
             const selectionHit = ctx.tool() === 'select' ? selection.down(e) : null;
             if (selectionHit === true) return;
             const p = ctx.view.pick(e.clientX, e.clientY);
@@ -853,6 +881,10 @@ export async function initCanvas(ctx) {
         'pointermove',
         e => {
             if (!shared.active && ctx.tool() !== 'select') return;
+            if (objectSelection.move(e)) {
+                stop(e);
+                return;
+            }
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) pointer = p;
             if (pull.active) {
@@ -871,6 +903,10 @@ export async function initCanvas(ctx) {
     );
     function end(e) {
         if (!shared.active && ctx.tool() !== 'select') return;
+        if (objectSelection.up(e)) {
+            stop(e);
+            return;
+        }
         if (pull.active) {
             stop(e);
             const p = e.type === 'pointerup' ? ctx.view.pick(e.clientX, e.clientY) : null;
@@ -903,6 +939,7 @@ export async function initCanvas(ctx) {
     canvas.addEventListener(
         'lostpointercapture',
         () => {
+            objectSelection.cancelGesture();
             drag = null;
             inputs.release();
             pull.clear();
