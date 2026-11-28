@@ -288,3 +288,37 @@ test('a copy kept in this browser goes back with the version it started from', a
     assert.deepEqual(questions.asked, ['Two copies of aa']);
     assert.equal(engineSky('aa'), 'night');
 });
+
+test('reload leaves an active shared host and its draft untouched', async () => {
+    const { shared } = await import('../js/canvas-state.js');
+    const previous = { ...shared };
+    Object.assign(shared, { active: true, host: true, connected: true, token: 'host-token', session: 'live-session' });
+    document.getElementById('canvasChatText').value = 'unfinished message';
+    let reloads = 0;
+    try {
+        assert.equal(await save.reloadEditor(() => reloads++), false);
+        assert.equal(reloads, 0);
+        assert.equal(shared.connected, true);
+        assert.equal(shared.token, 'host-token');
+        assert.equal(document.getElementById('canvasChatText').value, 'unfinished message');
+        assert.match(status(), /Reload is disabled during a shared session/);
+    } finally {
+        Object.assign(shared, previous);
+    }
+});
+
+test('local reload waits for the current save', async () => {
+    const a = await made('reload');
+    engine.saveDelay = 10;
+    a.atmosphere.preset = 'night';
+    save.saveSoon();
+    let reloads = 0;
+    assert.equal(
+        await save.reloadEditor(() => {
+            assert.equal(engineSky('reload'), 'night');
+            reloads++;
+        }),
+        true,
+    );
+    assert.equal(reloads, 1);
+});

@@ -121,6 +121,17 @@ export function flushSave() {
     return saving;
 }
 
+/** Reloads a local editor after saving. A shared host must stay open to retain its document and AI connection. */
+export async function reloadEditor(reload = () => location.reload()) {
+    if (shared.active) {
+        say('Reload is disabled during a shared session. Keep this tab open for shared edits and the AI bridge.');
+        return false;
+    }
+    await flushSave();
+    reload();
+    return true;
+}
+
 /** Runs `f` (it returns a promise) after the saves before it; resolves or rejects as `f` does. */
 function inTurn(f) {
     const p = saving.then(f);
