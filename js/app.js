@@ -189,6 +189,7 @@ function buildPalette() {
 
 function selectTexture(id) {
     paintTexture = id;
+    shared.paintTextureChanged?.(id);
     for (const b of document.querySelectorAll('#paletteBody .swatch')) b.classList.toggle('active', b.dataset.texture === id);
     // Start loading it now so the first dab shows at once.
     library.layerPixels(id).catch(() => {});
@@ -820,6 +821,7 @@ await initCanvas({
     sizeIn,
     strengthIn,
     library,
+    selectTexture,
     paintTexture: () => paintTexture,
     picking: () => picking,
     setPicking,

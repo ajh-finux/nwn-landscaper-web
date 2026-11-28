@@ -10,6 +10,7 @@ import { flushSave } from './save.js';
 import { sendArea } from './export.js';
 import { live } from './live.js';
 import { mapFile, rememberMap } from './canvas-files.js';
+import { paintCurveEditor } from './paint-curve-editor.js';
 import { canvasInput } from './canvas-input.js';
 import { ask } from './ask.js';
 import { models, groundUnder, appearanceOf, selectObject, transformer } from './place.js';
@@ -55,6 +56,7 @@ export async function initCanvas(ctx) {
     function frozen(err) {
         shared.connected = false;
         inputs.cancel();
+        curve.reset();
         drag = null;
         $('canvasStatus').dataset.failed = '1';
         setStatus(`Disconnected — edits frozen: ${err.message}`);
@@ -79,7 +81,12 @@ export async function initCanvas(ctx) {
     }
     shared.command = c => command(c).catch(err => say(err.message));
     const inputs = canvasInput(ctx, shared.command);
-    shared.resetPaint = () => inputs.resetPaint();
+    const curve = paintCurveEditor(ctx, c => shared.run(c));
+    shared.paintTextureChanged = curve.selectMaterial;
+    shared.resetPaint = () => {
+        inputs.resetPaint();
+        curve.reset();
+    };
     shared.run = async c => {
         const op = crypto.randomUUID();
         await command(c, op);
@@ -338,6 +345,7 @@ export async function initCanvas(ctx) {
             }
             if (result.changed) {
                 ctx.refreshAll();
+                curve.refresh();
                 if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(c.type)) objects();
             }
             showResult(input, result);
@@ -413,6 +421,7 @@ export async function initCanvas(ctx) {
                             objects();
                         } else doc.patch(event.patch);
                         ctx.refreshAll();
+                        curve.refresh();
                         if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(event.command.type)) objects();
                     }
                     showResult({ command: event.command, contributor: event.receipt.contributor }, event.receipt.result || {});
@@ -475,6 +484,7 @@ export async function initCanvas(ctx) {
     function lock() {
         ctx.view.controls.enableDamping = false;
         $('sharedPaintHelp').hidden = false;
+        $('sharedCurvePanel').hidden = false;
         for (const id of ['btnDelete', 'btnVersion', 'btnLive']) {
             const e = $(id);
             if (e) {
@@ -583,6 +593,8 @@ export async function initCanvas(ctx) {
         lostHost = false;
         ctx.view.controls.enableDamping = originalDamping;
         $('sharedPaintHelp').hidden = true;
+        $('sharedCurvePanel').hidden = true;
+        curve.reset();
         Object.assign(shared, { active: false, host: false, connected: false });
         for (const [e, value] of disabled) e.disabled = value;
         disabled.clear();
@@ -637,7 +649,7 @@ export async function initCanvas(ctx) {
         e => {
             if (!shared.active || e.target.closest?.('input,textarea,select,dialog')) return;
             try {
-                if (inputs.key(e)) {
+                if (curve.key(e) || inputs.key(e)) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
                 }
@@ -653,6 +665,18 @@ export async function initCanvas(ctx) {
         e.stopImmediatePropagation();
     };
     canvas.addEventListener(
+        'dblclick',
+        e => {
+            if (!shared.active || !shared.connected || e.button !== 0) return;
+            try {
+                if (curve.doubleClick(e)) stop(e);
+            } catch (err) {
+                say(err.message);
+            }
+        },
+        true,
+    );
+    canvas.addEventListener(
         'pointerdown',
         e => {
             if (!shared.active || e.button !== 0) return;
@@ -662,7 +686,7 @@ export async function initCanvas(ctx) {
             if (!p) return;
             pointer = p;
             try {
-                if (!inputs.down(e, p)) {
+                if (!curve.down(e, p) && !inputs.down(e, p)) {
                     const o = ctx.view.pickObject(e.clientX, e.clientY),
                         t = ctx.view.pickThing(e.clientX, e.clientY, true);
                     const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
@@ -691,13 +715,24 @@ export async function initCanvas(ctx) {
             if (!shared.active) return;
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) pointer = p;
+            if (curve.move(e, p)) {
+                stop(e);
+                return;
+            }
             inputs.move(e, p);
             if (drag || inputs.dragging) stop(e);
         },
         true,
     );
     function end(e) {
-        if (!shared.active || (!drag && !inputs.dragging)) return;
+        if (!shared.active) return;
+        if (curve.dragging) {
+            if (e.type === 'pointerup') curve.move(e, ctx.view.pick(e.clientX, e.clientY));
+            curve.release();
+            stop(e);
+            return;
+        }
+        if (!drag && !inputs.dragging) return;
         stop(e);
         try {
             if (e.type === 'pointerup') inputs.move(e, ctx.view.pick(e.clientX, e.clientY));
@@ -716,6 +751,7 @@ export async function initCanvas(ctx) {
         () => {
             drag = null;
             inputs.release();
+            curve.release();
         },
         true,
     );

@@ -41,6 +41,7 @@ export class Area {
         // The painted texture of each sample: an index into `palette`
         // (texture ids from the library catalog).
         this.materials = materials ?? new Uint8Array(this.nx * this.ny);
+        this.paintCurves = [];
         this.palette = palette ?? [DEFAULT_TEXTURE];
         // Light and fog (see atmosphere.js).
         this.atmosphere = defaultAtmosphere();
@@ -302,6 +303,7 @@ export class Area {
         return {
             h: this.heights.slice(),
             m: this.materials.slice(),
+            curves: this.paintCurves,
             p: this.palette.slice(),
             w: this.water.map(b => ({ ...b })),
             e: this.entrances.map(e => ({ ...e })),
@@ -319,6 +321,7 @@ export class Area {
     restore(s) {
         this.heights.set(s.h);
         this.materials.set(s.m);
+        this.paintCurves = s.curves ?? [];
         this.palette = s.p.slice();
         this.water = s.w.map(b => ({ ...b }));
         this.entrances = s.e.map(e => ({ ...e }));
@@ -427,6 +430,7 @@ export class Area {
             heights: toBase64(new Uint8Array(this.heights.buffer, this.heights.byteOffset, this.heights.byteLength)),
             materials: toBase64(this.materials),
             palette: this.palette,
+            ...(this.paintCurves.length ? { paintCurves: this.paintCurves } : {}),
             atmosphere: this.atmosphere,
             water: this.water,
             shadow: this.shadow,
@@ -450,6 +454,7 @@ export class Area {
         const heights = new Float32Array(fromBase64(o.heights).buffer);
         const materials = o.materials ? fromBase64(o.materials) : undefined;
         const area = new Area(o.name, o.tiles, heights, materials, o.palette, o.tilesY ?? o.tiles);
+        if (Array.isArray(o.paintCurves)) area.paintCurves = o.paintCurves;
         if (o.atmosphere) area.atmosphere = o.atmosphere;
         if (typeof o.shadow === 'number') area.shadow = o.shadow;
         if (o.entrances) area.entrances = o.entrances;

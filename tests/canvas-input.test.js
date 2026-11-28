@@ -107,6 +107,7 @@ test('the brush ring tracks the pointer during captured shared paint, and delaye
     const { initCanvas } = await import('../js/canvas.js');
     const { initStrokes } = await import('../js/strokes.js');
     const { ctx } = paintSetup();
+    ctx.sizeIn.addEventListener = ctx.strengthIn.addEventListener = () => {};
     const capture = new Map();
     const canvas = {
         addEventListener(type, fn, capturing) {

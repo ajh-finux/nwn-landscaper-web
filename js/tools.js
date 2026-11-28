@@ -5,6 +5,7 @@
 // with a smooth falloff, scaled by `strength` (0..1) and the frame time,
 // so holding the mouse keeps working at a steady rate.
 
+import { protectPaintCurves } from './paint-ownership.js';
 import { SPACING, TILE, MAX_RISE, CAVE_ROCK } from './area.js';
 
 export const TOOLS = {
@@ -68,6 +69,16 @@ function falloff(d, r) {
 /** Painted radius in metres; lower strengths cover a smaller core of the brush. */
 export const paintRadius = (radius, strength) => radius * (0.35 + 0.65 * strength);
 
+/** Visit the ground samples in the hard-edged core of a paint dab. */
+export function visitPaintSamples(area, x, y, core, visit) {
+    const i0 = Math.max(0, Math.ceil((x - core) / SPACING)),
+        i1 = Math.min(area.nx - 1, Math.floor((x + core) / SPACING));
+    const j0 = Math.max(0, Math.ceil((y - core) / SPACING)),
+        j1 = Math.min(area.ny - 1, Math.floor((y + core) / SPACING));
+    for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) if (Math.hypot(i * SPACING - x, j * SPACING - y) <= core) visit(j * area.nx + i);
+}
+
 /**
  * Applies `tool` at area point (x, y). `flattenTo` is the height captured
  * at the start of a flatten stroke. Returns the changed sample rectangle.
@@ -87,12 +98,12 @@ export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIn
         // Hard-edged inside the brush (the view blends neighbouring textures);
         // a lower strength paints a smaller core of the brush.
         const core = paintRadius(radius, strength);
-        const m = area.materials;
-        for (let j = j0; j <= j1; j++) {
-            for (let i = i0; i <= i1; i++) {
-                if (Math.hypot(i * SPACING - x, j * SPACING - y) <= core) m[j * n + i] = paintIndex;
-            }
-        }
+        const touched = area.paintCurves?.length ? new Set() : null;
+        visitPaintSamples(area, x, y, core, k => {
+            area.materials[k] = paintIndex;
+            touched?.add(k);
+        });
+        if (touched) protectPaintCurves(area, touched);
     } else if (tool === 'smooth') {
         // Blend toward the local average (computed from the current heights).
         const w = i1 - i0 + 1;

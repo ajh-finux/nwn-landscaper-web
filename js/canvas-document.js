@@ -119,7 +119,7 @@ export class CanvasDocument {
         a.noteChange(before);
         const rect = a.lastChange.rect;
         if (painting) {
-            if (!rect && a.palette.length === before.p.length) return { changed: false };
+            if (!rect && a.palette.length === before.p.length && a.paintCurves === before.curves) return { changed: false };
             a.beginStroke(before);
         } else a.floodWater();
         const heights = [],
@@ -137,6 +137,7 @@ export class CanvasDocument {
                 heights,
                 materials,
                 palette: copy(a.palette),
+                ...(a.paintCurves !== before.curves ? { paintCurves: a.paintCurves } : {}),
                 water: copy(a.water),
                 entrances: copy(a.entrances),
                 atmosphere: copy(a.atmosphere),
@@ -174,6 +175,7 @@ export class CanvasDocument {
         }
         for (const key of [
             'palette',
+            'paintCurves',
             'water',
             'entrances',
             'atmosphere',

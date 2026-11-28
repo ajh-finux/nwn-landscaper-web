@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-License-Identifier: MIT
+
+import { Vector2, CubicBezierCurve } from 'three';
+import { SPACING } from './area.js';
+import { paintRadius, visitPaintSamples } from './tools.js';
+import { protectPaintCurves } from './paint-ownership.js';
+
+export const MAX_ANCHORS = 48;
+const vec = p => new Vector2(p.x, p.y);
+const clamp = (v, max) => Math.max(0, Math.min(max, v));
+
+// Automatic handles follow the centripetal Catmull–Rom tangent at each anchor.
+// Manually positioned handles are offsets, so moving an anchor carries its handles.
+export function handles(anchors, i) {
+    const p = vec(anchors[i]),
+        prev = vec(anchors[Math.max(0, i - 1)]),
+        next = vec(anchors[Math.min(i + 1, anchors.length - 1)]);
+    const a = Math.sqrt(prev.distanceTo(p)),
+        b = Math.sqrt(next.distanceTo(p));
+    const tangent = new Vector2();
+    if (a) tangent.addScaledVector(p.clone().sub(prev), b ? b / (a * (a + b)) : 1 / a);
+    if (b) tangent.addScaledVector(next.clone().sub(p), a ? a / (b * (a + b)) : 1 / b);
+    const offset = (name, scale) => p.clone().add(anchors[i][name] ? vec(anchors[i][name]) : tangent.clone().multiplyScalar(scale));
+    return { incoming: offset('incoming', -a / 3), outgoing: offset('outgoing', b / 3) };
+}
+
+function segment(anchors, i) {
+    return new CubicBezierCurve(vec(anchors[i]), handles(anchors, i).outgoing, handles(anchors, i + 1).incoming, vec(anchors[i + 1]));
+}
+
+export function sampleCurve(anchors, spacing, area) {
+    if (!anchors.length) return [];
+    const points = [{ x: anchors[0].x, y: anchors[0].y, segment: 0, t: 0 }];
+    for (let i = 0; i < anchors.length - 1; i++) {
+        const c = segment(anchors, i);
+        // A cubic's derivative is a blend of three times its control-polygon edges.
+        const longest = Math.max(c.v0.distanceTo(c.v1), c.v1.distanceTo(c.v2), c.v2.distanceTo(c.v3));
+        const steps = Math.max(1, Math.ceil((3 * longest) / spacing));
+        if (points.length + steps > 16384) throw new Error('Curve too long. Use a shorter section.');
+        for (let j = 1; j <= steps; j++) {
+            const p = c.getPoint(j / steps);
+            points.push({ x: clamp(p.x, area.sizeX), y: clamp(p.y, area.sizeY), segment: i, t: j / steps });
+        }
+    }
+    return points;
+}
+
+const offset = (p, origin) => ({ x: p.x - origin.x, y: p.y - origin.y });
+
+// de Casteljau subdivision inserts an anchor without moving the existing path.
+export function insertAnchor(anchors, i, t) {
+    const c = segment(anchors, i);
+    const fixed = anchors.map((p, k) => {
+        const h = handles(anchors, k);
+        return { x: p.x, y: p.y, incoming: offset(h.incoming, p), outgoing: offset(h.outgoing, p) };
+    });
+    const a = c.v0.clone().lerp(c.v1, t),
+        b = c.v1.clone().lerp(c.v2, t),
+        d = c.v2.clone().lerp(c.v3, t);
+    const left = a.clone().lerp(b, t),
+        right = b.lerp(d, t),
+        p = left.clone().lerp(right, t);
+    fixed[i].outgoing = offset(a, c.v0);
+    fixed[i + 1].incoming = offset(d, c.v3);
+    fixed.splice(i + 1, 0, { x: p.x, y: p.y, incoming: offset(left, p), outgoing: offset(right, p) });
+    return fixed;
+}
+
+const identifier = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id);
+const between = (n, low, high) => Number.isFinite(n) && n >= low && n <= high;
+function validate(a, anchors) {
+    if (!Array.isArray(anchors) || anchors.length < 2 || anchors.length > MAX_ANCHORS) throw new Error('A curve needs 2–48 anchors');
+    return anchors.map(p => {
+        if (!between(p?.x, 0, a.sizeX) || !between(p?.y, 0, a.sizeY)) throw new Error('Curve anchor outside the area');
+        const out = { x: p.x, y: p.y };
+        for (const key of ['incoming', 'outgoing']) {
+            const h = p[key];
+            if (h == null) continue;
+            if (!between(h.x, -a.sizeX, a.sizeX) || !between(h.y, -a.sizeY, a.sizeY)) throw new Error('Curve handle outside its range');
+            out[key] = { x: h.x, y: h.y };
+        }
+        return out;
+    });
+}
+
+// One compact shared brush command produces one global undo step. All work and
+// validation finish before touching the host's palette, material grid or records.
+export function prepareCurve(a, c, textureIndex) {
+    const { id, base, version } = c.curve;
+    if (!identifier(id) || !identifier(version) || version === base) throw new Error('Invalid curve identity');
+    const old = a.paintCurves.find(s => s.id === id);
+    if ((old?.version ?? null) !== base) throw new Error('This curve changed. Reopen it to edit the current version.');
+    if (!old && a.paintCurves.length >= 128) throw new Error('This area already has 128 editable curves');
+    const anchors = validate(a, c.curve.anchors);
+    if (
+        old &&
+        old.texture === c.texture &&
+        old.radius === c.radius &&
+        old.strength === c.strength &&
+        JSON.stringify(old.anchors) === JSON.stringify(anchors)
+    )
+        return Object.assign(() => {}, { noop: true });
+    const core = paintRadius(c.radius, c.strength);
+    const points = sampleCurve(anchors, Math.min(2.5, core), a);
+    if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000) throw new Error('Curve too large. Use a shorter or narrower section.');
+    const previous = new Map(),
+        oldIndex = a.palette.indexOf(old?.texture);
+    let end = 0,
+        length = 0;
+    for (const [start, count, under] of old?.runs ?? []) {
+        length += count;
+        if (
+            !Number.isInteger(start) ||
+            !Number.isInteger(count) ||
+            !Number.isInteger(under) ||
+            under < -1 ||
+            under >= a.palette.length ||
+            start < end ||
+            count < 1 ||
+            start + count > a.materials.length ||
+            length > 100000
+        )
+            throw new Error('Invalid saved curve footprint');
+        end = start + count;
+        for (let k = start; k < start + count; k++) previous.set(k, a.materials[k] === oldIndex ? under : -1);
+    }
+    const covered = new Set();
+    for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
+    if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
+    const runs = [],
+        writable = new Set();
+    for (const k of Array.from(covered).sort((x, y) => x - y)) {
+        const under = previous.get(k) ?? a.materials[k];
+        const tail = runs.at(-1);
+        if (tail && k === tail[0] + tail[1] && tail[2] === under) tail[1]++;
+        else runs.push([k, 1, under]);
+        if (under >= 0) writable.add(k);
+    }
+    return () => {
+        const index = textureIndex();
+        for (const [k, under] of previous) if (!covered.has(k) && under >= 0) a.materials[k] = under;
+        for (const k of writable) a.materials[k] = index;
+        const updated = { id, version, anchors, radius: c.radius, strength: c.strength, texture: c.texture, runs };
+        protectPaintCurves(a, writable, id);
+        a.paintCurves = old ? a.paintCurves.map(s => (s.id === id ? updated : s)) : [...a.paintCurves, updated];
+    };
+}
