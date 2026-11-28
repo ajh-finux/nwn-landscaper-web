@@ -424,7 +424,7 @@ export class Area {
             name: this.name,
             tiles: this.tiles,
             tilesY: this.tilesY,
-            heights: toBase64(new Uint8Array(this.heights.buffer.slice(0))),
+            heights: toBase64(new Uint8Array(this.heights.buffer, this.heights.byteOffset, this.heights.byteLength)),
             materials: toBase64(this.materials),
             palette: this.palette,
             atmosphere: this.atmosphere,
@@ -477,12 +477,14 @@ export class Area {
 }
 
 function toBase64(bytes) {
+    if (bytes.toBase64 && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) return bytes.toBase64();
     let bin = '';
     for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode(...bytes.subarray(k, k + 0x8000));
     return btoa(bin);
 }
 
 function fromBase64(text) {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
     const bin = atob(text);
     const bytes = new Uint8Array(bin.length);
     for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);

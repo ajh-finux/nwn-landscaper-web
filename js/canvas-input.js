@@ -7,10 +7,42 @@ import { placementSettings } from './place.js';
 import { scatterMix } from './scatter.js';
 import { entranceSettings } from './entrancetool.js';
 import { nearest } from './entrance.js';
+import { paintRadius } from './tools.js';
 export function canvasInput(ctx, send) {
     let drag = null,
         pointer = null,
         polygon = [];
+    let paint = null,
+        paintAnchor = null;
+    function flushPaint() {
+        if (paint.points.length) send({ ...drag, points: paint.points });
+        paint.points = [];
+        paint.extent = 0;
+    }
+    function addPaint(x, y) {
+        const distance = paint.last ? Math.hypot(x - paint.last.x, y - paint.last.y) : 0;
+        // Each brush command accepts up to 64 points over a 64 metre path.
+        if (paint.points.length === 64 || paint.extent + distance > 63) flushPaint();
+        if (paint.points.length) paint.extent += distance;
+        paint.last = { x, y, dt: 0.1 };
+        paint.points.push(paint.last);
+    }
+    function tracePaint(p, finish = false) {
+        if (!p) return;
+        if (!paint.last) {
+            addPaint(p.x, p.y);
+            return;
+        }
+        const from = paint.last,
+            distance = Math.hypot(p.x - from.x, p.y - from.y),
+            spacing = paintRadius(drag.radius, drag.strength);
+        if (!distance || (!finish && distance < spacing)) return;
+        const steps = Math.ceil(distance / spacing);
+        for (let i = 1; i < steps; i++) {
+            addPaint(from.x + (p.x - from.x) * (i / steps), from.y + (p.y - from.y) * (i / steps));
+        }
+        addPaint(p.x, p.y);
+    }
     const floorTexture = () =>
         ctx.library.byId.get(ctx.paintTexture())?.category === 'Floors'
             ? ctx.paintTexture()
@@ -44,9 +76,21 @@ export function canvasInput(ctx, send) {
     }
     return {
         release() {
+            if (paint) {
+                tracePaint(pointer, true);
+                flushPaint();
+                paintAnchor = paint.last;
+            }
+            paint = null;
             drag = null;
         },
+        resetPaint() {
+            paintAnchor = null;
+            if (paint) drag = null;
+            paint = null;
+        },
         cancel() {
+            this.resetPaint();
             drag = null;
             polygon = [];
             ctx.thingsTool.draft = null;
@@ -58,6 +102,7 @@ export function canvasInput(ctx, send) {
                 radius = Math.min(25, +ctx.sizeIn.value),
                 strength = +ctx.strengthIn.value;
             if (tool === 'paint' && (ctx.picking() || e.altKey)) {
+                this.resetPaint();
                 drag = null;
                 ctx.setPicking(false);
                 ctx.pickTexture(p);
@@ -75,7 +120,13 @@ export function canvasInput(ctx, send) {
                     level,
                     ...(tool === 'paint' ? { texture: ctx.paintTexture() } : tool === 'dig' ? { texture: floorTexture() } : {}),
                 };
-                this.dab();
+                if (tool === 'paint') {
+                    paint = { points: [], extent: 0, last: null };
+                    if (e.shiftKey && paintAnchor) {
+                        tracePaint(paintAnchor);
+                        this.release();
+                    } else tracePaint(p);
+                } else this.dab();
                 return true;
             }
             if (tool === 'water') {
@@ -134,13 +185,21 @@ export function canvasInput(ctx, send) {
             return false;
         },
         move(e, p) {
-            if (p) pointer = p;
+            if (paint) {
+                if (p) tracePaint(p);
+                else if (pointer) {
+                    tracePaint(pointer, true);
+                    flushPaint();
+                    paint.last = null;
+                }
+                pointer = p;
+            } else if (p) pointer = p;
             if (drag?.type === 'water') drag.endY = e.clientY;
         },
         up() {
             if (!drag) return;
             const d = drag;
-            drag = null;
+            this.release();
             if (d.type === 'water')
                 send({
                     type: 'water',
@@ -173,6 +232,10 @@ export function canvasInput(ctx, send) {
                 });
         },
         dab() {
+            if (paint) {
+                flushPaint();
+                return;
+            }
             if (drag?.type === 'brush' && pointer) send({ ...drag, points: [{ x: pointer.x, y: pointer.y, dt: 0.1 }] });
             if (drag?.type === 'scatter' && pointer)
                 send({

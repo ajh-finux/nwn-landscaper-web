@@ -86,11 +86,12 @@ export class CanvasDocument {
             finite(extent, 0, 64, 'stroke extent in metres');
         } else if (!edit && !['undo', 'redo'].includes(c.type)) throw new Error('unsupported shared command');
         const before = a.snapshot();
+        const painting = c.type === 'brush' && c.tool === 'paint';
         let changed = true;
         if (c.type === 'undo') changed = a.undo();
         else if (c.type === 'redo') changed = a.redo();
         else {
-            a.beginStroke(before);
+            if (!painting) a.beginStroke(before);
             if (edit) edit();
             else if (c.type === 'move') {
                 const bearing = c.bearing ?? object.bearing ?? 0;
@@ -115,9 +116,12 @@ export class CanvasDocument {
             } else for (const pt of c.points) stamp(a, c.tool, pt.x, pt.y, c.radius, c.strength, pt.dt);
         }
         if (!changed) return { changed: false };
-        a.floodWater();
         a.noteChange(before);
         const rect = a.lastChange.rect;
+        if (painting) {
+            if (!rect && a.palette.length === before.p.length) return { changed: false };
+            a.beginStroke(before);
+        } else a.floodWater();
         const heights = [],
             materials = [];
         if (rect)
@@ -158,6 +162,7 @@ export class CanvasDocument {
     }
     patch(p) {
         const a = this.area;
+        const before = a.snapshot();
         if (p.rect) {
             let k = 0;
             for (let j = p.rect.j0; j <= p.rect.j1; j++)
@@ -167,7 +172,6 @@ export class CanvasDocument {
                     k++;
                 }
         }
-        const before = a.snapshot();
         for (const key of [
             'palette',
             'water',
@@ -187,9 +191,6 @@ export class CanvasDocument {
         a.things = copy(p.things);
         a.originals = copy(p.originals);
         a.noteChange(before);
-        a.lastChange.rect = p.rect || a.lastChange.rect;
-        a.lastChange.heights = p.rect;
-        a.lastChange.shadow ||= !!p.rect;
         a.floodWater();
     }
 }

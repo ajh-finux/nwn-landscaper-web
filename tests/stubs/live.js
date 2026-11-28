@@ -5,3 +5,5 @@
 
 /** Asks for no check. */
 export function checkSoon() {}
+
+export const live = { on: false };

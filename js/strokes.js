@@ -184,6 +184,12 @@ export function initStrokes(c) {
         };
 
     canvas = ctx.view.renderer.domElement;
+    // Shared editing consumes drag events in capture. Track the ring before either editor handles the gesture.
+    const trackPointer = e => {
+        mouse = { x: e.clientX, y: e.clientY };
+    };
+    canvas.addEventListener('pointerdown', trackPointer, true);
+    canvas.addEventListener('pointermove', trackPointer, true);
 
     canvas.addEventListener('pointerdown', e => {
         // Moving, turning or sizing the selected object: a click keeps it, a right click cancels.
@@ -226,7 +232,6 @@ export function initStrokes(c) {
                 return;
             }
         }
-        mouse = { x: e.clientX, y: e.clientY };
         const p = ctx.view.pick(e.clientX, e.clientY);
         if (!p) {
             dbg.note = '(down missed the terrain)';
@@ -391,7 +396,6 @@ export function initStrokes(c) {
     });
 
     canvas.addEventListener('pointermove', e => {
-        mouse = { x: e.clientX, y: e.clientY };
         // A marker you can click shows a pointer, whichever tool is on.
         if (
             ctx.tool() !== 'things' &&
