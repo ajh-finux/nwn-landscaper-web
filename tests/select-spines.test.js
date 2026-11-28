@@ -8,7 +8,7 @@ const { Area } = await import('../js/area.js');
 const { CanvasDocument } = await import('../js/canvas-document.js');
 const { paintCurveEditor } = await import('../js/paint-curve-editor.js');
 const { selectSpines, roadSpines, waterHandles } = await import('../js/select-spines.js');
-const { sampleCurve } = await import('../js/paint-curve.js');
+const { handles, sampleCurve } = await import('../js/paint-curve.js');
 const { TOOLS } = await import('../js/tools.js');
 const { ICONS } = await import('../js/icons.js');
 const THREE = await import('three');
@@ -212,4 +212,33 @@ test('remapped road node keys edit only the preview and cancel preserves map and
         assert.equal(f.a.undoStack.length, steps);
         assert.equal(f.sent.length, 0);
     });
+});
+
+test('real Vector2 road handles follow terrain height instead of the Vector2 height alias', () => {
+    const f = fixture();
+    for (let j = 0; j < f.a.ny; j++) for (let i = 0; i < f.a.nx; i++) f.a.heights[j * f.a.nx + i] = 3 + i * 0.03 + j * 0.02;
+    const north = f.a.paintCurves.find(curve => curve.id === 'north');
+    const control = handles(north.anchors, 0).outgoing;
+    assert(control instanceof THREE.Vector2);
+    assert.equal(control.height, control.y); // Three exposes y through this getter.
+    const before = structuredClone(f.a.toJSON()),
+        steps = f.a.undoStack.length;
+    f.selection.refresh();
+    let vertices = 0;
+    for (const child of f.scene.children[0].children) {
+        const positions = child.geometry.getAttribute('position');
+        for (let i = 0; i < positions.count; i++) {
+            const x = positions.getX(i),
+                y = f.a.sizeY - positions.getZ(i);
+            const expected = f.a.heightAt(x, y) + 0.18;
+            assert(
+                Math.abs(positions.getY(i) - expected) < 1e-5,
+                `Road vertex at ${x},${y} has height ${positions.getY(i)}; expected ${expected}`,
+            );
+            vertices++;
+        }
+    }
+    assert(vertices > 20);
+    assert.deepEqual(f.a.toJSON(), before);
+    assert.equal(f.a.undoStack.length, steps);
 });

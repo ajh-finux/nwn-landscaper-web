@@ -18,8 +18,11 @@ export function roadSpines(ctx, editor) {
                 const h = handles(curve.anchors, i);
                 for (const part of ['incoming', 'outgoing']) {
                     if (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1) continue;
-                    lines.push([curve.anchors[i], h[part]]);
-                    markers.push(h[part]);
+                    // Vector2.height aliases its y coordinate; overlay points use
+                    // height only for an explicit elevation, as water seeds do.
+                    const point = { x: h[part].x, y: h[part].y };
+                    lines.push([curve.anchors[i], point]);
+                    markers.push(point);
                 }
             }
             return {
