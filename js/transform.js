@@ -11,6 +11,7 @@
 //
 // Everything goes through one `begin(mode, axis)`; the handles call it with the button held.
 
+import { bindings } from './keybindings.js';
 import * as THREE from 'three';
 
 const SNAP_MOVE = 0.5; // m
@@ -220,11 +221,11 @@ export class Transformer {
     key(e) {
         if (!this.mode) return false;
         const k = e.key;
-        if (k === 'Escape') {
+        if (bindings.is('cancel', e)) {
             this.cancel();
             return true;
         }
-        if (k === 'Enter') {
+        if (bindings.is('confirm', e)) {
             this.confirm();
             return true;
         }

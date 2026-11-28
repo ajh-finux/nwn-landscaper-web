@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
+import { bindings } from './keybindings.js';
 import * as THREE from 'three';
 import { paintRadius } from './tools.js';
 import { $, el, say } from './dom.js';
@@ -334,12 +335,20 @@ export function paintCurveEditor(ctx, submit) {
         },
         key(e) {
             if (!enabled || !anchors.length || !editing()) return false;
-            if (e.key === 'Enter') {
+            if (bindings.is('curve.add', e) && !addNode.disabled) {
+                addNode.click();
+                return true;
+            }
+            if (bindings.is('curve.remove', e) && !removeNode.disabled) {
+                removeNode.click();
+                return true;
+            }
+            if (bindings.is('confirm', e)) {
                 if (anchors.length < 2) say('Click a second anchor to apply the curve.');
                 else commit();
                 return true;
             }
-            if (e.key === 'Escape') {
+            if (bindings.is('cancel', e)) {
                 clear();
                 return true;
             }

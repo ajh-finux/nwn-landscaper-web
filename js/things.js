@@ -6,6 +6,7 @@
 // (tag, name, scripts, variables). The area keeps them in `area.things`; landscaper writes them into the
 // area's GIT on export. Blueprints (what a creature, door or sound is) are searched on the server.
 
+import { bindings } from './keybindings.js';
 import { shared } from './canvas-state.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { creaturePreview, itemPreview, modelPreview } from './preview.js';
@@ -650,7 +651,7 @@ export class ThingsTool {
         const t = this.selected();
         if (t)
             this.ctx.say(
-                `${t.name || t.label || t.blueprint || t.tag || t.kind}: drag to move · Q/E to turn · Delete to remove${t.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
+                `${t.name || t.label || t.blueprint || t.tag || t.kind}: drag to move · ${bindings.label('selection.left')} / ${bindings.label('selection.right')} to turn · ${bindings.label('selection.delete')} to remove${t.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
             );
     }
 
@@ -659,17 +660,17 @@ export class ThingsTool {
         const t = this.selected();
         if (this.selectedKey && !this.draft) {
             const g = this.ghosts().find(x => x.key === this.selectedKey);
-            if (e.key === 'Escape') {
+            if (bindings.is('cancel', e)) {
                 this.selectedKey = null;
                 this.refresh();
                 return true;
             }
-            if (g && (e.key === 'Delete' || e.key === 'Backspace')) {
+            if (g && bindings.is('selection.delete', e)) {
                 this.takeOut(g.key);
                 return true;
             }
-            const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
-            if (g && turn && !e.ctrlKey && !e.metaKey) {
+            const turn = bindings.is('selection.left', e) ? Math.PI / 12 : bindings.is('selection.right', e) ? -Math.PI / 12 : null;
+            if (g && turn) {
                 const a = this.area();
                 a.beginStroke();
                 // (keeping a reshaped outline)
@@ -678,11 +679,11 @@ export class ThingsTool {
                 return true;
             }
         }
-        if (e.key === 'Enter' && this.draft) {
+        if (bindings.is('confirm', e) && this.draft) {
             this.finishDraft();
             return true;
         }
-        if (e.key === 'Escape') {
+        if (bindings.is('cancel', e)) {
             if (this.cancelDraft()) return true;
             if (t) {
                 this.selectedId = null;
@@ -692,12 +693,12 @@ export class ThingsTool {
             return false;
         }
         if (!t) return false;
-        if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (bindings.is('selection.delete', e)) {
             this.remove(t);
             return true;
         }
-        const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
-        if (turn && !e.ctrlKey && !e.metaKey) {
+        const turn = bindings.is('selection.left', e) ? Math.PI / 12 : bindings.is('selection.right', e) ? -Math.PI / 12 : null;
+        if (turn) {
             this.area().beginStroke();
             t.bearing = round((t.bearing ?? 0) + turn, 3);
             this.changed();

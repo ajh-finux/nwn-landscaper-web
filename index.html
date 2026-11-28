@@ -48,6 +48,7 @@
             </div>
         </div>
         <div id="areaInfo"></div>
+        <button type="button" class="top-btn" id="btnKeybindings" title="Help and keybinding settings (F1)">Help / Keys</button>
         <button type="button" class="top-btn" id="btnCanvas">Shared canvas</button>
         <div class="menu" id="menuArea">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Area</button>
@@ -436,6 +437,18 @@
                 <button type="button" id="importGo" class="primary" disabled>Import</button>
             </div>
         </form>
+    </dialog>
+
+    <dialog id="keybindingsDialog" aria-labelledby="keybindingsTitle">
+        <h2 id="keybindingsTitle">Help and keybindings</h2>
+        <p class="note">Settings belong to this user in this browser. Shortcuts apply with the map focused; text fields keep native editing shortcuts. Ctrl also means Cmd on macOS.</p>
+        <p class="note">Edit key names, optionally with Ctrl, Alt or Shift, separated by commas (for example Ctrl+Y, Ctrl+Shift+Z). Leave blank to disable. Context shortcuts override tool shortcuts only in their listed context.</p>
+        <p class="note">F1 and reload safeguards stay fixed. Browser navigation and clipboard shortcuts cannot be reassigned.</p>
+        <table class="keybindings-table"><thead><tr><th scope="col">Action</th><th scope="col">Shortcuts</th><th scope="col">Availability</th></tr></thead><tbody id="keybindingRows"></tbody></table>
+        <h3>Mouse and context controls (fixed)</h3>
+        <table class="keybindings-table"><thead><tr><th scope="col">Input</th><th scope="col">Action</th><th scope="col">Availability</th></tr></thead><tbody id="fixedBindingRows"></tbody></table>
+        <p id="keybindingMessage" class="note" role="status" aria-live="polite"></p>
+        <div class="dialog-buttons"><button type="button" id="keybindingsDefaults">Restore defaults</button><button type="button" id="keybindingsApply" class="primary">Apply</button><button type="button" data-close="keybindingsDialog">Close</button></div>
     </dialog>
 
     <div id="ctxMenu" class="menu-list ctx" hidden></div>

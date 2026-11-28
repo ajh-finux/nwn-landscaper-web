@@ -4,6 +4,7 @@
 import { Area } from './area.js';
 import { CanvasDocument } from './canvas-document.js';
 import { shared } from './canvas-state.js';
+import { textFocus } from './keybindings.js';
 import { api, failure } from './api.js';
 import { $, say, store } from './dom.js';
 import { flushSave } from './save.js';
@@ -692,7 +693,7 @@ export async function initCanvas(ctx) {
     document.addEventListener(
         'keydown',
         e => {
-            if ((!shared.active && ctx.tool() !== 'select') || e.target.closest?.('input,textarea,select,dialog')) return;
+            if ((!shared.active && ctx.tool() !== 'select') || textFocus(e)) return;
             try {
                 if (selection.key(e) || curve.key(e) || inputs.key(e)) {
                     e.preventDefault();

@@ -9,6 +9,8 @@
 // autosave (save.js), the live path check (live.js), New area (newarea.js), and Export and Check paths (export.js).
 
 import { shared } from './canvas-state.js';
+import { bindings, textFocus } from './keybindings.js';
+import { initKeybindingSettings } from './keybindings-ui.js';
 import { initCanvas } from './canvas.js';
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
@@ -74,6 +76,7 @@ if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) {
 const view = new View($('viewport'));
 let area = null;
 let tool = 'raise';
+let keySettings = null;
 
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
@@ -84,10 +87,10 @@ for (const [id, t] of Object.entries(TOOLS)) {
     const b = document.createElement('button');
     b.className = 'tool';
     b.dataset.tool = id;
-    b.title = `${t.hint} (${t.key})`;
+    b.title = `${t.hint} (${bindings.label(`tool.${id}`)})`;
     const icon = el('span', { className: 'icon' });
     setIcon(icon, id);
-    b.append(icon, el('span', { textContent: t.label }), el('span', { className: 'key', textContent: t.key }));
+    b.append(icon, el('span', { textContent: t.label }), el('span', { className: 'key', textContent: bindings.label(`tool.${id}`) }));
     b.onclick = () => selectTool(id);
     $('toolButtons').appendChild(b);
 }
@@ -531,6 +534,7 @@ async function loadMe() {
             engine.up = false; // (a file server that answers every path with the page)
         }
     } else engine.up = false; // no engine: stopped (503 from api()), or a plain file server (404)
+    keySettings?.load(me);
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
     showWho();
@@ -675,34 +679,16 @@ initExport(editor);
 // The report box (report.js).
 initReport();
 
-const STEP = Math.PI / 36; // 5 degrees
-function cameraKey(e) {
-    const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
-    if (arrow) {
-        if (e.shiftKey) view.orbitBy(-arrow[0] * STEP, -arrow[1] * STEP);
-        else view.panBy(arrow[0], arrow[1]);
-        return true;
-    }
-    if (e.key === '+' || e.key === '=') {
-        view.zoomBy(0.88);
-        return true;
-    }
-    if (e.key === '-' || e.key === '_') {
-        view.zoomBy(1 / 0.88);
-        return true;
-    }
-    if (e.key === 'Home') {
-        view.topDown();
-        return true;
-    }
-    return false;
-}
-
-// Capture reload keys before the chat draft stops key propagation. A shared host stays open.
+const STEP = Math.PI / 36;
+// Capture F1 and reload before the chat draft stops key propagation.
 window.addEventListener(
     'keydown',
     e => {
-        if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) {
+        if (bindings.is('help', e)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (!$('keybindingsDialog').open) keySettings.show();
+        } else if (bindings.is('reload', e)) {
             e.preventDefault();
             e.stopImmediatePropagation();
             reloadEditor();
@@ -712,17 +698,8 @@ window.addEventListener(
 );
 
 window.addEventListener('keydown', e => {
-    // Not while typing or choosing (a box, a list, a text area, an editor, a dialog).
-    if (e.target.closest?.('input, select, textarea, dialog, [contenteditable]:not([contenteditable="false"])')) return;
-    // Letters work with Caps Lock on: the shortcuts compare lower case (Ctrl+Shift+Z still reads e.key's capital).
-    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    // The camera: arrows move along the ground, Shift+arrows turn the view, + and - zoom, Home looks straight down (F frames).
-    if (!transformer.active && !e.ctrlKey && !e.metaKey && !e.altKey && cameraKey(e)) {
-        e.preventDefault();
-        return;
-    }
-    // Escape closes Sky & fog, which lies over the tools' panels.
-    if (e.key === 'Escape' && skyOpen) {
+    if (textFocus(e)) return;
+    if (bindings.is('cancel', e) && skyOpen) {
         skyOpen = false;
         updatePanels();
         return;
@@ -735,89 +712,53 @@ window.addEventListener('keydown', e => {
         if (transformer.key(e)) e.preventDefault();
         return;
     }
-    if (
-        shared.active &&
-        ![
-            '1',
-            '2',
-            '3',
-            '4',
-            '5',
-            '6',
-            '7',
-            '8',
-            '9',
-            '0',
-            't',
-            'v',
-            'p',
-            'd',
-            'r',
-            'z',
-            'y',
-            'q',
-            'e',
-            'Delete',
-            'Backspace',
-            'Escape',
-        ].includes(key)
-    )
-        return;
-    // The selected placeable (Place tool).
     if (tool === 'place' && view.selected) {
-        const start = { g: 'move', r: 'rotate', s: 'scale' }[e.key.toLowerCase()];
-        if (start && !shared.active && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const transform = bindings.match(e, 'place', shared.active);
+        if (transform) {
             e.preventDefault();
-            transformer.begin(start);
+            transformer.begin(transform.id.split('.')[1]);
             return;
         }
-        const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
-        if (turn) {
-            changeSelected(o => {
-                o.bearing += turn;
-            });
-            return;
-        }
-        if (e.key === 'Delete' || e.key === 'Backspace') {
+        const selected = bindings.match(e, 'selection', shared.active);
+        if (selected) {
             e.preventDefault();
-            removeObject(view.selected);
+            if (selected.id === 'selection.delete') removeObject(view.selected);
+            else
+                changeSelected(o => {
+                    o.bearing += selected.id === 'selection.left' ? Math.PI / 12 : -Math.PI / 12;
+                });
             return;
         }
-        if (e.key === 'Escape') {
+        if (bindings.is('cancel', e)) {
             selectObject(null);
             return;
         }
     }
-    // (no other tool while a stroke is under way: it keeps the tool it started with)
-    const t = !e.ctrlKey && !e.metaKey && !e.altKey && !currentStroke() && Object.entries(TOOLS).find(([, v]) => v.key === key);
-    if (e.key === 'Escape' && picking) setPicking(false);
-    else if (key === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey && !currentStroke()) {
+    if (bindings.is('cancel', e) && picking) {
+        setPicking(false);
+        return;
+    }
+    const action = bindings.match(e, 'editor', shared.active);
+    if (!action) return;
+    if ((action.tool || action.id === 'picker') && currentStroke()) return;
+    e.preventDefault();
+    if (action.tool) selectTool(action.tool);
+    else if (action.camera) {
+        if (action.camera === 'pan') view.panBy(action.x, action.y);
+        else if (action.camera === 'orbit') view.orbitBy(-action.x * STEP, -action.y * STEP);
+        else if (action.camera === 'in') view.zoomBy(0.88);
+        else if (action.camera === 'out') view.zoomBy(1 / 0.88);
+        else view.topDown();
+    } else if (action.id === 'picker') {
         selectTool('paint');
         setPicking(true);
-    } else if (t) selectTool(t[0]);
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'z') {
-        e.preventDefault();
-        $('btnUndo').click();
-    } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (e.shiftKey && key === 'z'))) {
-        e.preventDefault();
-        $('btnRedo').click();
-    } else if (e.key === '[') {
-        sizeIn.value = +sizeIn.value - 1;
+    } else if (action.id === 'brush.smaller' || action.id === 'brush.larger') {
+        sizeIn.value = +sizeIn.value + (action.id === 'brush.smaller' ? -1 : 1);
         showSliders();
-    } else if (e.key === ']') {
-        sizeIn.value = +sizeIn.value + 1;
-        showSliders();
-    } else if (e.ctrlKey || e.metaKey || e.altKey) {
-        /* the browser's own (Ctrl+F, Ctrl+N, Ctrl+O...) */
-    } else if (key === 'w') $('btnWalk').click();
-    else if (key === 'l') $('btnSky').click();
-    else if (key === 'n' || key === 'o') {
-        // (not typed into the dialog's first box as well)
-        e.preventDefault();
-        $(key === 'n' ? 'btnNew' : 'btnOpen').click();
-    } else if (key === 'f') view.frame();
-    else if (key === 'm') $('btnMarkers').click();
+    } else if (action.id === 'frame') view.frame();
+    else if (action.element) $(action.element).click();
 });
+keySettings = initKeybindingSettings();
 
 // The area last open: from landscaper, or this browser if it couldn't take it.
 // (loadMe loads the texture library when the engine answers: showEngine)

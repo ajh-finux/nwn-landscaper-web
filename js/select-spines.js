@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
+import { bindings } from './keybindings.js';
 import * as THREE from 'three';
 import { SPACING } from './area.js';
 import { handles, sampleCurve } from './paint-curve.js';
@@ -188,7 +189,7 @@ export function selectSpines(ctx, providers) {
             return hit ? true : 'empty';
         },
         key(e) {
-            if (ctx.tool() !== 'select' || e.key !== 'Escape') return false;
+            if (ctx.tool() !== 'select' || !bindings.is('cancel', e)) return false;
             clear();
             refresh();
             return true;

@@ -190,3 +190,26 @@ test('water shows real seed/bounds and level without creating a fictitious centr
     $('selectionWaterEdit').onclick();
     assert.equal(f.ctx.tool(), 'water');
 });
+
+test('remapped road node keys edit only the preview and cancel preserves map and undo', t => {
+    const f = fixture(),
+        before = structuredClone(f.a.toJSON()),
+        steps = f.a.undoStack.length;
+    return import('../js/keybindings.js').then(({ bindings }) => {
+        const previous = bindings.serialize();
+        t.after(() => bindings.load(previous));
+        bindings.apply({ 'curve.add': ['Ctrl+j'], 'curve.remove': ['Ctrl+k'] });
+        $('paintCurveAddNode').click = () => $('paintCurveAddNode').onclick();
+        $('paintCurveRemoveNode').click = () => $('paintCurveRemoveNode').onclick();
+        f.selection.down(f.event(12, 20));
+        assert.equal(f.editor.key({ key: 'j', ctrlKey: true }), true);
+        assert.equal($('paintCurveRemoveNode').disabled, false);
+        assert.equal(f.editor.key({ key: 'j' }), false);
+        assert.equal(f.editor.key({ key: 'k', ctrlKey: true }), true);
+        assert.equal($('paintCurveRemoveNode').disabled, true);
+        f.editor.key({ key: 'Escape' });
+        assert.deepEqual(f.a.toJSON(), before);
+        assert.equal(f.a.undoStack.length, steps);
+        assert.equal(f.sent.length, 0);
+    });
+});

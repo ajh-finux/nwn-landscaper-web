@@ -4,6 +4,7 @@
 // The Place tool: placeables found by a search and put down one at a time (baked into the tiles or as game objects), and the
 // selected one moved, turned, sized or removed (G / R / S, the handles, the numbers in its panel).
 
+import { bindings } from './keybindings.js';
 import { shared } from './canvas-state.js';
 import { ModelLibrary } from './models.js';
 import { Transformer } from './transform.js';
@@ -131,7 +132,7 @@ export function selectObject(o) {
         showPlaceMode(o.baked !== false);
         $('placeSolid').checked = o.solid !== false;
         say(
-            `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · G move · R turn · S size (or the handles) · Q/E turn 15° · Delete removes · Esc deselects`,
+            `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${bindings.label('place.move')} move · ${bindings.label('place.rotate')} turn · ${bindings.label('place.scale')} size (or the handles) · ${bindings.label('selection.left')} / ${bindings.label('selection.right')} turn 15° · ${bindings.label('selection.delete')} removes · Esc deselects`,
         );
     } else {
         say('');

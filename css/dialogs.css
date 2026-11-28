@@ -98,3 +98,36 @@ dialog div:where(.dialog-buttons) button.primary {
     border-radius: 8px;
     white-space: pre-wrap;
 }
+
+#keybindingsDialog {
+    width: min(960px, calc(100vw - 72px));
+    max-height: calc(100vh - 80px);
+    overflow: auto;
+}
+.keybindings-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.keybindings-table th,
+.keybindings-table td {
+    padding: 8px;
+    border-bottom: 1px solid var(--panel-2);
+    text-align: left;
+}
+.keybindings-table th {
+    font-weight: 600;
+}
+.keybindings-table td:nth-child(2) {
+    min-width: 170px;
+}
+.keybindings-table input {
+    box-sizing: border-box;
+    min-width: 170px;
+}
+#keybindingsDialog .dialog-buttons {
+    position: sticky;
+    bottom: -22px;
+    padding: 12px 0;
+    background: var(--panel);
+}

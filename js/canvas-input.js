@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Translate each contributor's controls into the same API commands as the AI.
+import { bindings } from './keybindings.js';
 import { $ } from './dom.js';
 import { placementSettings } from './place.js';
 import { scatterMix } from './scatter.js';
@@ -258,11 +259,11 @@ export function canvasInput(ctx, send) {
         finishShape,
         key(e) {
             if (!polygon.length) return false;
-            if (e.key === 'Enter') {
+            if (bindings.is('confirm', e)) {
                 finishShape();
                 return true;
             }
-            if (e.key === 'Escape') {
+            if (bindings.is('cancel', e)) {
                 this.cancel();
                 ctx.thingsTool.refresh();
                 return true;
