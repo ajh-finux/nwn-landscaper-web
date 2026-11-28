@@ -92,8 +92,10 @@ const splatFragment = layers => `
 function terrainSampler(layers) {
     return `
         ${layers.length ? `uniform sampler2D uGround[${layers.length}]; uniform vec2 uGroundSize[${layers.length}];` : ''}
+        uniform bool uShowImportedBase;
         ${layers.map((_, i) => `vec4 ground${i};`).join('\n')}
         vec4 terrainSample(float layer, vec2 uv) {
+            ${layers.includes(0) ? 'if (layer == 0.0 && !uShowImportedBase) return vec4(0.31, 0.48, 0.20, 1.0);' : ''}
             ${layers.map((layer, i) => `if (layer == ${layer}.0) return ground${i};`).join('\n')}
             return texture(uTex, vec3(uv, layer));
         }`;
@@ -142,6 +144,7 @@ export class View {
         this.renderer.localClippingEnabled = true;
         // Imported tiles' roofs and upper floors: cut away above this height (null: whole).
         this.cut = null;
+        this.showLegacyTileDetails = true;
         this.cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
         this.renderer.setPixelRatio(window.devicePixelRatio);
         this.renderer.setClearColor(0x1d2228);
@@ -184,6 +187,7 @@ export class View {
             uN: { value: new THREE.Vector2(2, 2) },
             uSize: { value: new THREE.Vector2(1, 1) },
             uTextured: { value: false },
+            uShowImportedBase: { value: true },
             // Baked shadows (shade.js): a grid SHADE_STEP apart over the area.
             uShade: { value: null },
             uShadeCells: { value: new THREE.Vector2(1, 1) },
@@ -740,6 +744,7 @@ export class View {
                 inst.rotation.y = o.bearing;
                 inst.scale.setScalar(o.scale);
                 inst.userData.object = o;
+                inst.visible = this.objectVisible(o);
                 group.add(inst);
                 this.addDecal(group, o, model.userData.flat);
                 if (o === this.selected) this.showSelection(inst);
@@ -855,6 +860,7 @@ export class View {
         mesh.renderOrder = 1;
         mesh.userData.object = o;
         mesh.userData.decal = true;
+        mesh.visible = this.objectVisible(o);
         group.add(mesh);
     }
 
@@ -874,9 +880,26 @@ export class View {
         inst.rotation.y = o.bearing;
         inst.scale.setScalar(o.scale);
         inst.userData.object = o;
+        inst.visible = this.objectVisible(o);
         group.add(inst);
         this.applyCut(inst);
         this.addDecal(group, o, model.userData.flat);
+    }
+
+    /** Replaces only the primary imported image with plain ground in this view. */
+    setImportedBaseImage(show) {
+        this.uniforms.uShowImportedBase.value = show;
+    }
+
+    /** Shows or hides imported tile scenery and its ground patches in this view only. */
+    setLegacyTileDetails(show) {
+        this.showLegacyTileDetails = show;
+        for (const c of this.objectGroup?.children ?? []) c.visible = this.objectVisible(c.userData.object);
+        this.select(this.selected);
+    }
+
+    objectVisible(o) {
+        return this.showLegacyTileDetails !== false || !o?.model?.startsWith('@import:');
     }
 
     /** Cuts the imported tiles' roofs and upper floors away above `h` metres (null: shows them whole). Only imported tile
@@ -1357,7 +1380,10 @@ export class View {
     pickObject(clientX, clientY) {
         if (!this.objectGroup) return null;
         this.aim(clientX, clientY);
-        const hit = this.raycaster.intersectObject(this.objectGroup, true)[0];
+        const hit = this.raycaster.intersectObjects(
+            this.objectGroup.children.filter(c => c.visible),
+            true,
+        )[0];
         let n = hit?.object;
         while (n && !n.userData.object) n = n.parent;
         return n?.userData.object ?? null;
@@ -1373,6 +1399,7 @@ export class View {
 
     /** The selection box round `inst`: one box, fitted again on each move of a drag (a new one each move kept its material). */
     showSelection(inst) {
+        if (!inst.visible) return;
         if (!this.selectionBox) {
             this.selectionBox = new THREE.BoxHelper(inst);
             this.scene.add(this.selectionBox);

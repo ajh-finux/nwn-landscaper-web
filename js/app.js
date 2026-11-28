@@ -451,6 +451,12 @@ initStrokes({
         }
         label();
     };
+    // A view-only inspection aid: never changes the shared area or its export.
+    $('showLegacyTiles').onchange = () => {
+        view.setLegacyTileDetails($('showLegacyTiles').checked);
+        if (view.selected && !view.objectVisible(view.selected)) selectObject(null);
+    };
+    $('showImportedBase').onchange = () => view.setImportedBaseImage($('showImportedBase').checked);
     // Imported buildings: cut the roofs and upper floors away to see inside (the height is kept in this browser).
     const cutOn = $('showCut'),
         cutH = $('cutHeight'),

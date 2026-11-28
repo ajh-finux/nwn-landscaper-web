@@ -80,3 +80,68 @@ test('named ground pictures keep their palette index, world UVs and lifetime acr
     assert.equal(slow.dispose.mock.callCount(), 1);
     assert.deepEqual(view.importLayers, []);
 });
+
+test('legacy tile preview hides meshes and patches without changing objects or original placeables', async () => {
+    const legacy = { id: 1, model: '@import:current:1816', x: 5, y: 5, z: 0, bearing: 0, scale: 1 };
+    const added = { id: 2, model: 'new_rock', x: 8, y: 5, z: 0, bearing: 0, scale: 1 };
+    const view = Object.create(View.prototype);
+    view.scene = new THREE.Scene();
+    view.originalPreviewGroup = new THREE.Group();
+    view.area = { sizeY: 20, sizeX: 20, heightAt: () => 0, objects: [legacy, added] };
+    const before = JSON.stringify(view.area.objects);
+    const model = new THREE.Group();
+    model.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
+    model.userData.flat = { decal: { file: 'patch.png', rect: [-1, -1, 1, 1] } };
+    const { promise, resolve } = Promise.withResolvers();
+    view.models = { group: () => promise, picture: () => new THREE.Texture() };
+    const loading = view.updateObjects();
+    view.setLegacyTileDetails(false);
+    resolve(model);
+    await loading;
+    const children = view.objectGroup.children;
+    assert.equal(children.length, 4);
+    for (const c of children) assert.equal(c.visible, c.userData.object === added);
+    assert.equal(view.originalPreviewGroup.visible, true);
+    view.aim = () => {};
+    view.raycaster = {
+        intersectObjects: candidates => {
+            assert.ok(candidates.every(c => c.userData.object === added));
+            return [{ object: candidates[0].children[0] }];
+        },
+    };
+    assert.equal(view.pickObject(0, 0), added);
+    view.setLegacyTileDetails(true);
+    assert.ok(children.every(c => c.visible));
+    view.select(legacy);
+    assert.equal(view.selectionBox.visible, true);
+    view.setLegacyTileDetails(false);
+    assert.equal(view.selectionBox.visible, false);
+    view.moveObject(legacy);
+    assert.equal(view.selectionBox.visible, false);
+    assert.ok(view.objectGroup.children.filter(c => c.userData.object === legacy).every(c => !c.visible));
+    view.models.group = async () => model;
+    const another = { ...legacy, id: 3 };
+    view.area.objects.push(another);
+    await view.addObject(another);
+    assert.ok(view.objectGroup.children.filter(c => c.userData.object === another).every(c => !c.visible));
+    assert.equal(JSON.stringify(view.area.objects.slice(0, 2)), before);
+});
+
+test('imported base preview affects only an imported layer zero and keeps other paint layers', () => {
+    const view = Object.create(View.prototype);
+    view.uniforms = { uShowImportedBase: { value: true } };
+    const shaderFor = layers => {
+        view.importLayers = layers;
+        const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <common>\n#include <color_fragment>' };
+        view.splatMaterial().onBeforeCompile(shader);
+        return shader;
+    };
+    const shader = shaderFor([0, 4]);
+    assert.match(shader.fragmentShader, /if \(layer == 0\.0 && !uShowImportedBase\)/);
+    assert.match(shader.fragmentShader, /if \(layer == 4\.0\) return ground1/);
+    assert.equal(shader.uniforms.uShowImportedBase.value, true);
+    view.setImportedBaseImage(false);
+    assert.equal(shader.uniforms.uShowImportedBase.value, false);
+    assert.doesNotMatch(shaderFor([4]).fragmentShader, /layer == 0\.0 && !uShowImportedBase/);
+    assert.match(shaderFor([4]).fragmentShader, /return texture\(uTex, vec3\(uv, layer\)\)/);
+});
