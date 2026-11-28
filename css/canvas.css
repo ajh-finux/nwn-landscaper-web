@@ -183,3 +183,16 @@ body.canvas-chat-open {
     overflow: hidden;
     z-index: 0;
 }
+
+#selectionPanel > label,
+#selectionObjects > label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+}
+#selectionPanel label select,
+#selectionPanel label input {
+    width: 100%;
+    min-width: 0;
+}
