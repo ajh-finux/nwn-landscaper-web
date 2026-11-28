@@ -95,6 +95,7 @@ for (const [id, t] of Object.entries(TOOLS)) {
 let picking = false;
 
 function selectTool(id) {
+    if (tool !== id) shared.clearPull?.();
     tool = id;
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
     picking = false;
@@ -108,7 +109,11 @@ function selectTool(id) {
 let skyOpen = false;
 function updatePanels() {
     $('skyPanel').hidden = !skyOpen;
-    $('palette').hidden = skyOpen || tool !== 'paint';
+    $('palette').hidden = skyOpen || !['paint', 'pullRoad'].includes(tool);
+    $('streamReshapePanel').hidden = skyOpen || !shared.active || !['water', 'pullStream'].includes(tool);
+    $('roadReshapePanel').hidden = !shared.active;
+    $('pullRoad').setAttribute('aria-pressed', String(tool === 'pullRoad'));
+    $('pullStream').setAttribute('aria-pressed', String(tool === 'pullStream'));
     $('placePanel').hidden = skyOpen || tool !== 'place';
     $('rampPanel').hidden = skyOpen || tool !== 'ramp';
     $('descentPanel').hidden = skyOpen || tool !== 'descent';
@@ -459,6 +464,7 @@ function setArea(a, blank = false) {
     if (currentStroke()) endStroke();
     // The area open until now: its last change is saved before it goes (not 800 ms later, or never).
     flushSave();
+    shared.clearPull?.();
     area = a;
     view.setArea(a);
     thingsTool.selectedId = null;

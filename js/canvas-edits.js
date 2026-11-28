@@ -6,6 +6,7 @@
 import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { carve, fitInTile } from './entrance.js';
 import { TILE } from './area.js';
+import { preparePull } from './reshape.js';
 const clone = x => structuredClone(x);
 export function number(x, lo, hi, label) {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
@@ -109,6 +110,7 @@ function fields(a, raw, kind) {
 }
 export function prepareEdit(doc, c) {
     const a = doc.area;
+    if (c.type === 'brush' && ['pullRoad', 'pullStream'].includes(c.tool)) return preparePull(a, c);
     if (c.type === 'water') {
         const p = point(a, c),
             { i, j } = a.sampleAt(p.x, p.y),
