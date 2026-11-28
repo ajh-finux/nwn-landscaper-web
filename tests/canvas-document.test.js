@@ -205,3 +205,22 @@ test('repainting the same texture preserves redo and paint-only guest patches le
     assert.equal(host.area.undoStack.length, 1);
     assert.equal(host.area.redoStack.length, 1);
 });
+
+test('half-metre brushes edit a single grid sample, sync and undo', () => {
+    const detail = Area.create('detail', 4, 'flat');
+    detail.heights.fill(0);
+    const host = new CanvasDocument(detail);
+    const guest = new CanvasDocument(Area.fromJSON(host.area.toJSON()));
+    for (const type of ['brush', 'terrain']) {
+        const before = structuredClone(host.area.toJSON());
+        const result = host.apply({ type, tool: 'raise', radius: 0.5, strength: 1, points: [{ x: 5, y: 5, dt: 0.1 }] });
+        guest.patch(result.patch);
+        assert.deepEqual(guest.area.toJSON(), host.area.toJSON());
+        assert.equal(host.area.heightAt(5, 5), Math.fround(0.4));
+        assert.equal(host.area.heightAt(5.625, 5), 0);
+        const undo = host.apply({ type: 'undo' });
+        guest.patch(undo.patch);
+        assert.deepEqual(host.area.toJSON(), before);
+        assert.deepEqual(guest.area.toJSON(), before);
+    }
+});

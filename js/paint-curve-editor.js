@@ -108,7 +108,7 @@ export function paintCurveEditor(ctx, submit) {
     }
     function showWidth() {
         const diameter = 2 * paintRadius(1, +ctx.strengthIn.value);
-        width.min = diameter * 0.625;
+        width.min = diameter * 0.5;
         width.max = diameter * 25;
         width.value = +(diameter * radius).toFixed(4);
     }
@@ -120,7 +120,7 @@ export function paintCurveEditor(ctx, submit) {
     material.onchange = () => ctx.selectTexture(material.value);
     width.onchange = () => {
         const diameter = 2 * paintRadius(1, +ctx.strengthIn.value);
-        if (width.value && Number.isFinite(+width.value)) radius = Math.min(25, Math.max(0.625, +width.value / diameter));
+        if (width.value && Number.isFinite(+width.value)) radius = Math.min(25, Math.max(0.5, +width.value / diameter));
         ctx.sizeIn.value = radius;
         ctx.sizeIn.oninput();
         showWidth();

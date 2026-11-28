@@ -72,7 +72,7 @@ export class CanvasDocument {
             if (c.bearing != null) finite(c.bearing, -Math.PI * 2, Math.PI * 2, 'bearing');
         } else if (c.type === 'terrain') {
             if (!['raise', 'lower', 'smooth'].includes(c.tool)) throw new Error('shared terrain supports Raise, Lower and Smooth');
-            finite(c.radius, 0.625, 25, 'radius');
+            finite(c.radius, 0.5, 25, 'radius');
             finite(c.strength, 0, 1, 'strength');
             if (!Array.isArray(c.points) || !c.points.length || c.points.length > 64) throw new Error('1 to 64 points required');
             let extent = 0;
