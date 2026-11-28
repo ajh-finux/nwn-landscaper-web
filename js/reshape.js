@@ -12,6 +12,14 @@ export function pullEnd(from, p, radius) {
     return { x: from.x + dx * scale, y: from.y + dy * scale };
 }
 
+// Imported water seeds carry fixed sample bounds. Fit the entire deformation disk
+// inside those bounds so all shared edge samples and adjacent tiles stay pinned.
+export function channelRadius(body, from, requested) {
+    if (!body?.bounds) return requested;
+    const [i0, j0, i1, j1] = body.bounds;
+    return Math.min(requested, from.x - i0 * SPACING, from.y - j0 * SPACING, i1 * SPACING - from.x, j1 * SPACING - from.y);
+}
+
 export function preparePull(a, c) {
     if (!['pullRoad', 'pullStream'].includes(c.tool)) throw new Error('Unknown reshape tool');
     for (const p of [c.from, c.to]) {
@@ -37,7 +45,8 @@ export function preparePull(a, c) {
         if (material === 0) throw new Error('Pick a painted strip rather than the base ground');
     } else {
         body = a.bodyAt(i, j);
-        if (!body || body.bounds) throw new Error('Choose a flooded channel with editable banks; tile-bounded water is fixed');
+        if (!body) throw new Error('Choose flooded ground in the channel');
+        if (radius > channelRadius(body, from, radius) + 1e-8) throw new Error('Keep the pull inside the fixed water bounds');
         wet = a.flood(body);
     }
     const x0 = Math.max(1, Math.ceil((from.x - radius) / SPACING));
@@ -80,10 +89,16 @@ export function preparePull(a, c) {
         ground = [...neighbours.keys()].sort((a, b) => neighbours.get(b) - neighbours.get(a))[0];
     }
     const edits = new Map();
-    const foreignWet = road ? null : new Set();
+    const foreignWet = new Set();
+    const neighbours = road
+        ? []
+        : a.water.filter(other => {
+              if (other === body) return false;
+              const b = other.bounds;
+              return !b || (b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0);
+          });
     if (!road) {
-        for (const other of a.water) {
-            if (other === body) continue;
+        for (const other of neighbours) {
             const mask = a.flood(other);
             for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) if (mask[j * a.nx + i]) foreignWet.add(j * a.nx + i);
         }
@@ -138,8 +153,7 @@ export function preparePull(a, c) {
         const candidate = Object.create(a);
         candidate.heights = a.heights.slice();
         for (const [at, h] of edits) candidate.heights[at] = h;
-        for (const other of a.water) {
-            if (other === body) continue;
+        for (const other of neighbours) {
             const original = a.flood(other),
                 moved = candidate.flood(other);
             if (original.some((v, k) => moved[k] !== v)) throw new Error('This pull would change another water body');

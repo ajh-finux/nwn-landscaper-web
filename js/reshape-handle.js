@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import * as THREE from 'three';
-import { pullEnd } from './reshape.js';
+import { channelRadius, pullEnd } from './reshape.js';
 
 export function reshapeHandle(ctx, send) {
     let drag = null,
@@ -42,6 +42,14 @@ export function reshapeHandle(ctx, send) {
     return {
         down(p, tool, radius, revision) {
             clear();
+            if (tool === 'pullStream') {
+                const area = ctx.area(),
+                    { i, j } = area.sampleAt(p.x, p.y);
+                const body = area.bodyAt(i, j);
+                if (!body) throw new Error('Choose flooded ground in the channel');
+                radius = channelRadius(body, p, radius);
+                if (radius < 1) throw new Error('Pick a handle farther inside this water tile');
+            }
             drag = { from: { x: p.x, y: p.y }, area: ctx.area(), tool, radius, revision };
             line = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffcf67, depthTest: false }));
             line.renderOrder = 4;
