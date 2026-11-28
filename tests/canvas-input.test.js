@@ -22,7 +22,9 @@ for (const gesture of ['Alt-click', 'armed eyedropper']) {
                 sizeIn: { value: 2 },
                 strengthIn: { value: 0.5 },
                 picking: () => picking,
-                setPicking: value => { picking = value; },
+                setPicking: value => {
+                    picking = value;
+                },
                 pickTexture: p => {
                     samples.push(p);
                     texture = 'floorCobble';
@@ -43,3 +45,129 @@ for (const gesture of ['Alt-click', 'armed eyedropper']) {
         assert.equal(commands[0].texture, 'floorCobble');
     });
 }
+
+const { Area, SPACING } = await import('../js/area.js');
+const { CanvasDocument } = await import('../js/canvas-document.js');
+
+function paintSetup(tiles = 4, radius = 1) {
+    const area = Area.create('painttest', tiles, 'flat');
+    const commands = [];
+    const ctx = {
+        area: () => area,
+        tool: () => 'paint',
+        paintTexture: () => 'floorCobble',
+        sizeIn: { value: radius },
+        strengthIn: { value: 1 },
+        picking: () => false,
+    };
+    return { ctx, area, commands, input: canvasInput(ctx, c => commands.push(c)) };
+}
+
+test('fast shared paint follows corners, batches legal commands and flushes the release point', () => {
+    const { input, area, commands } = paintSetup(9, 0.625);
+    input.down({}, { x: 2.5, y: 2.5 });
+    input.move({}, { x: 82.5, y: 2.5 });
+    input.dab();
+    const batches = commands.length;
+    input.dab();
+    assert.equal(commands.length, batches);
+    input.move({}, { x: 82.5, y: 40 });
+    input.move({}, { x: 82.5, y: 40.25 });
+    input.up();
+    assert.deepEqual(commands.at(-1).points.at(-1), { x: 82.5, y: 40.25, dt: 0.1 });
+    assert(commands.length < 6);
+    const doc = new CanvasDocument(area);
+    for (const c of commands) doc.apply(c);
+    const texture = area.palette.indexOf('floorCobble');
+    for (let x = 2.5; x <= 82.5; x += SPACING) assert.equal(area.materials[4 * area.nx + x / SPACING], texture);
+    for (let y = 2.5; y <= 40; y += SPACING) assert.equal(area.materials[(y / SPACING) * area.nx + 132], texture);
+});
+
+test('Shift-click connects successive endpoints and clearing the anchor starts a new stroke', () => {
+    const { input, commands } = paintSetup();
+    const click = (x, y, shiftKey) => {
+        input.down({ shiftKey }, { x, y });
+        input.up();
+    };
+    click(2, 2, false);
+    input.move({}, { x: 16, y: 2 });
+    click(20, 20, true);
+    assert(commands[1].points.every(p => p.x === p.y));
+    assert(commands[1].points.length > 20);
+    click(20, 5, true);
+    assert(commands[2].points.every(p => p.x === 20));
+    assert.equal(commands[2].points[0].y, 20);
+    input.resetPaint();
+    click(35, 5, true);
+    assert.deepEqual(commands[3].points, [{ x: 35, y: 5, dt: 0.1 }]);
+});
+
+test('the brush ring tracks the pointer during captured shared paint, and delayed camera echoes do not rewind the view', async t => {
+    const { engine } = await import('./browser.js');
+    const { initCanvas } = await import('../js/canvas.js');
+    const { initStrokes } = await import('../js/strokes.js');
+    const { ctx } = paintSetup();
+    const capture = new Map();
+    const canvas = {
+        addEventListener(type, fn, capturing) {
+            if (!capturing) return;
+            if (!capture.has(type)) capture.set(type, []);
+            capture.get(type).push(fn);
+        },
+        setPointerCapture() {},
+    };
+    const cameras = [],
+        rings = [];
+    ctx.view = {
+        renderer: { domElement: canvas },
+        controls: { addEventListener() {}, update() {}, target: { fromArray() {} } },
+        camera: { position: { fromArray: p => cameras.push(p) } },
+        pick: (x, y) => ({ x, y, z: 5 }),
+        setCursor: p => rings.push([p.x, p.y]),
+    };
+    ctx.thingsTool = {};
+    t.mock.method(globalThis, 'setInterval', () => 0);
+    initStrokes(ctx);
+    const shared = await initCanvas(ctx);
+    Object.assign(shared, { active: true, connected: true, contributor: 'me' });
+    const event = (type, x, y) => {
+        let stopped = false;
+        for (const fn of capture.get(type)) {
+            fn({
+                type,
+                button: 0,
+                clientX: x,
+                clientY: y,
+                preventDefault() {},
+                stopImmediatePropagation() {
+                    stopped = true;
+                },
+            });
+            if (stopped) break;
+        }
+        ctx.view.onFrame();
+    };
+    event('pointermove', 2, 3);
+    event('pointerdown', 3, 4);
+    event('pointermove', 10, 12);
+    assert.deepEqual(rings, [
+        [2, 3],
+        [3, 4],
+        [10, 12],
+    ]);
+    const events = ['camera', 'camera', 'focus'].map((type, i) => ({
+        seq: i + 1,
+        command: { type },
+        receipt: {
+            contributor: i === 1 ? 'peer' : 'me',
+            result: { camera: { position: [i, 1, 0], target: [0, 0, 0] } },
+        },
+    }));
+    engine.routes.set('GET /api/canvas', () => [{ contributors: [], events, revision: 0 }]);
+    await document.getElementById('canvasReconnect').onclick();
+    assert.deepEqual(cameras, [
+        [1, 1, 0],
+        [2, 1, 0],
+    ]);
+    assert.equal(shared.connected, true);
+});

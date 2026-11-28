@@ -95,6 +95,7 @@ for (const [id, t] of Object.entries(TOOLS)) {
 let picking = false;
 
 function selectTool(id) {
+    if (tool !== id) shared.resetPaint?.();
     tool = id;
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
     picking = false;
@@ -475,6 +476,7 @@ function showBlank() {
 /** Shows area `a`. `blank`: the area made when none was open, which the engine has never seen: nothing to look up or check
  *  until it is changed (saveSoon checks it then). */
 function setArea(a, blank = false) {
+    shared.resetPaint?.();
     // A stroke under way ends on the area it began on: it never carries on into this one (with that area's textures, and its
     // undo step left behind).
     if (currentStroke()) endStroke();

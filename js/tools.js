@@ -65,6 +65,9 @@ function falloff(d, r) {
     return 0.5 * (1 + Math.cos((Math.PI * d) / r));
 }
 
+/** Painted radius in metres; lower strengths cover a smaller core of the brush. */
+export const paintRadius = (radius, strength) => radius * (0.35 + 0.65 * strength);
+
 /**
  * Applies `tool` at area point (x, y). `flattenTo` is the height captured
  * at the start of a flatten stroke. Returns the changed sample rectangle.
@@ -83,7 +86,7 @@ export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIn
     if (tool === 'paint') {
         // Hard-edged inside the brush (the view blends neighbouring textures);
         // a lower strength paints a smaller core of the brush.
-        const core = radius * (0.35 + 0.65 * strength);
+        const core = paintRadius(radius, strength);
         const m = area.materials;
         for (let j = j0; j <= j1; j++) {
             for (let i = i0; i <= i1; i++) {

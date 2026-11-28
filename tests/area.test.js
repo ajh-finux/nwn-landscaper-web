@@ -254,3 +254,19 @@ test('a new hilly area that is not square spans the whole height of its hills, a
         }
     }
 });
+
+test('snapshot heights and materials preserve standard base64 bytes including typed array offsets', () => {
+    const a = Area.create('codec', 8, 'flat');
+    const samples = new Float32Array(a.heights.length + 2);
+    a.heights = samples.subarray(1, -1);
+    for (let i = 0; i < a.heights.length; i++) {
+        a.heights[i] = (i - 2000) / 11;
+        a.materials[i] = i % 250;
+    }
+    const saved = a.toJSON();
+    assert.equal(saved.heights, Buffer.from(a.heights.buffer, a.heights.byteOffset, a.heights.byteLength).toString('base64'));
+    assert.equal(saved.materials, Buffer.from(a.materials).toString('base64'));
+    const restored = Area.fromJSON(saved);
+    assert.deepEqual(restored.heights, a.heights);
+    assert.deepEqual(restored.materials, a.materials);
+});

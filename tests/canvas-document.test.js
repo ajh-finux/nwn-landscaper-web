@@ -190,3 +190,18 @@ test('link-only entrance edits leave later terrain work intact, and original res
     doc.apply({ type: 'revert', identity: 'original:Placeable List:1', part: 'all' });
     assert.equal(doc.find('Original').name, 'Original');
 });
+
+test('repainting the same texture preserves redo and paint-only guest patches leave shadows alone', () => {
+    const host = setup(),
+        guest = setup();
+    const c = { type: 'brush', tool: 'paint', texture: 'floorCobble', radius: 2, strength: 1, points: [{ x: 5, y: 5, dt: 0.1 }] };
+    guest.patch(host.apply(c).patch);
+    assert(guest.area.lastChange.rect);
+    assert.equal(guest.area.lastChange.heights, null);
+    assert.equal(guest.area.lastChange.shadow, false);
+    host.apply({ type: 'move', identity: 'object:1', x: 9, y: 5 });
+    host.apply({ type: 'undo' });
+    assert.deepEqual(host.apply(c), { changed: false });
+    assert.equal(host.area.undoStack.length, 1);
+    assert.equal(host.area.redoStack.length, 1);
+});

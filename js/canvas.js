@@ -54,6 +54,7 @@ export async function initCanvas(ctx) {
     }
     function frozen(err) {
         shared.connected = false;
+        inputs.cancel();
         drag = null;
         $('canvasStatus').dataset.failed = '1';
         setStatus(`Disconnected — edits frozen: ${err.message}`);
@@ -78,6 +79,7 @@ export async function initCanvas(ctx) {
     }
     shared.command = c => command(c).catch(err => say(err.message));
     const inputs = canvasInput(ctx, shared.command);
+    shared.resetPaint = () => inputs.resetPaint();
     shared.run = async c => {
         const op = crypto.randomUUID();
         await command(c, op);
@@ -242,7 +244,7 @@ export async function initCanvas(ctx) {
     }
     function showResult(input, result) {
         if (result.selection && Number.isFinite(result.selection.x) && input.contributor === shared.contributor) select(result.selection);
-        if (result.camera) camera(result.camera);
+        if (result.camera && !(input.command.type === 'camera' && input.contributor === shared.contributor)) camera(result.camera);
         if (result.check) check = result.check;
     }
     function checkStatus() {
@@ -413,7 +415,7 @@ export async function initCanvas(ctx) {
                         ctx.refreshAll();
                         if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(event.command.type)) objects();
                     }
-                    showResult({ contributor: event.receipt.contributor }, event.receipt.result || {});
+                    showResult({ command: event.command, contributor: event.receipt.contributor }, event.receipt.result || {});
                     if (event.receipt.error && event.receipt.contributor === shared.contributor) say(event.receipt.error);
                     cursor = event.seq;
                 }
@@ -472,6 +474,7 @@ export async function initCanvas(ctx) {
     }
     function lock() {
         ctx.view.controls.enableDamping = false;
+        $('sharedPaintHelp').hidden = false;
         for (const id of ['btnDelete', 'btnVersion', 'btnLive']) {
             const e = $(id);
             if (e) {
@@ -575,9 +578,11 @@ export async function initCanvas(ctx) {
     $('canvasEnd').onclick = action(async () => {
         await flushSave();
         await request('/api/canvas/end', {});
+        inputs.cancel();
         sessionStorage.removeItem('landscaper.canvas');
         lostHost = false;
         ctx.view.controls.enableDamping = originalDamping;
+        $('sharedPaintHelp').hidden = true;
         Object.assign(shared, { active: false, host: false, connected: false });
         for (const [e, value] of disabled) e.disabled = value;
         disabled.clear();
@@ -695,6 +700,7 @@ export async function initCanvas(ctx) {
         if (!shared.active || (!drag && !inputs.dragging)) return;
         stop(e);
         try {
+            if (e.type === 'pointerup') inputs.move(e, ctx.view.pick(e.clientX, e.clientY));
             inputs.up();
         } catch (err) {
             say(err.message);
@@ -735,6 +741,7 @@ export async function initCanvas(ctx) {
             key = JSON.stringify(c);
         if (key === lastCamera) return;
         lastCamera = key;
+        $('canvasPanel').dataset.view = key;
         // Coalesce only locally generated camera frames; server order remains explicit.
         clearTimeout(shared.cameraTimer);
         shared.cameraTimer = setTimeout(() => shared.command({ type: 'camera', ...c }), 80);
