@@ -12,6 +12,7 @@ import { live } from './live.js';
 import { mapFile, rememberMap } from './canvas-files.js';
 import { canvasInput } from './canvas-input.js';
 import { ask } from './ask.js';
+import { reshapeHandle } from './reshape-handle.js';
 import { models, groundUnder, appearanceOf, selectObject, transformer } from './place.js';
 
 /** Personal editor shared mode: HTTP polling keeps the transport small and behind
@@ -27,6 +28,8 @@ export async function initCanvas(ctx) {
         pendingAck = null,
         busy = false,
         check = null;
+    const pull = reshapeHandle(ctx, c => shared.command(c));
+    shared.clearPull = pull.clear;
     let applyingCamera = false,
         lastCamera = '',
         drag = null,
@@ -55,6 +58,7 @@ export async function initCanvas(ctx) {
     function frozen(err) {
         shared.connected = false;
         inputs.cancel();
+        pull.clear();
         drag = null;
         $('canvasStatus').dataset.failed = '1';
         setStatus(`Disconnected — edits frozen: ${err.message}`);
@@ -80,6 +84,12 @@ export async function initCanvas(ctx) {
     shared.command = c => command(c).catch(err => say(err.message));
     const inputs = canvasInput(ctx, shared.command);
     shared.resetPaint = () => inputs.resetPaint();
+    for (const [mode, base] of [
+        ['pullRoad', 'paint'],
+        ['pullStream', 'water'],
+    ]) {
+        $(mode).onclick = () => ctx.selectTool(ctx.tool() === mode ? base : mode);
+    }
     shared.run = async c => {
         const op = crypto.randomUUID();
         await command(c, op);
@@ -287,6 +297,8 @@ export async function initCanvas(ctx) {
                     objects();
                 }
             } else {
+                if (c.type === 'brush' && ['pullRoad', 'pullStream'].includes(c.tool) && c.revision !== shared.revision)
+                    throw new Error('The map changed during this pull; check the ground and drag again');
                 if (c.texture && !ctx.library.byId.has(c.texture) && !ctx.area().palette.includes(c.texture))
                     throw new Error('Unknown texture; choose one from the resource catalogue');
                 if (
@@ -581,9 +593,14 @@ export async function initCanvas(ctx) {
         inputs.cancel();
         sessionStorage.removeItem('landscaper.canvas');
         lostHost = false;
+        pull.clear();
         ctx.view.controls.enableDamping = originalDamping;
         $('sharedPaintHelp').hidden = true;
         Object.assign(shared, { active: false, host: false, connected: false });
+        if (ctx.tool() === 'pullRoad') ctx.selectTool('paint');
+        else if (ctx.tool() === 'pullStream') ctx.selectTool('water');
+        $('roadReshapePanel').hidden = true;
+        $('streamReshapePanel').hidden = true;
         for (const [e, value] of disabled) e.disabled = value;
         disabled.clear();
         $('canvasPanel').hidden = true;
@@ -662,7 +679,9 @@ export async function initCanvas(ctx) {
             if (!p) return;
             pointer = p;
             try {
-                if (!inputs.down(e, p)) {
+                if (['pullRoad', 'pullStream'].includes(ctx.tool()))
+                    pull.down(p, ctx.tool(), Math.min(25, +ctx.sizeIn.value), shared.revision);
+                else if (!inputs.down(e, p)) {
                     const o = ctx.view.pickObject(e.clientX, e.clientY),
                         t = ctx.view.pickThing(e.clientX, e.clientY, true);
                     const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
@@ -691,12 +710,26 @@ export async function initCanvas(ctx) {
             if (!shared.active) return;
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) pointer = p;
+            if (pull.active) {
+                pull.move(p);
+                stop(e);
+                return;
+            }
             inputs.move(e, p);
             if (drag || inputs.dragging) stop(e);
         },
         true,
     );
     function end(e) {
+        if (pull.active) {
+            stop(e);
+            const p = e.type === 'pointerup' ? ctx.view.pick(e.clientX, e.clientY) : null;
+            if (p) {
+                pull.move(p);
+                pull.up();
+            } else pull.clear();
+            return;
+        }
         if (!shared.active || (!drag && !inputs.dragging)) return;
         stop(e);
         try {
@@ -716,6 +749,7 @@ export async function initCanvas(ctx) {
         () => {
             drag = null;
             inputs.release();
+            pull.clear();
         },
         true,
     );
