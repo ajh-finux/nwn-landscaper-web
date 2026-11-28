@@ -47,7 +47,7 @@ const SPLAT_VERTEX = `
     vUp = transformed.y;
     vGap = aGap;
     vNormalUp = normal.y;`;
-const SPLAT_FRAGMENT = `
+const splatFragment = layers => `
     if (uTextured) {
         vec2 f = clamp(vArea / ${SPACING.toFixed(4)}, vec2(0.0), uN - 1.0);
         vec2 base = min(floor(f), uN - 2.0);
@@ -70,20 +70,34 @@ const SPLAT_FRAGMENT = `
                 folded[k] = c < 0.0 ? m : uSize[k] - m;
             }
         }
-        vec4 imported = texture2D(uImport, folded / uSize);
+        // Import previews contain 128 pixels per 10 m tile. Sample before the material branches
+        // so mipmap derivatives are valid even at the edge of a painted stroke.
+        ${layers.map((_, i) => `ground${i} = texture2D(uGround[${i}], folded / uGroundSize[${i}]);`).join('\n')}
         vec4 splat;
         if (vNormalUp < ${WALKABLE_NZ.toFixed(2)}) {
             vec2 side = vec2(vArea.x + vArea.y, -vUp) / ${TEXTURE_METRES.toFixed(1)};
             float nearest = t.x < 0.5 ? (t.y < 0.5 ? m00 : m01) : (t.y < 0.5 ? m10 : m11);
-            splat = nearest == uImportLayer ? imported : texture(uTex, vec3(side, nearest));
+            splat = terrainSample(nearest, side);
         } else {
-            splat = (m00 == uImportLayer ? imported : texture(uTex, vec3(uv, m00))) * (1.0 - t.x) * (1.0 - t.y)
-                  + (m10 == uImportLayer ? imported : texture(uTex, vec3(uv, m10))) * t.x * (1.0 - t.y)
-                  + (m01 == uImportLayer ? imported : texture(uTex, vec3(uv, m01))) * (1.0 - t.x) * t.y
-                  + (m11 == uImportLayer ? imported : texture(uTex, vec3(uv, m11))) * t.x * t.y;
+            splat = terrainSample(m00, uv) * (1.0 - t.x) * (1.0 - t.y)
+                  + terrainSample(m10, uv) * t.x * (1.0 - t.y)
+                  + terrainSample(m01, uv) * (1.0 - t.x) * t.y
+                  + terrainSample(m11, uv) * t.x * t.y;
         }
         diffuseColor.rgb *= splat.rgb;
     }`;
+
+// Each imported picture keeps its native resolution. Constant sampler indices also work on WebGL2 drivers
+// that disallow indexing sampler arrays with the painted material number.
+function terrainSampler(layers) {
+    return `
+        ${layers.length ? `uniform sampler2D uGround[${layers.length}]; uniform vec2 uGroundSize[${layers.length}];` : ''}
+        ${layers.map((_, i) => `vec4 ground${i};`).join('\n')}
+        vec4 terrainSample(float layer, vec2 uv) {
+            ${layers.map((layer, i) => `if (layer == ${layer}.0) return ground${i};`).join('\n')}
+            return texture(uTex, vec3(uv, layer));
+        }`;
+}
 
 // The things' markers (View.setThings): each kind's parts, made at MARKER_SIZE (a selected one is drawn a quarter bigger),
 // standing `y` marker sizes up (`fixed`: metres), turned by `rot`. A trigger's and an encounter's are the same.
@@ -162,6 +176,7 @@ export class View {
         this.showWalkability = true;
         this.library = null;
         this.textured = false;
+        this.importLayers = [];
         this.uniforms = {
             uTex: { value: new THREE.DataArrayTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, 1) },
             uMat: { value: null },
@@ -172,10 +187,9 @@ export class View {
             // Baked shadows (shade.js): a grid SHADE_STEP apart over the area.
             uShade: { value: null },
             uShadeCells: { value: new THREE.Vector2(1, 1) },
-            // A cave's rock tops from here up are void: black.
-            // An imported area's picture, and its palette index (-1: none).
-            uImport: { value: null },
-            uImportLayer: { value: -1 },
+            // Named imports, in the order their samplers appear in the terrain shader.
+            uGround: { value: [] },
+            uGroundSize: { value: [] },
         };
         this.uniforms.uTex.value.needsUpdate = true;
         this.raycaster = new THREE.Raycaster();
@@ -316,11 +330,12 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform vec2 uSize;\nvarying float vGap;\nvarying vec2 vArea;\nvarying float vUp;\nvarying float vNormalUp;',
+                    '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform vec2 uSize;\nvarying float vGap;\nvarying vec2 vArea;\nvarying float vUp;\nvarying float vNormalUp;' +
+                        terrainSampler(this.importLayers),
                 )
-                .replace('#include <color_fragment>', `#include <color_fragment>${SPLAT_FRAGMENT}${SHADE_FRAGMENT}`);
+                .replace('#include <color_fragment>', `#include <color_fragment>${splatFragment(this.importLayers)}${SHADE_FRAGMENT}`);
         };
-        material.customProgramCacheKey = () => 'landscaper-splat';
+        material.customProgramCacheKey = () => `landscaper-splat:${this.importLayers.join(',')}`;
         return material;
     }
 
@@ -366,30 +381,12 @@ export class View {
         const key = this.area.palette.join(',');
         if (key === this.paletteKey) return;
         this.paletteKey = key;
-        const tex = await this.library.buildArray(this.area.palette.slice());
-        // An import's picture (exports/<name>.import.view.png).
-        const at = this.area.palette.findIndex(id => id.startsWith('@import:'));
-        let picture = null;
-        if (at >= 0) {
-            const name = this.area.palette[at].slice('@import:'.length);
-            picture = await new Promise(resolve =>
-                new THREE.TextureLoader().load(`/api/import/${encodeURIComponent(name)}`, resolve, undefined, () => resolve(null)),
-            );
-            if (picture) {
-                picture.colorSpace = THREE.SRGBColorSpace;
-                picture.wrapS = picture.wrapT = THREE.ClampToEdgeWrapping;
-                picture.anisotropy = 4;
-            }
-        }
+        const palette = this.area.palette.slice();
+        const [tex] = await Promise.all([this.library.buildArray(palette), this.syncImports(palette)]);
         if (key !== this.paletteKey) {
             tex.dispose();
-            picture?.dispose();
             return;
         }
-        this.uniforms.uImport.value?.dispose();
-        this.uniforms.uImport.value = picture ?? new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
-        this.uniforms.uImport.value.needsUpdate = !picture;
-        this.uniforms.uImportLayer.value = picture ? at : -1;
         const old = this.uniforms.uTex.value;
         this.uniforms.uTex.value = tex;
         old.dispose();
@@ -398,6 +395,38 @@ export class View {
             this.uniforms.uTextured.value = true;
             this.markDirty(this.everything(), false);
         }
+    }
+
+    /** Loads only the named imports. Adding a library swatch keeps the large ground pictures on the GPU. */
+    async syncImports(palette) {
+        const entries = palette.flatMap((id, layer) => (id.startsWith('@import:') ? [{ name: id.slice('@import:'.length), layer }] : []));
+        const key = JSON.stringify(entries);
+        if (this.importRequest?.key === key) return this.importRequest.ready;
+        const request = { key };
+        this.importRequest = request;
+        request.ready = Promise.all(
+            entries.map(({ name }) => new THREE.TextureLoader().loadAsync(`/api/import/${encodeURIComponent(name)}`).catch(() => null)),
+        ).then(pictures => {
+            if (this.importRequest !== request) {
+                for (const picture of pictures) picture?.dispose();
+                return;
+            }
+            for (const picture of this.uniforms.uGround.value) picture.dispose();
+            this.importLayers = [];
+            this.uniforms.uGround.value = [];
+            this.uniforms.uGroundSize.value = [];
+            for (const [i, picture] of pictures.entries()) {
+                if (!picture) continue;
+                picture.colorSpace = THREE.SRGBColorSpace;
+                picture.wrapS = picture.wrapT = THREE.ClampToEdgeWrapping;
+                picture.anisotropy = 4;
+                this.importLayers.push(entries[i].layer);
+                this.uniforms.uGround.value.push(picture);
+                this.uniforms.uGroundSize.value.push(new THREE.Vector2(picture.image.width / 12.8, picture.image.height / 12.8));
+            }
+            this.mesh.material.needsUpdate = true;
+        });
+        return request.ready;
     }
 
     frame() {

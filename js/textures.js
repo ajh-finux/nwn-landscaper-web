@@ -67,7 +67,7 @@ export class TextureLibrary {
             palette.map(async (id, k) => {
                 let px;
                 try {
-                    px = await this.layerPixels(id);
+                    px = id.startsWith('@import:') ? null : await this.layerPixels(id);
                 } catch (err) {
                     console.warn(err.message);
                     px = null;

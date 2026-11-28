@@ -153,10 +153,13 @@ $('btnWalk').onclick = () => {
 
 const library = new TextureLibrary();
 let paintTexture = DEFAULT_TEXTURE;
+let groundSwatches = '';
 
-const CATEGORY_ORDER = ['Grass', 'Flowers & leaves', 'Earth', 'Rock', 'Sand', 'Snow', 'Floors', 'Walls', 'Special'];
+const CATEGORY_ORDER = ['Original ground', 'Grass', 'Flowers & leaves', 'Earth', 'Rock', 'Sand', 'Snow', 'Floors', 'Walls', 'Special'];
 
 function buildPalette() {
+    const sources = secondaryGrounds();
+    groundSwatches = sources.join(',');
     const body = $('paletteBody');
     body.textContent = '';
     if (!library.catalog.length) {
@@ -164,7 +167,18 @@ function buildPalette() {
             '<p>No texture library. Run the page from <code>landscaper serve</code>: it builds a starter library from your game files the first time (or run <code>landscaper textures init</code>).</p>';
         return;
     }
-    const categories = [...new Set(library.catalog.map(t => t.category))].sort(
+    const swatches = [
+        ...sources.map(id => ({
+            id,
+            name: `Original ground (${id.slice('@import:'.length)})`,
+            source: 'Imported area',
+            category: 'Original ground',
+            url: `/api/import/${encodeURIComponent(id.slice('@import:'.length))}`,
+        })),
+        ...library.catalog,
+    ];
+    if (paintTexture.startsWith('@import:') && !sources.includes(paintTexture)) paintTexture = DEFAULT_TEXTURE;
+    const categories = [...new Set(swatches.map(t => t.category))].sort(
         (a, b) => (CATEGORY_ORDER.indexOf(a) + 1 || 99) - (CATEGORY_ORDER.indexOf(b) + 1 || 99),
     );
     for (const category of categories) {
@@ -172,12 +186,12 @@ function buildPalette() {
         h.textContent = category;
         const grid = document.createElement('div');
         grid.className = 'swatches';
-        for (const t of library.catalog.filter(t => t.category === category)) {
+        for (const t of swatches.filter(t => t.category === category)) {
             const b = document.createElement('button');
             b.className = 'swatch';
             b.dataset.texture = t.id;
             b.title = `${t.name} (${t.source})`;
-            b.append(el('img', { loading: 'lazy', alt: '', src: library.swatchUrl(t.id) }), el('span', { textContent: t.name }));
+            b.append(el('img', { loading: 'lazy', alt: '', src: t.url ?? library.swatchUrl(t.id) }), el('span', { textContent: t.name }));
             b.onclick = () => selectTexture(t.id);
             grid.appendChild(b);
         }
@@ -186,11 +200,15 @@ function buildPalette() {
     selectTexture(paintTexture);
 }
 
+function secondaryGrounds() {
+    return (area?.palette ?? []).filter(id => id.startsWith('@import:')).slice(1);
+}
+
 function selectTexture(id) {
     paintTexture = id;
     for (const b of document.querySelectorAll('#paletteBody .swatch')) b.classList.toggle('active', b.dataset.texture === id);
     // Start loading it now so the first dab shows at once.
-    library.layerPixels(id).catch(() => {});
+    if (!id.startsWith('@import:')) library.layerPixels(id).catch(() => {});
 }
 
 // The library comes from the engine; it is loaded once /api/me has said whether there is one (see the start, at the end).
@@ -212,10 +230,13 @@ $('btnPick').onclick = () => setPicking(!picking);
 async function pickTexture(p) {
     const ground = area.textureAt(p.x, p.y);
     if (!ground) return;
-    if (!ground.startsWith('@import:')) {
+    if (!ground.startsWith('@import:') || secondaryGrounds().includes(ground)) {
         selectTexture(ground);
         document.querySelector(`#paletteBody .swatch[data-texture="${CSS.escape(ground)}"]`)?.scrollIntoView({ block: 'nearest' });
-        say(`Picked ${library.byId.get(ground)?.name ?? ground}.`);
+        const name = ground.startsWith('@import:')
+            ? `Original ground (${ground.slice('@import:'.length)})`
+            : library.byId.get(ground)?.name;
+        say(`Picked ${name ?? ground}.`);
         return;
     }
     if (readOnly) {
@@ -460,6 +481,7 @@ function setArea(a, blank = false) {
     // The area open until now: its last change is saved before it goes (not 800 ms later, or never).
     flushSave();
     area = a;
+    buildPalette();
     view.setArea(a);
     thingsTool.selectedId = null;
     if (!blank) thingsTool.loadOriginals();
@@ -568,6 +590,7 @@ function refreshAll() {
     view.updateShade(change.shadow);
     view.updateWater();
     view.syncPalette();
+    if (groundSwatches !== secondaryGrounds().join(',')) buildPalette();
     thingsTool.refreshAll();
     // (its rows hold the entrances they were drawn for, which undo and redo replace with copies)
     if (tool === 'entrance' && !skyOpen) showEntrances();
