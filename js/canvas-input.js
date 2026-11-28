@@ -57,6 +57,12 @@ export function canvasInput(ctx, send) {
                 a = ctx.area(),
                 radius = Math.min(25, +ctx.sizeIn.value),
                 strength = +ctx.strengthIn.value;
+            if (tool === 'paint' && (ctx.picking() || e.altKey)) {
+                drag = null;
+                ctx.setPicking(false);
+                ctx.pickTexture(p);
+                return true;
+            }
             if (['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig'].includes(tool)) {
                 const sample = a.sampleAt(p.x, p.y);
                 const level =

@@ -809,4 +809,17 @@ if (!readOnly) await moveBrowserAreas();
     else showBlank();
 }
 
-await initCanvas({ ...editor, thingsTool, setArea, refreshAll, selectTool, sizeIn, strengthIn, library, paintTexture: () => paintTexture });
+await initCanvas({
+    ...editor,
+    thingsTool,
+    setArea,
+    refreshAll,
+    selectTool,
+    sizeIn,
+    strengthIn,
+    library,
+    paintTexture: () => paintTexture,
+    picking: () => picking,
+    setPicking,
+    pickTexture,
+});
