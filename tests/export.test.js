@@ -63,3 +63,28 @@ test("a cave's kind and roof go in the query string", async () => {
     assert.equal(sent.query.get('roof'), '6');
     assert.equal(sent.query.has('entrances'), false);
 });
+
+test('an exported editor header carries explicit group membership, without rewriting door links', async () => {
+    const a = Area.create('gp', 3, 'flat');
+    a.objects = [{ id: 1, model: 'house', x: 10, y: 10, bearing: 0 }];
+    a.things = [{ id: 2, kind: 'door', x: 11, y: 10, fields: { LinkedTo: 'inside', LinkedToFlags: 2 } }];
+    a.groups = [{ id: 'house', name: 'House', members: ['object:1', 'thing:2'] }];
+    a.paintCurves = [{ id: 'road-fixture' }];
+    a.nextObjectId = 12;
+    a.nextThingId = 20;
+    a.things[0].label = 'Exterior door';
+    open = a;
+    await sendArea('export');
+    const [sent] = engine.exports;
+    const at = a.heights.byteLength + a.materials.byteLength;
+    const extra = JSON.parse(new TextDecoder().decode(sent.body.slice(at)));
+    assert.deepEqual(extra.groups, a.groups);
+    assert.deepEqual(extra.paintCurves, a.paintCurves);
+    assert.deepEqual(extra.editorThings, a.things);
+    assert.equal(extra.nextObjectId, 12);
+    assert.equal(extra.nextThingId, 20);
+    assert.deepEqual(extra.things[0].fields, a.things[0].fields);
+    // Same header shape used by the server when reopening the last export.
+    const reopened = Area.fromJSON({ ...a.toJSON(), groups: extra.groups });
+    assert.deepEqual(reopened.groups, a.groups);
+});

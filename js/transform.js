@@ -12,6 +12,7 @@
 // Everything goes through one `begin(mode, axis)`; the handles call it with the button held.
 
 import { bindings } from './keybindings.js';
+import { groupFor } from './persistent-groups.js';
 import * as THREE from 'three';
 
 const SNAP_MOVE = 0.5; // m
@@ -134,6 +135,10 @@ export class Transformer {
     begin(mode, axis = null, held = false, at = null) {
         const o = this.view.selected;
         if (!o || this.mode) return false;
+        if (groupFor(this.area(), `object:${o.id}`)) {
+            this.say('Use Select → Saved groups to transform the whole group.');
+            return false;
+        }
         this.mode = mode;
         this.axis = axis;
         this.typed = '';

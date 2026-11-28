@@ -258,6 +258,12 @@
                 <button id="selectionObjectsClear" type="button">Clear selection</button>
                 <button id="selectionFocus" type="button" disabled>Focus selection <kbd>Shift+f</kbd></button>
                 <div class="chips"><button id="selectionSameModel" type="button" disabled title="Use the selected models to match displayed objects across the whole area, including off screen. Uses Selection operation; unknown models do not match.">Select same model</button><button id="selectionSameType" type="button" disabled title="Use selected types, such as Placeable or Door, to match displayed objects across the whole area, including off screen. Uses Selection operation.">Select same type</button></div>
+                <h4>Saved groups</h4>
+                <label>Group <select id="savedGroup"><option value="">Choose a group</option></select></label>
+                <label>Name <input id="savedGroupName" maxlength="120" type="text"></label>
+                <div class="chips"><button id="savedGroupCreate" type="button">Create from selection</button><button id="savedGroupRename" type="button">Rename</button><button id="savedGroupUngroup" type="button">Ungroup</button></div>
+                <p class="note">Select the building, doors and return waypoints explicitly. The first member is the rotation pivot. Selecting any saved member selects its whole group.</p>
+                <label>Rotation (degrees) <input id="savedGroupAngle" type="number" min="-360" max="360" step="any" value="0"></label>
                 <h4>Move together</h4>
                 <p class="note">Drag in Move selection mode or enter offsets. Yellow marks the selection; dashed cyan shows its destination.</p>
                 <label>Δ east (m) <input id="selectionDeltaEast" type="number" step="any" value="0"></label>
@@ -268,7 +274,7 @@
                 <label>Nudge step (m) <input id="selectionNudgeStep" type="number" min="0.1" max="100" step="any" value="1"></label>
                 <div class="chips"><button id="selectionNudgeWest" type="button">← West</button><button id="selectionNudgeEast" type="button">East →</button><button id="selectionNudgeSouth" type="button">↓ South</button><button id="selectionNudgeNorth" type="button">North ↑</button></div>
                 <p id="selectionObjectsPreview" class="note"></p>
-                <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply move</button><button id="selectionObjectsCancel" type="button" disabled>Cancel move</button></div>
+                <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply transform</button><button id="selectionObjectsCancel" type="button" disabled>Cancel transform</button></div>
             </div>
             <div id="selectionWater" hidden>
                 <h4>Water body</h4>

@@ -609,3 +609,22 @@ test('Focus selection button and shortcut frame current selection without modify
     $('selectionFocus').onclick();
     assert.equal(exits, 3);
 });
+
+test('saved group selection expands a single building hit and submits rotation with all members', async () => {
+    const f = fixture(true);
+    f.area.groups = [{ id: 'house', name: 'House', members: ['object:1', 'thing:8', 'original:door:7'] }];
+    f.shape();
+    f.drag(11, 11, 13, 13);
+    assert.match($('selectionObjectsCount').textContent, /^3 selected/);
+    assert.equal($('savedGroup').value, 'house');
+    $('savedGroupAngle').value = '90';
+    $('savedGroupAngle').oninput();
+    await $('selectionObjectsApply').onclick();
+    assert.equal(f.sent[0].type, 'group-transform');
+    assert.equal(f.sent[0].id, 'house');
+    assert.equal(f.sent[0].angle, Math.PI / 2);
+    assert.deepEqual(
+        f.sent[0].members.map(m => m.identity),
+        f.area.groups[0].members,
+    );
+});

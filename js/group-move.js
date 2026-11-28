@@ -9,13 +9,21 @@ const finite = (value, lo, hi, name) => {
 // Resolve and prepare every selected transform before the document takes its
 // single undo snapshot. Membership is explicit; links and nearby doors are not
 // inferred. Native originals keep their movement overrides and export identity.
-export function prepareGroupMove(doc, command) {
+export function prepareGroupMove(doc, command, rotation = null) {
     const a = doc.area,
         { members, dx, dy } = command;
     if (!Array.isArray(members) || members.length < 1 || members.length > 1024) throw new Error('Group move needs 1–1024 members');
     if (['identity', 'x', 'y', 'bearing'].some(key => Object.hasOwn(command, key))) throw new Error('Group move accepts one XY delta');
     finite(dx, -a.sizeX, a.sizeX, 'east delta');
     finite(dy, -a.sizeY, a.sizeY, 'north delta');
+    const angle = rotation?.angle ?? 0,
+        pivot = rotation?.pivot,
+        cos = Math.cos(angle),
+        sin = Math.sin(angle);
+    const rotate = (x, y) =>
+        angle === 0
+            ? [x + dx, y + dy]
+            : [pivot.x + cos * (x - pivot.x) - sin * (y - pivot.y) + dx, pivot.y + sin * (x - pivot.x) + cos * (y - pivot.y) + dy];
     const objects = new Map(),
         seen = new Set();
     for (const object of doc.objects()) {
@@ -41,9 +49,11 @@ export function prepareGroupMove(doc, command) {
             const actual = key === 'bearing' ? (object.bearing ?? 0) : object.z;
             if (actual !== expected[key]) throw new Error('Group selection changed; select it again');
         }
-        const x = finite(object.x + dx, 0, a.sizeX, 'destination east'),
-            y = finite(object.y + dy, 0, a.sizeY, 'destination north');
-        const bearing = object.bearing ?? 0;
+        const [nx, ny] = rotate(object.x, object.y),
+            x = finite(nx, 0, a.sizeX, 'destination east'),
+            y = finite(ny, 0, a.sizeY, 'destination north');
+        const oldBearing = object.bearing ?? 0;
+        const bearing = angle === 0 ? oldBearing : Math.atan2(Math.sin(oldBearing + angle), Math.cos(oldBearing + angle));
         if (!Number.isFinite(bearing)) throw new Error('Invalid selected bearing');
         let outline;
         if (object.outline) {
@@ -51,7 +61,7 @@ export function prepareGroupMove(doc, command) {
             outline = Array.from(object.outline, point => {
                 if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite))
                     throw new Error('Invalid selected outline');
-                const next = [point[0] + dx, point[1] + dy];
+                const next = rotate(point[0], point[1]);
                 if (!next.every(Number.isFinite)) throw new Error('Invalid moved outline');
                 return next;
             });
@@ -76,7 +86,7 @@ export function prepareGroupMove(doc, command) {
     });
     return {
         identities: members.map(member => member.identity),
-        noop: dx === 0 && dy === 0,
+        noop: dx === 0 && dy === 0 && angle === 0,
         apply() {
             for (const transform of transforms) transform();
         },

@@ -3,6 +3,7 @@
 
 import { Area } from './area.js';
 import { CanvasDocument } from './canvas-document.js';
+import { captureGroup, translateCapturedGroup } from './persistent-groups.js';
 import { shared } from './canvas-state.js';
 import { ParticipantView, validCamera } from './participant-view.js';
 import { textFocus } from './keybindings.js';
@@ -718,9 +719,15 @@ export async function initCanvas(ctx) {
     $('canvasSearch').oninput = () => objects();
     $('canvasSelect').onclick = action(() => command({ type: 'select', identity: $('canvasObjects').value }));
     $('canvasFocus').onclick = action(() => command({ type: 'focus', identity: $('canvasObjects').value }));
-    $('canvasMove').onclick = action(() =>
-        command({ type: 'move', identity: selected || $('canvasObjects').value, x: +$('canvasEast').value, y: +$('canvasNorth').value }),
-    );
+    $('canvasMove').onclick = action(() => {
+        const identity = selected || $('canvasObjects').value,
+            x = +$('canvasEast').value,
+            y = +$('canvasNorth').value;
+        const group = captureGroup(new CanvasDocument(ctx.area(), ctx.thingsTool.originals), identity);
+        return command(
+            group ? translateCapturedGroup(group, x - group.selected.x, y - group.selected.y) : { type: 'move', identity, x, y },
+        );
+    });
     $('canvasSave').onclick = action(() => command({ type: 'checkpoint', label: 'Save through host' }));
     $('canvasCheckpoint').onclick = action(() => command({ type: 'checkpoint', label: 'Explicit checkpoint' }));
     $('canvasCheck').onclick = action(() => command({ type: 'check' }));
@@ -870,7 +877,11 @@ export async function initCanvas(ctx) {
                         if (e.shiftKey) shared.command({ type: 'remove', identity });
                         else {
                             shared.command({ type: 'select', identity });
-                            drag = { identity, start: p };
+                            drag = {
+                                identity,
+                                start: p,
+                                group: captureGroup(new CanvasDocument(ctx.area(), ctx.thingsTool.originals), identity),
+                            };
                         }
                     }
                 }
@@ -938,8 +949,12 @@ export async function initCanvas(ctx) {
         } catch (err) {
             say(err.message);
         }
-        if (drag?.identity && pointer && Math.hypot(pointer.x - drag.start.x, pointer.y - drag.start.y) > 0.05)
-            shared.command({ type: 'move', identity: drag.identity, x: pointer.x, y: pointer.y });
+        if (e.type === 'pointerup' && drag?.identity && pointer && Math.hypot(pointer.x - drag.start.x, pointer.y - drag.start.y) > 0.05)
+            shared.command(
+                drag.group
+                    ? translateCapturedGroup(drag.group, pointer.x - drag.start.x, pointer.y - drag.start.y)
+                    : { type: 'move', identity: drag.identity, x: pointer.x, y: pointer.y },
+            );
         drag = null;
     }
     canvas.addEventListener('pointerup', end, true);

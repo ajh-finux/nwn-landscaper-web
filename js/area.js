@@ -7,6 +7,7 @@
 // the order `landscaper export` reads.
 
 import { generateHeightMap } from './noise.js';
+import { readGroups } from './persistent-groups.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
 
 export const TILE = 10;
@@ -68,6 +69,7 @@ export class Area {
         this.settings = null;
         // An imported area's own objects, as the editor changed them: { removed: ["Creature List:3"], moved: { "Placeable List:7": { x, y, bearing } } }.
         this.originals = { removed: [], moved: {}, edited: {} };
+        this.groups = [];
         // 'surface', 'underground' (a cave dug out of rock up to `roof`) or
         // 'interior' (rooms cut out of a solid mass, the same way).
         this.kind = 'surface';
@@ -311,6 +313,7 @@ export class Area {
             t: structuredClone(this.things),
             s: structuredClone(this.settings),
             r: structuredClone(this.originals),
+            groups: structuredClone(this.groups),
             c: this.clearance,
             a: structuredClone(this.atmosphere),
             sh: this.shadow,
@@ -329,6 +332,7 @@ export class Area {
         this.things = structuredClone(s.t ?? []);
         this.settings = structuredClone(s.s ?? null);
         this.originals = structuredClone(s.r ?? { removed: [], moved: {}, edited: {} });
+        this.groups = structuredClone(s.groups ?? []);
         // (the Descent tool sets the ceiling height with its floors)
         if ('c' in s) this.clearance = s.c;
         if (s.a) this.atmosphere = structuredClone(s.a);
@@ -446,6 +450,7 @@ export class Area {
             entranceNextId: this.entranceNextId,
             settings: this.settings,
             originals: this.originals,
+            ...(this.groups.length ? { groups: this.groups } : {}),
             created: this.created,
         };
     }
@@ -470,6 +475,7 @@ export class Area {
         if (Array.isArray(o.things)) area.things = o.things;
         area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
         if (o.settings) area.settings = o.settings;
+        area.groups = readGroups(o.groups);
         if (o.originals)
             area.originals = { removed: o.originals.removed ?? [], moved: o.originals.moved ?? {}, edited: o.originals.edited ?? {} };
         area.nextObjectId = o.nextObjectId ?? Math.max(0, ...area.objects.map(x => x.id ?? 0)) + 1;

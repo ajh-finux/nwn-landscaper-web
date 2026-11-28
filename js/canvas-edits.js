@@ -3,6 +3,7 @@
 
 // Prepare and validate semantic edits before taking an undo step. The host uses
 // the editor's own terrain, water and entrance algorithms; guests apply patches.
+import { requireWholeGroups } from './persistent-groups.js';
 import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { carve, fitInTile } from './entrance.js';
 import { prepareCurve } from './paint-curve.js';
@@ -265,6 +266,7 @@ export function prepareEdit(doc, c) {
             return () => {
                 a.originals.removed = a.originals.removed.filter(k => k !== key);
             };
+        if (c.part !== 'properties') requireWholeGroups(a, [c.identity]);
         if (!['movement', 'properties', 'all'].includes(c.part)) throw new Error('revert part must be movement, properties or all');
         return () => {
             if (c.part !== 'properties') delete a.originals.moved[key];
@@ -281,6 +283,7 @@ export function prepareEdit(doc, c) {
             };
         const kind = object.identity.startsWith('object:') ? 'object' : 'thing';
         const props = fields(a, c.properties, kind);
+        if (['x', 'y', 'z', 'bearing', 'outline', 'scale'].some(k => Object.hasOwn(props, k))) requireWholeGroups(a, [object.identity]);
         if (object.identity.startsWith('original:'))
             return () => {
                 const movement = {},

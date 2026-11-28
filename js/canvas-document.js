@@ -6,6 +6,7 @@
 import { stamp } from './tools.js';
 import { prepareEdit } from './canvas-edits.js';
 import { prepareGroupMove } from './group-move.js';
+import { preparePersistentGroup, groupTransformCommand, requireWholeGroups, resolveGroupMembers } from './persistent-groups.js';
 const copy = x => structuredClone(x);
 const finite = (x, lo, hi, label) => {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
@@ -23,13 +24,24 @@ export class CanvasDocument {
             ...a.things.map(o => ({ ...o, identity: `thing:${o.id}`, name: o.name || o.tag || o.blueprint })),
             ...this.originals
                 .filter(o => !a.originals.removed.includes(o.key))
-                .map(o => ({
-                    ...o,
-                    ...a.originals.moved[o.key],
-                    ...a.originals.edited[o.key],
-                    fields: { ...o.fields, ...a.originals.edited[o.key]?.fields },
-                    identity: `original:${o.key}`,
-                })),
+                .map(o => {
+                    const moved = a.originals.moved[o.key],
+                        edited = a.originals.edited[o.key];
+                    // Original outlines without a reshape override follow the
+                    // original's current translated origin, just as ghosts() draws them.
+                    const outline =
+                        moved && !moved.outline && Array.isArray(o.outline) && Number.isFinite(moved.x) && Number.isFinite(moved.y)
+                            ? o.outline.map(([x, y]) => [x + moved.x - o.x, y + moved.y - o.y])
+                            : (moved?.outline ?? o.outline);
+                    return {
+                        ...o,
+                        ...moved,
+                        ...edited,
+                        ...(outline !== undefined ? { outline } : {}),
+                        fields: { ...o.fields, ...edited?.fields },
+                        identity: `original:${o.key}`,
+                    };
+                }),
         ];
     }
     find(identity) {
@@ -63,15 +75,30 @@ export class CanvasDocument {
             };
         }
         if (c.type === 'check' || c.type === 'checkpoint') return { changed: false };
-        const edit = prepareEdit(this, c);
+        const edit = c.type === 'group' ? preparePersistentGroup(this, c) : prepareEdit(this, c);
         if (edit?.noop) return { changed: false };
         let object, group;
-        if (c.type === 'move') {
+        if (c.type === 'group-transform') {
+            const command = groupTransformCommand(this, c);
+            group = prepareGroupMove(this, command, command);
+            if (group.noop) return { changed: false };
+        } else if (c.type === 'move') {
             if (Object.hasOwn(c, 'members')) {
+                if (Array.isArray(c.members)) {
+                    const ids = c.members.map(m => m?.identity);
+                    requireWholeGroups(a, ids);
+                    for (const g of a.groups ?? [])
+                        if (g.members.some(id => ids.includes(id)))
+                            resolveGroupMembers(
+                                this,
+                                g.members.map(id => c.members.find(m => m?.identity === id)),
+                            );
+                }
                 group = prepareGroupMove(this, c);
                 if (group.noop) return { changed: false };
             } else {
                 object = this.find(c.identity);
+                requireWholeGroups(a, [object.identity]);
                 finite(c.x, 0, a.sizeX, 'east');
                 finite(c.y, 0, a.sizeY, 'north');
                 if (c.bearing != null) finite(c.bearing, -Math.PI * 2, Math.PI * 2, 'bearing');
@@ -161,6 +188,7 @@ export class CanvasDocument {
                 objects: copy(a.objects),
                 things: copy(a.things),
                 originals: copy(a.originals),
+                groups: copy(a.groups ?? []),
             },
             object:
                 c.type === 'move' && !group
@@ -185,6 +213,7 @@ export class CanvasDocument {
         for (const key of [
             'palette',
             'paintCurves',
+            'groups',
             'water',
             'entrances',
             'atmosphere',

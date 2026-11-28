@@ -27,6 +27,14 @@ export function areaRequest() {
             things: thingsForExport(a.things),
             settings: a.settings,
             originals: a.originals,
+            ...(a.groups.length ? { groups: a.groups } : {}),
+            // Keep the editor's original records separately from the sanitized
+            // things used by the native generator.
+            editorThings: a.things,
+            paintCurves: a.paintCurves,
+            nextObjectId: a.nextObjectId,
+            nextThingId: a.nextThingId,
+            created: a.created,
         }),
     );
     const heights = new Uint8Array(a.heights.buffer, a.heights.byteOffset, a.heights.byteLength);

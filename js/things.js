@@ -8,6 +8,7 @@
 
 import { bindings } from './keybindings.js';
 import { shared } from './canvas-state.js';
+import { groupFor } from './persistent-groups.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { creaturePreview, itemPreview, modelPreview } from './preview.js';
 import { api, failure, json } from './api.js';
@@ -361,6 +362,11 @@ export class ThingsTool {
             if (!g) return false;
             this.selectedId = null;
             this.selectedKey = hit;
+            if (groupFor(area, `original:${hit}`)) {
+                this.refresh();
+                this.ctx.say('Use Select → Saved groups to transform the whole group.');
+                return false;
+            }
             // (with its reshaped outline, if it has one, to move along with it)
             const outline = area.originals.moved[hit]?.outline?.map(q => [...q]);
             this.drag = { orig: hit, from: p, x: g.x, y: g.y, bearing: g.bearing, outline };
@@ -373,6 +379,10 @@ export class ThingsTool {
         if (!this.draft && hit != null) {
             const t = area.things.find(x => x.id === hit);
             this.select(hit);
+            if (groupFor(area, `thing:${hit}`)) {
+                this.ctx.say('Use Select → Saved groups to transform the whole group.');
+                return false;
+            }
             this.drag = { t, from: p, x: t.x, y: t.y, outline: t.outline?.map(q => [...q]) };
             return true;
         }
@@ -672,6 +682,10 @@ export class ThingsTool {
             const turn = bindings.is('selection.left', e) ? Math.PI / 12 : bindings.is('selection.right', e) ? -Math.PI / 12 : null;
             if (g && turn) {
                 const a = this.area();
+                if (groupFor(a, `original:${g.key}`)) {
+                    this.ctx.say('Use Select → Saved groups to rotate the whole group.');
+                    return true;
+                }
                 a.beginStroke();
                 // (keeping a reshaped outline)
                 a.originals.moved[g.key] = { ...a.originals.moved[g.key], x: g.x, y: g.y, bearing: round(g.bearing + turn, 3) };
@@ -699,6 +713,10 @@ export class ThingsTool {
         }
         const turn = bindings.is('selection.left', e) ? Math.PI / 12 : bindings.is('selection.right', e) ? -Math.PI / 12 : null;
         if (turn) {
+            if (groupFor(this.area(), `thing:${t.id}`)) {
+                this.ctx.say('Use Select → Saved groups to rotate the whole group.');
+                return true;
+            }
             this.area().beginStroke();
             t.bearing = round((t.bearing ?? 0) + turn, 3);
             this.changed();

@@ -7,6 +7,7 @@ import { $, say } from './dom.js';
 import { bindings } from './keybindings.js';
 import { focusSelection } from './focus-selection.js';
 import { precisionDelta, precisionStep } from './selection-precision.js';
+import { groupPose, groupFor, groupIdsFor } from './persistent-groups.js';
 import { matchKey, matchingObjects, renderedObjectIds } from './select-match.js';
 
 const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -95,7 +96,7 @@ export function staleMembers(members, objects) {
 /** Project visible model/marker bounds, matched only to current document IDs.
  * Instanced Things markers contribute their own instance's bounds, never the
  * bounds of the whole batch. No origin-only fallback selects hidden objects. */
-export function projectedObjects(view, objects, dx = 0, dy = 0) {
+export function projectedObjects(view, objects, dx = 0, dy = 0, rotation = null) {
     const rect = view.renderer.domElement.getBoundingClientRect(),
         known = new Set(objects.map(o => o.identity)),
         points = new Map();
@@ -115,6 +116,13 @@ export function projectedObjects(view, objects, dx = 0, dy = 0) {
             for (const y of [box.min.y, box.max.y])
                 for (const z of [box.min.z, box.max.z]) {
                     const v = new THREE.Vector3(x, y, z).applyMatrix4(matrix);
+                    if (rotation?.angle) {
+                        const { angle, pivot, sizeY } = rotation,
+                            x = v.x - pivot.x,
+                            y = sizeY - v.z - pivot.y;
+                        v.x = pivot.x + Math.cos(angle) * x - Math.sin(angle) * y;
+                        v.z = sizeY - (pivot.y + Math.sin(angle) * x + Math.cos(angle) * y);
+                    }
                     v.x += dx;
                     v.z -= dy;
                     v.project(view.camera);
@@ -174,7 +182,13 @@ export function selectObjects(ctx, submit, changeMode) {
         east = $('selectionDeltaEast'),
         north = $('selectionDeltaNorth'),
         apply = $('selectionObjectsApply'),
-        cancel = $('selectionObjectsCancel');
+        cancel = $('selectionObjectsCancel'),
+        groupList = $('savedGroup'),
+        groupName = $('savedGroupName'),
+        angle = $('savedGroupAngle'),
+        createGroup = $('savedGroupCreate'),
+        renameGroup = $('savedGroupRename'),
+        ungroup = $('savedGroupUngroup');
     let svg = null,
         areaName = ctx.area().name,
         members = new Map(),
@@ -185,9 +199,48 @@ export function selectObjects(ctx, submit, changeMode) {
     operation.value = 'replace';
     match.value = 'touching';
     mode.value = 'select';
-    east.value = north.value = '0';
+    east.value = north.value = angle.value = '0';
     const active = () => ctx.tool() === 'select' && shape.value !== 'lines';
     const objects = () => new CanvasDocument(ctx.area(), ctx.thingsTool.originals).objects();
+    const groups = () => ctx.area().groups ?? [];
+    const selectedGroup = () => groups().find(g => g.members.length === members.size && g.members.every(id => members.has(id)));
+    const payload = () => [...members].map(([identity, expected]) => ({ identity, expected }));
+    const savedPayload = g => g.members.map(identity => ({ identity, expected: members.get(identity) }));
+    const degrees = () => Number(angle.value);
+    let groupOptions = '',
+        shownGroup = '';
+    function chooseGroup(g) {
+        const all = new Map(objects().map(o => [o.identity, o]));
+        members = new Map(g.members.map(id => [id, all.has(id) ? groupPose(all.get(id)) : {}]));
+        groupName.value = g.name;
+        resetDelta();
+        refresh();
+    }
+    groupList.onchange = () => {
+        const g = groups().find(x => x.id === groupList.value);
+        if (g) chooseGroup(g);
+    };
+    async function groupAction(action) {
+        if (pending || ctx.readOnly() || (ctx.connected && !ctx.connected())) return;
+        const g = selectedGroup();
+        if (action !== 'create' && !g) throw new Error('Choose a saved group');
+        const c =
+            action === 'create'
+                ? { type: 'group', action, id: crypto.randomUUID(), name: groupName.value, members: payload() }
+                : { type: 'group', action, id: g.id, name: groupName.value, expectedMembers: [...g.members] };
+        pending = true;
+        refresh();
+        try {
+            await submit(c);
+        } finally {
+            pending = false;
+            refresh();
+        }
+    }
+    createGroup.onclick = () => groupAction('create').catch(err => say(err.message));
+    renameGroup.onclick = () => groupAction('rename').catch(err => say(err.message));
+    ungroup.onclick = () => groupAction('ungroup').catch(err => say(err.message));
+    angle.oninput = refresh;
     const moveAxis = $('selectionMoveAxis'),
         gridSnap = $('selectionGridSnap'),
         gridSpacing = $('selectionGridSpacing'),
@@ -216,7 +269,7 @@ export function selectObjects(ctx, submit, changeMode) {
     }
     const hasDelta = () => {
         const d = delta();
-        return d.dx !== 0 || d.dy !== 0;
+        return d.dx !== 0 || d.dy !== 0 || degrees() !== 0;
     };
     function setDelta(raw) {
         const next = delta(raw);
@@ -225,7 +278,7 @@ export function selectObjects(ctx, submit, changeMode) {
         north.value = String(next.dy);
     }
     function resetDelta() {
-        east.value = north.value = '0';
+        east.value = north.value = angle.value = '0';
     }
     function polygon(points, colour, fill = 'none', dashed = false) {
         const p = document.createElementNS('http://www.w3.org/2000/svg', 'polygon'),
@@ -275,10 +328,40 @@ export function selectObjects(ctx, submit, changeMode) {
         $('selectionSameType').disabled = pending || !seeds.some(o => matchKey(o, 'type'));
         $('selectionObjectsCount').textContent =
             `${members.size} selected${stale.length ? ` · ${stale.length} changed or removed; reselect before moving` : ''}`;
-        const invalid = !Number.isFinite(dx) || !Number.isFinite(dy);
+        const g = selectedGroup(),
+            signature = JSON.stringify(groups().map(x => [x.id, x.name]));
+        if (signature !== groupOptions) {
+            groupOptions = signature;
+            groupList.replaceChildren();
+            for (const item of [{ id: '', name: 'Choose a group' }, ...groups()]) {
+                const option = document.createElement('option');
+                option.value = item.id;
+                option.textContent = item.name;
+                groupList.append(option);
+            }
+        }
+        groupList.value = g?.id ?? '';
+        if (shownGroup !== groupList.value) {
+            shownGroup = groupList.value;
+            if (g) groupName.value = g.name;
+        }
+        const locked = pending || ctx.readOnly() || (ctx.connected && !ctx.connected());
+        groupList.disabled = pending;
+        groupName.disabled = locked;
+        createGroup.disabled = locked || members.size < 2 || !!stale.length || [...members.keys()].some(id => groupFor(ctx.area(), id));
+        renameGroup.disabled = ungroup.disabled = locked || !g;
+        angle.disabled = locked || !g;
+        const partial = groups().some(x => x.members.some(id => members.has(id)) && !x.members.every(id => members.has(id)));
+        const invalid =
+            !Number.isFinite(dx) ||
+            !Number.isFinite(dy) ||
+            !Number.isFinite(degrees()) ||
+            Math.abs(degrees()) > 360 ||
+            (degrees() !== 0 && !g) ||
+            partial;
         $('selectionObjectsPreview').textContent = invalid
-            ? error || 'Enter a finite east and north offset.'
-            : `Preview: Δ east ${dx.toFixed(2)} m · Δ north ${dy.toFixed(2)} m. Apply moves the selection together in one Undo step.`;
+            ? error || (partial ? 'Choose the complete saved group before moving.' : 'Enter valid offsets and rotation.')
+            : `Preview: Δ east ${dx.toFixed(2)} m · Δ north ${dy.toFixed(2)} m${g ? ` · rotation ${degrees()}°` : ''}. Apply moves the selection together in one Undo step.`;
         const reference = members.values().next().value;
         if (!invalid && gridSnap.checked && reference)
             $('selectionObjectsPreview').textContent +=
@@ -295,8 +378,14 @@ export function selectObjects(ctx, submit, changeMode) {
             pending || !members.size || !hasDelta() || invalid || !!stale.length || ctx.readOnly() || (ctx.connected && !ctx.connected());
         cancel.disabled = pending || (!gesture && !hasDelta());
         for (const [id, outline] of projectedObjects(view, all)) if (members.has(id)) polygon(outline, '#ffe17c');
-        if (hasDelta() && !invalid)
-            for (const [id, outline] of projectedObjects(view, all, dx, dy)) if (members.has(id)) polygon(outline, '#61e5ea', 'none', true);
+        if (hasDelta() && !invalid && !stale.length) {
+            const rotation =
+                g && degrees() !== 0
+                    ? { angle: (degrees() * Math.PI) / 180, pivot: members.get(g.members[0]), sizeY: ctx.area().sizeY }
+                    : null;
+            for (const [id, outline] of projectedObjects(view, all, dx, dy, rotation))
+                if (members.has(id)) polygon(outline, '#61e5ea', 'none', true);
+        }
         if (gesture?.points) polygon(marquee(shape.value, gesture.points), '#61e5ea', '#61e5ea22', true);
     }
     function cancelGesture() {
@@ -377,15 +466,18 @@ export function selectObjects(ctx, submit, changeMode) {
             hits = matchingObjects(all, members, displayed, criterion),
             next = operation.value === 'replace' ? new Set() : new Set(members.keys());
         if (!hits.length) return;
-        for (const object of hits) {
-            if (operation.value === 'subtract') next.delete(object.identity);
-            else next.add(object.identity);
-        }
+        for (const object of hits)
+            for (const id of groupIdsFor(ctx.area(), object.identity)) {
+                if (operation.value === 'subtract') next.delete(id);
+                else next.add(id);
+            }
         if (next.size > 1024) {
             say('Select at most 1024 objects at a time. Narrow the selection before matching.');
             return;
         }
+        // Matching is an explicit reselect, refreshing expected poses as before.
         members = new Map(all.filter(o => next.has(o.identity)).map(o => [o.identity, pose(o)]));
+        for (const id of next) if (!members.has(id)) members.set(id, {});
         gesture = null;
         resetDelta();
         refresh();
@@ -404,20 +496,32 @@ export function selectObjects(ctx, submit, changeMode) {
         if (staleMembers(members, objects()).length) throw new Error('Selection changed or was removed. Reselect before moving.');
         const { dx, dy } = delta();
         if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('Enter a finite east and north offset');
+        if (!Number.isFinite(degrees()) || Math.abs(degrees()) > 360 || (degrees() !== 0 && !selectedGroup()))
+            throw new Error('Choose a saved group and enter a valid rotation');
         pending = true;
         refresh();
         try {
-            const result = await submit({
-                type: 'move',
-                members: [...members].map(([identity, expected]) => ({ identity, expected })),
-                dx,
-                dy,
-            });
+            const g = selectedGroup();
+            const result = await submit(
+                g
+                    ? {
+                          type: 'group-transform',
+                          id: g.id,
+                          members: savedPayload(g),
+                          dx,
+                          dy,
+                          angle: (degrees() * Math.PI) / 180,
+                      }
+                    : { type: 'move', members: payload(), dx, dy },
+            );
             const updated = result?.result?.objects || result?.objects || [];
             members = new Map(
                 [...members].map(([id, expected]) => [
                     id,
-                    pose(updated.find(o => o.identity === id) || { ...expected, x: expected.x + dx, y: expected.y + dy }),
+                    pose(
+                        updated.find(o => o.identity === id) ||
+                            (g ? objects().find(o => o.identity === id) : null) || { ...expected, x: expected.x + dx, y: expected.y + dy },
+                    ),
                 ]),
             );
             resetDelta();
@@ -500,9 +604,11 @@ export function selectObjects(ctx, submit, changeMode) {
                         )
                         .map(([id]) => id),
                     next = gesture.operation === 'replace' ? new Map() : new Map(members);
-                for (const id of hits)
-                    if (gesture.operation === 'subtract') next.delete(id);
-                    else if (!next.has(id)) next.set(id, pose(all.find(o => o.identity === id)));
+                const byId = new Map(all.map(o => [o.identity, o]));
+                for (const hit of hits)
+                    for (const id of groupIdsFor(ctx.area(), hit))
+                        if (gesture.operation === 'subtract') next.delete(id);
+                        else if (!next.has(id)) next.set(id, byId.has(id) ? pose(byId.get(id)) : {});
                 if (next.size > 1024) say('Select at most 1024 objects at a time. Use a smaller shape.');
                 else members = next;
             }

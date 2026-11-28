@@ -107,7 +107,10 @@ export async function mapFile(c, ctx) {
                 if (typeof c[key] !== 'string' || c[key].length > 512) throw new Error('invalid import source');
                 query.set(key, c[key]);
             }
-        if (!c.area && !c.source) throw new Error('select an import source first');
+        if (c.editorExport) {
+            if (c.area || c.source || c.upload) throw new Error('Choose exactly one import source');
+            query.set('editor_export', nameOf(c.editorExport));
+        } else if (!c.area && !c.source) throw new Error('select an import source first');
         return { changed: false, imported: name, result: await json(`/api/import?${query}`, { method: 'POST' }) };
     }
     if (c.action === 'delete') {

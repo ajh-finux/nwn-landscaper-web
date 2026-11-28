@@ -53,13 +53,31 @@ async function showImportList() {
     } catch {
         /* none */
     }
+    let exported = [];
+    try {
+        exported = ((await (await api('/api/areas')).json()).areas ?? []).filter(a => a.exported);
+    } catch {
+        /* none */
+    }
     if (mine !== importSeq) return; // a newer search is on its way
     box.textContent = '';
     const words = $('importFind').value.toLowerCase().split(/\s+/).filter(Boolean);
     const own = uploads
         .flatMap(u => (u.areas ?? []).map(a => ({ ...a, upload: u.file, from: `your file ${u.file}` })))
         .filter(a => words.every(w => `${a.tag} ${a.area} ${a.tileset} ${a.upload}`.toLowerCase().includes(w)));
-    const found = [...own, ...(r.sources ?? [])];
+    const editorExports = exported
+        .filter(a => words.every(w => a.name.toLowerCase().includes(w)))
+        .map(a => ({
+            area: a.name,
+            tag: a.name,
+            width: a.tiles,
+            height: a.tilesY ?? a.tiles,
+            kind: a.kind,
+            editorExport: a.name,
+            tileset: 'editor export',
+            from: 'Landscaper (retains saved groups)',
+        }));
+    const found = [...editorExports, ...own, ...(r.sources ?? [])];
     for (const s of found) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -74,7 +92,8 @@ async function showImportList() {
         b.append(...areaRow(s, `${s.width}×${s.height} · ${s.tileset} · ${kind}${s.from ? ` · ${s.from}` : ''}${state}`));
         b.disabled = !allowed;
         if (!allowed) b.title = 'Ask an admin to assign this area to you';
-        if (importChosen?.area === s.area && importChosen?.upload === s.upload) b.classList.add('selected');
+        if (importChosen?.area === s.area && importChosen?.upload === s.upload && importChosen?.editorExport === s.editorExport)
+            b.classList.add('selected');
         b.onclick = () => {
             importChosen = s;
             for (const o of box.children) o.classList.toggle('selected', o === b);
@@ -84,6 +103,7 @@ async function showImportList() {
                     .toLowerCase()
                     .replace(/[^a-z0-9_]/g, '')
                     .slice(0, 9) || 'imported';
+            if (s.editorExport) $('importName').value = s.editorExport.slice(0, 4) + '_copy';
             $('importName').oninput();
         };
         box.appendChild(b);
@@ -203,7 +223,8 @@ export function initImport(c) {
     $('importGo').onclick = async () => {
         if (!importChosen) return;
         if (importing) return;
-        const name = $('importName').value;
+        const name = $('importName').value,
+            editorExport = importChosen.editorExport;
         setImporting(true);
         $('importStatus').textContent =
             `Importing ${importChosen.tag || importChosen.area} as ${name}… (reading its tiles and the module's haks takes a little while)`;
@@ -213,8 +234,9 @@ export function initImport(c) {
                     type: 'file',
                     action: 'import',
                     name,
-                    area: importChosen.area,
-                    ...(importChosen.upload ? { upload: importChosen.upload } : {}),
+                    ...(editorExport
+                        ? { editorExport }
+                        : { area: importChosen.area, ...(importChosen.upload ? { upload: importChosen.upload } : {}) }),
                 });
                 await shared.run({ type: 'file', action: 'open', name });
                 setImporting(false);
@@ -223,7 +245,9 @@ export function initImport(c) {
                 return;
             }
             const res = await api(
-                `/api/import?area=${encodeURIComponent(importChosen.area)}&name=${encodeURIComponent(name)}${importChosen.upload ? `&upload=${encodeURIComponent(importChosen.upload)}` : ''}`,
+                editorExport
+                    ? `/api/import?editor_export=${encodeURIComponent(editorExport)}&name=${encodeURIComponent(name)}`
+                    : `/api/import?area=${encodeURIComponent(importChosen.area)}&name=${encodeURIComponent(name)}${importChosen.upload ? `&upload=${encodeURIComponent(importChosen.upload)}` : ''}`,
                 { method: 'POST' },
             );
             const r = await res.json();
@@ -231,9 +255,11 @@ export function initImport(c) {
             setImporting(false);
             $('importDialog').close();
             await ctx.openArea({ name });
-            say(
-                `Imported ${importChosen.tag || importChosen.area} as ${name}: ${r.standing} tiles with trees or buildings, ${r.objects} objects (placed on export).${r.notes.length ? ` Notes: ${r.notes.join('; ')}` : ''}`,
-            );
+            if (editorExport) say(`Imported editor export ${editorExport} as ${name}, retaining group membership.`);
+            else
+                say(
+                    `Imported ${importChosen.tag || importChosen.area} as ${name}: ${r.standing} tiles with trees or buildings, ${r.objects} objects (placed on export).${r.notes.length ? ` Notes: ${r.notes.join('; ')}` : ''}`,
+                );
         } catch (err) {
             $('importStatus').textContent = `Couldn't import: ${err.message}`;
             setImporting(false);

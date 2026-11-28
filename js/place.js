@@ -6,6 +6,7 @@
 
 import { bindings } from './keybindings.js';
 import { shared } from './canvas-state.js';
+import { groupFor } from './persistent-groups.js';
 import { ModelLibrary } from './models.js';
 import { Transformer } from './transform.js';
 import { engine, NEEDS_ENGINE } from './api.js';
@@ -151,6 +152,10 @@ export async function placeDown(e, p) {
     if (hit) {
         // Its undo step is taken when the drag first moves it: a click that only selects it makes none.
         selectObject(hit);
+        if (groupFor(ctx.area(), `object:${hit.id}`)) {
+            say('Use Select → Saved groups to move or rotate this building together with its attachments.');
+            return null;
+        }
         return { object: hit, flat: await models.flat(hit.model), from: p, move: { dx: hit.x - p.x, dy: hit.y - p.y } };
     }
     if (e.shiftKey) {
@@ -234,6 +239,14 @@ export async function changeSelected(change, step = true) {
         );
         shared.command({ type: 'edit', identity: `object:${o.id}`, properties });
         return true;
+    }
+    if (groupFor(ctx.area(), `object:${o.id}`)) {
+        const draft = structuredClone(o);
+        change(draft);
+        if (['x', 'y', 'z', 'bearing', 'scale'].some(k => draft[k] !== o[k])) {
+            say('Use Select → Saved groups to transform the whole group.');
+            return false;
+        }
     }
     if (step) ctx.area().beginStroke();
     change(o);
