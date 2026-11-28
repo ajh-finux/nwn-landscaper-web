@@ -5,6 +5,7 @@
 // the editor's own terrain, water and entrance algorithms; guests apply patches.
 import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { carve, fitInTile } from './entrance.js';
+import { prepareCurve } from './paint-curve.js';
 import { TILE } from './area.js';
 import { preparePull } from './reshape.js';
 const clone = x => structuredClone(x);
@@ -135,6 +136,11 @@ export function prepareEdit(doc, c) {
         if (!['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig'].includes(c.tool)) throw new Error('invalid brush tool');
         number(c.radius, 0.625, 25, 'radius');
         number(c.strength, 0, 1, 'strength');
+        if (c.curve != null) {
+            const index = texture(a, c.texture);
+            if (c.tool !== 'paint' || !index) throw new Error('A curve needs a paint texture');
+            return prepareCurve(a, c, index);
+        }
         if (!Array.isArray(c.points) || !c.points.length || c.points.length > 64) throw new Error('1–64 points required');
         let extent = 0;
         for (let k = 0; k < c.points.length; k++) {

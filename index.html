@@ -228,6 +228,16 @@
         <section id="palette" class="side-panel" hidden>
             <h3>Textures</h3>
             <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button></div>
+            <div id="sharedCurvePanel" hidden>
+                <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road options</button>
+                <div id="paintCurveTools" hidden>
+                    <label>Road <select id="paintCurveList"></select></label>
+                    <label>Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
+                    <label>Road material <select id="paintCurveMaterial"></select></label>
+                    <div class="chips"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button></div>
+                    <p class="note">Click ground to add anchors. Drag a segment to bend it. Double-click the line to insert an anchor. Drag anchors or their orange handles to reshape it. Enter applies the curve. Escape discards the draft.</p>
+                </div>
+            </div>
             <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
             <div id="roadReshapePanel" hidden>
                 <button type="button" id="pullRoad" aria-pressed="false">Pull painted strip</button>

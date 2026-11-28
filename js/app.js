@@ -214,6 +214,7 @@ function secondaryGrounds() {
 
 function selectTexture(id) {
     paintTexture = id;
+    shared.paintTextureChanged?.(id);
     for (const b of document.querySelectorAll('#paletteBody .swatch')) b.classList.toggle('active', b.dataset.texture === id);
     // Start loading it now so the first dab shows at once.
     if (!id.startsWith('@import:')) library.layerPixels(id).catch(() => {});
@@ -228,6 +229,7 @@ async function loadLibrary() {
 // The eyedropper: click the ground to paint with what is there. Ground you painted gives its library texture; the ground of an
 // imported area gives the tileset's own texture under the click, which the server puts in the library (as "Tileset") the first time.
 function setPicking(on) {
+    if (on && tool === 'pullRoad') selectTool('paint');
     picking = on;
     $('btnPick').classList.toggle('active', on);
     canvas.style.cursor = on ? 'crosshair' : '';
@@ -851,6 +853,7 @@ await initCanvas({
     sizeIn,
     strengthIn,
     library,
+    selectTexture,
     paintTexture: () => paintTexture,
     picking: () => picking,
     setPicking,
