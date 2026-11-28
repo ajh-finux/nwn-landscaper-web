@@ -60,7 +60,7 @@ export const CONTEXTS = {
 };
 export const FIXED_GESTURES = [
     ['Left click / drag', 'Use the selected tool', 'Map, depends on tool and edit permission'],
-    ['Right drag / middle drag / wheel', 'Orbit / pan / zoom', 'Map, shared sessions share the camera'],
+    ['Right drag / middle drag / wheel', 'Orbit / pan / zoom', 'Map; independent camera unless explicitly following a participant'],
     ['Quick right click', 'Thing context menu', 'Marker under pointer, editable map'],
     ['Alt+click', 'Pick ground texture', 'Paint tool, samples the ground texture'],
     ['Shift+click / drag', 'Drain water / remove entrance / erase scatter', 'Water / Entrance / Scatter tools respectively'],

@@ -102,7 +102,7 @@ test('Shift-click connects successive endpoints and clearing the anchor starts a
     assert.deepEqual(commands[3].points, [{ x: 35, y: 5, dt: 0.1 }]);
 });
 
-test('the brush ring tracks the pointer during captured shared paint, and delayed camera echoes do not rewind the view', async t => {
+test('the brush ring tracks shared paint while independent views ignore peers and delayed own camera echoes', async t => {
     const { engine } = await import('./browser.js');
     const { initCanvas } = await import('../js/canvas.js');
     const { initStrokes } = await import('../js/strokes.js');
@@ -166,9 +166,6 @@ test('the brush ring tracks the pointer during captured shared paint, and delaye
     }));
     engine.routes.set('GET /api/canvas', () => [{ contributors: [], events, revision: 0 }]);
     await document.getElementById('canvasReconnect').onclick();
-    assert.deepEqual(cameras, [
-        [1, 1, 0],
-        [2, 1, 0],
-    ]);
+    assert.deepEqual(cameras, [[2, 1, 0]]); // Only our own explicit Focus changes this independent view.
     assert.equal(shared.connected, true);
 });

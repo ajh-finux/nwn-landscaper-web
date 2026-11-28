@@ -464,7 +464,7 @@
     <script type="module" src="js/app.js"></script>
 <dialog id="canvasJoin">
     <h2>Shared canvas</h2>
-    <p>One map and shared camera. Your tools and brush settings stay yours.</p>
+    <p>One shared map. Your camera, tools, brush settings and selection stay yours. Follow a participant only when you choose.</p>
     <label>Contributor name <input id="canvasName" maxlength="80" value="Builder"></label>
     <p><button type="button" id="canvasStart">Host this map</button> <button type="button" id="canvasFind">Find sessions</button> <button type="button" id="canvasClose">Close</button></p>
     <div id="canvasSessions"></div>
@@ -472,6 +472,8 @@
 <aside id="canvasPanel" hidden>
     <strong id="canvasStatus" role="status"></strong>
     <div id="canvasPeople"></div>
+    <label class="canvas-view-choice">Camera view <select id="canvasViewFollow" aria-describedby="canvasViewStatus"><option value="">Independent</option></select></label>
+    <p id="canvasViewStatus" class="note">Your camera, tool, brush and selection stay yours.</p>
     <details><summary>Objects and shared actions</summary>
         <label>Find named object <input id="canvasSearch" placeholder="Name, tag or stable identity"></label>
         <select id="canvasObjects" size="5" aria-label="Map objects"></select>

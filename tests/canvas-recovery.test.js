@@ -74,7 +74,7 @@ for (const [label, response, recovered] of [
             assert.match(status(), /Saved map savedhost remains open/);
         } else {
             assert.equal(shared.token, credentials.token);
-            assert.equal(ctx.view.controls.enableDamping, false);
+            assert.equal(ctx.view.controls.enableDamping, true);
         }
     });
 }

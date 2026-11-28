@@ -4,6 +4,7 @@
 import { Area } from './area.js';
 import { CanvasDocument } from './canvas-document.js';
 import { shared } from './canvas-state.js';
+import { ParticipantView, validCamera } from './participant-view.js';
 import { textFocus } from './keybindings.js';
 import { api, failure } from './api.js';
 import { $, say, store } from './dom.js';
@@ -46,6 +47,40 @@ export async function initCanvas(ctx) {
         resizingChat = null;
     const disabled = new Map();
     const originalDamping = ctx.view.controls.enableDamping;
+    const participantView = new ParticipantView(shared.contributor, ctx.area().name);
+    let followOptions = '';
+    function updateViewChoice() {
+        const peopleKey = JSON.stringify(people.map(p => [p.id, p.name, p.connected, p.presence?.host]));
+        if (peopleKey !== followOptions) {
+            followOptions = peopleKey;
+            const options = [
+                ['', 'Independent'],
+                ...people
+                    .filter(p => p.id !== shared.contributor && p.connected !== false)
+                    .map(p => [p.id, `Follow ${p.name}${p.presence?.host ? ' (host)' : ''}`]),
+            ];
+            $('canvasViewFollow').replaceChildren(
+                ...options.map(([value, text]) => {
+                    const o = document.createElement('option');
+                    o.value = value;
+                    o.textContent = text;
+                    return o;
+                }),
+            );
+        }
+        $('canvasViewFollow').value = participantView.target || '';
+        ctx.view.controls.enableDamping = participantView.target ? false : originalDamping;
+        const person = people.find(p => p.id === participantView.target);
+        $('canvasViewStatus').textContent = participantView.target
+            ? `Following ${person?.name || 'participant'}. Move your camera or choose Independent to stop.`
+            : 'Your camera, tool, brush and selection stay yours.';
+    }
+    $('canvasViewFollow').onchange = () => {
+        const pose = participantView.follow($('canvasViewFollow').value);
+        updateViewChoice();
+        if (pose) camera(pose);
+    };
+
     const setStatus = text => {
         $('canvasStatus').textContent = text;
     };
@@ -73,6 +108,10 @@ export async function initCanvas(ctx) {
         if (switchingMap) throw new Error('Map switch is in progress; retry after it opens');
         if (lostHost) throw new Error('the host document was reloaded; recover the saved map explicitly');
         if (!shared.active || !shared.connected) throw new Error('shared session is disconnected; reconnect first');
+        if (c.type === 'focus') {
+            participantView.localInput();
+            updateViewChoice();
+        }
         try {
             return await request('/api/canvas/command', { op, area: ctx.area().name, command: c });
         } catch (err) {
@@ -269,17 +308,48 @@ export async function initCanvas(ctx) {
         }
     }
     function camera(c) {
+        if (!validCamera(c)) return;
+        const previous = applyingCamera;
         applyingCamera = true;
-        ctx.view.camera.position.fromArray(c.position);
-        ctx.view.controls.target.fromArray(c.target);
-        ctx.view.controls.update();
-        lastCamera = JSON.stringify(c);
-        $('canvasPanel').dataset.view = lastCamera;
-        applyingCamera = false;
+        try {
+            ctx.view.camera.position.fromArray(c.position);
+            ctx.view.controls.target.fromArray(c.target);
+            ctx.view.controls.update();
+            lastCamera = JSON.stringify(c);
+            $('canvasPanel').dataset.view = lastCamera;
+        } finally {
+            applyingCamera = previous;
+        }
+    }
+    function replaceArea(a) {
+        const pose = { position: ctx.view.camera.position.toArray(), target: ctx.view.controls.target.toArray() };
+        const same = ctx.area().name === a.name;
+        const local = { tool: ctx.tool(), texture: ctx.paintTexture?.(), radius: ctx.sizeIn.value, strength: ctx.strengthIn.value };
+        applyingCamera = true;
+        try {
+            participantView.setArea(a.name);
+            ctx.setArea(a);
+            if (!same) {
+                selected = null;
+                ctx.thingsTool.selectedId = null;
+                ctx.thingsTool.selectedKey = null;
+                ctx.view.select?.(null);
+            }
+            if (same && validCamera(pose)) camera(pose);
+            if (ctx.tool() !== local.tool) ctx.selectTool(local.tool);
+            if (local.texture && (a.palette.includes(local.texture) || ctx.library?.catalog?.some(t => t.id === local.texture)))
+                ctx.selectTexture?.(local.texture);
+            ctx.sizeIn.value = local.radius;
+            ctx.strengthIn.value = local.strength;
+        } finally {
+            applyingCamera = false;
+        }
     }
     function showResult(input, result) {
         if (result.selection && Number.isFinite(result.selection.x) && input.contributor === shared.contributor) select(result.selection);
-        if (result.camera && !(input.command.type === 'camera' && input.contributor === shared.contributor)) camera(result.camera);
+        const pose = participantView.receive(input, result);
+        updateViewChoice();
+        if (pose) camera(pose);
         if (result.check) check = result.check;
     }
     function checkStatus() {
@@ -306,9 +376,7 @@ export async function initCanvas(ctx) {
                 result = await mapFile(c, ctx);
                 if (result.replacement) {
                     const a = result.replacement;
-                    applyingCamera = true;
-                    ctx.setArea(a);
-                    applyingCamera = false;
+                    replaceArea(a);
                     rememberMap(a);
                     await ctx.thingsTool.loadOriginals();
                     doc = new CanvasDocument(a, ctx.thingsTool.originals);
@@ -352,6 +420,12 @@ export async function initCanvas(ctx) {
                 }
                 if (c.type === 'scatter' && c.action === 'add') for (const model of c.models || []) await models.flat(model.model);
                 result = doc.apply(c);
+            }
+            if (c.type === 'presence' && (!input.area || input.area === ctx.area().name)) {
+                result.host = input.contributor === shared.contributor;
+                result.view = validCamera(c.view) ? structuredClone(c.view) : null;
+                result.viewArea = ctx.area().name;
+                result.viewSeq = input.seq;
             }
             if (c.type === 'focus') {
                 const o = result.selection,
@@ -411,6 +485,9 @@ export async function initCanvas(ctx) {
             shared.connected = true;
             delete $('canvasStatus').dataset.failed;
             people = state.contributors;
+            participantView.self = shared.contributor;
+            participantView.people(people);
+            updateViewChoice();
             renderChat(state.chat || []);
             const assistant = state.assistant,
                 available = assistant && Date.now() / 1000 - assistant.updated_at < 12;
@@ -422,10 +499,10 @@ export async function initCanvas(ctx) {
             if (state.snapshot && !shared.host) {
                 // setArea frames a new document. A reconnect must not publish that
                 // automatic framing as this contributor's camera input.
-                applyingCamera = true;
-                ctx.setArea(Area.fromJSON(state.snapshot));
-                if (state.view) camera(state.view);
-                applyingCamera = false;
+                replaceArea(Area.fromJSON(state.snapshot));
+                participantView.people(people);
+                participantView.history(state.events || []);
+                if (participantView.current()) camera(participantView.current());
                 doc = new CanvasDocument(ctx.area(), state.originals || []);
                 await ctx.thingsTool.loadOriginals();
                 cursor = state.cursor;
@@ -442,9 +519,7 @@ export async function initCanvas(ctx) {
                     if (event.seq <= cursor) continue;
                     if (event.patch) {
                         if (event.patch.replacement) {
-                            applyingCamera = true;
-                            ctx.setArea(Area.fromJSON(event.patch.replacement));
-                            applyingCamera = false;
+                            replaceArea(Area.fromJSON(event.patch.replacement));
                             doc = new CanvasDocument(ctx.area(), event.patch.originals || []);
                             await ctx.thingsTool.loadOriginals();
                             selected = null;
@@ -454,7 +529,10 @@ export async function initCanvas(ctx) {
                         ctx.refreshAll();
                         if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(event.command.type)) objects();
                     }
-                    showResult({ command: event.command, contributor: event.receipt.contributor }, event.receipt.result || {});
+                    showResult(
+                        { seq: event.seq, command: event.command, contributor: event.receipt.contributor },
+                        event.receipt.result || {},
+                    );
                     if (event.receipt.error && event.receipt.contributor === shared.contributor) say(event.receipt.error);
                     cursor = event.seq;
                 }
@@ -488,6 +566,8 @@ export async function initCanvas(ctx) {
                     $('canvasSelection').textContent = 'No selection';
                 }
             }
+            const following = participantView.current();
+            if (following && JSON.stringify(following) !== lastCamera) camera(following);
             checkStatus();
         } catch (err) {
             frozen(err);
@@ -512,7 +592,6 @@ export async function initCanvas(ctx) {
         }
     }
     function lock() {
-        ctx.view.controls.enableDamping = false;
         $('sharedPaintHelp').hidden = false;
         $('sharedCurvePanel').hidden = false;
         for (const id of ['btnDelete', 'btnVersion', 'btnLive']) {
@@ -523,7 +602,6 @@ export async function initCanvas(ctx) {
             }
         }
         $('btnCanvasCopy').hidden = false;
-        ctx.selectTool('raise');
         ctx.thingsTool.refresh();
         clearTimeout(live.timer);
         $('canvasEnd').hidden = !shared.host;
@@ -533,13 +611,22 @@ export async function initCanvas(ctx) {
     async function enter(credentials, host) {
         if (!host && transformer.active) transformer.cancel();
         Object.assign(shared, credentials, { host, active: true, connected: true, revision: 0 });
+        participantView.reset(credentials.contributor, ctx.area().name);
+        followOptions = '';
+        updateViewChoice();
         cursor = 0;
         chatLast = 0;
         chatUnread = 0;
         $('canvasChatLog').textContent = '';
         $('canvasChat').hidden = false;
         layoutChat();
-        selected = null;
+        selected = ctx.view.selected
+            ? `object:${ctx.view.selected.id}`
+            : ctx.thingsTool.selectedKey
+              ? `original:${ctx.thingsTool.selectedKey}`
+              : ctx.thingsTool.selectedId != null
+                ? `thing:${ctx.thingsTool.selectedId}`
+                : null;
         pendingAck = null;
         doc = new CanvasDocument(ctx.area(), ctx.thingsTool.originals);
         if (host) {
@@ -835,17 +922,21 @@ export async function initCanvas(ctx) {
                 tool: ctx.tool(),
                 radius: +ctx.sizeIn.value,
                 strength: +ctx.strengthIn.value,
+                view: { position: ctx.view.camera.position.toArray(), target: ctx.view.controls.target.toArray() },
             });
         }
     }, 120);
     // OrbitControls changes are commands too; applying a remote camera never echoes it.
     ctx.view.controls.addEventListener('change', () => {
-        if (!shared.active || !shared.connected || applyingCamera) return;
+        if (!shared.active || applyingCamera) return;
         const c = { position: ctx.view.camera.position.toArray(), target: ctx.view.controls.target.toArray() },
             key = JSON.stringify(c);
         if (key === lastCamera) return;
+        participantView.localInput();
+        updateViewChoice();
         lastCamera = key;
         $('canvasPanel').dataset.view = key;
+        if (!shared.connected) return;
         // Coalesce only locally generated camera frames; server order remains explicit.
         clearTimeout(shared.cameraTimer);
         shared.cameraTimer = setTimeout(() => shared.command({ type: 'camera', ...c }), 80);
