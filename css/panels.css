@@ -251,22 +251,27 @@ input[type="color"] {
 
 .tool-options-panel {
     bottom: auto;
+    width: 220px;
 }
 .tool-group-options {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    margin-top: 8px;
 }
 .tool-group-options .tool {
     width: 100%;
-    flex-direction: row;
-    padding: 8px;
+    aspect-ratio: 1;
+    flex-direction: column;
+    justify-content: center;
+    padding: 5px;
+    font-size: 12px;
+    border-radius: 10px;
 }
 .tool-group-options .tool .icon {
     width: 32px;
     height: 32px;
 }
 .tool-group-options .tool .key {
-    margin-left: auto;
+    font-size: 10px;
 }

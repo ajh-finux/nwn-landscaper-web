@@ -8,6 +8,10 @@ const { Keybindings } = await import('../js/keybindings.js');
 const { TOOLS } = await import('../js/tools.js');
 
 test('Elevation keeps actual tools, configurable shortcuts and last-used mode while freeing root slots', t => {
+    const handlers = {};
+    t.mock.method(document, 'addEventListener', (type, fn) => {
+        handlers[type] = fn;
+    });
     const make = document.createElement;
     t.mock.method(document, 'createElement', tag => {
         const node = make(tag),
@@ -50,8 +54,14 @@ test('Elevation keeps actual tools, configurable shortcuts and last-used mode wh
     );
     assert.ok(root.children.some(b => b.dataset.tool === 'flatten'));
     assert.equal(elevation.attributes['aria-controls'], panel.id);
+    assert.equal(panel.hidden, true);
+    assert.equal(elevation.attributes['aria-expanded'], 'false');
+    elevation.onclick();
+    assert.equal(panel.hidden, false);
     assert.equal(elevation.attributes['aria-expanded'], 'true');
     options[1].onclick();
+    assert.equal(panel.hidden, true);
+    assert.equal(elevation.attributes['aria-expanded'], 'false');
     assert.equal(selected, 'lower');
     assert.equal(elevation.dataset.tool, 'lower');
     assert.equal(icon.dataset.icon, 'lower');
@@ -73,11 +83,33 @@ test('Elevation keeps actual tools, configurable shortcuts and last-used mode wh
     assert.equal(selected, 'smooth');
     assert.equal(icon.dataset.icon, 'smooth');
     assert.equal(elevation.dataset.tool, 'smooth');
-    assert.equal(panel.hidden, false);
+    assert.equal(panel.hidden, true);
     toolbox.sync('smooth', true);
     assert.equal(panel.hidden, true);
     assert.equal(elevation.attributes['aria-expanded'], 'false');
     elevation.onclick();
     assert.equal(panel.hidden, false);
     assert.match(elevation.attributes['aria-label'], /Elevation: Smooth/);
+    elevation.onclick();
+    assert.equal(panel.hidden, true); // Root button toggles without changing the active mode.
+    assert.equal(selected, 'smooth');
+    elevation.onclick();
+    handlers.pointerdown({ target: { closest: selector => (selector === '#elevationPanel' ? panel : null) } });
+    assert.equal(panel.hidden, false);
+    handlers.pointerdown({ target: { closest: () => null } });
+    assert.equal(panel.hidden, true);
+    elevation.onclick();
+    let prevented = false;
+    handlers.keydown({
+        key: 'Escape',
+        target: { closest: () => null },
+        preventDefault() {
+            prevented = true;
+        },
+        stopImmediatePropagation() {},
+    });
+    assert.equal(panel.hidden, true);
+    assert.equal(prevented, true);
+    assert.equal(elevation.dataset.tool, 'smooth');
+    assert.equal(elevation.classList.contains('active'), true);
 });

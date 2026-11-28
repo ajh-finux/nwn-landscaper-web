@@ -9,7 +9,6 @@ export const TOOL_GROUPS = [
         id: 'elevation',
         label: 'Elevation',
         tools: ['raise', 'lower', 'smooth'],
-        note: 'Choose an elevation tool. Brush size and strength stay in the toolbar.',
     },
 ];
 
@@ -28,6 +27,11 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select, 
         buttons.set(id, { button, hint });
         return button;
     }
+    function showOptions(state, open) {
+        state.open = open;
+        state.panel.hidden = !open;
+        state.button.setAttribute('aria-expanded', String(open));
+    }
     function refreshHints() {
         for (const [id, { button, hint }] of buttons) {
             hint.textContent = bindings.label(`tool.${id}`);
@@ -37,7 +41,7 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select, 
             setIcon(icon, last);
             hint.textContent = `${tools[last].label} · ${bindings.label(`tool.${last}`)}`;
             button.title = `${group.label}: ${group.tools.map(id => `${tools[id].label} (${bindings.label(`tool.${id}`)})`).join(', ')}`;
-            button.setAttribute('aria-label', `${group.label}: ${tools[last].label}. Open tool options.`);
+            button.setAttribute('aria-label', `${group.label}: ${tools[last].label}. Toggle tool options.`);
         }
     }
     for (const id of Object.keys(tools)) {
@@ -58,22 +62,50 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select, 
                 { id: `${group.id}Panel`, className: 'side-panel tool-options-panel', hidden: true },
                 el('h3', { id: heading, textContent: group.label }),
                 el('div', { className: 'tool-group-options' }, ...group.tools.map(toolButton)),
-                el('p', { className: 'note', textContent: group.note }),
             );
         panel.setAttribute('aria-labelledby', heading);
         button.setAttribute('aria-controls', panel.id);
         button.setAttribute('aria-expanded', 'false');
-        const state = { group, button, panel, icon, hint, last: group.tools[0] };
+        const state = { group, button, panel, icon, hint, last: group.tools[0], open: false };
         groupViews.set(group.id, state);
-        button.onclick = () => select(state.last);
+        button.onclick = () => {
+            const open = !state.open;
+            select(state.last);
+            showOptions(state, open);
+        };
         root.append(button);
         panels.append(panel);
     }
+    document.addEventListener(
+        'pointerdown',
+        e => {
+            for (const state of groupViews.values()) {
+                if (
+                    state.open &&
+                    e.target.closest?.('[data-tool-group]') !== state.button &&
+                    e.target.closest?.(`#${state.panel.id}`) !== state.panel
+                )
+                    showOptions(state, false);
+            }
+        },
+        true,
+    );
+    document.addEventListener(
+        'keydown',
+        e => {
+            if (e.key !== 'Escape' || e.target.closest?.('input,select,textarea,dialog,[contenteditable]')) return;
+            if (![...groupViews.values()].some(state => state.open)) return;
+            for (const state of groupViews.values()) showOptions(state, false);
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        },
+        true,
+    );
     bindings.listeners.add(refreshHints);
     refreshHints();
     return {
         groupFor,
-        sync(id, blocked = false) {
+        sync(id) {
             for (const [tool, { button }] of buttons) {
                 button.classList.toggle('active', tool === id);
                 button.setAttribute('aria-pressed', String(tool === id));
@@ -84,8 +116,7 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select, 
                 state.button.dataset.tool = state.last;
                 state.button.classList.toggle('active', active);
                 state.button.setAttribute('aria-pressed', String(active));
-                state.panel.hidden = !active || blocked;
-                state.button.setAttribute('aria-expanded', String(!state.panel.hidden));
+                showOptions(state, false);
             }
             refreshHints();
         },
