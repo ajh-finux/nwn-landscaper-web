@@ -798,6 +798,7 @@ if (!readOnly) await moveBrowserAreas();
 
 await initCanvas({
     ...editor,
+    canvasReadOnly: () => readOnly,
     thingsTool,
     setArea,
     refreshAll,

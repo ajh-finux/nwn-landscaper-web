@@ -171,12 +171,9 @@ export function selectObjects(ctx, submit, changeMode) {
         east = $('selectionDeltaEast'),
         north = $('selectionDeltaNorth'),
         apply = $('selectionObjectsApply'),
-        cancel = $('selectionObjectsCancel'),
-        svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.classList.add('object-selection-overlay');
-    svg.setAttribute('aria-hidden', 'true');
-    document.body.append(svg);
-    let areaName = ctx.area().name,
+        cancel = $('selectionObjectsCancel');
+    let svg = null,
+        areaName = ctx.area().name,
         members = new Map(),
         gesture = null,
         pending = false,
@@ -215,12 +212,17 @@ export function selectObjects(ctx, submit, changeMode) {
             resetDelta();
         }
         wasActive = active();
-        svg.replaceChildren();
-        svg.hidden = !active();
+        svg?.replaceChildren();
         $('selectionObjects').hidden = !active();
         $('selectionLinesHelp').hidden = active();
         $('selectionSummary').hidden = active();
         if (!active()) return;
+        if (!svg) {
+            svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.classList.add('object-selection-overlay');
+            svg.setAttribute('aria-hidden', 'true');
+            document.body.append(svg);
+        }
         for (const control of [shape, operation, match, mode, east, north]) control.disabled = pending;
         $('selectionObjectsClear').disabled = pending || !members.size;
         const rect = canvas.getBoundingClientRect();

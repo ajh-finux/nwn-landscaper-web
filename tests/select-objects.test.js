@@ -26,7 +26,7 @@ document.createElementNS = (_, name) => {
     return node;
 };
 
-function fixture() {
+function fixture(applyCommands = false) {
     const area = Area.create('objects', 4, 'flat'),
         scene = new THREE.Scene(),
         camera = new THREE.OrthographicCamera(-20, 20, 20, -20, 0.1, 120),
@@ -99,12 +99,13 @@ function fixture() {
         thingsTool: { originals },
     };
     const sent = [],
-        modes = [];
+        modes = [],
+        doc = new CanvasDocument(area, originals);
     const controller = selectObjects(
         ctx,
         async c => {
             sent.push(c);
-            return {};
+            return applyCommands ? doc.apply(c) : {};
         },
         on => modes.push(on),
     );
@@ -135,6 +136,7 @@ function fixture() {
         view,
         controller,
         sent,
+        doc,
         modes,
         event,
         shape,
@@ -315,3 +317,105 @@ test('read-only and disconnected states keep previews available but disable Appl
     f.controller.refresh();
     assert(!$('selectionObjectsApply').disabled);
 });
+
+test('selection Apply uses the real atomic backend, supports repeat moves and one global Undo per group', async () => {
+    const f = fixture(true),
+        before = structuredClone(f.area.toJSON());
+    f.shape();
+    f.drag(7, 8, 32, 32);
+    assert.equal(f.area.undoStack.length, 0);
+    $('selectionDeltaEast').value = '2';
+    $('selectionDeltaNorth').value = '3';
+    await $('selectionObjectsApply').onclick();
+    assert.equal(f.area.undoStack.length, 1);
+    assert.equal(f.sent.length, 1);
+    for (const id of ['object:1', 'object:2', 'thing:8', 'original:door:7']) {
+        const expected = f.sent[0].members.find(m => m.identity === id).expected,
+            actual = f.doc.find(id);
+        assert.equal(actual.x, expected.x + 2);
+        assert.equal(actual.y, expected.y + 3);
+        assert.equal(actual.bearing, expected.bearing);
+    }
+    assert.deepEqual(f.doc.find('object:1').metadata, { keep: true });
+    assert.deepEqual(f.doc.find('original:door:7').fields, { tag: 'entrance' });
+    assert.equal(f.doc.find('thing:9').x, 35);
+    assert(!/changed or removed/.test($('selectionObjectsCount').textContent));
+    $('selectionDeltaEast').value = '1';
+    await $('selectionObjectsApply').onclick();
+    assert.equal(f.area.undoStack.length, 2);
+    assert.equal(f.doc.find('object:1').x, 15);
+    f.doc.apply({ type: 'undo' });
+    assert.equal(f.doc.find('object:1').x, 14);
+    assert.equal(f.doc.find('original:door:7').x, 32);
+    f.doc.apply({ type: 'undo' });
+    assert.deepEqual(f.area.toJSON(), before);
+    f.doc.apply({ type: 'redo' });
+    assert.equal(f.doc.find('object:1').x, 14);
+    assert.equal(f.doc.find('original:door:7').x, 32);
+});
+
+for (const host of [true, false]) {
+    test(`initCanvas ${host ? 'host' : 'guest'} routes shape Apply through shared.run despite direct editor write lock`, async t => {
+        const { initCanvas } = await import('../js/canvas.js'),
+            { initPlace } = await import('../js/place.js'),
+            { shared } = await import('../js/canvas-state.js'),
+            previous = { ...shared };
+        t.mock.method(globalThis, 'setInterval', () => 0);
+        Object.assign(shared, { active: false, host: false, connected: false });
+        sessionStorage.removeItem('landscaper.canvas');
+        t.after(() => Object.assign(shared, previous));
+        const f = fixture(),
+            listeners = new Map();
+        f.view.renderer.domElement.addEventListener = (type, fn) => listeners.set(type, fn);
+        f.view.select = () => {};
+        f.view.controls.target = new THREE.Vector3(20, 0, 20);
+        let viewing = false;
+        Object.assign(f.ctx, {
+            readOnly: () => viewing || shared.active,
+            canvasReadOnly: () => viewing,
+            selectTool: f.setTool,
+            refreshAll() {},
+            picking: () => false,
+            paintTexture: () => 'grass',
+            library: { catalog: [] },
+            sizeIn: { value: 1, addEventListener() {} },
+            strengthIn: { value: 1, addEventListener() {} },
+        });
+        f.ctx.thingsTool.refresh = () => {};
+        globalThis.innerHeight = 900;
+        document.body.style.setProperty = () => {};
+        $('btnPaintCurve').setAttribute = $('canvasChatResize').setAttribute = () => {};
+        initPlace(f.ctx);
+        await initCanvas(f.ctx);
+        Object.assign(shared, { active: true, host, connected: true });
+        const commands = [];
+        shared.run = async c => {
+            commands.push(c);
+            return { result: f.doc.apply(c) };
+        };
+        $('selectionShape').value = 'box';
+        $('selectionShape').onchange();
+        const e = (x, y, type) => f.event(x, y, { type, button: 0, preventDefault() {}, stopImmediatePropagation() {} });
+        listeners.get('pointerdown')(e(7, 8, 'pointerdown'));
+        listeners.get('pointermove')(e(32, 32, 'pointermove'));
+        listeners.get('pointerup')(e(32, 32, 'pointerup'));
+        assert.match($('selectionObjectsCount').textContent, /^4 selected/);
+        $('selectionDeltaEast').value = '2';
+        $('selectionDeltaEast').oninput();
+        assert.equal(f.ctx.readOnly(), true); // direct writes stay guarded in shared mode
+        assert.equal($('selectionObjectsApply').disabled, false);
+        viewing = true;
+        $('selectionDeltaEast').oninput();
+        assert.equal($('selectionObjectsApply').disabled, true); // actual viewer authorization is still respected
+        await $('selectionObjectsApply').onclick();
+        assert.equal(commands.length, 0);
+        viewing = false;
+        $('selectionDeltaEast').oninput();
+        await $('selectionObjectsApply').onclick();
+        assert.equal(commands.length, 1);
+        assert.equal(commands[0].members.length, 4);
+        assert.equal(f.area.undoStack.length, 1);
+        assert.equal(f.doc.find('object:1').x, 14);
+        assert.equal(f.doc.find('original:door:7').x, 32);
+    });
+}

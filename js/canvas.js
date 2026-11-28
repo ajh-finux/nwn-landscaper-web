@@ -139,7 +139,11 @@ export async function initCanvas(ctx) {
         () => (objectSelection.active() ? [] : waterHandles(ctx)()),
     ]);
     const objectSelection = selectObjects(
-        { ...ctx, connected: () => !shared.active || shared.connected },
+        {
+            ...ctx,
+            readOnly: () => ctx.canvasReadOnly?.() ?? ctx.readOnly?.() ?? false,
+            connected: () => !shared.active || shared.connected,
+        },
         async c => {
             if (shared.active) return shared.run(c);
             if (ctx.readOnly()) throw new Error('This map is read-only');
