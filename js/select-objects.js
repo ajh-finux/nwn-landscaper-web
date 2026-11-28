@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { CanvasDocument } from './canvas-document.js';
 import { $, say } from './dom.js';
 import { bindings } from './keybindings.js';
+import { focusSelection } from './focus-selection.js';
 import { precisionDelta, precisionStep } from './selection-precision.js';
 import { matchKey, matchingObjects, renderedObjectIds } from './select-match.js';
 
@@ -261,6 +262,7 @@ export function selectObjects(ctx, submit, changeMode) {
         }
         for (const control of [shape, operation, match, mode, east, north]) control.disabled = pending;
         $('selectionObjectsClear').disabled = pending || !members.size;
+        $('selectionFocus').disabled = pending || !members.size || !!gesture;
         const rect = canvas.getBoundingClientRect();
         Object.assign(svg.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
         svg.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
@@ -352,6 +354,21 @@ export function selectObjects(ctx, submit, changeMode) {
             refresh();
         };
 
+    function focus() {
+        if (!active() || pending || gesture || areaName !== ctx.area().name) return;
+        const all = objects(),
+            stale = new Set(staleMembers(members, all)),
+            ids = new Set([...members.keys()].filter(id => !stale.has(id)));
+        const result = focusSelection(view, ids, ctx.beforeSelectionFocus);
+        if (!result.count) say('No current visible selected objects to focus.');
+        else if (!result.moved) say('Selection cannot fit within the camera limits.');
+        else
+            say(
+                `Focused ${result.count} selected objects${result.count < members.size ? `; ${members.size - result.count} hidden or stale skipped` : ''}.`,
+            );
+        refresh();
+    }
+    $('selectionFocus').onclick = focus;
     $('selectionObjectsClear').onclick = clear;
     function selectMatching(criterion) {
         if (pending || !members.size) return;
@@ -502,6 +519,10 @@ export function selectObjects(ctx, submit, changeMode) {
                 e.target?.closest?.('input,textarea,select,button,dialog,[contenteditable="true"]')
             )
                 return false;
+            if (bindings.is('selection.focus', e)) {
+                focus();
+                return true;
+            }
             if (bindings.is('cancel', e)) {
                 if (pending) return true;
                 if (gesture || hasDelta()) {

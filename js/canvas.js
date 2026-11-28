@@ -143,6 +143,10 @@ export async function initCanvas(ctx) {
             ...ctx,
             readOnly: () => ctx.canvasReadOnly?.() ?? ctx.readOnly?.() ?? false,
             connected: () => !shared.active || shared.connected,
+            beforeSelectionFocus: () => {
+                participantView.localInput();
+                updateViewChoice();
+            },
         },
         async c => {
             if (shared.active) return shared.run(c);

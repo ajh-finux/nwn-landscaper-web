@@ -559,3 +559,53 @@ test('unknown native model disables only model matching; invisible materials nev
     assert(!displayed.has('object:2'));
     assert(displayed.has('original:door:7'));
 });
+
+test('Focus selection button and shortcut frame current selection without modifying the full map or submitting edits', () => {
+    const f = fixture();
+    f.shape();
+    f.drag(7, 8, 32, 32);
+    assert.match($('selectionObjectsCount').textContent, /^4 selected/);
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 4000);
+    camera.position.set(20, 50, 40);
+    f.view.camera = camera;
+    Object.assign(f.view.controls, {
+        target: new THREE.Vector3(20, 0, 20),
+        minDistance: 5,
+        maxDistance: 220,
+        enableDamping: true,
+        update() {
+            camera.lookAt(this.target);
+            camera.updateMatrixWorld();
+        },
+    });
+    f.view.controls.update();
+    let exits = 0;
+    f.ctx.beforeSelectionFocus = () => exits++;
+    const before = structuredClone(f.area.toJSON()),
+        originals = structuredClone(f.ctx.thingsTool.originals);
+    $('selectionDeltaEast').value = '10';
+    $('selectionFocus').onclick();
+    assert.equal(exits, 1);
+    assert.deepEqual(f.view.controls.target.toArray(), [19.5, 1.5, 20.25]);
+    assert.equal($('selectionDeltaEast').value, '10');
+    const e = { key: 'F', shiftKey: true };
+    assert.equal(f.controller.key({ ...e, target: { closest: () => ({}) } }), false);
+    assert.equal(exits, 1);
+    assert.equal(f.controller.key(e), true);
+    assert.equal(exits, 2);
+    f.first.x += 1;
+    f.view.originalPreviewGroup.visible = false;
+    f.view.thingGroup.visible = false;
+    const changed = structuredClone(f.area.toJSON());
+    $('selectionFocus').onclick();
+    assert.deepEqual(f.view.controls.target.toArray(), [20, 1.5, 20]);
+    assert.deepEqual(f.area.toJSON(), changed);
+    f.first.x -= 1;
+    assert.deepEqual(f.area.toJSON(), before);
+    assert.deepEqual(f.ctx.thingsTool.originals, originals);
+    assert.equal(f.area.undoStack.length, 0);
+    assert.equal(f.sent.length, 0);
+    f.controller.clear();
+    $('selectionFocus').onclick();
+    assert.equal(exits, 3);
+});

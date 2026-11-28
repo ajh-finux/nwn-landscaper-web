@@ -18,6 +18,7 @@ export const ACTIONS = [
     action('sky', 'Sky and fog', ['l'], 'editor', { element: 'btnSky' }),
     action('markers', 'Toggle path markers', ['m'], 'editor', { element: 'btnMarkers' }),
     action('frame', 'Frame area', ['f'], 'editor'),
+    action('selection.focus', 'Focus selection', ['Shift+f'], 'object-selection', { element: 'selectionFocus' }),
     action('new', 'New area', ['n'], 'editor', { element: 'btnNew', local: true }),
     action('open', 'Open area', ['o'], 'editor', { element: 'btnOpen', local: true }),
     ...[
@@ -54,6 +55,7 @@ export const CONTEXTS = {
     editor: 'Map focus, shared or local unless marked local only',
     place: 'Local Place tool with an object selected, overrides tool shortcuts',
     selection: 'Place tool with a selected object / local Things selection, overrides tool shortcuts',
+    'object-selection': 'Select tool with Box, Circle or Lasso active; overrides editor shortcuts',
     curve: 'Road curve draft in Select or Paint, requires an available node action',
     context: 'Active transform, outline, curve or selection. Escape also closes Sky',
     fixed: 'F1 opens settings. Reload is blocked throughout shared sessions',
