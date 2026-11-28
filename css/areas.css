@@ -51,6 +51,24 @@
 #openDialog {
     width: min(760px, 92vw);
 }
+#moduleOverviewDialog {
+    width: min(760px, 92vw);
+}
+#moduleOverviewList {
+    min-width: 0;
+}
+.module-overview-card {
+    padding: 10px 12px;
+    border: 1px solid #000;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+.module-overview-card p {
+    margin: 5px 0;
+}
+.module-overview-card details {
+    margin: 8px 0;
+}
 #importDialog input {
     box-sizing: border-box;
     width: 100%;

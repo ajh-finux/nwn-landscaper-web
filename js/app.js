@@ -28,6 +28,7 @@ import { openSettings } from './settings.js';
 import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
 import { $, el, session, store, say } from './dom.js';
 import { initImport, reimport } from './import.js';
+import { initModuleOverview, navigationAllowed, unchangedForNavigation } from './module-overview.js';
 import { initSky, showAreaSky, refreshSky } from './sky.js';
 import { initMenus } from './menus.js';
 import { initActivity } from './activity.js';
@@ -296,6 +297,7 @@ async function pickTexture(p) {
 initPlace(editor);
 
 initImport({ ...editor, openArea });
+initModuleOverview({ openArea, area: () => area, me: () => me });
 
 $('btnOpen').onclick = async () => {
     const list = $('openList');
@@ -390,14 +392,38 @@ let opening = 0;
  *  saved again: nothing has changed. `settle` false leaves the copy in this browser as it is (see loadArea). */
 async function openArea(a, settle = true) {
     try {
+        const catalog = a.catalog ?? null;
+        if (catalog && a.name === area?.name) return;
+        if (catalog && !navigationAllowed(shared, me, catalog.workspace))
+            throw new Error('The selected workspace or shared host changed; refresh the overview.');
         if (shared.active) {
-            await shared.run({ type: 'file', action: 'open', name: a.name });
+            await shared.run({ type: 'file', action: 'open', name: a.name, ...(catalog ? { catalog } : {}) });
             return;
         }
         // (an area opened after this one, whose answer came first, stays open)
         const mine = ++opening;
-        const opened = a.local ? openCopy(a.name) : await loadArea(a.name, settle);
+        const current = area;
+        let before = null;
+        if (catalog) {
+            if (currentStroke()) throw new Error('Finish the current stroke before opening another area.');
+            await flushSave();
+            if (mine !== opening) return;
+            if (area !== current || shared.active || !navigationAllowed(shared, me, catalog.workspace))
+                throw new Error('The open area or workspace changed; refresh the overview.');
+            if (!readOnly && (unsaved(current) || browserCopy(current.name) || $('statusMsg').dataset.saveFailed))
+                throw new Error('Resolve the current area’s save or recovery copy before navigating.');
+            before = JSON.stringify(current.toJSON());
+        }
+        const guard = () =>
+            mine === opening &&
+            area === current &&
+            !shared.active &&
+            navigationAllowed(shared, me, catalog.workspace) &&
+            !currentStroke() &&
+            unchangedForNavigation(before, JSON.stringify(current.toJSON()), !readOnly && unsaved(current));
+        const opened = a.local ? openCopy(a.name) : await loadArea(a.name, settle, catalog ? { ...catalog, guard } : null);
         if (mine !== opening) return;
+        if (catalog && !guard()) throw new Error('The open area changed during navigation; it was kept open.');
         // Reopened while it was still being changed here (during the load): what is open is newer than the answer.
         if (opened.name === area.name && unsaved(area)) {
             say(`${area.name} has changes the engine hasn't saved yet: kept as it is.`);

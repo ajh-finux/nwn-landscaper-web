@@ -40,6 +40,7 @@
             <div class="menu-list" hidden>
                 <button type="button" class="menu-item" id="btnNew" title="New area (N)"><span class="icon" data-icon="newArea"></span><span>New area</span><kbd>N</kbd></button>
                 <button type="button" class="menu-item" id="btnOpen" title="Open another area (O)"><span class="icon" data-icon="open"></span><span>Open…</span><kbd>O</kbd></button>
+                <button type="button" class="menu-item" id="btnModuleOverview"><span>Module overview…</span></button>
                 <button type="button" class="menu-item" id="btnCanvasCopy" hidden><span>Save as…</span></button>
                 <button type="button" class="menu-item" id="btnVersion" hidden title="Keep this version of the area in the team's history (autosave doesn't)"><span>Save version</span></button>
                 <button type="button" class="menu-item" id="btnDelete" title="Delete the area open: it leaves your areas, and its last copy is kept to bring back"><span>Delete area…</span></button>
@@ -377,6 +378,16 @@
             <div id="openWho" class="open-who" hidden></div>
             <div id="openList" class="open-list"></div>
             <div class="dialog-buttons"><button type="button" id="btnImport">Import an NWN area…</button><button type="submit" value="cancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="moduleOverviewDialog" aria-labelledby="moduleOverviewTitle">
+        <form method="dialog">
+            <h2 id="moduleOverviewTitle">Module overview</h2>
+            <p class="note" id="moduleOverviewStatus" role="status"></p>
+            <label>Module <select id="moduleOverviewModule"></select></label>
+            <div id="moduleOverviewList" class="open-list"></div>
+            <div class="dialog-buttons"><button type="button" id="moduleOverviewRefresh">Refresh</button><button type="submit">Close</button></div>
         </form>
     </dialog>
 

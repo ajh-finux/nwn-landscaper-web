@@ -62,7 +62,10 @@ export async function mapFile(c, ctx) {
         };
     }
     const name = nameOf(c.name);
-    if (c.action === 'open') return { changed: true, replacement: await loadArea(name) };
+    if (c.action === 'open') {
+        if (c.catalog && name === current.name) return { changed: false };
+        return { changed: true, replacement: await loadArea(name, !c.catalog, c.catalog ?? null) };
+    }
     if (c.action === 'create') {
         if (!['flat', 'hills', 'rough', 'cave', 'interior', 'crypt', 'dungeon', 'descending-cave'].includes(c.start))
             throw new Error('invalid starting terrain');

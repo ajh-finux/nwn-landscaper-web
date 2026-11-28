@@ -78,14 +78,21 @@ export async function saveNew(a, replace) {
  * this page has made (an area reopened while its last change is on its way). `settle` false leaves the copy as it is (the
  * builder chose to keep it and open the engine's, or re-imported the area).
  */
-export async function loadArea(name, settle = true) {
+export async function loadArea(name, settle = true, catalog = null) {
     await flushSave();
-    if (settle && browserCopy(name) && !ctx.readOnly()) await settleCopy(name, { saved: engineSaved.get(name) ?? 0 });
-    const res = await inTurn(() => api(`/api/area?name=${encodeURIComponent(name)}`));
+    if (catalog && (shared.active ? shared.host : !ctx.readOnly()) && browserCopy(name))
+        throw new Error('Resolve the browser recovery copy through File Open before using the overview.');
+    if (!catalog && settle && browserCopy(name) && !ctx.readOnly()) await settleCopy(name, { saved: engineSaved.get(name) ?? 0 });
+    const route = catalog
+        ? `/api/catalog-area?${new URLSearchParams({ name, workspace: catalog.workspace, revision: catalog.revision })}`
+        : `/api/area?name=${encodeURIComponent(name)}`;
+    const res = await inTurn(() => api(route, catalog ? { cache: 'no-store' } : {}));
     if (!res.ok) throw new Error(await failure(res));
     const version = res.headers.get('X-Landscaper-Version');
+    const opened = Area.fromJSON(await res.json());
+    if (catalog?.guard && !catalog.guard()) throw new Error('The open area changed during navigation; it was kept open.');
     if (version) engineVersion.set(name, version);
-    return Area.fromJSON(await res.json());
+    return opened;
 }
 
 /** Area `name` from this user's copy in this browser (an area only there); a save of it then replaces the copy. */
