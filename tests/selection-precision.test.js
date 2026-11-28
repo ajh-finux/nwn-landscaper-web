@@ -9,6 +9,7 @@ const { Area } = await import('../js/area.js');
 const { CanvasDocument } = await import('../js/canvas-document.js');
 const { selectObjects } = await import('../js/select-objects.js');
 const { precisionDelta, precisionStep } = await import('../js/selection-precision.js');
+const { initBrushSettings } = await import('../js/brush-settings.js');
 const $ = id => document.getElementById(id);
 const near = (a, b) => assert(Math.abs(a - b) < 1e-10, `${a} != ${b}`);
 const settings = { axis: 'free', snap: true, spacing: 1 };
@@ -214,4 +215,64 @@ test('invalid step and form/browser keys never submit a group move or steal came
     await Promise.resolve();
     assert.equal(f.sent.length, 1);
     assert.equal(f.area.undoStack.length, 1);
+});
+
+test('matching selection, snapped nudge and local brush presets coexist with one atomic move', async () => {
+    const f = fixture(),
+        before = structuredClone(f.area.toJSON()),
+        saved = new Map();
+    const size = { min: '0.5', max: '30', defaultValue: '6', value: 6 };
+    const strength = { min: '0.05', max: '1', defaultValue: '0.5', value: 0.5 };
+    const brushes = initBrushSettings({
+        tools: { select: { label: 'Select' } },
+        tool: () => 'select',
+        size,
+        strength,
+        show() {},
+        store: {
+            get: key => saved.get(key),
+            set: (key, value) => {
+                saved.set(key, value);
+                return true;
+            },
+        },
+        ask: async () => 'Fine selection',
+    });
+    brushes.load({ team: false });
+    size.value = 2;
+    strength.value = 0.25;
+    brushes.remember('select');
+    await $('brushPresetSave').onclick();
+    $('selectionObjectsClear').onclick();
+    f.controller.down(f.event(9, 9));
+    f.controller.move(f.event(12, 12));
+    f.controller.up(f.event(12, 12));
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    $('selectionSameModel').onclick();
+    assert.match($('selectionObjectsCount').textContent, /^2 selected/);
+    $('selectionGridSnap').checked = true;
+    $('selectionGridSnap').onchange();
+    $('selectionMoveAxis').value = 'east-west';
+    $('selectionMoveAxis').onchange();
+    $('selectionNudgeEast').onclick();
+    near(Number($('selectionDeltaEast').value), 0.8);
+    size.value = 9;
+    strength.value = 0.8;
+    brushes.remember('select');
+    $('brushPreset').value = 'Fine selection';
+    $('brushPreset').onchange();
+    assert.equal(size.value, 2);
+    assert.equal(strength.value, 0.25);
+    near(Number($('selectionDeltaEast').value), 0.8);
+    assert.deepEqual(f.area.toJSON(), before);
+    assert.equal(f.area.undoStack.length, 0);
+    await $('selectionObjectsApply').onclick();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0].members.length, 2);
+    assert.equal(f.area.undoStack.length, 1);
+    near(f.area.objects[0].x, 11);
+    near(f.area.objects[1].x, 16.5);
+    f.doc.apply({ type: 'undo' });
+    assert.deepEqual(f.area.toJSON(), before);
+    assert(JSON.parse(saved.get('landscaper.brush.local')).presets.select['Fine selection']);
 });
