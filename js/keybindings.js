@@ -233,11 +233,13 @@ export const bindings = new Keybindings();
 /** Hints are rebuilt after loading or saving preferences, including existing tool buttons. */
 export function refreshBindingHints(root = document) {
     for (const a of ACTIONS) {
-        const e = a.tool ? root.querySelector(`[data-tool="${a.tool}"]`) : a.element ? root.getElementById(a.element) : null;
-        if (!e) continue;
-        e.title = `${a.tool ? TOOLS[a.tool].hint : a.label} (${bindings.label(a.id)})`;
-        const hint = e.querySelector(a.tool ? '.key' : 'kbd');
-        if (hint) hint.textContent = bindings.label(a.id);
+        const selector = `[data-tool="${a.tool}"]:not([data-tool-group])`;
+        const elements = a.tool ? [...root.querySelectorAll(selector)] : [a.element ? root.getElementById(a.element) : null];
+        for (const e of elements.filter(Boolean)) {
+            e.title = `${a.tool ? TOOLS[a.tool].hint : a.label} (${bindings.label(a.id)})`;
+            const hint = e.querySelector(a.tool ? '.key' : 'kbd');
+            if (hint) hint.textContent = bindings.label(a.id);
+        }
     }
 }
 
