@@ -15,6 +15,7 @@ import { initCanvas } from './canvas.js';
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
 import { TOOLS } from './tools.js';
+import { createToolbox } from './toolbox.js';
 import { ICONS } from './icons.js';
 import { TextureLibrary } from './textures.js';
 import { ThingsTool } from './things.js';
@@ -83,17 +84,7 @@ let keySettings = null;
  *  read each time they are needed. */
 const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: () => readOnly || shared.active, view };
 
-for (const [id, t] of Object.entries(TOOLS)) {
-    const b = document.createElement('button');
-    b.className = 'tool';
-    b.dataset.tool = id;
-    b.title = `${t.hint} (${bindings.label(`tool.${id}`)})`;
-    const icon = el('span', { className: 'icon' });
-    setIcon(icon, id);
-    b.append(icon, el('span', { textContent: t.label }), el('span', { className: 'key', textContent: bindings.label(`tool.${id}`) }));
-    b.onclick = () => selectTool(id);
-    $('toolButtons').appendChild(b);
-}
+const toolbox = createToolbox({ root: $('toolButtons'), panels: $('viewport'), tools: TOOLS, bindings, setIcon, select: selectTool });
 
 // Whether the next click on the ground in the Paint tool picks its texture up (see setPicking).
 let picking = false;
@@ -107,7 +98,7 @@ function selectTool(id) {
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
     picking = false;
     $('btnPick')?.classList.remove('active');
-    for (const b of document.querySelectorAll('#toolButtons .tool')) b.classList.toggle('active', b.dataset.tool === id);
+    if (toolbox.groupFor(id)) skyOpen = false;
     updatePanels();
     shared.refreshSelection?.();
 }
@@ -117,6 +108,7 @@ function selectTool(id) {
 let skyOpen = false;
 function updatePanels() {
     $('skyPanel').hidden = !skyOpen;
+    toolbox.sync(tool, skyOpen);
     $('selectionPanel').hidden = skyOpen || tool !== 'select';
     $('palette').hidden = skyOpen || !['paint', 'pullRoad'].includes(tool);
     $('streamReshapePanel').hidden = skyOpen || !shared.active || !['water', 'pullStream'].includes(tool);

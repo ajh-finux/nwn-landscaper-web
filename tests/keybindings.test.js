@@ -130,7 +130,7 @@ test('live hints and context bindings use the same registry values', t => {
         tool = { querySelector: () => hint },
         node = { querySelector: () => null };
     const root = {
-        querySelector: q => (q === '[data-tool="select"]' ? tool : null),
+        querySelectorAll: q => (q === '[data-tool="select"]:not([data-tool-group])' ? [tool] : []),
         getElementById: id => (id === 'paintCurveAddNode' ? node : null),
     };
     bindings.apply({ 'tool.select': ['b'], 'curve.add': ['Ctrl+j'] });

@@ -248,3 +248,25 @@ input[type="color"] {
     user-select: text;
     -webkit-user-select: text;
 }
+
+.tool-options-panel {
+    bottom: auto;
+}
+.tool-group-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+.tool-group-options .tool {
+    width: 100%;
+    flex-direction: row;
+    padding: 8px;
+}
+.tool-group-options .tool .icon {
+    width: 32px;
+    height: 32px;
+}
+.tool-group-options .tool .key {
+    margin-left: auto;
+}
