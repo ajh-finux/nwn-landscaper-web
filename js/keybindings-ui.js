@@ -13,7 +13,7 @@ export function initKeybindingSettings() {
         rows.replaceChildren();
         fields.clear();
         for (const a of ACTIONS) {
-            const available = a.available || `${CONTEXTS[a.context]}${a.local ? '; local only' : ''}`;
+            const available = a.available || `${CONTEXTS[a.context]}${a.local ? ', local only' : ''}`;
             const cell = el('td');
             if (a.editable) {
                 const input = el('input', {
