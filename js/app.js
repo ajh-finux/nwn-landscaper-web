@@ -213,6 +213,7 @@ function secondaryGrounds() {
 }
 
 function selectTexture(id) {
+    if (tool === 'pullRoad') selectTool('paint');
     paintTexture = id;
     shared.paintTextureChanged?.(id);
     for (const b of document.querySelectorAll('#paletteBody .swatch')) b.classList.toggle('active', b.dataset.texture === id);
