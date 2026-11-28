@@ -14,7 +14,7 @@ export function protectPaintCurves(area, samples, except) {
             touched = false;
         const runs = [];
         for (const run of curve.runs) {
-            const [start, count, under] = run,
+            const [start, count, under, ...owned] = run,
                 end = start + count;
             while (keys[index] < start) index++;
             if (under < 0 || index === keys.length || keys[index] >= end) {
@@ -24,15 +24,15 @@ export function protectPaintCurves(area, samples, except) {
             let pos = start;
             while (keys[index] < end) {
                 const first = keys[index++];
-                if (first > pos) runs.push([pos, first - pos, under]);
+                if (first > pos) runs.push([pos, first - pos, under, ...owned]);
                 pos = first + 1;
                 while (keys[index] === pos && pos < end) {
                     index++;
                     pos++;
                 }
-                runs.push([first, pos - first, -1]);
+                runs.push([first, pos - first, -1, ...owned]);
             }
-            if (pos < end) runs.push([pos, end - pos, under]);
+            if (pos < end) runs.push([pos, end - pos, under, ...owned]);
             touched = true;
         }
         if (!touched) return curve;

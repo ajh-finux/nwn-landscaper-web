@@ -6,6 +6,7 @@
 import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { carve, fitInTile } from './entrance.js';
 import { prepareCurve } from './paint-curve.js';
+import { prepareRoadConversion } from './road-conversion.js';
 import { TILE } from './area.js';
 import { preparePull } from './reshape.js';
 const clone = x => structuredClone(x);
@@ -136,6 +137,10 @@ export function prepareEdit(doc, c) {
         if (!['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig'].includes(c.tool)) throw new Error('invalid brush tool');
         number(c.radius, 0.5, 25, 'radius');
         number(c.strength, 0, 1, 'strength');
+        if (c.conversion != null) {
+            if (c.tool !== 'paint') throw new Error('Road conversion needs the paint tool');
+            return prepareRoadConversion(a, c.conversion);
+        }
         if (c.curve != null) {
             const index = texture(a, c.texture);
             if (c.tool !== 'paint' || !index) throw new Error('A curve needs a paint texture');

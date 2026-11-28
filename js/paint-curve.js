@@ -4,7 +4,6 @@
 import { Vector2, CubicBezierCurve } from 'three';
 import { SPACING } from './area.js';
 import { paintRadius, visitPaintSamples } from './tools.js';
-import { protectPaintCurves } from './paint-ownership.js';
 
 export const MAX_ANCHORS = 48;
 const vec = p => new Vector2(p.x, p.y);
@@ -69,7 +68,7 @@ export function insertAnchor(anchors, i, t) {
 
 const identifier = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id);
 const between = (n, low, high) => Number.isFinite(n) && n >= low && n <= high;
-function validate(a, anchors) {
+export function validateAnchors(a, anchors) {
     if (!Array.isArray(anchors) || anchors.length < 2 || anchors.length > MAX_ANCHORS) throw new Error('A curve needs 2–48 anchors');
     return anchors.map(p => {
         if (!between(p?.x, 0, a.sizeX) || !between(p?.y, 0, a.sizeY)) throw new Error('Curve anchor outside the area');
@@ -92,7 +91,7 @@ export function prepareCurve(a, c, textureIndex) {
     const old = a.paintCurves.find(s => s.id === id);
     if ((old?.version ?? null) !== base) throw new Error('This curve changed. Reopen it to edit the current version.');
     if (!old && a.paintCurves.length >= 128) throw new Error('This area already has 128 editable curves');
-    const anchors = validate(a, c.curve.anchors);
+    const anchors = validateAnchors(a, c.curve.anchors);
     if (
         old &&
         old.texture === c.texture &&
@@ -104,11 +103,15 @@ export function prepareCurve(a, c, textureIndex) {
     const core = paintRadius(c.radius, c.strength);
     const points = sampleCurve(anchors, Math.min(2.5, core), a);
     if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000) throw new Error('Curve too large. Use a shorter or narrower section.');
-    const previous = new Map(),
+    const covered = new Set();
+    for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
+    if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
+    const affected = new Set(covered),
+        previous = new Map(),
         oldIndex = a.palette.indexOf(old?.texture);
     let end = 0,
         length = 0;
-    for (const [start, count, under] of old?.runs ?? []) {
+    for (const [start, count, under, owned = oldIndex] of old?.runs ?? []) {
         length += count;
         if (
             !Number.isInteger(start) ||
@@ -116,6 +119,9 @@ export function prepareCurve(a, c, textureIndex) {
             !Number.isInteger(under) ||
             under < -1 ||
             under >= a.palette.length ||
+            !Number.isInteger(owned) ||
+            owned < 0 ||
+            owned >= a.palette.length ||
             start < end ||
             count < 1 ||
             start + count > a.materials.length ||
@@ -123,15 +129,49 @@ export function prepareCurve(a, c, textureIndex) {
         )
             throw new Error('Invalid saved curve footprint');
         end = start + count;
-        for (let k = start; k < start + count; k++) previous.set(k, a.materials[k] === oldIndex ? under : -1);
+        for (let k = start; k < start + count; k++) {
+            affected.add(k);
+            previous.set(k, { under, owned });
+        }
     }
-    const covered = new Set();
-    for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
-    if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
+    // Curve layers retain independent ownership at crossings. Ordinary brushes
+    // still relinquish every touched curve via protectPaintCurves(). The latest
+    // curve is on top; restoring an older footprint reveals a still-present road
+    // or its clean underlay, never a captured baked road from a departed branch.
+    const layers = new Map();
+    for (const curve of a.paintCurves) {
+        if (curve.id === id) continue;
+        let last = 0,
+            total = 0;
+        for (const [start, count, under, owned = a.palette.indexOf(curve.texture)] of curve.runs) {
+            total += count;
+            if (
+                !Number.isInteger(start) ||
+                !Number.isInteger(count) ||
+                start < last ||
+                count < 1 ||
+                start + count > a.materials.length ||
+                total > 100000 ||
+                !Number.isInteger(under) ||
+                under < -1 ||
+                under >= a.palette.length ||
+                !Number.isInteger(owned) ||
+                owned < 0 ||
+                owned >= a.palette.length
+            )
+                throw new Error('Invalid saved curve footprint');
+            last = start + count;
+            if (under < 0) continue;
+            for (let k = start; k < last; k++) if (affected.has(k)) layers.set(k, { under, owned });
+        }
+    }
+    for (const [k, { under, owned }] of previous)
+        previous.set(k, a.materials[k] === owned || a.materials[k] === layers.get(k)?.owned ? under : -1);
     const runs = [],
         writable = new Set();
     for (const k of Array.from(covered).sort((x, y) => x - y)) {
-        const under = previous.get(k) ?? a.materials[k];
+        const other = layers.get(k);
+        const under = previous.get(k) ?? (other?.owned === a.materials[k] ? other.under : a.materials[k]);
         const tail = runs.at(-1);
         if (tail && k === tail[0] + tail[1] && tail[2] === under) tail[1]++;
         else runs.push([k, 1, under]);
@@ -139,10 +179,18 @@ export function prepareCurve(a, c, textureIndex) {
     }
     return () => {
         const index = textureIndex();
-        for (const [k, under] of previous) if (!covered.has(k) && under >= 0) a.materials[k] = under;
+        for (const [k, under] of previous) if (!covered.has(k) && under >= 0) a.materials[k] = layers.get(k)?.owned ?? under;
         for (const k of writable) a.materials[k] = index;
-        const updated = { id, version, anchors, radius: c.radius, strength: c.strength, texture: c.texture, runs };
-        protectPaintCurves(a, writable, id);
-        a.paintCurves = old ? a.paintCurves.map(s => (s.id === id ? updated : s)) : [...a.paintCurves, updated];
+        const updated = {
+            id,
+            version,
+            ...(old?.name ? { name: old.name } : {}),
+            anchors,
+            radius: c.radius,
+            strength: c.strength,
+            texture: c.texture,
+            runs,
+        };
+        a.paintCurves = [...a.paintCurves.filter(s => s.id !== id), updated];
     };
 }

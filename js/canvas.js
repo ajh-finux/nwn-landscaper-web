@@ -304,8 +304,10 @@ export async function initCanvas(ctx) {
                     objects();
                 }
             } else {
-                if (c.type === 'brush' && ['pullRoad', 'pullStream'].includes(c.tool) && c.revision !== shared.revision)
-                    throw new Error('The map changed during this pull; check the ground and drag again');
+                if (c.type === 'brush' && (c.conversion || ['pullRoad', 'pullStream'].includes(c.tool)) && c.revision !== shared.revision)
+                    throw new Error('The map changed; check the current ground and submit the edit again');
+                if (c.conversion?.textures?.some(id => !ctx.library.byId.has(id) && !ctx.area().palette.includes(id)))
+                    throw new Error('Unknown conversion texture; import its resource first');
                 if (c.texture && !ctx.library.byId.has(c.texture) && !ctx.area().palette.includes(c.texture))
                     throw new Error('Unknown texture; choose one from the resource catalogue');
                 if (

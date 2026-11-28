@@ -80,7 +80,8 @@ export function paintCurveEditor(ctx, submit) {
         if (listed === sheet().paintCurves) return;
         listed = sheet().paintCurves;
         list.replaceChildren(el('option', { value: '', textContent: 'New road' }));
-        for (const [i, c] of listed.entries()) list.append(el('option', { value: c.id, textContent: `Road ${i + 1} · ${c.texture}` }));
+        for (const [i, c] of listed.entries())
+            list.append(el('option', { value: c.id, textContent: `${c.name || `Road ${i + 1}`} · ${c.texture}` }));
         list.value = id || '';
     }
     function clear() {
