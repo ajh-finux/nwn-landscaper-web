@@ -275,3 +275,36 @@ input[type="color"] {
 .tool-group-options .tool .key {
     font-size: 10px;
 }
+
+#tools .brush-presets {
+    display: grid;
+    gap: 5px;
+    margin-top: 10px;
+    font-size: 12px;
+}
+#tools .brush-presets label {
+    color: var(--muted);
+}
+#tools .brush-presets select {
+    width: 100%;
+    min-width: 0;
+    font: inherit;
+    background: var(--panel-2);
+    color: var(--text);
+}
+#tools .brush-preset-actions {
+    display: flex;
+    gap: 5px;
+}
+#tools .brush-preset-actions button {
+    flex: 1;
+    padding: 5px;
+    font: inherit;
+}
+#tools #brushPresetStatus {
+    margin: 0;
+    color: var(--muted);
+}
+#tools #brushPresetStatus:empty {
+    display: none;
+}

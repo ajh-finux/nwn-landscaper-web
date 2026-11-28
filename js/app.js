@@ -11,6 +11,7 @@
 import { shared } from './canvas-state.js';
 import { bindings, textFocus } from './keybindings.js';
 import { initKeybindingSettings } from './keybindings-ui.js';
+import { initBrushSettings } from './brush-settings.js';
 import { initCanvas } from './canvas.js';
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
@@ -78,6 +79,7 @@ const view = new View($('viewport'));
 let area = null;
 let tool = 'raise';
 let keySettings = null;
+let brushSettings = null;
 
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
@@ -91,10 +93,13 @@ let picking = false;
 
 function selectTool(id) {
     if (tool !== id) {
+        brushSettings?.remember(tool);
         shared.resetPaint?.();
         shared.clearPull?.();
     }
+    const switched = tool !== id;
     tool = id;
+    if (switched) brushSettings?.select();
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
     picking = false;
     $('btnPick')?.classList.remove('active');
@@ -147,9 +152,19 @@ const sizeIn = $('brushSize'),
 const showSliders = () => {
     $('sizeOut').textContent = `${(+sizeIn.value).toFixed(1)} m`;
     $('strengthOut').textContent = `${Math.round(strengthIn.value * 100)}%`;
+    brushSettings?.remember(tool);
 };
 sizeIn.oninput = strengthIn.oninput = showSliders;
 showSliders();
+brushSettings = initBrushSettings({
+    tools: { ...TOOLS, pullRoad: { label: 'Pull road' }, pullStream: { label: 'Pull stream' } },
+    tool: () => tool,
+    size: sizeIn,
+    strength: strengthIn,
+    show: showSliders,
+    store,
+    ask,
+});
 
 $('btnWalk').onclick = () => {
     const on = !$('btnWalk').classList.contains('on');
@@ -527,6 +542,7 @@ async function loadMe() {
         }
     } else engine.up = false; // no engine: stopped (503 from api()), or a plain file server (404)
     keySettings?.load(me);
+    brushSettings?.load(me);
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
     showWho();
