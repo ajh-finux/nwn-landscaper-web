@@ -253,6 +253,11 @@
                 <p class="note">Drag in Move selection mode or enter offsets. Yellow marks the selection; dashed cyan shows its destination.</p>
                 <label>Δ east (m) <input id="selectionDeltaEast" type="number" step="any" value="0"></label>
                 <label>Δ north (m) <input id="selectionDeltaNorth" type="number" step="any" value="0"></label>
+                <label>Movement axis <select id="selectionMoveAxis"><option value="free">Free</option><option value="east-west">East–West</option><option value="north-south">North–South</option></select></label>
+                <label class="check" title="The first selected object’s origin is the grid reference. Only moving axes snap; other objects keep their spacing."><input id="selectionGridSnap" type="checkbox"> Snap group reference to grid</label>
+                <label>Grid spacing (m) <input id="selectionGridSpacing" type="number" min="0.1" max="100" step="any" value="1"></label>
+                <label>Nudge step (m) <input id="selectionNudgeStep" type="number" min="0.1" max="100" step="any" value="1"></label>
+                <div class="chips"><button id="selectionNudgeWest" type="button">← West</button><button id="selectionNudgeEast" type="button">East →</button><button id="selectionNudgeSouth" type="button">↓ South</button><button id="selectionNudgeNorth" type="button">North ↑</button></div>
                 <p id="selectionObjectsPreview" class="note"></p>
                 <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply move</button><button id="selectionObjectsCancel" type="button" disabled>Cancel move</button></div>
             </div>

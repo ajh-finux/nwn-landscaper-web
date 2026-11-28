@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { CanvasDocument } from './canvas-document.js';
 import { $, say } from './dom.js';
 import { bindings } from './keybindings.js';
+import { precisionDelta, precisionStep } from './selection-precision.js';
 
 const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 function hull(points) {
@@ -185,8 +186,42 @@ export function selectObjects(ctx, submit, changeMode) {
     east.value = north.value = '0';
     const active = () => ctx.tool() === 'select' && shape.value !== 'lines';
     const objects = () => new CanvasDocument(ctx.area(), ctx.thingsTool.originals).objects();
-    const delta = () => ({ dx: Number(east.value), dy: Number(north.value) });
-    const hasDelta = () => Number(east.value) !== 0 || Number(north.value) !== 0;
+    const moveAxis = $('selectionMoveAxis'),
+        gridSnap = $('selectionGridSnap'),
+        gridSpacing = $('selectionGridSpacing'),
+        nudgeStep = $('selectionNudgeStep');
+    const nudges = [
+        [$('selectionNudgeWest'), -1, 0],
+        [$('selectionNudgeEast'), 1, 0],
+        [$('selectionNudgeSouth'), 0, -1],
+        [$('selectionNudgeNorth'), 0, 1],
+    ];
+    moveAxis.value = 'free';
+    gridSnap.checked = false;
+    gridSpacing.value = nudgeStep.value = '1';
+    function delta(raw = { dx: Number(east.value), dy: Number(north.value) }) {
+        try {
+            precisionStep(nudgeStep.value, 'Nudge step');
+            return precisionDelta(
+                raw,
+                { axis: moveAxis.value, snap: gridSnap.checked, spacing: gridSpacing.value },
+                members.values(),
+                ctx.area(),
+            );
+        } catch (err) {
+            return { dx: NaN, dy: NaN, error: err.message };
+        }
+    }
+    const hasDelta = () => {
+        const d = delta();
+        return d.dx !== 0 || d.dy !== 0;
+    };
+    function setDelta(raw) {
+        const next = delta(raw);
+        if (next.error) throw new Error(next.error);
+        east.value = String(next.dx);
+        north.value = String(next.dy);
+    }
     function resetDelta() {
         east.value = north.value = '0';
     }
@@ -230,13 +265,25 @@ export function selectObjects(ctx, submit, changeMode) {
         svg.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
         const all = objects(),
             stale = staleMembers(members, all),
-            { dx, dy } = delta();
+            { dx, dy, error } = delta();
         $('selectionObjectsCount').textContent =
             `${members.size} selected${stale.length ? ` · ${stale.length} changed or removed; reselect before moving` : ''}`;
         const invalid = !Number.isFinite(dx) || !Number.isFinite(dy);
         $('selectionObjectsPreview').textContent = invalid
-            ? 'Enter a finite east and north offset.'
+            ? error || 'Enter a finite east and north offset.'
             : `Preview: Δ east ${dx.toFixed(2)} m · Δ north ${dy.toFixed(2)} m. Apply moves the selection together in one Undo step.`;
+        const reference = members.values().next().value;
+        if (!invalid && gridSnap.checked && reference)
+            $('selectionObjectsPreview').textContent +=
+                ` Grid reference: (${reference.x.toFixed(2)}, ${reference.y.toFixed(2)}) m, first selected object.`;
+        for (const control of [moveAxis, gridSnap, gridSpacing, nudgeStep]) control.disabled = pending;
+        for (const [button, x, y] of nudges)
+            button.disabled =
+                pending ||
+                !members.size ||
+                invalid ||
+                (x !== 0 && moveAxis.value === 'north-south') ||
+                (y !== 0 && moveAxis.value === 'east-west');
         apply.disabled =
             pending || !members.size || !hasDelta() || invalid || !!stale.length || ctx.readOnly() || (ctx.connected && !ctx.connected());
         cancel.disabled = pending || (!gesture && !hasDelta());
@@ -272,6 +319,34 @@ export function selectObjects(ctx, submit, changeMode) {
         refresh();
     };
     east.oninput = north.oninput = refresh;
+    function precisionChanged() {
+        if (pending) return;
+        gesture = null;
+        try {
+            setDelta({ dx: Number(east.value), dy: Number(north.value) });
+        } catch (err) {
+            say(err.message);
+        }
+        refresh();
+    }
+    east.onchange = north.onchange = precisionChanged;
+    for (const control of [moveAxis, gridSnap, gridSpacing, nudgeStep]) {
+        control.onchange = precisionChanged;
+        control.oninput = refresh;
+    }
+    for (const [button, x, y] of nudges)
+        button.onclick = () => {
+            if (pending || !active() || !members.size) return;
+            try {
+                const current = delta(),
+                    step = precisionStep(nudgeStep.value, 'Nudge step');
+                setDelta({ dx: current.dx + x * step, dy: current.dy + y * step });
+            } catch (err) {
+                say(err.message);
+            }
+            refresh();
+        };
+
     $('selectionObjectsClear').onclick = clear;
     cancel.onclick = () => {
         cancelGesture();
@@ -345,8 +420,11 @@ export function selectObjects(ctx, submit, changeMode) {
             if (gesture.move) {
                 const p = view.pick(e.clientX, e.clientY);
                 if (p) {
-                    east.value = String(gesture.dx + p.x - gesture.start.x);
-                    north.value = String(gesture.dy + p.y - gesture.start.y);
+                    try {
+                        setDelta({ dx: gesture.dx + p.x - gesture.start.x, dy: gesture.dy + p.y - gesture.start.y });
+                    } catch (err) {
+                        say(err.message);
+                    }
                 }
             } else {
                 const p = { x: e.clientX, y: e.clientY };
@@ -388,7 +466,14 @@ export function selectObjects(ctx, submit, changeMode) {
             return true;
         },
         key(e) {
-            if (!active()) return false;
+            if (
+                !active() ||
+                e.defaultPrevented ||
+                e.isComposing ||
+                e.target?.isContentEditable ||
+                e.target?.closest?.('input,textarea,select,button,dialog,[contenteditable="true"]')
+            )
+                return false;
             if (bindings.is('cancel', e)) {
                 if (pending) return true;
                 if (gesture || hasDelta()) {
@@ -398,7 +483,7 @@ export function selectObjects(ctx, submit, changeMode) {
                 } else clear();
                 return true;
             }
-            if (e.key === 'Enter' && hasDelta()) {
+            if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && hasDelta()) {
                 commit().catch(err => say(err.message));
                 return true;
             }
