@@ -99,6 +99,19 @@ test('Elevation keeps actual tools, configurable shortcuts and last-used mode wh
     handlers.pointerdown({ target: { closest: () => null } });
     assert.equal(panel.hidden, true);
     elevation.onclick();
+    let dismissedWithoutPainting = false;
+    handlers.pointerdown({
+        button: 0,
+        target: { closest: selector => (selector === 'canvas' ? {} : null) },
+        preventDefault() {},
+        stopImmediatePropagation() {
+            dismissedWithoutPainting = true;
+        },
+    });
+    assert.equal(panel.hidden, true);
+    assert.equal(dismissedWithoutPainting, true);
+    assert.equal(selected, 'smooth');
+    elevation.onclick();
     let prevented = false;
     handlers.keydown({
         key: 'Escape',

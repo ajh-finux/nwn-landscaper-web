@@ -79,13 +79,21 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select, 
     document.addEventListener(
         'pointerdown',
         e => {
+            let dismissed = false;
             for (const state of groupViews.values()) {
                 if (
                     state.open &&
                     e.target.closest?.('[data-tool-group]') !== state.button &&
                     e.target.closest?.(`#${state.panel.id}`) !== state.panel
-                )
+                ) {
                     showOptions(state, false);
+                    dismissed = true;
+                }
+            }
+            // A click used to dismiss a flyout must not also edit the map.
+            if (dismissed && e.button === 0 && e.target.closest?.('canvas')) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
             }
         },
         true,
