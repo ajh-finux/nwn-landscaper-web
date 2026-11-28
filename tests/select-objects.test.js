@@ -8,6 +8,7 @@ const THREE = await import('three');
 const { Area } = await import('../js/area.js');
 const { CanvasDocument } = await import('../js/canvas-document.js');
 const { selectObjects, projectedObjects, marquee, overlaps, enclosed, staleMembers } = await import('../js/select-objects.js');
+const { matchKey, matchingObjects, renderedObjectIds } = await import('../js/select-match.js');
 
 const $ = id => document.getElementById(id);
 const rect = (x0, y0, x1, y1) => [
@@ -419,3 +420,142 @@ for (const host of [true, false]) {
         assert.equal(f.doc.find('original:door:7').x, 32);
     });
 }
+
+test('matching uses explicit model resrefs or type unions; labels and missing previews never group unrelated objects', () => {
+    const all = [
+        { identity: 'object:1', kind: 'placeable', model: 'PLC_BENCH.mdl', name: 'Seat' },
+        { identity: 'original:bench', kind: 'placeable', preview: { model: 'plc_bench' }, name: 'Different label' },
+        { identity: 'original:door', kind: 'door', preview: { model: 'door_wood' }, name: 'Seat' },
+        { identity: 'thing:4', kind: 'waypoint', name: 'Seat' },
+        { identity: 'original:unknown', kind: 'door', name: 'Seat', preview: { error: 'missing resource' } },
+        { identity: 'object:6', kind: 'placeable', model: 'plc_lamp', name: 'Seat' },
+    ];
+    const displayed = new Set(all.map(o => o.identity)),
+        seeds = new Set(['object:1', 'original:door']);
+    assert.deepEqual(
+        matchingObjects(all, seeds, displayed, 'model').map(o => o.identity),
+        ['object:1', 'original:bench', 'original:door'],
+    );
+    assert.deepEqual(
+        matchingObjects(all, seeds, displayed, 'type').map(o => o.identity),
+        ['object:1', 'original:bench', 'original:door', 'original:unknown', 'object:6'],
+    );
+    assert.equal(matchKey(all[4], 'model'), null);
+    assert.equal(matchKey({ model: '@original:map:key', name: 'door_wood' }, 'model'), null);
+    displayed.delete('original:door');
+    assert.deepEqual(
+        matchingObjects(all, seeds, displayed, 'model').map(o => o.identity),
+        ['object:1', 'original:bench'],
+    );
+});
+
+test('Select same model reaches off-screen area objects and native previews while excluding hidden and removed IDs', () => {
+    const f = fixture();
+    function add(id, x, visible = true) {
+        const object = { ...f.first, id, x, y: 35 },
+            mesh = f.view.objectGroup.children[0].clone();
+        mesh.userData = { object };
+        mesh.position.set(x, 1.5, f.area.sizeY - 35);
+        mesh.visible = visible;
+        f.area.objects.push(object);
+        f.view.objectGroup.add(mesh);
+    }
+    add(4, 35);
+    add(5, 36, false);
+    for (const key of ['house', 'removed-house']) {
+        f.ctx.thingsTool.originals.push({ key, kind: 'placeable', preview: { model: 'house' }, x: 34, y: 34, z: 0, bearing: 0 });
+        const container = new THREE.Mesh(new THREE.BoxGeometry(2, 3, 2), new THREE.MeshBasicMaterial());
+        container.position.set(34, 1.5, f.area.sizeY - 34);
+        f.view.originalPreviewGroup.add(container);
+        f.view.originalPreviews.set(key, { container });
+    }
+    f.area.originals.removed.push('removed-house');
+    f.view.camera.left = -10;
+    f.view.camera.right = 10;
+    f.view.camera.top = 10;
+    f.view.camera.bottom = -10;
+    f.view.camera.updateProjectionMatrix();
+    const all = f.doc.objects(),
+        displayed = renderedObjectIds(f.view, all);
+    assert(displayed.has('object:4'));
+    assert(!projectedObjects(f.view, all).has('object:4'));
+    assert(!displayed.has('object:5'));
+    assert(!displayed.has('original:removed-house'));
+    f.shape();
+    assert($('selectionSameModel').disabled);
+    assert($('selectionSameType').disabled);
+    f.drag(9, 10, 15, 15);
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    const before = structuredClone(f.area.toJSON());
+    $('selectionSameModel').onclick();
+    assert.match($('selectionObjectsCount').textContent, /^3 selected/);
+    $('selectionSameType').onclick();
+    assert.match($('selectionObjectsCount').textContent, /^4 selected/);
+    $('selectionOperation').value = 'subtract';
+    $('selectionSameType').onclick();
+    assert.match($('selectionObjectsCount').textContent, /^0 selected/);
+    assert($('selectionSameModel').disabled);
+    assert($('selectionSameType').disabled);
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.area.undoStack.length, 0);
+    assert.deepEqual(f.area.toJSON(), before);
+});
+
+test('matching Add preserves mixed seeds and explicitly reselects fresh expected poses', async () => {
+    const f = fixture();
+    f.shape();
+    f.drag(7, 8, 22, 22);
+    assert.match($('selectionObjectsCount').textContent, /^2 selected/);
+    f.first.x += 1;
+    f.controller.refresh();
+    assert.match($('selectionObjectsCount').textContent, /changed or removed/);
+    const before = structuredClone(f.area.toJSON());
+    $('selectionOperation').value = 'add';
+    $('selectionSameModel').onclick();
+    assert.match($('selectionObjectsCount').textContent, /^2 selected$/);
+    assert.deepEqual(f.area.toJSON(), before);
+    assert.equal(f.area.undoStack.length, 0);
+    $('selectionDeltaEast').value = '1';
+    await $('selectionObjectsApply').onclick();
+    assert.deepEqual(
+        f.sent[0].members.map(m => m.identity),
+        ['object:1', 'object:2'],
+    );
+    assert.equal(f.sent[0].members[0].expected.x, 13);
+});
+
+test('matching refuses more than 1024 selections without changing existing membership or map', () => {
+    const f = fixture();
+    f.shape();
+    f.drag(7, 8, 17, 16);
+    for (let id = 10; id < 1034; id++) {
+        const object = { ...f.first, id },
+            mesh = f.view.objectGroup.children[0].clone();
+        mesh.userData = { object };
+        f.area.objects.push(object);
+        f.view.objectGroup.add(mesh);
+    }
+    const before = structuredClone(f.area.toJSON());
+    $('selectionSameModel').onclick();
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    assert.match($('statusMsg').textContent, /1024/);
+    assert.equal(f.area.undoStack.length, 0);
+    assert.deepEqual(f.area.toJSON(), before);
+});
+
+test('unknown native model disables only model matching; invisible materials never contribute candidates', () => {
+    const f = fixture();
+    f.shape();
+    f.drag(29, 29, 31, 31);
+    assert.match($('selectionObjectsCount').textContent, /^1 selected/);
+    assert($('selectionSameModel').disabled);
+    assert(!$('selectionSameType').disabled);
+    const all = f.doc.objects();
+    f.view.objectGroup.children[0].material.visible = false;
+    f.view.objectGroup.children[1].material.transparent = true;
+    f.view.objectGroup.children[1].material.opacity = 0;
+    const displayed = renderedObjectIds(f.view, all);
+    assert(!displayed.has('object:1'));
+    assert(!displayed.has('object:2'));
+    assert(displayed.has('original:door:7'));
+});

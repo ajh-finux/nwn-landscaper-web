@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { CanvasDocument } from './canvas-document.js';
 import { $, say } from './dom.js';
 import { bindings } from './keybindings.js';
+import { matchKey, matchingObjects, renderedObjectIds } from './select-match.js';
 
 const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 function hull(points) {
@@ -231,6 +232,10 @@ export function selectObjects(ctx, submit, changeMode) {
         const all = objects(),
             stale = staleMembers(members, all),
             { dx, dy } = delta();
+        const displayed = renderedObjectIds(view, all),
+            seeds = all.filter(o => members.has(o.identity) && displayed.has(o.identity));
+        $('selectionSameModel').disabled = pending || !seeds.some(o => matchKey(o, 'model'));
+        $('selectionSameType').disabled = pending || !seeds.some(o => matchKey(o, 'type'));
         $('selectionObjectsCount').textContent =
             `${members.size} selected${stale.length ? ` · ${stale.length} changed or removed; reselect before moving` : ''}`;
         const invalid = !Number.isFinite(dx) || !Number.isFinite(dy);
@@ -273,6 +278,29 @@ export function selectObjects(ctx, submit, changeMode) {
     };
     east.oninput = north.oninput = refresh;
     $('selectionObjectsClear').onclick = clear;
+    function selectMatching(criterion) {
+        if (pending || !members.size) return;
+        const all = objects(),
+            displayed = renderedObjectIds(view, all),
+            hits = matchingObjects(all, members, displayed, criterion),
+            next = operation.value === 'replace' ? new Set() : new Set(members.keys());
+        if (!hits.length) return;
+        for (const object of hits) {
+            if (operation.value === 'subtract') next.delete(object.identity);
+            else next.add(object.identity);
+        }
+        if (next.size > 1024) {
+            say('Select at most 1024 objects at a time. Narrow the selection before matching.');
+            return;
+        }
+        members = new Map(all.filter(o => next.has(o.identity)).map(o => [o.identity, pose(o)]));
+        gesture = null;
+        resetDelta();
+        refresh();
+        say(`Matched ${hits.length} displayed objects by ${criterion} across the area.`);
+    }
+    $('selectionSameModel').onclick = () => selectMatching('model');
+    $('selectionSameType').onclick = () => selectMatching('type');
     cancel.onclick = () => {
         cancelGesture();
         resetDelta();
