@@ -76,11 +76,11 @@ test('pulls an existing channel and seed together while its level, distant banks
     host.apply({ type: 'undo' });
     assert.deepEqual(a.toJSON(), before);
 });
-test('refuses dry, imported tile-bounded or overlapping water without consuming undo', () => {
-    for (const reason of ['dry', 'bounded', 'other body']) {
+test('refuses dry, over-boundary or overlapping water without consuming undo', () => {
+    for (const reason of ['dry', 'crossing bounds', 'other body']) {
         const a = stream();
         if (reason === 'dry') a.water = [];
-        if (reason === 'bounded') a.water[0].bounds = [0, 0, 64, 64];
+        if (reason === 'crossing bounds') a.water[0].bounds = [24, 16, 40, 48];
         if (reason === 'other body') a.water.push({ i: 10, j: 32, level: 1 });
         const before = a.toJSON();
         assert.throws(() => new CanvasDocument(a).apply(command('pullStream')));
@@ -104,4 +104,34 @@ test('drag shows a bounded handle and sends only the final edit; cancellation di
     handle.up();
     assert.equal(sent.length, 1);
     assert.equal(scene.children.length, 0);
+});
+
+test('an imported channel bends within one tile while the shared seam and neighbouring tile remain identical', () => {
+    const a = stream();
+    a.water = [
+        { i: 12, j: 32, level: 2, bounds: [0, 20, 16, 44] },
+        { i: 20, j: 32, level: 2, bounds: [16, 20, 32, 44] },
+    ];
+    a.floodWater();
+    const before = a.snapshot(),
+        neighbour = a.flood(a.water[1]);
+    const ctx = { area: () => a, tool: () => 'pullStream', view: { scene: new Scene() } };
+    const sent = [];
+    const handle = reshapeHandle(ctx, c => sent.push(c));
+    handle.down({ x: 5, y: 20 }, 'pullStream', 10, 1);
+    handle.move({ x: 5, y: 25 });
+    handle.up();
+    assert.equal(sent[0].radius, 5);
+    const doc = new CanvasDocument(a);
+    assert.equal(doc.apply(sent[0]).changed, true);
+    assert(a.depth(8, 36) > 0);
+    assert.equal(a.depth(8, 32), 0);
+    assert.deepEqual(a.water[1], before.w[1]);
+    assert.deepEqual(
+        a.water.map(w => w.bounds),
+        before.w.map(w => w.bounds),
+    );
+    assert.deepEqual(a.flood(a.water[1]), neighbour);
+    for (let j = 0; j < a.ny; j++) for (let i = 16; i < a.nx; i++) assert.equal(a.heights[j * a.nx + i], before.h[j * a.nx + i]);
+    assert.deepEqual(a.materials, before.m);
 });
