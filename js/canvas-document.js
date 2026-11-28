@@ -5,6 +5,7 @@
 // calls apply(); guests receive its patches, including the outcome of global undo.
 import { stamp } from './tools.js';
 import { prepareEdit } from './canvas-edits.js';
+import { prepareGroupMove } from './group-move.js';
 const copy = x => structuredClone(x);
 const finite = (x, lo, hi, label) => {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
@@ -64,12 +65,17 @@ export class CanvasDocument {
         if (c.type === 'check' || c.type === 'checkpoint') return { changed: false };
         const edit = prepareEdit(this, c);
         if (edit?.noop) return { changed: false };
-        let object;
+        let object, group;
         if (c.type === 'move') {
-            object = this.find(c.identity);
-            finite(c.x, 0, a.sizeX, 'east');
-            finite(c.y, 0, a.sizeY, 'north');
-            if (c.bearing != null) finite(c.bearing, -Math.PI * 2, Math.PI * 2, 'bearing');
+            if (Object.hasOwn(c, 'members')) {
+                group = prepareGroupMove(this, c);
+                if (group.noop) return { changed: false };
+            } else {
+                object = this.find(c.identity);
+                finite(c.x, 0, a.sizeX, 'east');
+                finite(c.y, 0, a.sizeY, 'north');
+                if (c.bearing != null) finite(c.bearing, -Math.PI * 2, Math.PI * 2, 'bearing');
+            }
         } else if (c.type === 'terrain') {
             if (!['raise', 'lower', 'smooth'].includes(c.tool)) throw new Error('shared terrain supports Raise, Lower and Smooth');
             finite(c.radius, 0.5, 25, 'radius');
@@ -93,6 +99,7 @@ export class CanvasDocument {
         else {
             if (!painting) a.beginStroke(before);
             if (edit) edit();
+            else if (group) group.apply();
             else if (c.type === 'move') {
                 const bearing = c.bearing ?? object.bearing ?? 0;
                 if (object.identity.startsWith('original:')) {
@@ -130,8 +137,10 @@ export class CanvasDocument {
                     heights.push(a.heights[j * a.nx + i]);
                     materials.push(a.materials[j * a.nx + i]);
                 }
+        const updated = group ? new Map(this.objects().map(o => [o.identity, o])) : null;
         return {
             changed: true,
+            ...(group ? { objects: group.identities.map(identity => updated.get(identity)) } : {}),
             patch: {
                 rect,
                 heights,
@@ -154,7 +163,7 @@ export class CanvasDocument {
                 originals: copy(a.originals),
             },
             object:
-                c.type === 'move'
+                c.type === 'move' && !group
                     ? this.find(object.identity)
                     : c.type === 'create'
                       ? this.find(`${c.kind}:${c.kind === 'object' ? a.nextObjectId - 1 : a.nextThingId - 1}`)
