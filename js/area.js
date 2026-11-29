@@ -504,8 +504,11 @@ export class Area {
     /**
      * The chasm as it is drawn and exported (as landscaper's fit_chasm makes it), over `base` (the heights as drawn without it,
      * the ceiling's cut rock in a cave): each chasm sample's rim is the height of the nearest sample that isn't chasm (breadth
-     * first, east, west, north, south in turn), and it lies CHASM_DEPTH under it. `shown` is the heights with the chasm dropped,
-     * `deep` each sample's depth under its rim over CHASM_DEPTH (0 out of the chasm, 1 in it). null with no chasm.
+     * first, east, west, north, south in turn), and it lies CHASM_DEPTH under it. In a cave the rock is never a rim: a chasm
+     * against a wall drops under the floor beside it, and the rock's own depth is under 0 (its height over that floor), so
+     * the wall stays lit down to the floor and fades only below it. `shown` is the heights with the chasm dropped, `deep` each
+     * sample's depth under its rim over CHASM_DEPTH (0 on open ground, 1 in the chasm, under 0 on a cave's rock). null with no
+     * chasm.
      */
     chasmFit(base = this.heights) {
         if (!this.hasChasm()) return null;
@@ -514,10 +517,16 @@ export class Area {
         if (this.chasmWork?.from.length !== n) this.chasmWork = { from: new Int32Array(n), queue: new Int32Array(n) };
         const { from, queue } = this.chasmWork;
         from.fill(-1);
+        const roof = this.enclosed() ? this.roof - VOID_BELOW : Infinity,
+            h = this.heights,
+            rim = k => !chasm[k] && h[k] < roof;
         let head = 0,
             tail = 0;
+        // (no floor outside the chasm at all: the rock is its rim after all)
+        let anyFloor = false;
+        for (let k = 0; k < n && !anyFloor; k++) anyFloor = rim(k);
         for (let k = 0; k < n; k++)
-            if (!chasm[k]) {
+            if (anyFloor ? rim(k) : !chasm[k]) {
                 from[k] = k;
                 queue[tail++] = k;
             }
@@ -543,9 +552,21 @@ export class Area {
             }
         }
         const shown = new Float32Array(base),
-            deep = new Float32Array(n);
+            deep = new Float32Array(n),
+            ny = this.ny;
+        const besideChasm = k => {
+            const i = k % nx,
+                j = (k - i) / nx;
+            for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++)
+                for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) if (chasm[b * nx + a]) return true;
+            return false;
+        };
         for (let k = 0; k < n; k++) {
-            if (!chasm[k]) continue;
+            if (!chasm[k]) {
+                // (only the rock beside a chasm needs its depth: the walls' faces; the rest stays 0, so an edit far off redraws nothing)
+                if (from[k] !== k && from[k] >= 0 && besideChasm(k)) deep[k] = Math.min(0, (base[from[k]] - base[k]) / CHASM_DEPTH);
+                continue;
+            }
             // (all of it chasm: no rim, so each sample its own)
             shown[k] = (from[k] < 0 ? base[k] : base[from[k]]) - CHASM_DEPTH;
             deep[k] = 1;

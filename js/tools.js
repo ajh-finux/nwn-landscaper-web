@@ -288,7 +288,8 @@ function rough(a, px, py) {
 }
 
 /** Opens a chasm under the brush at (x, y) (its edge a little ragged), or with `fill` fills it in: the ground comes back as it
- *  was. Returns the changed sample rectangle. */
+ *  was. In a cave or an interior it opens only in dug floor: rock stays, so the chasm stops at the wall. Returns the changed
+ *  sample rectangle. */
 export function chasmStamp(area, x, y, radius, fill) {
     const n = area.nx,
         reach = radius * 1.2;
@@ -305,14 +306,16 @@ export function chasmStamp(area, x, y, radius, fill) {
         for (let i = i0; i <= i1; i++) {
             const px = i * SPACING,
                 py = j * SPACING;
-            if (Math.hypot(px - x, py - y) <= radius * rough(Math.atan2(py - y, px - x), px, py)) area.chasm[j * n + i] = fill ? 0 : 1;
+            if (Math.hypot(px - x, py - y) > radius * rough(Math.atan2(py - y, px - x), px, py)) continue;
+            if (fill) area.chasm[j * n + i] = 0;
+            else if (!area.void(i, j)) area.chasm[j * n + i] = 1;
         }
     }
     return { i0, i1, j0, j1 };
 }
 
 /** Opens a chasm along the whole edge of the area, `width` metres in (its inner edge a little ragged): a plateau or an island
- *  that drops away into nothing. Returns the changed sample rectangle (the whole area). */
+ *  that drops away into nothing; in a cave, only in dug floor. Returns the changed sample rectangle (the whole area). */
 export function chasmEdge(area, width) {
     const { nx, ny, sizeX, sizeY } = area;
     area.chasm ??= new Uint8Array(nx * ny);
@@ -322,7 +325,7 @@ export function chasmEdge(area, width) {
                 py = j * SPACING;
             // (the roughness along the edge, by place as the brush's)
             const d = Math.min(px, py, sizeX - px, sizeY - py);
-            if (d <= width * rough(px * 0.05 + py * 0.05, px, py)) area.chasm[j * nx + i] = 1;
+            if (d <= width * rough(px * 0.05 + py * 0.05, px, py) && !area.void(i, j)) area.chasm[j * nx + i] = 1;
         }
     }
     return { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };

@@ -207,10 +207,6 @@ export function initStrokes(c) {
     $('chasmEdge').onclick = () => {
         const a = ctx.area();
         if (!a || ctx.readOnly() || currentStroke()) return;
-        if (a.enclosed()) {
-            say('Chasms are for outdoor areas.');
-            return;
-        }
         a.beginStroke();
         ctx.view.markDirty(chasmEdge(a, +ctx.sizeIn.value));
         ctx.view.updateShade();
@@ -353,10 +349,6 @@ export function initStrokes(c) {
             return;
         }
         if (ctx.tool() === 'chasm') {
-            if (ctx.area().enclosed()) {
-                say('Chasms are for outdoor areas: in a cave or an interior, dig and leave rock instead.');
-                return;
-            }
             ctx.area().beginStroke();
             // Shift fills it in. The brush stays at the level where it started (see View.pickLevel).
             stroke = { tool: 'chasm', fill: e.shiftKey, level: p.z, last: performance.now() };

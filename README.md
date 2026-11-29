@@ -161,7 +161,8 @@ google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshade
 - **Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under its rim into the dark, and nobody walks into
   it or across it. Shift-drag fills it in again, the ground as it was; *Along the whole edge* opens one all round the area, for
   a plateau or an island over nothing. Leave a strip of ground at least 6 m wide over the middle of a tile's edge to cross one.
-  For outdoor areas; it needs an engine with chasms (nwn-landscaper's `chasm` header).
+  In a cave or an interior it opens only in dug floor, so it stops at the walls. It needs an engine with chasms
+  (nwn-landscaper's `chasm` header).
 - **Ambience** (`a`) places the particle pack's kinds (mist, spray, fireflies, leaves, motes, light shafts, sand, snow,
   embers, ground fog), which the export bakes into the tiles. **Fill** puts the ticked kinds where the area calls for them: mist on
   water (more where it is wide), spray where water drops, leaves under trees, fireflies on grass within 10 m of water, motes and

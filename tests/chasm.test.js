@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { engine } from './browser.js';
 
 const { Area, CHASM_DEPTH, chasmFade, CHASM_DARK } = await import('../js/area.js');
-const { chasmStamp, chasmEdge } = await import('../js/tools.js');
+const { chasmStamp, chasmEdge, stamp } = await import('../js/tools.js');
 const { initExport, sendArea } = await import('../js/export.js');
 
 /** Bytes of heights and paint an export of `a` sends before its JSON: its band's grids, with one (band.js). */
@@ -132,4 +132,44 @@ test('the walls fade from lit at the rim to black from CHASM_DARK of the way dow
     assert.ok(chasmFade(0.3) > 0 && chasmFade(0.3) < 0.5);
     assert.equal(chasmFade(CHASM_DARK), 0);
     assert.equal(chasmFade(1), 0);
+});
+
+test('in a cave a chasm opens in dug floor only, drops under the floor, and leaves the ceiling', () => {
+    const a = Area.create('cv', 3, 'cave', 5);
+    a.clearance = 6;
+    // A hall dug to 2 m along y = 15, 4 m each side; the brush reaches past it into the rock.
+    for (let x = 4; x <= 26; x += 0.5) stamp(a, 'dig', x, 15, 4, 1, 1 / 60, 2, a.materialIndex('dirt'));
+    const before = a.ceilingFit();
+    // One in the middle of the floor: drawn as the view does (over the ceiling's cut rock), CHASM_DEPTH under the floor.
+    chasmStamp(a, 15, 15, 2.5, false);
+    const mid = a.sampleAt(15, 15),
+        k = mid.j * a.nx + mid.i;
+    const fit = a.ceilingFit();
+    assert.equal(a.chasmFit(fit.shown).shown[k], 2 - CHASM_DEPTH);
+    assert.deepEqual(fit.ceiling, before.ceiling, 'the ceiling over it stays where it was');
+    // A brush wider than the hall: the rock stays, so the chasm stops at the wall.
+    chasmStamp(a, 15, 15, 7, false);
+    const rock = a.sampleAt(15, 21),
+        edge = a.sampleAt(15, 18.5);
+    assert.equal(a.void(rock.i, rock.j), true);
+    assert.equal(a.isChasm(rock.i, rock.j), false);
+    assert.equal(a.isChasm(edge.i, edge.j), true);
+    // From wall to wall it still drops under the floor, not under the rock; the rock beside it is its height over that floor
+    // under 0 deep, so the wall is lit down to the floor and fades below it.
+    const wide = a.chasmFit(a.ceilingFit().shown),
+        wallSide = { i: mid.i, j: mid.j };
+    while (!a.void(wallSide.i, wallSide.j)) wallSide.j++;
+    const w = wallSide.j * a.nx + wallSide.i;
+    assert.equal(wide.shown[k], 2 - CHASM_DEPTH);
+    assert.equal(a.isChasm(wallSide.i, wallSide.j - 1), true, 'the chasm reaches the wall');
+    assert.ok(Math.abs(wide.deep[w] - (2 - 8) / CHASM_DEPTH) < 1e-6, `${wide.deep[w]}`);
+    // Rock away from the chasm stays at 0.
+    const far = a.sampleAt(15, 27);
+    assert.equal(wide.deep[far.j * a.nx + far.i], 0);
+    // Along the whole edge in a cave: only where the floor reaches the edge.
+    chasmEdge(a, 3);
+    const wall = a.sampleAt(15, 1),
+        hallEnd = a.sampleAt(1, 15);
+    assert.equal(a.isChasm(wall.i, wall.j), false);
+    assert.equal(a.isChasm(hallEnd.i, hallEnd.j), true);
 });

@@ -1059,7 +1059,7 @@ export class View {
             k = j * area.nx + i;
         // Under water the water shows it; no red tint. (Nor in a chasm: it is dark.)
         const wet = !Number.isNaN(area.waterLevel[k]);
-        if (this.chasmFit?.deep[k]) c.copy(this.textured ? WHITE : ROCK);
+        if (this.chasmFit?.deep[k] > 0) c.copy(this.textured ? WHITE : ROCK);
         else if (this.textured) {
             // White leaves the painted texture as it is.
             if (wet || area.walkable(i, j) || !this.showWalkability) c.setRGB(1, 1, 1);
