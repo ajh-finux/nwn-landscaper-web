@@ -55,6 +55,9 @@ test("the notice counts the open area's placeables and names a few models, worde
     const desk = missingText(1, ['my_hak_a'], false);
     assert.match(desk, /^A placeable uses a model the Landscaper can't find/);
     assert.doesNotMatch(desk, /demo|page/);
+    // Where the builder sets the haks in the editor, the notice says where.
+    assert.doesNotMatch(desk, /Module haks/);
+    assert.match(missingText(1, ['my_hak_a'], false, true), /reads the hak that has them: add it in Area > Module haks…\.$/);
 });
 
 test('Live is amber, not red, when the only fault is models the engine lacks; blocked routes stay red', () => {

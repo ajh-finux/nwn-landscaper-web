@@ -36,6 +36,7 @@ import { web } from './web.js';
 import { initUpdate } from './update.js';
 import { showVersion } from './version.js';
 import { initActivity } from './activity.js';
+import { initHaks } from './haks.js';
 import { initPublish } from './publish.js';
 import { initScripts } from './scripts.js';
 import { initReport, showError } from './report.js';
@@ -941,6 +942,7 @@ window.addEventListener('keydown', e => {
 // The area last open: from landscaper, or this browser if it couldn't take it.
 // (loadMe loads the texture library when the engine answers: showEngine)
 await loadMe();
+initHaks(me, { flushSave });
 // (the particle pack's kinds draw the area's placements in their colours)
 if (engine.up) loadParticles();
 // A reviewer's link (?review=<builder>/<area>, in a pull request): an admin looks at that builder's area, read-only.

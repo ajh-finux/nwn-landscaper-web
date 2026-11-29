@@ -73,6 +73,7 @@
                 <button type="button" class="menu-item" id="btnCeiling" hidden title="How high the ceiling stays over the floor in a cave or interior"><span>Ceiling height…</span></button>
                 <button type="button" class="menu-item" id="btnSettings" title="Name, tag, scripts, weather, music... of this area"><span>Area settings…</span></button>
                 <button type="button" class="menu-item" id="btnFolders" hidden title="Where the game and its user folder are: the app asks again"><span>Game folders…</span></button>
+                <button type="button" class="menu-item" id="btnHaks" hidden title="Your module's haks: Place and Scatter offer their placeables, and exports bake them"><span>Module haks…</span></button>
                 <button type="button" class="menu-item" id="btnHeightmap" title="Replace this area's ground with a greyscale heightmap image"><span>Import heightmap…</span></button>
                 <button type="button" class="menu-item" id="btnUnderlay" title="A picture under the ground to trace over: a battlemat or a map"><span>Underlay…</span></button>
             </div>
@@ -630,6 +631,24 @@
             <h2 id="settingsTitle">Area settings</h2>
             <div id="settingsBody" class="settingsbody"></div>
             <div class="dialog-buttons"><button type="submit" value="ok" id="settingsOk">OK</button><button type="submit" value="cancel" formnovalidate>Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="haksDialog" aria-labelledby="haksTitle">
+        <form method="dialog">
+            <h2 id="haksTitle">Module haks</h2>
+            <p class="note">Place and Scatter offer the placeables of these haks as well as the game's own, and an export bakes them and lists the haks in its module. Your module's haks, as the toolset's hak list has them.</p>
+            <p class="note" id="haksFixed" hidden></p>
+            <label for="haksList">Haks <small>one a line, the highest first</small></label>
+            <textarea id="haksList" rows="8" spellcheck="false" autocomplete="off" placeholder="my_placeables&#10;my_textures"></textarea>
+            <p class="note err" id="haksMissing" hidden></p>
+            <button type="button" id="haksFromModule">Use a module's haks…</button>
+            <div id="haksModules" class="open-list haks-modules" hidden></div>
+            <p id="haksStatus" class="note" role="status" aria-live="polite"></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" id="haksCancel" formnovalidate>Cancel</button>
+                <button type="button" id="haksSave" class="primary">Save</button>
+            </div>
         </form>
     </dialog>
 

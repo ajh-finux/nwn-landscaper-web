@@ -14,13 +14,13 @@ const closed = new Set();
 let timer = null;
 
 /** The notice's text for `count` placeables of `models` (their model names), in the page (`inPage`) or with the engine on
- *  the builder's computer. */
-export function missingText(count, models, inPage = web.on) {
+ *  the builder's computer; `setHere`: the builder sets the haks in the editor (Area > Module haks…). */
+export function missingText(count, models, inPage = web.on, setHere = false) {
     const some = models.slice(0, 3).join(', ') + (models.length > 3 ? ', …' : '');
     const they = count > 1 ? `${count} placeables use models` : 'A placeable uses a model';
     return inPage
         ? `${they} this page doesn't have (${some}). They show as boxes, don't block paths here, and an export leaves the baked ones out. The Landscaper on your computer, with the game and the haks they come from, has them.`
-        : `${they} the Landscaper can't find in the game or its haks (${some}). They show as boxes, don't block paths, and an export leaves the baked ones out until the Landscaper reads the hak that has them.`;
+        : `${they} the Landscaper can't find in the game or its haks (${some}). They show as boxes, don't block paths, and an export leaves the baked ones out until the Landscaper reads the hak that has them${setHere ? ': add it in Area > Module haks…' : ''}.`;
 }
 
 /** The open area's placeables with a missing model: `{ count, models }` (models in the order first placed). */
@@ -37,7 +37,7 @@ export function showMissingModels() {
         const { count, models } = missingIn(area, ctx?.models?.missing ?? new Set());
         const box = $('missingModels');
         box.hidden = !count || closed.has(area?.name);
-        if (count) $('missingModelsText').textContent = missingText(count, models);
+        if (count) $('missingModelsText').textContent = missingText(count, models, web.on, !$('btnHaks').hidden);
     }, 150);
 }
 
