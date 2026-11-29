@@ -106,8 +106,8 @@ if [[ -f Cargo.toml ]]; then
         echo "   no Rust changed"
     else
         # CI lints with the newest stable Rust, and clippy's lints change between releases: an older one fails on code CI
-        # passes, or passes code CI fails. (rustup check asks the network; without it, this is skipped.)
-        if command -v rustup > /dev/null && behind=$(timeout 10 rustup check 2> /dev/null | grep -E '^stable-.* update available'); then
+        # passes, or passes code CI fails. (rustup check asks the network, and exits 100 when there is an update.)
+        if command -v rustup > /dev/null && behind=$({ timeout 10 rustup check 2> /dev/null || true; } | grep -E '^stable-.* update available'); then
             echo "   ${behind#stable-*- }"
             fail "Rust toolchain" "CI uses the newest stable Rust, so clippy here may disagree with it: rustup update stable"
         fi
