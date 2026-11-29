@@ -169,6 +169,17 @@ test('original ground inspection changes only its own shader uniform', () => {
     assert.equal(shader.uniforms.uShowImportedBase.value, true);
     assert.equal(JSON.stringify({ area: view.area, camera: view.camera }), before);
     assert.doesNotMatch(shaderFor([2]).fragmentShader, /if \(uOriginalGroundOnly\) layer = 0\.0/);
+    // Original-only overrides a hidden base; the stored base toggle is unchanged.
+    assert.match(shader.fragmentShader, /layer == 0\.0 && !uShowImportedBase && !uOriginalGroundOnly/);
+    for (const base of [false, true]) {
+        view.setImportedBaseImage(base);
+        for (const original of [false, true]) {
+            view.setOriginalGroundOnly(original);
+            assert.equal(shader.uniforms.uShowImportedBase.value, base);
+            assert.equal(shader.uniforms.uOriginalGroundOnly.value, original);
+            assert.equal(view.showLegacyTileDetails, false);
+        }
+    }
     view.setOriginalGroundOnly(false);
     assert.equal(shader.uniforms.uOriginalGroundOnly.value, false);
 });
