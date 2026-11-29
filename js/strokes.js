@@ -33,18 +33,20 @@ function showDebug() {
 
 let canvas = null;
 let stroke = null; // { flattenTo, last }
+const isSculpt = () => ['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig'].includes(stroke?.tool);
 let mouse = null; // last client position over the canvas
 let rmb = null; // where and when a right-click began, to tell a click from a drag that turns the view
 let placePointer = null; // the pointer whose Place press is waiting for its model
 
 /** Sends pointer `pointerId`'s moves to the canvas until it is released, even off the canvas. The browser refuses a pointer that
- *  is no longer down; the stroke goes on without the capture, and ?debug shows the refusal. */
+ *  is no longer down; a held sculpt ends if capture fails. */
 function capture(pointerId) {
     try {
         canvas.setPointerCapture(pointerId);
     } catch (err) {
         dbg.note = `(capture failed: ${err.message})`;
         showDebug();
+        if (isSculpt()) endStroke();
     }
 }
 
@@ -87,7 +89,7 @@ function openCtx(x, y, hit, selectItems = null) {
 /** The ramp tool's settings: the rise you typed (blank: to where the button comes up), and whether to keep it walkable. */
 const rampOptions = () => ({ rise: $('rampRise').value === '' ? null : +$('rampRise').value, keepWalkable: $('rampWalkable').checked });
 /** A ramp is twice the brush size wide, and at least as wide as the narrowest passage NWN's pathfinding keeps open. */
-const rampWidth = () => Math.max(+ctx.sizeIn.value, DIG_MIN) * 2;
+const rampWidth = () => Math.min(50, Math.max(+ctx.sizeIn.value, DIG_MIN) * 2);
 /** The descent tool's settings. */
 const descentOptions = () => ({
     floors: Math.round(+$('descentFloors').value),
@@ -194,6 +196,8 @@ export function initStrokes(c) {
     canvas = ctx.view.renderer.domElement;
     // Shared editing consumes drag events in capture. Track the ring before either editor handles the gesture.
     const trackPointer = e => {
+        if (isSculpt() && e.pointerId !== stroke.pointerId) return;
+        if (isSculpt() && e.type === 'pointermove' && e.buttons != null && !(e.buttons & 1)) endStroke();
         mouse = { x: e.clientX, y: e.clientY };
     };
     canvas.addEventListener('pointerdown', trackPointer, true);
@@ -318,9 +322,10 @@ export function initStrokes(c) {
             say('This area has 255 textures, the most it can: paint with one it already has.');
             return;
         }
+        if (isSculpt()) return;
         ctx.area().beginStroke();
         // The tool is kept with the stroke: it is the one that stamps until the button comes up.
-        stroke = { tool: ctx.tool(), flattenTo: ctx.area().heightAt(p.x, p.y), last: performance.now() };
+        stroke = { tool: ctx.tool(), pointerId: e.pointerId, flattenTo: ctx.area().heightAt(p.x, p.y), last: performance.now() };
         if (ctx.tool() === 'paint') {
             stroke.paintIndex = ctx.area().materialIndex(ctx.paintTexture());
             ctx.view.syncPalette();
@@ -471,14 +476,27 @@ export function initStrokes(c) {
         ctx.view.setCursor(null);
         $('statusPos').textContent = '';
     });
-    canvas.addEventListener('pointerup', () => {
+    // Local sculpting must also end when the pointer leaves or focus is lost.
+    const stopSculpt = e => {
+        if (isSculpt() && (e?.pointerId == null || e.pointerId === stroke.pointerId)) endStroke();
+    };
+    addEventListener('pointerup', stopSculpt, true);
+    addEventListener('pointercancel', stopSculpt, true);
+    addEventListener('blur', stopSculpt);
+    canvas.addEventListener('lostpointercapture', stopSculpt);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') stopSculpt();
+    });
+    canvas.addEventListener('pointerup', e => {
+        if (isSculpt() && e.pointerId !== stroke.pointerId) return;
         if (transformer.active && transformer.held) {
             transformer.confirm();
             return;
         }
         endStroke();
     });
-    canvas.addEventListener('pointercancel', () => {
+    canvas.addEventListener('pointercancel', e => {
+        if (isSculpt() && e.pointerId !== stroke.pointerId) return;
         if (transformer.active && transformer.held) {
             transformer.cancel();
             return;
@@ -488,9 +506,10 @@ export function initStrokes(c) {
 
     ctx.view.onFrame = () => {
         if (ctx.view.selected) transformer.place(ctx.view.selected);
+        if (isSculpt() && stroke.tool !== ctx.tool()) endStroke();
         if (!ctx.area() || !mouse) return;
         const p = ctx.view.pick(mouse.x, mouse.y);
-        const radius = +ctx.sizeIn.value;
+        const radius = Math.min(50, +ctx.sizeIn.value);
         ctx.view.setCursor(ctx.tool() === 'select' ? null : p, radius);
         if (p) {
             const tx = Math.floor(p.x / TILE),

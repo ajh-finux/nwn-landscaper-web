@@ -9,12 +9,46 @@ import { scatterMix } from './scatter.js';
 import { entranceSettings } from './entrancetool.js';
 import { nearest } from './entrance.js';
 import { paintRadius } from './tools.js';
-export function canvasInput(ctx, send) {
+// The window sees releases even when capture fails or the pointer leaves the canvas.
+export function bindTimedBrushRelease(input, canvas, win, doc, stop) {
+    for (const type of ['pointerup', 'pointercancel']) {
+        win.addEventListener(
+            type,
+            e => {
+                if (input.endTimedPointer(e) && e.target === canvas) stop(e);
+            },
+            true,
+        );
+    }
+    win.addEventListener('blur', () => input.endTimedPointer());
+    doc.addEventListener('visibilitychange', () => {
+        if (doc.visibilityState !== 'visible') input.endTimedPointer();
+    });
+}
+export function canvasInput(ctx, send, sendTimed = send) {
     let drag = null,
         pointer = null,
         polygon = [];
     let paint = null,
         paintAnchor = null;
+    let timedPointer = null,
+        timedPending = false;
+    // At most one held dab awaits acknowledgement; never queue timer ticks locally.
+    const isTimed = () => drag?.type === 'brush' && drag.tool !== 'paint';
+    function timedDab(command) {
+        if (timedPending) return;
+        const pending = sendTimed(command);
+        if (!pending || typeof pending.then !== 'function') return;
+        timedPending = true;
+        Promise.resolve(pending)
+            .catch(() => {
+                if (isTimed()) drag = null;
+                timedPointer = null;
+            })
+            .finally(() => {
+                timedPending = false;
+            });
+    }
     function flushPaint() {
         if (paint.points.length) send({ ...drag, points: paint.points });
         paint.points = [];
@@ -84,10 +118,19 @@ export function canvasInput(ctx, send) {
             }
             paint = null;
             drag = null;
+            timedPointer = null;
+        },
+        endTimedPointer(e) {
+            if (isTimed() && (e == null || e.pointerId === timedPointer)) {
+                this.release();
+                return true;
+            }
+            return false;
         },
         resetPaint() {
             paintAnchor = null;
-            if (paint) drag = null;
+            if (paint || isTimed()) drag = null;
+            timedPointer = null;
             paint = null;
         },
         cancel() {
@@ -97,10 +140,11 @@ export function canvasInput(ctx, send) {
             ctx.thingsTool.draft = null;
         },
         down(e, p) {
+            if (isTimed()) return true;
             pointer = p;
             const tool = ctx.tool(),
                 a = ctx.area(),
-                radius = Math.min(25, +ctx.sizeIn.value),
+                radius = Math.min(50, +ctx.sizeIn.value),
                 strength = +ctx.strengthIn.value;
             if (tool === 'paint' && (ctx.picking() || e.altKey)) {
                 this.resetPaint();
@@ -127,7 +171,10 @@ export function canvasInput(ctx, send) {
                         tracePaint(paintAnchor);
                         this.release();
                     } else tracePaint(p);
-                } else this.dab();
+                } else {
+                    timedPointer = e.pointerId;
+                    this.dab();
+                }
                 return true;
             }
             if (tool === 'water') {
@@ -186,6 +233,15 @@ export function canvasInput(ctx, send) {
             return false;
         },
         move(e, p) {
+            if (isTimed()) {
+                if (e.pointerId !== timedPointer) return;
+                if (e.buttons != null && !(e.buttons & 1)) {
+                    this.release();
+                    return;
+                }
+                pointer = p;
+                return;
+            }
             if (paint) {
                 if (p) tracePaint(p);
                 else if (pointer) {
@@ -215,7 +271,7 @@ export function canvasInput(ctx, send) {
                 send({
                     ...d,
                     to: { x: pointer.x, y: pointer.y },
-                    width: Math.max(3, +ctx.sizeIn.value) * 2,
+                    width: Math.min(50, Math.max(3, +ctx.sizeIn.value) * 2),
                     ...($('rampRise').value === '' ? {} : { rise: +$('rampRise').value }),
                     keepWalkable: $('rampWalkable').checked,
                     ...($('rampStairs').checked ? { step: +$('rampStep').value } : {}),
@@ -237,7 +293,13 @@ export function canvasInput(ctx, send) {
                 flushPaint();
                 return;
             }
-            if (drag?.type === 'brush' && pointer) send({ ...drag, points: [{ x: pointer.x, y: pointer.y, dt: 0.1 }] });
+            if (isTimed()) {
+                if (drag.tool !== ctx.tool()) {
+                    this.release();
+                    return;
+                }
+                if (pointer) timedDab({ ...drag, points: [{ x: pointer.x, y: pointer.y, dt: 0.1 }] });
+            }
             if (drag?.type === 'scatter' && pointer)
                 send({
                     ...drag,
@@ -252,6 +314,9 @@ export function canvasInput(ctx, send) {
                     avoidSteep: $('scatterSteep').checked,
                     solid: $('scatterSolid').checked,
                 });
+        },
+        get timedDragging() {
+            return isTimed();
         },
         get dragging() {
             return !!drag;

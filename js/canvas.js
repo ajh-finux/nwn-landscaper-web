@@ -17,7 +17,7 @@ import { paintCurveEditor } from './paint-curve-editor.js';
 import { selectSpines, roadSpines, waterHandles } from './select-spines.js';
 import { selectObjects } from './select-objects.js';
 import { selectPointerStyle } from './select-feedback.js';
-import { canvasInput } from './canvas-input.js';
+import { bindTimedBrushRelease, canvasInput } from './canvas-input.js';
 import { ask } from './ask.js';
 import { reshapeHandle } from './reshape-handle.js';
 import { models, groundUnder, appearanceOf, selectObject, transformer } from './place.js';
@@ -128,7 +128,14 @@ export async function initCanvas(ctx) {
         }
     }
     shared.command = c => command(c).catch(err => say(err.message));
-    const inputs = canvasInput(ctx, shared.command);
+    const inputs = canvasInput(ctx, shared.command, async c => {
+        try {
+            return await shared.run(c);
+        } catch (err) {
+            say(err.message);
+            throw err;
+        }
+    });
     const curve = paintCurveEditor(
         {
             ...ctx,
@@ -939,7 +946,7 @@ export async function initCanvas(ctx) {
             try {
                 canvas.setPointerCapture(e.pointerId);
             } catch {
-                /* released pointer */
+                inputs.endTimedPointer(e); // Capture failed: do not leave a repeating brush armed.
             }
         },
         true,
@@ -970,6 +977,10 @@ export async function initCanvas(ctx) {
         true,
     );
     function end(e) {
+        if (inputs.timedDragging) {
+            if (inputs.endTimedPointer(e)) stop(e);
+            return;
+        }
         if (!shared.active && ctx.tool() !== 'select') return;
         if (e.type === 'pointerup' && e.button !== 0) return;
         selectPointer(e, true);
@@ -1008,12 +1019,15 @@ export async function initCanvas(ctx) {
             );
         drag = null;
     }
+    // globalThis is the window in the editor; keep test harnesses injectable.
+    bindTimedBrushRelease(inputs, canvas, globalThis, document, stop);
     canvas.addEventListener('pointerup', end, true);
     canvas.addEventListener('pointercancel', end, true);
     canvas.addEventListener(
         'lostpointercapture',
         e => {
             selectPointer(e, true);
+            if (inputs.endTimedPointer(e) || inputs.timedDragging) return;
             objectSelection.cancelGesture();
             drag = null;
             inputs.release();

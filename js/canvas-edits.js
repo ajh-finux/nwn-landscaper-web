@@ -145,7 +145,7 @@ export function prepareEdit(doc, c) {
     }
     if (c.type === 'brush') {
         if (!['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig'].includes(c.tool)) throw new Error('invalid brush tool');
-        number(c.radius, 0.5, 25, 'radius');
+        number(c.radius, 0.5, 50, 'radius');
         number(c.strength, 0, 1, 'strength');
         if (c.conversion != null) {
             if (c.tool !== 'paint') throw new Error('Road conversion needs the paint tool');
@@ -204,7 +204,7 @@ export function prepareEdit(doc, c) {
     }
     if (c.type === 'scatter') {
         const p = point(a, c);
-        number(c.radius, 0.5, 25, 'radius');
+        number(c.radius, 0.5, 50, 'radius');
         if (c.action === 'remove')
             return () => {
                 a.objects = a.objects.filter(o => Math.hypot(o.x - p.x, o.y - p.y) > c.radius);

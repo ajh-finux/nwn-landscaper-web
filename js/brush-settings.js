@@ -14,21 +14,26 @@ export const presetNameError = name =>
         : undefined;
 
 export class BrushSettings {
-    constructor({ tools, defaults = { size: 6, strength: 0.5 }, limits = { size: [0.5, 30], strength: [0.05, 1] } }) {
+    constructor({ tools, defaults = { size: 6, strength: 0.5 }, limits = { size: [0.5, 50], strength: [0.05, 1] } }) {
         this.tools = new Set(tools);
         this.defaults = defaults;
         this.limits = limits;
         this.values = new Map();
         this.presets = new Map();
     }
-    normalize(value) {
+    maxSize(tool) {
+        // These are separate geometry tools, not 50 m radial stamps.
+        const hardMax = ['ramp', 'pullRoad', 'pullStream'].includes(tool) ? 25 : 50;
+        return Math.min(hardMax, this.limits.size[1]);
+    }
+    normalize(value, tool) {
         return Object.fromEntries(
             ['size', 'strength'].map(key => [
                 key,
                 Math.max(
                     this.limits[key][0],
                     Math.min(
-                        this.limits[key][1],
+                        key === 'size' ? this.maxSize(tool) : this.limits[key][1],
                         typeof value?.[key] === 'number' && Number.isFinite(value[key]) ? value[key] : this.defaults[key],
                     ),
                 ),
@@ -36,11 +41,11 @@ export class BrushSettings {
         );
     }
     get(tool) {
-        return { ...(this.values.get(tool) || this.normalize(this.defaults)) };
+        return { ...(this.values.get(tool) || this.normalize(this.defaults, tool)) };
     }
     set(tool, value) {
         if (!this.tools.has(tool)) return false;
-        const next = this.normalize(value),
+        const next = this.normalize(value, tool),
             before = this.get(tool);
         if (next.size === before.size && next.strength === before.strength) return false;
         this.values.set(tool, next);
@@ -58,7 +63,7 @@ export class BrushSettings {
         if (presetNameError(name)) throw new Error(presetNameError(name));
         name = name.trim();
         const presets = this.presets.get(tool) || new Map();
-        presets.set(name, this.normalize(value));
+        presets.set(name, this.normalize(value, tool));
         this.presets.set(tool, presets);
         return name;
     }
@@ -118,6 +123,7 @@ export function initBrushSettings({ tools, tool, size, strength, show, store, as
         remove.disabled = !selected;
     }
     function apply(value) {
+        size.max = String(model.maxSize(tool()));
         size.value = value.size;
         strength.value = value.strength;
         show();

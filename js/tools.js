@@ -85,6 +85,7 @@ export function visitPaintSamples(area, x, y, core, visit) {
  * at the start of a flatten stroke. Returns the changed sample rectangle.
  */
 export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIndex) {
+    if (!Number.isFinite(radius) || radius > 50) throw new Error('Brush radius must not exceed 50 m');
     if (tool === 'dig') return dig(area, x, y, Math.max(radius, DIG_MIN), flattenTo, paintIndex);
     const n = area.nx,
         h = area.heights;

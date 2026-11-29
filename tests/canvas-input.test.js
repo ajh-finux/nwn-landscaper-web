@@ -110,6 +110,7 @@ test('the brush ring tracks shared paint while independent views ignore peers an
     ctx.sizeIn.addEventListener = ctx.strengthIn.addEventListener = () => {};
     const capture = new Map();
     const canvas = {
+        style: {},
         addEventListener(type, fn, capturing) {
             if (!capturing) return;
             if (!capture.has(type)) capture.set(type, []);
@@ -156,9 +157,14 @@ test('the brush ring tracks shared paint while independent views ignore peers an
         [3, 4],
         [10, 12],
     ]);
+    document.getElementById('btnPaintCurve').setAttribute = () => {};
+    shared.resetPaint();
     ctx.tool = () => 'select';
     ctx.view.onFrame();
     assert.equal(rings.at(-1), null); // no ring even without moving the pointer
+    canvas.style.cursor = 'grabbing';
+    event('lostpointercapture', 10, 12);
+    assert.equal(canvas.style.cursor, 'default'); // preserve Select release feedback
     ctx.tool = () => 'paint';
     ctx.view.onFrame();
     assert.deepEqual(rings.at(-1), [10, 12]);
@@ -174,4 +180,89 @@ test('the brush ring tracks shared paint while independent views ignore peers an
     await document.getElementById('canvasReconnect').onclick();
     assert.deepEqual(cameras, [[2, 1, 0]]); // Only our own explicit Focus changes this independent view.
     assert.equal(shared.connected, true);
+});
+
+test('held sculpt has at most one unacknowledged dab and release drops future dabs', async () => {
+    for (const tool of ['raise', 'lower', 'smooth']) {
+        const { ctx } = paintSetup(4, 50);
+        ctx.tool = () => tool;
+        const commands = [];
+        let ack;
+        const input = canvasInput(
+            ctx,
+            () => assert.fail('unexpected unbounded submission'),
+            c => {
+                commands.push(c);
+                return new Promise(resolve => {
+                    ack = resolve;
+                });
+            },
+        );
+        const p = { x: 2, y: 2 };
+        input.down({ pointerId: 7 }, p);
+        for (let i = 0; i < 100; i++) input.dab();
+        assert.equal(commands.length, 1);
+        assert.equal(commands[0].radius, 50);
+        assert.equal(input.endTimedPointer({ pointerId: 9 }), false);
+        assert.equal(input.endTimedPointer({ pointerId: 7 }), true);
+        ack();
+        await Promise.resolve();
+        await Promise.resolve();
+        input.dab();
+        assert.equal(commands.length, 1);
+        assert.equal(input.dragging, false);
+    }
+});
+
+test('tool switch, missing primary button and loss of focus cancel held sculpt', () => {
+    const { ctx } = paintSetup();
+    let tool = 'raise';
+    ctx.tool = () => tool;
+    const commands = [];
+    const input = canvasInput(ctx, c => commands.push(c));
+    const p = { x: 2, y: 2 };
+    input.down({ pointerId: 7 }, p);
+    input.resetPaint();
+    input.dab();
+    assert.equal(commands.length, 1);
+    input.down({ pointerId: 7 }, p);
+    tool = 'select';
+    input.dab();
+    assert.equal(commands.length, 2);
+    tool = 'raise';
+    input.down({ pointerId: 7 }, p);
+    input.move({ pointerId: 7, buttons: 0 }, p);
+    input.dab();
+    assert.equal(commands.length, 3);
+    input.down({ pointerId: 7 }, p);
+    input.endTimedPointer();
+    input.dab();
+    assert.equal(commands.length, 4);
+});
+
+test('window capture release outside canvas, cancel, blur and hidden document stop a held brush', async () => {
+    const { bindTimedBrushRelease } = await import('../js/canvas-input.js');
+    const { ctx } = paintSetup(4, 50);
+    ctx.tool = () => 'raise';
+    const commands = [],
+        handlers = new Map();
+    const target = {
+        visibilityState: 'visible',
+        addEventListener(type, fn, capture) {
+            handlers.set(type, { fn, capture });
+        },
+    };
+    const input = canvasInput(ctx, c => commands.push(c));
+    const canvas = {};
+    bindTimedBrushRelease(input, canvas, target, target, () => assert.fail('outside release must not consume the control event'));
+    assert.equal(handlers.get('pointerup').capture, true);
+    for (const type of ['pointerup', 'pointercancel', 'blur', 'visibilitychange']) {
+        input.down({ pointerId: 7 }, { x: 1, y: 1 });
+        const before = commands.length;
+        target.visibilityState = 'hidden';
+        handlers.get(type).fn({ pointerId: 7, target: {} });
+        for (let i = 0; i < 10; i++) input.dab();
+        assert.equal(commands.length, before);
+        assert.equal(input.dragging, false);
+    }
 });

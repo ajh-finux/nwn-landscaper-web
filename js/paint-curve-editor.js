@@ -16,7 +16,7 @@ export function paintCurveEditor(ctx, submit) {
     const canvas = view.renderer.domElement;
     const width = $('paintCurveWidth'),
         material = $('paintCurveMaterial');
-    let radius = Math.min(25, +ctx.sizeIn.value);
+    let radius = Math.min(50, +ctx.sizeIn.value);
     let enabled = false,
         anchors = [],
         selected = -1,
@@ -156,7 +156,7 @@ export function paintCurveEditor(ctx, submit) {
         tools.hidden = !on;
         if (on) {
             refreshList();
-            radius = Math.min(25, +ctx.sizeIn.value);
+            radius = Math.min(50, +ctx.sizeIn.value);
             showWidth();
             const catalog = new Map(ctx.library.catalog.map(t => [t.id, t.name]));
             for (const tex of sheet().palette) if (!catalog.has(tex)) catalog.set(tex, tex);
@@ -168,7 +168,7 @@ export function paintCurveEditor(ctx, submit) {
     function showWidth() {
         const diameter = 2 * paintRadius(1, +ctx.strengthIn.value);
         width.min = diameter * 0.5;
-        width.max = diameter * 25;
+        width.max = diameter * 50;
         width.value = +(diameter * radius).toFixed(4);
         refreshDelete();
     }
@@ -184,13 +184,13 @@ export function paintCurveEditor(ctx, submit) {
     };
     width.onchange = () => {
         const diameter = 2 * paintRadius(1, +ctx.strengthIn.value);
-        if (width.value && Number.isFinite(+width.value)) radius = Math.min(25, Math.max(0.5, +width.value / diameter));
+        if (width.value && Number.isFinite(+width.value)) radius = Math.min(50, Math.max(0.5, +width.value / diameter));
         ctx.sizeIn.value = radius;
         ctx.sizeIn.oninput();
         showWidth();
     };
     ctx.sizeIn.addEventListener('input', () => {
-        radius = Math.min(25, +ctx.sizeIn.value);
+        radius = Math.min(50, +ctx.sizeIn.value);
         showWidth();
     });
     ctx.strengthIn.addEventListener('input', showWidth);

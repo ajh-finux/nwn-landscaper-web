@@ -5,7 +5,13 @@ import test from 'node:test';
 import './browser.js';
 const { BrushSettings, initBrushSettings, brushStorageKey, presetNameError } = await import('../js/brush-settings.js');
 const $ = id => document.getElementById(id);
-const tools = { raise: { label: 'Raise' }, smooth: { label: 'Smooth' }, paint: { label: 'Paint' } };
+const tools = {
+    raise: { label: 'Raise' },
+    smooth: { label: 'Smooth' },
+    paint: { label: 'Paint' },
+    ramp: { label: 'Ramp' },
+    pullRoad: { label: 'Pull' },
+};
 
 test('each tool keeps independent size and strength; defaults stay untouched and presets are tool-local', () => {
     const settings = new BrushSettings({ tools: Object.keys(tools) });
@@ -60,7 +66,7 @@ function fixture({ storageAvailable = true } = {}) {
             return storageAvailable;
         },
     };
-    const size = { value: 6, defaultValue: '6', min: '0.5', max: '30' },
+    const size = { value: 6, defaultValue: '6', min: '0.5', max: '50' },
         strength = { value: 0.5, defaultValue: '0.5', min: '0.05', max: '1' };
     let tool = 'raise',
         settings,
@@ -164,4 +170,46 @@ test('blocked browser storage is nonfatal and settings still work in memory', ()
     f.switchTool('paint');
     f.switchTool('raise');
     assert.equal(f.size.value, 11);
+});
+
+test('default brush settings retain six metres and support presets up to 50 metres', () => {
+    const settings = new BrushSettings({ tools: ['raise'] });
+    assert.equal(settings.get('raise').size, 6);
+    settings.set('raise', { size: 50, strength: 1 });
+    assert.equal(settings.get('raise').size, 50);
+    settings.save('raise', 'Wide', { size: 51, strength: 1 });
+    assert.equal(settings.preset('raise', 'Wide').size, 50);
+});
+
+test('geometry tools retain their explicit smaller limit without shrinking the terrain slider', () => {
+    const f = fixture();
+    f.settings.load({ team: false });
+    f.size.value = 50;
+    f.show();
+    f.switchTool('ramp');
+    assert.equal(f.size.max, '25');
+    f.size.value = 50;
+    f.show();
+    f.switchTool('pullRoad');
+    assert.equal(f.size.max, '25');
+    f.switchTool('raise');
+    assert.equal(f.size.max, '50');
+    assert.equal(f.size.value, 50);
+    f.switchTool('ramp');
+    assert.equal(f.size.value, 25);
+});
+
+test('configured brush limits can lower but never exceed the hard radius cap', () => {
+    const settings = new BrushSettings({
+        tools: ['raise', 'ramp'],
+        limits: { size: [0.5, 100], strength: [0.05, 1] },
+    });
+    assert.equal(settings.maxSize('raise'), 50);
+    assert.equal(settings.maxSize('ramp'), 25);
+    settings.set('raise', { size: 75, strength: 1 });
+    assert.equal(settings.get('raise').size, 50);
+    settings.save('raise', 'Wide', { size: 75, strength: 1 });
+    assert.equal(settings.preset('raise', 'Wide').size, 50);
+    const smaller = new BrushSettings({ tools: ['raise'], limits: { size: [0.5, 20], strength: [0.05, 1] } });
+    assert.equal(smaller.maxSize('raise'), 20);
 });

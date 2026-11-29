@@ -46,7 +46,7 @@ test('invalid inputs cannot mutate state or add undo steps', () => {
         before = doc.area.toJSON();
     for (const c of [
         { type: 'move', identity: 'object:1', x: NaN, y: 3 },
-        { type: 'terrain', tool: 'raise', radius: 26, strength: 1, points: [{ x: 5, y: 5, dt: 0.1 }] },
+        { type: 'terrain', tool: 'raise', radius: 50.5, strength: 1, points: [{ x: 5, y: 5, dt: 0.1 }] },
         { type: 'terrain', tool: 'smooth', radius: 3, strength: 1, points: [{ x: 1, y: 1, dt: Infinity }] },
     ])
         assert.throws(() => doc.apply(c));
@@ -222,5 +222,32 @@ test('half-metre brushes edit a single grid sample, sync and undo', () => {
         guest.patch(undo.patch);
         assert.deepEqual(host.area.toJSON(), before);
         assert.deepEqual(guest.area.toJSON(), before);
+    }
+});
+
+test('50 m brush radius clips to the area and both shared command forms reject larger values', () => {
+    for (const type of ['terrain', 'brush']) {
+        const doc = setup();
+        const c = { type, tool: 'raise', radius: 50, strength: 1, points: [{ x: 0, y: 0, dt: 0.1 }] };
+        assert.equal(doc.apply(c).changed, true);
+        assert.equal(doc.area.heights.length, doc.area.nx * doc.area.ny);
+        assert(doc.area.heights.every(Number.isFinite));
+        const before = doc.area.toJSON();
+        assert.throws(() => doc.apply({ ...c, radius: 50.5 }), /radius/);
+        assert.deepEqual(doc.area.toJSON(), before);
+    }
+});
+
+test('local stamp at 50 m has the same edge result as shared terrain and rejects >50 m', async () => {
+    const { stamp } = await import('../js/tools.js');
+    for (const tool of ['raise', 'lower', 'smooth']) {
+        const doc = setup(),
+            local = setup();
+        doc.area.heights[0] = local.area.heights[0] = 8;
+        const c = { type: 'terrain', tool, radius: 50, strength: 1, points: [{ x: 0, y: 0, dt: 0.1 }] };
+        doc.apply(c);
+        stamp(local.area, tool, 0, 0, 50, 1, 0.1);
+        assert.deepEqual(local.area.heights, doc.area.heights);
+        assert.throws(() => stamp(local.area, tool, 0, 0, 50.5, 1, 0.1), /50 m/);
     }
 });

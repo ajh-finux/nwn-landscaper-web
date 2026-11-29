@@ -72,7 +72,7 @@ export function prepareRoadConversion(area, conversion) {
             !nextPalette.includes(curve.texture) ||
             !Number.isFinite(curve.radius) ||
             curve.radius < 0.5 ||
-            curve.radius > 25 ||
+            curve.radius > 50 ||
             !Number.isFinite(curve.strength) ||
             curve.strength < 0 ||
             curve.strength > 1
