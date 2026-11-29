@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
-import { bindings } from './keybindings.js';
+import { bindings, textFocus } from './keybindings.js';
 import * as THREE from 'three';
 import { paintRadius } from './tools.js';
 import { $, el, say } from './dom.js';
@@ -26,11 +26,62 @@ export function paintCurveEditor(ctx, submit) {
         targets = [],
         drag = null,
         pending = null,
-        listed = null;
+        listed = null,
+        loadedDraft = null;
     const sheet = ctx.area;
     const editing = () => ['paint', 'select'].includes(ctx.tool());
     const addNode = $('paintCurveAddNode'),
-        removeNode = $('paintCurveRemoveNode');
+        removeNode = $('paintCurveRemoveNode'),
+        deleteRoad = $('paintCurveDelete');
+    const draftSignature = () => JSON.stringify([anchors, radius, +ctx.strengthIn.value, ctx.paintTexture()]);
+    function deletionBlock() {
+        if (!enabled || !editing() || !id) return 'Choose a saved road. Escape cancels an unsaved preview.';
+        if (pending || drag) return 'Finish the road edit in progress before deleting.';
+        if (ctx.readOnly?.()) return 'This map is read-only.';
+        if (ctx.connected && !ctx.connected()) return 'Reconnect to the shared map before deleting.';
+        if (sheet().paintCurves.find(c => c.id === id)?.version !== base) return 'This road changed. Reopen it before deleting.';
+        if (draftSignature() !== loadedDraft) return 'Apply or cancel the road draft before deleting the saved road.';
+        return '';
+    }
+    function refreshDelete() {
+        addNode.disabled = !!pending || anchors.length < 2 || anchors.length >= MAX_ANCHORS;
+        removeNode.disabled = !!pending || anchors.length <= 2 || selected < 0;
+        const reason = deletionBlock();
+        deleteRoad.disabled = !!reason;
+        deleteRoad.title = reason || `Delete the saved road and restore its owned paint (${bindings.label('selection.delete')})`;
+    }
+    async function removeRoad() {
+        const reason = deletionBlock();
+        if (reason) {
+            say(reason);
+            return;
+        }
+        const a = sheet(),
+            saved = id,
+            version = crypto.randomUUID();
+        pending = version;
+        refreshDelete();
+        try {
+            await submit({ type: 'brush', tool: 'paint', curve: { action: 'delete', id: saved, base, version } });
+            if (sheet() !== a) return;
+            // A host patch may already have cleared this editor. Never clear
+            // another road or a new draft chosen while the command was pending.
+            if (pending === version) {
+                clear();
+                refreshList();
+                ctx.onRoadDeleted?.(saved);
+                say('Road deleted. Undo restores the road and its paint.');
+            } else if (!enabled && !a.paintCurves.some(c => c.id === saved)) {
+                say('Road deleted. Undo restores the road and its paint.');
+            }
+        } catch (err) {
+            if (pending === version) say(err.message);
+        } finally {
+            if (pending === version) pending = null;
+            refreshDelete();
+        }
+    }
+    deleteRoad.onclick = removeRoad;
     function clearPreview() {
         group.removeFromParent();
         for (const child of group.children) {
@@ -59,8 +110,7 @@ export function paintCurveEditor(ctx, submit) {
     }
     function redraw() {
         clearPreview();
-        addNode.disabled = anchors.length < 2 || anchors.length >= MAX_ANCHORS;
-        removeNode.disabled = anchors.length <= 2 || selected < 0;
+        refreshDelete();
         if (!anchors.length) return;
         const a = sheet();
         const spacing = Math.max(0.625, (anchors.length * Math.hypot(a.sizeX, a.sizeY) * 9) / 16000);
@@ -94,8 +144,9 @@ export function paintCurveEditor(ctx, submit) {
         clearPreview();
         anchors = [];
         selected = -1;
-        id = base = drag = pending = null;
+        id = base = drag = pending = loadedDraft = null;
         list.value = '';
+        refreshDelete();
     }
     function mode(on) {
         clear();
@@ -112,19 +163,25 @@ export function paintCurveEditor(ctx, submit) {
             material.replaceChildren(...Array.from(catalog, ([value, name]) => el('option', { value, textContent: name })));
             selectMaterial(ctx.paintTexture());
         }
+        refreshDelete();
     }
     function showWidth() {
         const diameter = 2 * paintRadius(1, +ctx.strengthIn.value);
         width.min = diameter * 0.5;
         width.max = diameter * 25;
         width.value = +(diameter * radius).toFixed(4);
+        refreshDelete();
     }
     function selectMaterial(tex) {
         if (!enabled) return;
         if (!Array.from(material.children).some(o => o.value === tex)) material.append(el('option', { value: tex, textContent: tex }));
         material.value = tex;
+        refreshDelete();
     }
-    material.onchange = () => ctx.selectTexture(material.value);
+    material.onchange = () => {
+        ctx.selectTexture(material.value);
+        refreshDelete();
+    };
     width.onchange = () => {
         const diameter = 2 * paintRadius(1, +ctx.strengthIn.value);
         if (width.value && Number.isFinite(+width.value)) radius = Math.min(25, Math.max(0.5, +width.value / diameter));
@@ -157,18 +214,19 @@ export function paintCurveEditor(ctx, submit) {
         ctx.strengthIn.value = c.strength;
         ctx.sizeIn.oninput();
         showWidth();
+        loadedDraft = draftSignature();
         redraw();
     }
     list.onchange = () => load(sheet().paintCurves.find(s => s.id === list.value));
     addNode.onclick = () => {
-        if (anchors.length < 2 || anchors.length >= MAX_ANCHORS) return;
+        if (pending || anchors.length < 2 || anchors.length >= MAX_ANCHORS) return;
         const index = Math.max(0, Math.min(selected, anchors.length - 2));
         anchors = insertAnchor(anchors, index, 0.5);
         selected = index + 1;
         redraw();
     };
     removeNode.onclick = () => {
-        if (anchors.length <= 2 || selected < 0) return;
+        if (pending || anchors.length <= 2 || selected < 0) return;
         anchors.splice(selected, 1);
         selected = Math.min(selected, anchors.length - 1);
         redraw();
@@ -281,6 +339,7 @@ export function paintCurveEditor(ctx, submit) {
         }
         const version = crypto.randomUUID();
         pending = version;
+        refreshDelete();
         try {
             await submit({
                 type: 'brush',
@@ -301,8 +360,10 @@ export function paintCurveEditor(ctx, submit) {
             if (pending === version) say(err.message);
         } finally {
             if (pending === version) pending = null;
+            refreshDelete();
         }
     }
+    refreshDelete();
     return {
         open(identity) {
             const record = sheet().paintCurves.find(c => c.id === identity);
@@ -318,11 +379,13 @@ export function paintCurveEditor(ctx, submit) {
         doubleClick,
         move,
         selectMaterial,
+        refreshDelete,
         get dragging() {
             return !!drag;
         },
         release() {
             drag = null;
+            refreshDelete();
         },
         reset() {
             mode(false);
@@ -334,7 +397,21 @@ export function paintCurveEditor(ctx, submit) {
             }
         },
         key(e) {
-            if (!enabled || !anchors.length || !editing()) return false;
+            if (!enabled || !editing()) return false;
+            if (bindings.is('selection.delete', e)) {
+                if (
+                    e.defaultPrevented ||
+                    e.isComposing ||
+                    textFocus(e) ||
+                    e.target?.isContentEditable ||
+                    e.target?.closest?.('#canvasChat') ||
+                    document.querySelector?.('dialog[open]')
+                )
+                    return false;
+                if (!e.repeat) removeRoad();
+                return true;
+            }
+            if (!anchors.length) return false;
             if (bindings.is('curve.add', e) && !addNode.disabled) {
                 addNode.click();
                 return true;

@@ -185,6 +185,8 @@ test('water shows real seed/bounds and level without creating a fictitious centr
     assert.match($('selectionWaterInfo').textContent, /8.00 m/);
     assert.equal($('paintCurveTools').hidden, true);
     assert.equal(f.ctx.tool(), 'select');
+    assert.equal(f.selection.key({ key: 'Delete' }), true);
+    assert.match($('statusMsg').textContent, /not this selected line or water body/);
     assert.deepEqual(f.a.toJSON(), before);
     assert.equal(f.sent.length, 0);
     $('selectionWaterEdit').onclick();
@@ -242,3 +244,166 @@ test('real Vector2 road handles follow terrain height instead of the Vector2 hei
     assert.deepEqual(f.a.toJSON(), before);
     assert.equal(f.a.undoStack.length, steps);
 });
+
+for (const host of [true, false]) {
+    test(`registered Select pointer/key routes saved road Delete through ${host ? 'host' : 'guest'} authority`, async t => {
+        const { initCanvas } = await import('../js/canvas.js');
+        const { initPlace } = await import('../js/place.js');
+        const { shared } = await import('../js/canvas-state.js');
+        const previous = { ...shared };
+        t.after(() => Object.assign(shared, previous));
+        t.mock.method(globalThis, 'setInterval', () => 0);
+        const keys = [];
+        t.mock.method(document, 'addEventListener', (type, fn, capture) => {
+            if (type === 'keydown' && capture) keys.push(fn);
+        });
+        Object.assign(shared, { active: false, host: false, connected: false });
+        sessionStorage.removeItem('landscaper.canvas');
+        const f = fixture(),
+            listeners = new Map();
+        const canvas = f.ctx.view.renderer.domElement;
+        canvas.addEventListener = (type, fn) => listeners.set(type, fn);
+        canvas.setPointerCapture = () => {};
+        f.ctx.view.controls = { addEventListener() {}, target: new THREE.Vector3(20, 0, 20) };
+        f.ctx.view.select = () => {};
+        f.ctx.view.pick = (x, y) => ({ x: (x - f.rect.left) / 10, y: 40 - (y - f.rect.top) / 10 });
+        f.ctx.view.pickObject = f.ctx.view.pickThing = () => null;
+        let viewing = false;
+        Object.assign(f.ctx, {
+            readOnly: () => viewing || shared.active,
+            canvasReadOnly: () => viewing,
+            thingsTool: { originals: [], refresh() {} },
+            refreshAll: () => shared.refreshSelection(),
+        });
+        document.body = document.createElement('body');
+        document.body.style.setProperty = () => {};
+        globalThis.innerHeight = 900;
+        $('btnPaintCurve').setAttribute = $('canvasChatResize').setAttribute = () => {};
+        $('paintCurveRemoveNode').click = () => $('paintCurveRemoveNode').onclick();
+        initPlace(f.ctx);
+        await initCanvas(f.ctx);
+        Object.assign(shared, { active: true, host, connected: true });
+        const authority = host ? f.doc : new CanvasDocument(Area.fromJSON(structuredClone(f.a.toJSON())));
+        const sent = [];
+        shared.run = async c => {
+            sent.push(c);
+            const result = authority.apply(c);
+            if (!host) f.doc.patch(result.patch);
+            f.ctx.refreshAll();
+            return { result };
+        };
+        shared.refreshSelection();
+        function pointer(type, x, y) {
+            listeners.get(type)({ ...f.event(x, y), type, button: 0, preventDefault() {}, stopImmediatePropagation() {} });
+        }
+        function key(key = 'Delete', extra = {}) {
+            let stopped = false;
+            for (const fn of keys) {
+                fn({
+                    key,
+                    target: { closest: () => null },
+                    preventDefault() {},
+                    stopImmediatePropagation() {
+                        stopped = true;
+                    },
+                    ...extra,
+                });
+                if (stopped) break;
+            }
+            return stopped;
+        }
+        const open = () => {
+            pointer('pointerdown', 12, 20);
+            pointer('pointerup', 12, 20);
+            assert.equal($('paintCurveList').value, 'north');
+        };
+        open();
+        const before = structuredClone(f.a.toJSON());
+        assert.equal(key('Delete', { target: { closest: () => ({}) } }), false);
+        assert.equal(key('Delete', { target: { closest: selector => (selector === '#canvasChat' ? {} : null) } }), false);
+        assert.equal(key('Delete', { isComposing: true }), false);
+        assert.equal(key('Delete', { target: { isContentEditable: true, closest: () => null } }), false);
+        const query = document.querySelector;
+        try {
+            document.querySelector = selector => (selector === 'dialog[open]' ? {} : null);
+            assert.equal(key('Delete'), false);
+        } finally {
+            document.querySelector = query;
+        }
+        assert.equal(key('Delete', { repeat: true }), true);
+        viewing = true;
+        assert.equal(key(), true);
+        viewing = false;
+        shared.connected = false;
+        assert.equal(key(), true);
+        shared.connected = true;
+        // Starting a drag must not remove the road before the pointer is released.
+        pointer('pointerdown', 5, 20);
+        assert.equal(key(), true);
+        pointer('pointerup', 5, 20);
+        assert.equal(sent.length, 0);
+        $('paintCurveAddNode').onclick();
+        assert.equal(key('Delete', { shiftKey: true }), true);
+        $('paintCurveAddNode').onclick();
+        assert.equal(key(), true); // a modified preview is not silently discarded
+        assert.equal(sent.length, 0);
+        assert.deepEqual(f.a.toJSON(), before);
+        // An Apply receipt is pending: Delete must neither submit nor clear the draft.
+        const run = shared.run;
+        let rejectApply;
+        shared.run = c => {
+            assert.equal(c.curve.action, undefined);
+            return new Promise((_, reject) => {
+                rejectApply = reject;
+            });
+        };
+        assert.equal(key('Enter'), true);
+        assert.equal(key(), true);
+        assert.equal($('paintCurveDelete').disabled, true);
+        assert.equal(sent.length, 0);
+        rejectApply(new Error('Test rejected Apply'));
+        await Promise.resolve();
+        await Promise.resolve();
+        shared.run = run;
+        assert.equal($('paintCurveList').value, 'north');
+        $('paintCurveCancel').onclick();
+        open();
+        // A peer changed the road version since it was selected.
+        const saved = f.a.paintCurves;
+        f.a.paintCurves = saved.map(c => (c.id === 'north' ? { ...c, version: 'peer' } : c));
+        assert.equal(key(), true);
+        assert.match($('statusMsg').textContent, /changed/);
+        assert.equal(sent.length, 0);
+        f.a.paintCurves = saved;
+        $('paintCurveCancel').onclick();
+        open();
+        const steps = authority.area.undoStack.length;
+        assert.equal(key('Backspace'), true);
+        await Promise.resolve();
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].type, 'brush');
+        assert.equal(sent[0].curve.action, 'delete');
+        assert.equal(sent[0].curve.id, 'north');
+        assert.equal(sent[0].curve.base, 'original');
+        assert.equal(authority.area.undoStack.length, steps + 1);
+        assert.deepEqual(
+            f.a.paintCurves.map(c => c.id),
+            ['south'],
+        );
+        assert.equal(f.ctx.tool(), 'select');
+        assert.equal($('paintCurveTools').hidden, true);
+        assert.deepEqual(f.a.toJSON(), authority.area.toJSON());
+        const undo = authority.apply({ type: 'undo' });
+        if (!host) f.doc.patch(undo.patch);
+        assert.deepEqual(f.a.toJSON(), before);
+        shared.refreshSelection();
+        open();
+        await $('paintCurveDelete').onclick();
+        assert.equal(sent.length, 2);
+        assert.equal(sent[1].curve.id, 'north');
+        assert.deepEqual(
+            f.a.paintCurves.map(c => c.id),
+            ['south'],
+        );
+    });
+}

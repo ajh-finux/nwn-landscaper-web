@@ -6,7 +6,7 @@ import { CanvasDocument } from './canvas-document.js';
 import { captureGroup, translateCapturedGroup } from './persistent-groups.js';
 import { shared } from './canvas-state.js';
 import { ParticipantView, validCamera } from './participant-view.js';
-import { textFocus } from './keybindings.js';
+import { bindings, textFocus } from './keybindings.js';
 import { api, failure } from './api.js';
 import { $, say, store } from './dom.js';
 import { flushSave } from './save.js';
@@ -129,13 +129,23 @@ export async function initCanvas(ctx) {
     }
     shared.command = c => command(c).catch(err => say(err.message));
     const inputs = canvasInput(ctx, shared.command);
-    const curve = paintCurveEditor(ctx, async c => {
-        if (shared.active) return shared.run(c);
-        if (ctx.readOnly()) throw new Error('This map is read-only');
-        const result = new CanvasDocument(ctx.area(), ctx.thingsTool.originals).apply(c);
-        if (result.changed) ctx.refreshAll();
-        return result;
-    });
+    const curve = paintCurveEditor(
+        {
+            ...ctx,
+            readOnly: () => ctx.canvasReadOnly?.() ?? ctx.readOnly?.() ?? false,
+            connected: () => !shared.active || shared.connected,
+            onRoadDeleted: identity => {
+                if (ctx.tool() === 'select' && selection.selectedId === `road:${identity}`) selection.deselect();
+            },
+        },
+        async c => {
+            if (ctx.canvasReadOnly?.() ?? (!shared.active && ctx.readOnly())) throw new Error('This map is read-only');
+            if (shared.active) return shared.run(c);
+            const result = new CanvasDocument(ctx.area(), ctx.thingsTool.originals).apply(c);
+            if (result.changed) ctx.refreshAll();
+            return result;
+        },
+    );
     const selection = selectSpines(ctx, [
         () => (objectSelection.active() ? [] : roadSpines(ctx, curve)()),
         () => (objectSelection.active() ? [] : waterHandles(ctx)()),
@@ -621,6 +631,7 @@ export async function initCanvas(ctx) {
             const following = participantView.current();
             if (following && JSON.stringify(following) !== lastCamera) camera(following);
             checkStatus();
+            curve.refreshDelete();
         } catch (err) {
             frozen(err);
         } finally {
@@ -850,7 +861,8 @@ export async function initCanvas(ctx) {
     document.addEventListener(
         'keydown',
         e => {
-            if ((!shared.active && ctx.tool() !== 'select') || textFocus(e)) return;
+            const localRoadDelete = ctx.tool() === 'paint' && bindings.is('selection.delete', e);
+            if ((!shared.active && ctx.tool() !== 'select' && !localRoadDelete) || textFocus(e)) return;
             try {
                 if (objectSelection.key(e) || (!objectSelection.active() && (selection.key(e) || curve.key(e) || inputs.key(e)))) {
                     e.preventDefault();

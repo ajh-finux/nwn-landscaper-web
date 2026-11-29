@@ -298,12 +298,12 @@
                 </section>
                 <section id="paintCurveTools" class="side-panel right" hidden>
                     <h3>Road options</h3>
-                    <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button></div>
+                    <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button><button id="paintCurveDelete" type="button" class="danger" disabled>Delete road</button></div>
                     <label>Road <select id="paintCurveList"></select></label>
                     <label>Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
                     <label>Road material <select id="paintCurveMaterial"></select></label>
                     <div class="chips"><button id="paintCurveAddNode" type="button">Add node</button><button id="paintCurveRemoveNode" type="button">Remove node</button></div>
-                    <p class="note">Use Add node or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node takes out the selected anchor. Enter applies; Escape discards the draft. In Paint, click ground to extend a new road.</p>
+                    <p class="note">Use Add node or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node (Shift+Delete) takes out the selected anchor. Enter applies; Escape discards the draft. Delete road (Delete or Backspace) removes the saved road and restores its owned paint. Apply or cancel draft changes first. In Paint, click ground to extend a new road.</p>
                 </section>
             </div>
             <aside id="canvasPanel" hidden>

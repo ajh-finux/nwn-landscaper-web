@@ -113,6 +113,15 @@ function fields(a, raw, kind) {
 }
 export function prepareEdit(doc, c) {
     const a = doc.area;
+    if (c.type === 'brush' && c.curve?.action === 'delete') {
+        if (
+            c.tool !== 'paint' ||
+            Object.keys(c).some(k => !['type', 'tool', 'curve'].includes(k)) ||
+            Object.keys(c.curve).some(k => !['action', 'id', 'base', 'version'].includes(k))
+        )
+            throw new Error('Invalid curve deletion command');
+        return prepareCurve(a, c);
+    }
     if (c.type === 'brush' && ['pullRoad', 'pullStream'].includes(c.tool)) return preparePull(a, c);
     if (c.type === 'water') {
         const p = point(a, c),

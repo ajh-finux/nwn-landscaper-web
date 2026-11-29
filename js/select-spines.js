@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
-import { bindings } from './keybindings.js';
+import { bindings, textFocus } from './keybindings.js';
 import * as THREE from 'three';
 import { SPACING } from './area.js';
 import { handles, sampleCurve } from './paint-curve.js';
-import { $ } from './dom.js';
+import { $, say } from './dom.js';
 
 // Providers expose real saved geometry and activate its existing editor. Keeping
 // the list here small lets another genuine spine join without changing picking.
@@ -177,6 +177,9 @@ export function selectSpines(ctx, providers) {
     return {
         refresh,
         clear,
+        get selectedId() {
+            return selected;
+        },
         select: choose,
         deselect() {
             clear();
@@ -192,7 +195,21 @@ export function selectSpines(ctx, providers) {
             return hit ? true : 'empty';
         },
         key(e) {
-            if (ctx.tool() !== 'select' || !bindings.is('cancel', e)) return false;
+            if (ctx.tool() !== 'select') return false;
+            if (selected && !entries.find(entry => entry.id === selected)?.editable && bindings.is('selection.delete', e)) {
+                if (
+                    e.defaultPrevented ||
+                    e.isComposing ||
+                    textFocus(e) ||
+                    e.target?.isContentEditable ||
+                    e.target?.closest?.('#canvasChat') ||
+                    document.querySelector?.('dialog[open]')
+                )
+                    return false;
+                if (!e.repeat) say('Delete supports saved roads and editable objects, not this selected line or water body.');
+                return true;
+            }
+            if (!bindings.is('cancel', e)) return false;
             clear();
             refresh();
             return true;

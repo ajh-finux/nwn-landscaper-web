@@ -142,6 +142,9 @@ test('interactive anchors preview locally, cancel, reopen and only submit on com
     }
     click(5, 5);
     click(20, 5);
+    assert(editor.key({ key: 'Delete' }));
+    assert.match($('statusMsg').textContent, /saved road/);
+    assert.equal($('paintCurveDelete').disabled, true);
     assert.equal(scene.children.length, 1);
     assert.equal(sent.length, 0);
     assert(editor.key({ key: 'Escape' }));
@@ -210,4 +213,130 @@ test('a 1 m road reaches both edges of a 320 m area and can be pulled after open
         assert.equal(at(x, y), index);
     assert.equal(at(160, 160), 0);
     assert.equal(reopened.area.undoStack.length, 1);
+});
+
+const removeRoad = (id, base = 'original') => ({
+    type: 'brush',
+    tool: 'paint',
+    curve: { action: 'delete', id, base, version: 'removed' },
+});
+
+for (const order of [
+    ['road', 'cross'],
+    ['cross', 'road'],
+]) {
+    test(`delete crossing roads in order ${order.join(', ')} restores clean ground and manual paint through save and undo`, () => {
+        let host = new CanvasDocument(area());
+        host.area.objects.push({ id: 1, model: 'tree', x: 5, y: 5 });
+        host.area.water.push({ i: 50, j: 50, level: 2 });
+        const base = structuredClone(host.area.toJSON());
+        const horizontal = [
+            { x: 2.5, y: 10 },
+            { x: 20, y: 10 },
+        ];
+        const vertical = [
+            { x: 10, y: 2.5 },
+            { x: 10, y: 20 },
+        ];
+        host.apply({ ...brush, curve: { ...brush.curve, anchors: horizontal } });
+        host.apply({ ...brush, texture: 'brick', curve: { ...brush.curve, id: 'cross', anchors: vertical } });
+        for (const [x, y, texture] of [
+            [10, 10, 'moss'],
+            [5, 10, 'cobble'],
+            [10, 15, 'brick'],
+        ])
+            host.apply({ type: 'brush', tool: 'paint', texture, radius: 0.5, strength: 1, points: [{ x, y, dt: 0.1 }] });
+        host = new CanvasDocument(Area.fromJSON(JSON.parse(JSON.stringify(host.area))));
+        const guest = new CanvasDocument(Area.fromJSON(structuredClone(host.area.toJSON())));
+        const snap = () => structuredClone(host.area.toJSON());
+        const tex = (x, y) => host.area.palette[host.area.materials[Math.round(y / 0.625) * host.area.nx + Math.round(x / 0.625)]];
+        const apply = c => {
+            const result = host.apply(c);
+            assert.equal(result.changed, true);
+            guest.patch(result.patch);
+            assert.deepEqual(guest.area.toJSON(), host.area.toJSON());
+        };
+        const before = snap();
+        const palette = [...host.area.palette];
+        const clean = palette[0];
+        apply(removeRoad(order[0]));
+        assert.deepEqual(
+            host.area.paintCurves.map(c => c.id),
+            [order[1]],
+        );
+        assert.equal(tex(9.375, 10), order[1] === 'road' ? 'cobble' : 'brick');
+        assert.equal(tex(10, 10), 'moss');
+        assert.equal(tex(5, 10), 'cobble'); // manual same-colour stroke
+        assert.equal(tex(10, 15), 'brick');
+        const middle = snap();
+        apply(removeRoad(order[1]));
+        assert.equal(host.area.paintCurves.length, 0);
+        assert.equal(tex(9.375, 10), clean);
+        assert.equal(tex(15, 10), clean);
+        assert.equal(tex(10, 5), clean);
+        assert.equal(tex(10, 10), 'moss');
+        assert.equal(tex(5, 10), 'cobble');
+        assert.equal(tex(10, 15), 'brick');
+        assert.deepEqual(host.area.palette, palette);
+        assert.deepEqual(host.area.toJSON().objects, base.objects);
+        assert.deepEqual(host.area.toJSON().water, base.water);
+        assert.deepEqual(host.area.toJSON().heights, base.heights);
+        assert.equal(host.area.undoStack.length, 2);
+        const after = snap();
+        apply({ type: 'undo' });
+        assert.deepEqual(snap(), middle);
+        apply({ type: 'undo' });
+        assert.deepEqual(snap(), before);
+        apply({ type: 'redo' });
+        apply({ type: 'redo' });
+        assert.deepEqual(snap(), after);
+        assert.deepEqual(Area.fromJSON(JSON.parse(JSON.stringify(host.area))).toJSON(), after);
+    });
+}
+
+test('stale or invalid whole-road deletion changes no record, material, palette or undo', () => {
+    const doc = new CanvasDocument(area());
+    doc.apply(brush);
+    const before = structuredClone(doc.area.toJSON());
+    for (const c of [
+        removeRoad('missing'),
+        removeRoad('road', 'stale'),
+        removeRoad('road', null),
+        { ...removeRoad('road'), tool: 'raise' },
+        { ...removeRoad('road'), tool: 'pullRoad' },
+        { ...removeRoad('road'), conversion: {} },
+        { ...removeRoad('road'), points: [{ x: 5, y: 5, dt: 0.1 }] },
+        { ...removeRoad('road'), texture: 'unrelated' },
+        { ...removeRoad('road'), curve: { ...removeRoad('road').curve, anchors } },
+        { ...removeRoad('road'), curve: { ...removeRoad('road').curve, version: 'original' } },
+    ]) {
+        assert.throws(() => doc.apply(c));
+        assert.deepEqual(doc.area.toJSON(), before);
+        assert.equal(doc.area.undoStack.length, 1);
+    }
+    const saved = doc.area.paintCurves;
+    doc.area.paintCurves = [...saved, structuredClone(saved[0])];
+    const duplicate = structuredClone(doc.area.toJSON());
+    assert.throws(() => doc.apply(removeRoad('road')), /Ambiguous/);
+    assert.deepEqual(doc.area.toJSON(), duplicate);
+    assert.equal(doc.area.undoStack.length, 1);
+    doc.area.paintCurves = saved;
+    doc.apply(removeRoad('road'));
+    assert.throws(() => doc.apply(removeRoad('road')));
+    assert.equal(doc.area.undoStack.length, 2);
+});
+
+test('deleting a fully manually protected road still removes its record in one undo step', () => {
+    const doc = new CanvasDocument(area());
+    doc.apply(brush);
+    const a = doc.area;
+    doc.apply({ type: 'brush', tool: 'paint', texture: 'moss', radius: 25, strength: 1, points: [{ x: 8, y: 8, dt: 0.1 }] });
+    const before = structuredClone(a.toJSON());
+    const deletion = doc.apply(removeRoad('road'));
+    assert.equal(deletion.changed, true);
+    assert.equal(deletion.patch.rect, null);
+    assert.equal(a.paintCurves.length, 0);
+    assert.equal(a.undoStack.length, 3);
+    doc.apply({ type: 'undo' });
+    assert.deepEqual(a.toJSON(), before);
 });

@@ -86,13 +86,19 @@ export function validateAnchors(a, anchors) {
 // One compact shared brush command produces one global undo step. All work and
 // validation finish before touching the host's palette, material grid or records.
 export function prepareCurve(a, c, textureIndex) {
-    const { id, base, version } = c.curve;
+    const { id, base, version, action } = c.curve;
+    const deleting = action === 'delete';
+    if (action !== undefined && !deleting) throw new Error('Invalid curve action');
     if (!identifier(id) || !identifier(version) || version === base) throw new Error('Invalid curve identity');
-    const old = a.paintCurves.find(s => s.id === id);
-    if ((old?.version ?? null) !== base) throw new Error('This curve changed. Reopen it to edit the current version.');
+    const matches = a.paintCurves.filter(s => s.id === id);
+    if (matches.length > 1) throw new Error('Ambiguous saved curve identity');
+    const old = matches[0];
+    if ((old?.version ?? null) !== base || (deleting && (!old || !identifier(base))))
+        throw new Error('This curve changed. Reopen it to edit the current version.');
     if (!old && a.paintCurves.length >= 128) throw new Error('This area already has 128 editable curves');
-    const anchors = validateAnchors(a, c.curve.anchors);
+    const anchors = deleting ? [] : validateAnchors(a, c.curve.anchors);
     if (
+        !deleting &&
         old &&
         old.texture === c.texture &&
         old.radius === c.radius &&
@@ -100,12 +106,16 @@ export function prepareCurve(a, c, textureIndex) {
         JSON.stringify(old.anchors) === JSON.stringify(anchors)
     )
         return Object.assign(() => {}, { noop: true });
-    const core = paintRadius(c.radius, c.strength);
-    const points = sampleCurve(anchors, Math.min(2.5, core), a);
-    if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000) throw new Error('Curve too large. Use a shorter or narrower section.');
     const covered = new Set();
-    for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
-    if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
+    if (!deleting) {
+        const core = paintRadius(c.radius, c.strength);
+        const points = sampleCurve(anchors, Math.min(2.5, core), a);
+        if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000)
+            throw new Error('Curve too large. Use a shorter or narrower section.');
+        for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
+        if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
+    }
+    if (old && !Array.isArray(old.runs)) throw new Error('Invalid saved curve footprint');
     const affected = new Set(covered),
         previous = new Map(),
         oldIndex = a.palette.indexOf(old?.texture);
@@ -178,8 +188,13 @@ export function prepareCurve(a, c, textureIndex) {
         if (under >= 0) writable.add(k);
     }
     return () => {
-        const index = textureIndex();
+        // Deletion is a move to an empty footprint, with no new palette entry.
+        const index = deleting ? null : textureIndex();
         for (const [k, under] of previous) if (!covered.has(k) && under >= 0) a.materials[k] = layers.get(k)?.owned ?? under;
+        if (deleting) {
+            a.paintCurves = a.paintCurves.filter(s => s.id !== id);
+            return;
+        }
         for (const k of writable) a.materials[k] = index;
         const updated = {
             id,
