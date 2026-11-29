@@ -152,7 +152,10 @@ function updatePanels() {
     $('btnUnderlay').classList.toggle('active', underlayOpen);
     if (underlayOpen) showUnderlay();
     else hideUnderlay();
+    const opening = skyOpen && $('skyPanel').hidden;
     $('skyPanel').hidden = !skyOpen;
+    // (its Ground box's cost reads the paint as it is now)
+    if (opening) refreshSky();
     // (either lies over the tools' panels)
     const over = skyOpen || underlayOpen;
     $('palette').hidden = over || tool !== 'paint';

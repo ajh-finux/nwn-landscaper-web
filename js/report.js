@@ -74,6 +74,7 @@ export function showReport(r, checkOnly = false, area = null) {
                 !$('btnMarkers').classList.contains('active') &&
                 p('note', 'The markers are hidden: Markers in the top bar (M) shows them.'),
             p('', `Walkable ground kept: ${(100 * r.coverage).toFixed(1)}%`),
+            groundLine(r.ground, checkOnly),
             band > 0 &&
                 p(
                     '',
@@ -118,6 +119,20 @@ export function showReport(r, checkOnly = false, area = null) {
         ].filter(Boolean),
     );
     $('report').hidden = false;
+}
+
+/** The report's line on how the ground where textures meet was drawn (newer engines say: `r.ground`), or null. */
+export function groundLine(g, checkOnly = false) {
+    if (!g?.drawn) return null;
+    const tiles = n => `${n} tile${n === 1 ? '' : 's'}`;
+    const count = n => (n != null ? ` (${tiles(n)})` : '');
+    const how =
+        g.drawn === 'blended'
+            ? `blended by the game as it draws${count(g.blended_tiles)}`
+            : `baked, a picture a tile${count(g.baked_tiles)}`;
+    const kept = g.drawn === 'blended' && g.baked_tiles > 0 ? `; ${tiles(g.baked_tiles)} still baked (imported ground or a decal)` : '';
+    const size = !checkOnly && g.hak_bytes > 0 ? `. Hak: ${(g.hak_bytes / 1024 / 1024).toFixed(1)} MB` : '';
+    return el('p', { textContent: `Ground where textures meet: ${how}${kept}${size} (Sky & fog, Ground).` });
 }
 
 // What happened to a module that was already installed (and maybe built on): its paragraphs.

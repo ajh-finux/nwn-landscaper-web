@@ -219,6 +219,12 @@
                 <div class="slider"><label for="grassHeight">Height</label> <output id="grassHeightOut"></output>
                     <input type="range" id="grassHeight" min="0.3" max="2" step="0.1"></div>
             </div>
+            <h4>Ground</h4>
+            <div class="radios" id="groundWay" title="How the game draws ground where textures meet">
+                <label><input type="radio" name="groundWay" value="baked"> Baked <small>(a picture a tile)</small></label>
+                <label><input type="radio" name="groundWay" value="blended"> Blended <small>(by the game as it draws)</small></label>
+            </div>
+            <p class="note" id="groundNote"></p>
             <h4>View</h4>
             <div class="slider"><label for="skyClip">View distance</label> <output id="skyClipOut"></output>
                 <input type="range" id="skyClip" min="20" max="200" step="5"></div>
