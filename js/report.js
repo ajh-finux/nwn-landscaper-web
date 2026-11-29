@@ -132,7 +132,9 @@ export function groundLine(g, checkOnly = false) {
             : `baked, a picture a tile${count(g.baked_tiles)}`;
     const kept = g.drawn === 'blended' && g.baked_tiles > 0 ? `; ${tiles(g.baked_tiles)} still baked (imported ground or a decal)` : '';
     const size = !checkOnly && g.hak_bytes > 0 ? `. Hak: ${(g.hak_bytes / 1024 / 1024).toFixed(1)} MB` : '';
-    return el('p', { textContent: `Ground where textures meet: ${how}${kept}${size} (Sky & fog, Ground).` });
+    const small = g.smaller_download ? '; its pictures encoded for a smaller download' : '';
+    const where = g.smaller_download ? 'Ground and Download' : 'Ground';
+    return el('p', { textContent: `Ground where textures meet: ${how}${kept}${small}${size} (Sky & fog, ${where}).` });
 }
 
 // What happened to a module that was already installed (and maybe built on): its paragraphs.
