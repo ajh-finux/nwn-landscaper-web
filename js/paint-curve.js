@@ -7,6 +7,69 @@ import { paintRadius, visitPaintSamples } from './tools.js';
 
 export const MAX_ANCHORS = 48;
 export const MAX_FILL_ANCHORS = 128;
+/** Validate the exact number of starting anchors before placing a generated shape. */
+export function startingNodeCount(kind, value) {
+    const min = kind === 'ellipse' ? 3 : 4;
+    if (!['ellipse', 'rectangle'].includes(kind)) throw new Error('Only generated shapes have a starting node count');
+    const count = Number(value);
+    if ((typeof value !== 'number' && typeof value !== 'string') || !Number.isInteger(count) || count < min || count > MAX_FILL_ANCHORS)
+        throw new Error(`Enter a whole number of starting nodes (${min}–${MAX_FILL_ANCHORS})`);
+    return count;
+}
+
+/** Generate a closed editable outline from opposite bounding corners, in area metres. */
+export function generateShape(kind, first, second, count) {
+    const n = startingNodeCount(kind, count);
+    const x0 = Math.min(first.x, second.x),
+        x1 = Math.max(first.x, second.x),
+        y0 = Math.min(first.y, second.y),
+        y1 = Math.max(first.y, second.y);
+    if (![x0, x1, y0, y1].every(Number.isFinite) || x1 - x0 < SPACING || y1 - y0 < SPACING)
+        throw new Error('Choose an opposite corner at least one ground sample away in both directions.');
+    if (kind === 'ellipse') {
+        const cx = (x0 + x1) / 2,
+            cy = (y0 + y1) / 2,
+            rx = (x1 - x0) / 2,
+            ry = (y1 - y0) / 2,
+            step = (2 * Math.PI) / n,
+            k = (4 / 3) * Math.tan(step / 4);
+        // Tangent-matched cubic arcs. For N >= 3 the unit-circle radial error
+        // is under 0.002; affine scaling bounds ellipse error by 0.002
+        // times its larger radius. Subsequent de Casteljau edits are exact.
+        return Array.from({ length: n }, (_, i) => {
+            const angle = i * step;
+            const sin = Math.sin(angle),
+                cos = Math.cos(angle);
+            const hx = k * rx * cos,
+                hy = k * ry * sin;
+            return { x: cx + rx * sin, y: cy - ry * cos, incoming: { x: -hx, y: -hy }, outgoing: { x: hx, y: hy } };
+        });
+    }
+    const corners = [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+    ];
+    const lengths = [x1 - x0, y1 - y0, x1 - x0, y1 - y0];
+    const parts = [1, 1, 1, 1];
+    // Split the longest current interval first, with deterministic tie order.
+    for (let j = 4; j < n; j++) {
+        let edge = 0;
+        for (let i = 1; i < 4; i++) if (lengths[i] / parts[i] > lengths[edge] / parts[edge]) edge = i;
+        parts[edge]++;
+    }
+    return corners.flatMap(([x, y], i) => {
+        const [nx, ny] = corners[(i + 1) % 4];
+        return Array.from({ length: parts[i] }, (_, j) => ({
+            x: x + ((nx - x) * j) / parts[i],
+            y: y + ((ny - y) * j) / parts[i],
+            incoming: { x: 0, y: 0 },
+            outgoing: { x: 0, y: 0 },
+        }));
+    });
+}
+
 const vec = p => new Vector2(p.x, p.y);
 const clamp = (v, max) => Math.max(0, Math.min(max, v));
 
@@ -33,6 +96,11 @@ function segment(anchors, i, fill = false) {
         handles(anchors, next, fill).incoming,
         vec(anchors[next]),
     );
+}
+
+/** Evaluate a cubic segment at its exact parameter, including the closing edge. */
+export function curvePoint(anchors, i, t, fill = false) {
+    return segment(anchors, i, fill).getPoint(t);
 }
 
 export function sampleCurve(anchors, spacing, area, fill = false) {

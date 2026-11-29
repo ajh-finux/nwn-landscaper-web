@@ -76,6 +76,14 @@ accepting the authoritative snapshot.
 Choose **Paint → Road / filled shape → New curve**, then **Filled freeform**,
 **Filled rectangle**, or **Filled ellipse**. Freeform starts with corner nodes
 (click three or more positions); rectangle and ellipse use two opposite corners.
+Before the first bounding corner, set **Starting nodes** (default 4). Ellipses
+accept 3–128, with an angular interval of 360° / count. Rectangles accept 4–128,
+retain all four corners and allocate extra nodes along the longest remaining edge
+intervals. The count and starting shape lock once a draft begins; Apply or
+Cancel before changing them. Freeform uses manually clicked nodes instead.
+Ellipses use tangent-matched cubic arcs, with radial error under 0.002 of the
+larger radius (worst case three nodes). More nodes reduce this error. Inserting
+a node subsequently subdivides the existing cubic without changing its geometry.
 Choose a paint texture. The closed outline and selected texture preview are local
 to your controller: the preview shades the real terrain, without changing its
 height, palette, or paint. An unavailable texture image uses a muted coverage
@@ -83,8 +91,11 @@ tint. Original-ground inspection takes precedence. Buildings remain visible abov
 the ground and do not carve holes in the painted footprint.
 
 Drag a node, handle, or boundary segment; use **Corner** or **Smooth** to change
-the node's handles. Double-click a boundary or use **Add node** to subdivide even
-the closing segment; use **Remove node** to remove the selected node. Toggle
+the node's handles. Choose **Add node** (or Insert), hover over the orange insertion point and
+click the boundary to subdivide at that position, including the closing edge.
+Escape or the same button cancels insertion without discarding the draft.
+Double-clicking a boundary also inserts a node. Use **Remove node** to remove
+the selected node. Toggle
 **Move whole shape** and drag an outline or node to translate the draft. Select
 **Apply** to publish one undoable operation. **Cancel**, **Close**, or Escape
 discard an unapplied draft. After Apply the shape stays selected. Reopen saved

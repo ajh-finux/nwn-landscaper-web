@@ -105,6 +105,11 @@ test('node options preview insertion/removal and apply only to the selected reco
     assert.equal($('paintCurveRemoveNode').disabled, true);
     $('paintCurveRemoveNode').onclick();
     $('paintCurveAddNode').onclick();
+    assert.equal(f.editor.inserting, true);
+    assert.equal($('paintCurveRemoveNode').disabled, true);
+    assert.equal(f.selection.down(f.event(8, 20)), false);
+    f.editor.down(f.event(8, 20), { x: 8, y: 20 });
+    assert.equal(f.editor.inserting, false);
     assert.equal($('paintCurveRemoveNode').disabled, false);
     assert.deepEqual(f.a.toJSON(), before);
     assert.equal(f.sent.length, 0);
@@ -113,6 +118,7 @@ test('node options preview insertion/removal and apply only to the selected reco
     assert.equal(f.sent[0].curve.id, 'north');
     assert.equal(f.sent[0].curve.base, 'original');
     assert.equal(f.a.paintCurves.find(c => c.id === 'north').anchors.length, 3);
+    assert(Math.abs(f.a.paintCurves.find(c => c.id === 'north').anchors[1].x - 8) < 0.0001);
     assert.equal(f.a.paintCurves.find(c => c.id === 'south').anchors.length, 2);
     const original = sampleCurve(before.paintCurves.find(c => c.id === 'north').anchors, 0.2, f.a);
     const inserted = sampleCurve(f.a.paintCurves.find(c => c.id === 'north').anchors, 0.2, f.a);
@@ -205,6 +211,8 @@ test('remapped road node keys edit only the preview and cancel preserves map and
         $('paintCurveRemoveNode').click = () => $('paintCurveRemoveNode').onclick();
         f.selection.down(f.event(12, 20));
         assert.equal(f.editor.key({ key: 'j', ctrlKey: true }), true);
+        assert.equal(f.editor.inserting, true);
+        f.editor.down(f.event(15, 20), { x: 15, y: 20 });
         assert.equal($('paintCurveRemoveNode').disabled, false);
         assert.equal(f.editor.key({ key: 'j' }), false);
         assert.equal(f.editor.key({ key: 'k', ctrlKey: true }), true);
@@ -343,8 +351,16 @@ for (const host of [true, false]) {
         pointer('pointerup', 5, 20);
         assert.equal(sent.length, 0);
         $('paintCurveAddNode').onclick();
+        pointer('pointermove', 8, 20);
+        pointer('pointerdown', 8, 20);
+        pointer('pointerup', 8, 20);
         assert.equal(key('Delete', { shiftKey: true }), true);
         $('paintCurveAddNode').onclick();
+        pointer('pointerdown', 17, 20);
+        pointer('pointerup', 17, 20);
+        $('paintCurveAddNode').onclick();
+        assert.equal(key('Escape'), true); // cancels insertion, not the modified draft
+        assert.equal($('paintCurveList').value, 'north');
         assert.equal(key(), true); // a modified preview is not silently discarded
         assert.equal(sent.length, 0);
         assert.deepEqual(f.a.toJSON(), before);
@@ -401,6 +417,8 @@ for (const host of [true, false]) {
         await repaint.onclick();
         pointer('pointerup', 5, 20);
         $('paintCurveAddNode').onclick();
+        pointer('pointerdown', 8, 20);
+        pointer('pointerup', 8, 20);
         assert.equal(repaint.disabled, true);
         await repaint.onclick();
         assert.equal(sent.length, 0);

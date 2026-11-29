@@ -5,7 +5,18 @@ import { bindings, textFocus } from './keybindings.js';
 import * as THREE from 'three';
 import { paintRadius } from './tools.js';
 import { $, el, say } from './dom.js';
-import { handles, insertAnchor, MAX_ANCHORS, MAX_FILL_ANCHORS, sampleCurve, filledOutline, filledSamples } from './paint-curve.js';
+import {
+    handles,
+    insertAnchor,
+    MAX_ANCHORS,
+    MAX_FILL_ANCHORS,
+    sampleCurve,
+    filledOutline,
+    filledSamples,
+    generateShape,
+    startingNodeCount,
+    curvePoint,
+} from './paint-curve.js';
 
 export function paintCurveEditor(ctx, submit) {
     const button = $('btnPaintCurve'),
@@ -26,8 +37,15 @@ export function paintCurveEditor(ctx, submit) {
         moveShape = $('paintCurveMove'),
         corner = $('paintCurveCorner'),
         smooth = $('paintCurveSmooth');
+    const countInput = $('paintCurveStartingNodes'),
+        countLabel = $('paintCurveStartingNodesLabel'),
+        countHint = $('paintCurveStartingNodesHint');
+    const counts = { rectangle: '4', ellipse: '4' };
     let shapeKind = 'road',
-        moving = false;
+        moving = false,
+        inserting = false,
+        ghost = null;
+    const generated = () => shapeKind === 'rectangle' || shapeKind === 'ellipse';
     const fill = () => shapeKind !== 'road';
     const limit = () => (fill() ? MAX_FILL_ANCHORS : MAX_ANCHORS);
     const minimum = () => (fill() ? 3 : 2);
@@ -59,7 +77,7 @@ export function paintCurveEditor(ctx, submit) {
     }
     function savedRoadBlock(action = 'deleting') {
         if (!enabled || !editing() || !id) return `Choose a saved ${curveLabel()}. Escape cancels an unsaved preview.`;
-        if (pending || drag) return `Finish the ${curveLabel()} edit in progress before ${action}.`;
+        if (pending || drag || inserting) return `Finish the ${curveLabel()} edit in progress before ${action}.`;
         if (ctx.readOnly?.()) return 'This map is read-only.';
         if (ctx.connected && !ctx.connected()) return `Reconnect to the shared map before ${action}.`;
         if (sheet().paintCurves.find(c => c.id === id)?.version !== base)
@@ -68,19 +86,70 @@ export function paintCurveEditor(ctx, submit) {
             return `Apply or cancel the ${curveLabel()} draft before ${action} the saved ${curveLabel()}.`;
         return '';
     }
+    function refreshCount() {
+        countLabel.hidden = !generated();
+        countHint.hidden = !generated() && shapeKind !== 'freeform';
+        countInput.disabled = !generated() || !!id || !!pending || anchors.length > 0;
+        if (!generated()) {
+            countHint.textContent = 'Freeform nodes are placed by clicking the outline.';
+            return;
+        }
+        countInput.min = shapeKind === 'ellipse' ? 3 : 4;
+        countInput.max = MAX_FILL_ANCHORS;
+        if (countInput.value !== counts[shapeKind]) countInput.value = counts[shapeKind];
+        try {
+            const n = startingNodeCount(shapeKind, countInput.value);
+            const detail = shapeKind === 'ellipse' ? ` · ${+(360 / n).toFixed(3)}° per node` : '';
+            countHint.textContent = `${n} starting nodes${detail}. ${anchors.length ? 'Locked for this draft.' : 'Set before the first corner.'}`;
+            countInput.setAttribute?.('aria-invalid', 'false');
+        } catch (err) {
+            countHint.textContent = err.message;
+            countInput.setAttribute?.('aria-invalid', 'true');
+        }
+    }
+    function insertionBlock() {
+        if (!enabled || !editing()) return 'Open a curve first.';
+        if (pending || drag) return 'Finish the current curve edit first.';
+        if (ctx.readOnly?.()) return 'This map is read-only.';
+        if (ctx.connected && !ctx.connected()) return 'Reconnect before adding a node.';
+        if (id && sheet().paintCurves.find(c => c.id === id)?.version !== base) return 'This curve changed. Reopen it first.';
+        if (anchors.length < minimum()) return 'Place the outline before adding a node.';
+        if (anchors.length >= limit()) return `Maximum ${limit()} anchors`;
+        return '';
+    }
+    function clearGhost() {
+        if (!ghost) return;
+        ghost.removeFromParent();
+        ghost.geometry.dispose();
+        ghost.material.dispose();
+        ghost = null;
+    }
+    function endInsertion() {
+        inserting = false;
+        clearGhost();
+        if (canvas.style?.cursor === 'crosshair' && ctx.tool() === 'select') canvas.style.cursor = '';
+    }
     function refreshDelete() {
-        addNode.disabled = !!pending || anchors.length < minimum() || anchors.length >= limit();
-        removeNode.disabled = !!pending || anchors.length <= minimum() || selected < 0;
+        refreshCount();
+        const blocked = insertionBlock();
+        if (blocked && inserting) endInsertion();
+        addNode.disabled = !!blocked;
+        addNode.title = blocked || `Click the boundary where you want a new node (${bindings.label('curve.add')})`;
+        addNode.textContent = inserting ? 'Cancel insertion' : 'Add node';
+        addNode.classList.toggle('active', inserting);
+        addNode.setAttribute?.('aria-pressed', String(inserting));
+        $('paintCurveInsertHint').hidden = !inserting;
+        removeNode.disabled = !!pending || inserting || anchors.length <= minimum() || selected < 0;
         kind.value = shapeKind;
-        kind.disabled = !!id || !!pending;
+        kind.disabled = !!id || !!pending || anchors.length > 0;
         list.disabled = material.disabled = width.disabled = !!pending;
         for (const name of ['Apply', 'Cancel', 'Close']) $('paintCurve' + name).disabled = !!pending;
         $('paintCurveWidthLabel').hidden = fill();
         $('paintCurveShapeActions').hidden = !fill();
-        moveShape.disabled = !!pending || anchors.length < minimum();
+        moveShape.disabled = !!pending || inserting || anchors.length < minimum();
         moveShape.classList.toggle('active', moving);
         moveShape.setAttribute?.('aria-pressed', String(moving));
-        corner.disabled = smooth.disabled = !!pending || selected < 0;
+        corner.disabled = smooth.disabled = !!pending || inserting || selected < 0;
         const reason = savedRoadBlock();
         deleteRoad.disabled = !!reason;
         deleteRoad.title = reason || `Delete the saved ${curveLabel()} and restore its owned paint (${bindings.label('selection.delete')})`;
@@ -153,6 +222,7 @@ export function paintCurveEditor(ctx, submit) {
         }
     };
     function clearPreview(clearFill = true) {
+        clearGhost();
         if (clearFill) view.clearCurveFillPreview?.();
         group.removeFromParent();
         for (const child of group.children) {
@@ -242,6 +312,7 @@ export function paintCurveEditor(ctx, submit) {
         list.value = id || '';
     }
     function clear() {
+        endInsertion();
         clearPreview();
         anchors = [];
         selected = -1;
@@ -306,8 +377,18 @@ export function paintCurveEditor(ctx, submit) {
     $('paintCurveClose').onclick = () => {
         if (!pending) mode(false);
     };
+    countInput.oninput = () => {
+        if (countInput.disabled || !generated()) {
+            refreshCount();
+            return;
+        }
+        counts[shapeKind] = countInput.value;
+        refreshCount();
+    };
+    countInput.onchange = countInput.oninput;
     kind.onchange = () => {
-        if (id || pending) {
+        if (id || pending || anchors.length) {
+            if (anchors.length && !id) say('Apply or cancel the current outline before changing its starting shape.');
             refreshDelete();
             return;
         }
@@ -365,14 +446,20 @@ export function paintCurveEditor(ctx, submit) {
         else list.value = id || '';
     };
     addNode.onclick = () => {
-        if (pending || anchors.length < minimum() || anchors.length >= limit()) return;
-        const index = Math.max(0, Math.min(selected, anchors.length - (fill() ? 1 : 2)));
-        anchors = insertAnchor(anchors, index, 0.5, fill());
-        selected = index + 1;
-        redraw();
+        if (inserting) endInsertion();
+        else {
+            const blocked = insertionBlock();
+            if (blocked) {
+                say(blocked);
+                return;
+            }
+            moving = false;
+            inserting = true;
+        }
+        refreshDelete();
     };
     removeNode.onclick = () => {
-        if (pending || anchors.length <= minimum() || selected < 0) return;
+        if (pending || inserting || anchors.length <= minimum() || selected < 0) return;
         anchors.splice(selected, 1);
         selected = Math.min(selected, anchors.length - 1);
         redraw();
@@ -407,15 +494,77 @@ export function paintCurveEditor(ctx, submit) {
                     prev = path[i - 1],
                     t0 = p.segment === prev.segment ? prev.t : 0;
                 best = d;
-                hit = { part: 'line', index: p.segment, t: t0 + f * (p.t - t0) };
+                hit = { part: 'line', index: p.segment, t: t0 + f * (p.t - t0), lo: t0, hi: p.t };
             }
             start = end;
         }
         return hit;
     }
+    // Refine the projected polyline hit on the actual cubic. Interpolating t
+    // on a chord alone is not exact, even for a straight zero-handle edge.
+    function insertionHit(e) {
+        const hit = nearest(e, true);
+        if (!hit) return null;
+        const rect = canvas.getBoundingClientRect(),
+            mouse = new THREE.Vector2(e.clientX, e.clientY);
+        const point = t => curvePoint(anchors, hit.index, t, fill());
+        const distance = t => screen(point(t), rect).distanceToSquared(mouse);
+        let lo = hit.lo,
+            hi = hit.hi;
+        for (let i = 0; i < 32; i++) {
+            const left = lo + (hi - lo) / 3,
+                right = hi - (hi - lo) / 3;
+            if (distance(left) <= distance(right)) hi = right;
+            else lo = left;
+        }
+        const t = (lo + hi) / 2,
+            p = point(t),
+            a = sheet();
+        if (t <= 0.001 || t >= 0.999 || distance(t) > 49 || p.x < 0 || p.y < 0 || p.x > a.sizeX || p.y > a.sizeY) return null;
+        return { index: hit.index, t, point: p };
+    }
+    function insertAt(hit) {
+        anchors = insertAnchor(anchors, hit.index, hit.t, fill());
+        selected = hit.index + 1;
+        endInsertion();
+        redraw();
+    }
+    function hoverInsertion(e) {
+        clearGhost();
+        if (e.altKey || ctx.picking()) return;
+        const hit = insertionHit(e);
+        if (!hit) return;
+        const geometry = new THREE.BufferGeometry().setFromPoints([ground(hit.point)]);
+        const material = new THREE.PointsMaterial({
+            color: 0xffb74a,
+            size: 14,
+            sizeAttenuation: false,
+            depthTest: false,
+            depthWrite: false,
+        });
+        ghost = new THREE.Points(geometry, material);
+        ghost.renderOrder = 10;
+        group.add(ghost);
+    }
     function down(e, p) {
         if (!enabled || !editing() || e.altKey || ctx.picking()) return false;
-        if (pending || !p) return true;
+        if (pending) return true;
+        if (inserting) {
+            canvas.tabIndex = -1;
+            canvas.focus({ preventScroll: true });
+            const blocked = insertionBlock();
+            if (blocked) {
+                endInsertion();
+                refreshDelete();
+                say(blocked);
+                return true;
+            }
+            const hit = insertionHit(e);
+            if (hit) insertAt(hit);
+            else say('Click an editable boundary between its existing nodes.');
+            return true;
+        }
+        if (!p) return true;
         canvas.tabIndex = -1;
         canvas.focus({ preventScroll: true });
         const hit = nearest(e);
@@ -440,32 +589,23 @@ export function paintCurveEditor(ctx, submit) {
         }
         if (!hit) {
             if (ctx.tool() === 'select') return true;
+            if (generated() && !anchors.length) {
+                try {
+                    startingNodeCount(shapeKind, countInput.value);
+                    counts[shapeKind] = countInput.value;
+                } catch (err) {
+                    say(err.message);
+                    return true;
+                }
+            }
             if (anchors.length >= limit()) throw new Error(`Maximum ${limit()} anchors`);
             if (fill() && (id || (shapeKind !== 'freeform' && anchors.length >= 3))) return true;
             if (fill() && shapeKind !== 'freeform' && anchors.length === 1) {
-                const first = anchors[0],
-                    x0 = Math.min(first.x, p.x),
-                    x1 = Math.max(first.x, p.x),
-                    y0 = Math.min(first.y, p.y),
-                    y1 = Math.max(first.y, p.y);
-                if (x1 - x0 < 0.625 || y1 - y0 < 0.625) {
-                    say('Choose an opposite corner at least one ground sample away in both directions.');
+                try {
+                    anchors = generateShape(shapeKind, anchors[0], p, counts[shapeKind]);
+                } catch (err) {
+                    say(err.message);
                     return true;
-                }
-                if (shapeKind === 'rectangle')
-                    anchors = [cornerPoint(x0, y0), cornerPoint(x1, y0), cornerPoint(x1, y1), cornerPoint(x0, y1)];
-                else {
-                    const cx = (x0 + x1) / 2,
-                        cy = (y0 + y1) / 2,
-                        dx = (x1 - x0) / 2,
-                        dy = (y1 - y0) / 2,
-                        k = (4 * (Math.SQRT2 - 1)) / 3;
-                    anchors = [
-                        [cx, y0, k * dx, 0],
-                        [x1, cy, 0, k * dy],
-                        [cx, y1, -k * dx, 0],
-                        [x0, cy, 0, -k * dy],
-                    ].map(([x, y, hx, hy]) => ({ x, y, incoming: { x: -hx, y: -hy }, outgoing: { x: hx, y: hy } }));
                 }
                 selected = 0;
                 redraw();
@@ -494,17 +634,21 @@ export function paintCurveEditor(ctx, submit) {
         return true;
     }
     function doubleClick(e) {
-        if (!enabled || pending || !editing() || e.altKey || ctx.picking()) return false;
-        const hit = nearest(e, true);
-        if (!hit || hit.t <= 0.001 || hit.t >= 0.999) return false;
-        if (anchors.length >= limit()) throw new Error(`Maximum ${limit()} anchors`);
-        if (anchors.length < minimum()) return false;
-        anchors = insertAnchor(anchors, hit.index, hit.t, fill());
-        selected = hit.index + 1;
-        redraw();
+        if (!enabled || !editing() || e.altKey || ctx.picking()) return false;
+        if (insertionBlock()) return false;
+        const hit = insertionHit(e);
+        if (!hit) return false;
+        insertAt(hit);
         return true;
     }
     function move(e, p) {
+        if (inserting) {
+            if (insertionBlock()) {
+                endInsertion();
+                refreshDelete();
+            } else hoverInsertion(e);
+            return true;
+        }
         if (!drag || drag.pointerId !== e.pointerId) return false;
         if (!p || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 1) return true;
         const anchor = anchors[selected];
@@ -535,6 +679,8 @@ export function paintCurveEditor(ctx, submit) {
     }
     async function commit() {
         if (pending || drag) return;
+        endInsertion();
+        refreshDelete();
         if (ctx.readOnly?.() || (ctx.connected && !ctx.connected())) {
             say('Map is read-only or disconnected.');
             return;
@@ -613,18 +759,22 @@ export function paintCurveEditor(ctx, submit) {
             return true;
         },
         hit(e) {
-            return enabled && editing() && (!!pending || !!nearest(e));
+            return enabled && editing() && (!!pending || inserting || !!nearest(e));
         },
         down,
         doubleClick,
         move,
         selectMaterial,
         refreshDelete,
+        get inserting() {
+            return inserting;
+        },
+        leave: clearGhost,
         get awaiting() {
             return !!pending;
         },
         get hasPreview() {
-            return enabled && (!!pending || !!drag || (anchors.length > 0 && (!id || draftSignature() !== loadedDraft)));
+            return enabled && (!!pending || !!drag || inserting || (anchors.length > 0 && (!id || draftSignature() !== loadedDraft)));
         },
         get dragging() {
             return !!drag;
@@ -645,6 +795,11 @@ export function paintCurveEditor(ctx, submit) {
         key(e) {
             if (!enabled || !editing()) return false;
             if (pending && (bindings.is('cancel', e) || bindings.is('confirm', e))) return true;
+            if (inserting && bindings.is('cancel', e)) {
+                endInsertion();
+                refreshDelete();
+                return true;
+            }
             if (bindings.is('selection.delete', e)) {
                 if (
                     e.defaultPrevented ||
@@ -660,6 +815,7 @@ export function paintCurveEditor(ctx, submit) {
             }
             if (!anchors.length) return false;
             if (bindings.is('curve.add', e) && !addNode.disabled) {
+                if (e.repeat) return true;
                 addNode.click();
                 return true;
             }

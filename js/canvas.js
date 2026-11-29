@@ -941,7 +941,8 @@ export async function initCanvas(ctx) {
             try {
                 if (
                     objectSelection.key(e) ||
-                    (!objectSelection.active() && ((curve.awaiting && curve.key(e)) || selection.key(e) || curve.key(e) || inputs.key(e)))
+                    (!objectSelection.active() &&
+                        (((curve.awaiting || curve.inserting) && curve.key(e)) || selection.key(e) || curve.key(e) || inputs.key(e)))
                 ) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
@@ -957,7 +958,7 @@ export async function initCanvas(ctx) {
         if (ctx.tool() !== 'select' || !canvas.style) return;
         const moving = !released && (objectSelection.moving || curve.dragging || !!drag);
         const handle = !moving && !objectSelection.active() && ['pointermove', 'pointerup'].includes(e.type) && curve.hit(e);
-        canvas.style.cursor = selectPointerStyle(moving, handle);
+        canvas.style.cursor = curve.inserting ? 'crosshair' : selectPointerStyle(moving, handle);
     }
     const stop = e => {
         e.preventDefault();
@@ -981,6 +982,7 @@ export async function initCanvas(ctx) {
             if ((!shared.active && ctx.tool() !== 'select') || e.button !== 0) return;
             stop(e);
             if (shared.active && !shared.connected) return;
+            if (curve.inserting && !e.altKey && curve.down(e, null)) return;
             if (objectSelection.down(e)) return;
             if (ctx.tool() === 'select') objectSelection.pickLine(null);
             const selectionHit = ctx.tool() === 'select' ? selection.down(e) : null;
@@ -1092,6 +1094,7 @@ export async function initCanvas(ctx) {
     }
     // globalThis is the window in the editor; keep test harnesses injectable.
     bindTimedBrushRelease(inputs, canvas, globalThis, document, stop);
+    canvas.addEventListener('pointerleave', () => curve.leave());
     canvas.addEventListener('pointerup', end, true);
     canvas.addEventListener('pointercancel', end, true);
     canvas.addEventListener(
