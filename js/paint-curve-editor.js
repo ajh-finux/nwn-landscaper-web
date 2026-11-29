@@ -32,26 +32,30 @@ export function paintCurveEditor(ctx, submit) {
     const editing = () => ['paint', 'select'].includes(ctx.tool());
     const addNode = $('paintCurveAddNode'),
         removeNode = $('paintCurveRemoveNode'),
-        deleteRoad = $('paintCurveDelete');
+        deleteRoad = $('paintCurveDelete'),
+        repaintRoadButton = $('paintCurveRepaint');
     const draftSignature = () => JSON.stringify([anchors, radius, +ctx.strengthIn.value, ctx.paintTexture()]);
-    function deletionBlock() {
+    function savedRoadBlock(action = 'deleting') {
         if (!enabled || !editing() || !id) return 'Choose a saved road. Escape cancels an unsaved preview.';
-        if (pending || drag) return 'Finish the road edit in progress before deleting.';
+        if (pending || drag) return `Finish the road edit in progress before ${action}.`;
         if (ctx.readOnly?.()) return 'This map is read-only.';
-        if (ctx.connected && !ctx.connected()) return 'Reconnect to the shared map before deleting.';
-        if (sheet().paintCurves.find(c => c.id === id)?.version !== base) return 'This road changed. Reopen it before deleting.';
-        if (draftSignature() !== loadedDraft) return 'Apply or cancel the road draft before deleting the saved road.';
+        if (ctx.connected && !ctx.connected()) return `Reconnect to the shared map before ${action}.`;
+        if (sheet().paintCurves.find(c => c.id === id)?.version !== base) return `This road changed. Reopen it before ${action}.`;
+        if (draftSignature() !== loadedDraft) return `Apply or cancel the road draft before ${action} the saved road.`;
         return '';
     }
     function refreshDelete() {
         addNode.disabled = !!pending || anchors.length < 2 || anchors.length >= MAX_ANCHORS;
         removeNode.disabled = !!pending || anchors.length <= 2 || selected < 0;
-        const reason = deletionBlock();
+        const reason = savedRoadBlock();
         deleteRoad.disabled = !!reason;
         deleteRoad.title = reason || `Delete the saved road and restore its owned paint (${bindings.label('selection.delete')})`;
+        const repaintBlock = savedRoadBlock('repainting');
+        repaintRoadButton.disabled = !!repaintBlock;
+        repaintRoadButton.title = repaintBlock || 'Restore the saved paint footprint, recording clipped paint as its new underlay';
     }
     async function removeRoad() {
-        const reason = deletionBlock();
+        const reason = savedRoadBlock();
         if (reason) {
             say(reason);
             return;
@@ -82,6 +86,33 @@ export function paintCurveEditor(ctx, submit) {
         }
     }
     deleteRoad.onclick = removeRoad;
+    repaintRoadButton.onclick = async () => {
+        const reason = savedRoadBlock('repainting');
+        if (reason) {
+            say(reason);
+            return;
+        }
+        const a = sheet(),
+            saved = id,
+            version = crypto.randomUUID();
+        pending = version;
+        refreshDelete();
+        try {
+            await submit({ type: 'brush', tool: 'paint', curve: { action: 'repaint', id: saved, base, version } });
+            if (sheet() === a && pending === version && id === saved) {
+                // A guest receipt can arrive before its patch. The accepted
+                // version is known; the stale guard waits for the local patch.
+                // Geometry is unchanged, so keep the selected anchor and draft.
+                base = version;
+                say('Road repainted. Undo restores the previous paint.');
+            }
+        } catch (err) {
+            if (pending === version) say(err.message);
+        } finally {
+            if (pending === version) pending = null;
+            refreshDelete();
+        }
+    };
     function clearPreview() {
         group.removeFromParent();
         for (const child of group.children) {

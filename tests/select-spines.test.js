@@ -246,7 +246,7 @@ test('real Vector2 road handles follow terrain height instead of the Vector2 hei
 });
 
 for (const host of [true, false]) {
-    test(`registered Select pointer/key routes saved road Delete through ${host ? 'host' : 'guest'} authority`, async t => {
+    test(`registered Select pointer/key routes saved road Delete and Repaint through ${host ? 'host' : 'guest'} authority`, async t => {
         const { initCanvas } = await import('../js/canvas.js');
         const { initPlace } = await import('../js/place.js');
         const { shared } = await import('../js/canvas-state.js');
@@ -360,6 +360,8 @@ for (const host of [true, false]) {
         assert.equal(key('Enter'), true);
         assert.equal(key(), true);
         assert.equal($('paintCurveDelete').disabled, true);
+        assert.equal($('paintCurveRepaint').disabled, true);
+        await $('paintCurveRepaint').onclick();
         assert.equal(sent.length, 0);
         rejectApply(new Error('Test rejected Apply'));
         await Promise.resolve();
@@ -373,8 +375,88 @@ for (const host of [true, false]) {
         f.a.paintCurves = saved.map(c => (c.id === 'north' ? { ...c, version: 'peer' } : c));
         assert.equal(key(), true);
         assert.match($('statusMsg').textContent, /changed/);
+        await $('paintCurveRepaint').onclick();
+        assert.match($('statusMsg').textContent, /changed/);
         assert.equal(sent.length, 0);
         f.a.paintCurves = saved;
+        $('paintCurveCancel').onclick();
+        open();
+        // Repaint via the actual button wired by initCanvas, with the same shared
+        // authority guard as deletion. A manual brush clipped the north road.
+        const clip = { type: 'brush', tool: 'paint', texture: 'moss', radius: 0.5, strength: 1, points: [{ x: 10, y: 20, dt: 0.1 }] };
+        const clippedResult = authority.apply(clip);
+        if (!host) f.doc.patch(clippedResult.patch);
+        shared.refreshSelection();
+        const clipped = structuredClone(f.a.toJSON());
+        const clippedSteps = authority.area.undoStack.length;
+        const repaint = $('paintCurveRepaint');
+        assert.equal(repaint.disabled, false);
+        viewing = true;
+        await repaint.onclick();
+        viewing = false;
+        shared.connected = false;
+        await repaint.onclick();
+        shared.connected = true;
+        pointer('pointerdown', 5, 20);
+        await repaint.onclick();
+        pointer('pointerup', 5, 20);
+        $('paintCurveAddNode').onclick();
+        assert.equal(repaint.disabled, true);
+        await repaint.onclick();
+        assert.equal(sent.length, 0);
+        $('paintCurveCancel').onclick();
+        open();
+        // A rejected receipt leaves selection, preview and version usable.
+        shared.run = async c => {
+            assert.equal(c.curve.action, 'repaint');
+            throw new Error('Test rejected Repaint');
+        };
+        await repaint.onclick();
+        assert.match($('statusMsg').textContent, /Test rejected Repaint/);
+        assert.equal(repaint.disabled, false);
+        assert.equal($('paintCurveList').value, 'north');
+        assert.deepEqual(f.a.toJSON(), clipped);
+        let finish, delayedPatch;
+        shared.run = async c => {
+            sent.push(c);
+            await new Promise(resolve => {
+                finish = resolve;
+            });
+            const result = authority.apply(c);
+            if (host) f.ctx.refreshAll();
+            else delayedPatch = result.patch; // receipt can precede guest polling
+            return { result };
+        };
+        const pending = repaint.onclick();
+        assert.equal(repaint.disabled, true);
+        await repaint.onclick();
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].curve, { action: 'repaint', id: 'north', base: 'original', version: sent[0].curve.version });
+        finish();
+        await pending;
+        if (!host) {
+            assert.equal(repaint.disabled, true);
+            await repaint.onclick();
+            assert.equal(sent.length, 1);
+            assert.deepEqual(f.a.toJSON(), clipped);
+            f.doc.patch(delayedPatch);
+            f.ctx.refreshAll();
+        }
+        assert.equal(f.a.palette[f.a.materials[32 * f.a.nx + 16]], 'cobble');
+        assert.equal(authority.area.undoStack.length, clippedSteps + 1);
+        assert.equal(f.ctx.tool(), 'select');
+        assert.equal($('paintCurveList').value, 'north');
+        assert.equal(repaint.disabled, false);
+        assert.deepEqual(f.a.toJSON(), authority.area.toJSON());
+        // Undo proves restoration, then reset the clip to reuse the earlier deletion assertions.
+        const undoRepaint = authority.apply({ type: 'undo' });
+        if (!host) f.doc.patch(undoRepaint.patch);
+        assert.deepEqual(f.a.toJSON(), clipped);
+        const undoClip = authority.apply({ type: 'undo' });
+        if (!host) f.doc.patch(undoClip.patch);
+        assert.deepEqual(f.a.toJSON(), before);
+        shared.run = run;
+        sent.length = 0;
         $('paintCurveCancel').onclick();
         open();
         const steps = authority.area.undoStack.length;

@@ -340,3 +340,213 @@ test('deleting a fully manually protected road still removes its record in one u
     doc.apply({ type: 'undo' });
     assert.deepEqual(a.toJSON(), before);
 });
+
+const repaint = (id = 'road', base = 'original', version = 'repainted') => ({
+    type: 'brush',
+    tool: 'paint',
+    curve: { action: 'repaint', id, base, version },
+});
+const at = (a, x, y) => Math.round(y / 0.625) * a.nx + Math.round(x / 0.625);
+const materialAt = (a, x, y) => a.palette[a.materials[at(a, x, y)]];
+const manual = (x, y, texture) => ({ type: 'brush', tool: 'paint', radius: 0.5, strength: 1, texture, points: [{ x, y, dt: 0.1 }] });
+
+test('Repaint repairs manual clips without changing Apply no-op, and restores the captured manual underlay on later move or delete', () => {
+    const host = new CanvasDocument(area()),
+        a = host.area;
+    a.objects.push({ id: 1, model: 'tree', x: 5, y: 5 });
+    a.water.push({ i: 50, j: 50, level: 2 });
+    host.apply(brush);
+    host.apply(manual(7.5, 5, 'moss'));
+    host.apply(manual(2.5, 5, 'cobble')); // same colour still relinquishes ownership
+    const clipped = structuredClone(a.toJSON()),
+        steps = a.undoStack.length;
+    assert.equal(host.apply({ ...brush, curve: { ...brush.curve, base: 'original', version: 'ordinary' } }).changed, false);
+    assert.deepEqual(a.toJSON(), clipped);
+    assert.equal(a.undoStack.length, steps);
+    const guest = new CanvasDocument(Area.fromJSON(structuredClone(clipped)));
+    function apply(c) {
+        const result = host.apply(c);
+        assert.equal(result.changed, true);
+        guest.patch(result.patch);
+        assert.deepEqual(guest.area.toJSON(), a.toJSON());
+    }
+    apply(repaint());
+    assert.equal(materialAt(a, 7.5, 5), 'cobble');
+    assert.equal(a.undoStack.length, steps + 1);
+    assert.deepEqual(a.paintCurves[0].anchors, clipped.paintCurves[0].anchors);
+    for (const field of ['heights', 'water', 'objects', 'things', 'originals', 'palette'])
+        assert.deepEqual(a.toJSON()[field], clipped[field]);
+    const repaired = structuredClone(a.toJSON());
+    assert.equal(host.apply({ ...brush, curve: { ...brush.curve, base: 'repainted', version: 'ordinary-after' } }).changed, false);
+    assert.deepEqual(a.toJSON(), repaired);
+    assert.equal(a.undoStack.length, steps + 1);
+    apply({ type: 'undo' });
+    assert.deepEqual(a.toJSON(), clipped);
+    apply({ type: 'redo' });
+    assert.deepEqual(a.toJSON(), repaired);
+    for (const command of [
+        removeRoad('road', 'repainted'),
+        { ...brush, curve: { ...brush.curve, base: 'repainted', version: 'moved', anchors: anchors.map(p => ({ x: p.x, y: p.y + 8 })) } },
+    ]) {
+        const reopened = new CanvasDocument(Area.fromJSON(JSON.parse(JSON.stringify(a))));
+        reopened.apply(command);
+        assert.equal(materialAt(reopened.area, 7.5, 5), 'moss');
+        assert.equal(materialAt(reopened.area, 2.5, 5), 'cobble');
+        assert.equal(materialAt(reopened.area, 15, 12.5), a.palette[0]);
+    }
+    host.apply(manual(7.5, 5, 'sand'));
+    host.apply(removeRoad('road', 'repainted'));
+    assert.equal(materialAt(a, 7.5, 5), 'sand');
+});
+
+for (const order of [
+    ['road', 'cross'],
+    ['cross', 'road'],
+]) {
+    test(`Repaint preserves the crossing's layer and both deletion orders: ${order.join(', ')}`, () => {
+        const doc = new CanvasDocument(area()),
+            a = doc.area;
+        doc.apply({
+            ...brush,
+            curve: {
+                ...brush.curve,
+                anchors: [
+                    { x: 2.5, y: 10 },
+                    { x: 20, y: 10 },
+                ],
+            },
+        });
+        doc.apply({
+            ...brush,
+            texture: 'brick',
+            curve: {
+                ...brush.curve,
+                id: 'cross',
+                anchors: [
+                    { x: 10, y: 2.5 },
+                    { x: 10, y: 20 },
+                ],
+            },
+        });
+        doc.apply(manual(10, 10, 'moss'));
+        doc.apply(manual(5, 10, 'sand'));
+        const cross = structuredClone(a.paintCurves[1]);
+        doc.apply(repaint());
+        assert.deepEqual(a.paintCurves[1], cross);
+        assert.equal(materialAt(a, 9.375, 10), 'brick'); // still-owned upper layer
+        assert.equal(materialAt(a, 10, 10), 'cobble'); // both roads relinquished this sample
+        assert.equal(materialAt(a, 5, 10), 'cobble');
+        assert.equal(materialAt(a, 10, 5), 'brick');
+        for (const id of order) doc.apply(removeRoad(id, id === 'road' ? 'repainted' : 'original'));
+        assert.equal(materialAt(a, 9.375, 10), a.palette[0]);
+        assert.equal(materialAt(a, 10, 10), 'moss');
+        assert.equal(materialAt(a, 5, 10), 'sand');
+    });
+}
+
+test('Repaint restores exact saved mixed-material runs without expanding a converted road', () => {
+    const doc = new CanvasDocument(area()),
+        a = doc.area;
+    a.palette.push('brick', 'cobble');
+    const k = at(a, 5, 5),
+        j = at(a, 10, 5);
+    a.materials[k] = 1;
+    a.materials[j] = 2;
+    a.paintCurves = [
+        {
+            ...brush.curve,
+            texture: 'cobble',
+            radius: 1,
+            strength: 1,
+            runs: [
+                [k, 1, 0, 1],
+                [j, 1, 0, 2],
+            ],
+        },
+    ];
+    doc.apply(manual(5, 5, 'moss'));
+    doc.apply(repaint());
+    assert.equal(a.materials[k], 1);
+    assert.equal(a.materials[j], 2);
+    assert.equal(a.materials[at(a, 7.5, 5)], 0);
+    doc.apply(removeRoad('road', 'repainted'));
+    assert.equal(materialAt(a, 5, 5), 'moss');
+    assert.equal(a.materials[j], 0);
+});
+
+test('Repaint rejects stale, missing, duplicate and malformed saved identities or mixed commands without mutation', () => {
+    const doc = new CanvasDocument(area()),
+        a = doc.area;
+    doc.apply(brush);
+    const before = structuredClone(a.toJSON());
+    for (const c of [
+        repaint('missing'),
+        repaint('road', 'stale'),
+        repaint('road', null),
+        repaint('road', 'original', 'original'),
+        { ...repaint(), tool: 'pullRoad' },
+        { ...repaint(), texture: 'moss' },
+        { ...repaint(), curve: { ...repaint().curve, anchors } },
+    ]) {
+        assert.throws(() => doc.apply(c));
+        assert.deepEqual(a.toJSON(), before);
+        assert.equal(a.undoStack.length, 1);
+    }
+    const saved = a.paintCurves;
+    a.paintCurves = [...saved, structuredClone(saved[0])];
+    const duplicate = structuredClone(a.toJSON());
+    assert.throws(() => doc.apply(repaint()), /Ambiguous/);
+    assert.deepEqual(a.toJSON(), duplicate);
+    a.paintCurves = [{ ...saved[0], runs: [[-1, 1, 0]] }];
+    const malformed = structuredClone(a.toJSON());
+    assert.throws(() => doc.apply(repaint()), /footprint/);
+    assert.deepEqual(a.toJSON(), malformed);
+    assert.equal(a.undoStack.length, 1);
+});
+
+for (const order of [
+    ['road', 'cross'],
+    ['cross', 'road'],
+]) {
+    test(`repainting both clipped crossings in order ${order.join(', ')} retains the manual underlay and original layer order`, () => {
+        const doc = new CanvasDocument(area()),
+            a = doc.area;
+        doc.apply({
+            ...brush,
+            curve: {
+                ...brush.curve,
+                anchors: [
+                    { x: 2.5, y: 10 },
+                    { x: 20, y: 10 },
+                ],
+            },
+        });
+        doc.apply({
+            ...brush,
+            texture: 'brick',
+            curve: {
+                ...brush.curve,
+                id: 'cross',
+                anchors: [
+                    { x: 10, y: 2.5 },
+                    { x: 10, y: 20 },
+                ],
+            },
+        });
+        doc.apply(manual(10, 10, 'moss'));
+        for (const id of order) doc.apply(repaint(id));
+        assert.deepEqual(
+            a.paintCurves.map(c => c.id),
+            ['road', 'cross'],
+        );
+        assert.equal(materialAt(a, 10, 10), 'brick');
+        const repaired = structuredClone(a.toJSON());
+        // Both removal orders must recover the manual paint, not a departed road.
+        for (const removal of [order, [...order].reverse()]) {
+            const reopened = new CanvasDocument(Area.fromJSON(structuredClone(repaired)));
+            for (const id of removal) reopened.apply(removeRoad(id, 'repainted'));
+            assert.equal(materialAt(reopened.area, 10, 10), 'moss');
+            assert.equal(materialAt(reopened.area, 9.375, 10), a.palette[0]);
+        }
+    });
+}

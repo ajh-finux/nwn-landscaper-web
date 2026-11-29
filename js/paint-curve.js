@@ -87,18 +87,20 @@ export function validateAnchors(a, anchors) {
 // validation finish before touching the host's palette, material grid or records.
 export function prepareCurve(a, c, textureIndex) {
     const { id, base, version, action } = c.curve;
-    const deleting = action === 'delete';
-    if (action !== undefined && !deleting) throw new Error('Invalid curve action');
+    const deleting = action === 'delete',
+        repainting = action === 'repaint';
+    if (action !== undefined && !deleting && !repainting) throw new Error('Invalid curve action');
     if (!identifier(id) || !identifier(version) || version === base) throw new Error('Invalid curve identity');
     const matches = a.paintCurves.filter(s => s.id === id);
     if (matches.length > 1) throw new Error('Ambiguous saved curve identity');
     const old = matches[0];
-    if ((old?.version ?? null) !== base || (deleting && (!old || !identifier(base))))
+    if ((old?.version ?? null) !== base || ((deleting || repainting) && (!old || !identifier(base))))
         throw new Error('This curve changed. Reopen it to edit the current version.');
     if (!old && a.paintCurves.length >= 128) throw new Error('This area already has 128 editable curves');
-    const anchors = deleting ? [] : validateAnchors(a, c.curve.anchors);
+    const anchors = deleting || repainting ? [] : validateAnchors(a, c.curve.anchors);
     if (
         !deleting &&
+        !repainting &&
         old &&
         old.texture === c.texture &&
         old.radius === c.radius &&
@@ -107,7 +109,7 @@ export function prepareCurve(a, c, textureIndex) {
     )
         return Object.assign(() => {}, { noop: true });
     const covered = new Set();
-    if (!deleting) {
+    if (!deleting && !repainting) {
         const core = paintRadius(c.radius, c.strength);
         const points = sampleCurve(anchors, Math.min(2.5, core), a);
         if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000)
@@ -148,9 +150,15 @@ export function prepareCurve(a, c, textureIndex) {
     // still relinquish every touched curve via protectPaintCurves(). The latest
     // curve is on top; restoring an older footprint reveals a still-present road
     // or its clean underlay, never a captured baked road from a departed branch.
-    const layers = new Map();
+    const layers = new Map(),
+        above = new Map();
+    let afterSelected = false;
     for (const curve of a.paintCurves) {
-        if (curve.id === id) continue;
+        if (curve.id === id) {
+            afterSelected = true;
+            continue;
+        }
+        if (!Array.isArray(curve.runs)) throw new Error('Invalid saved curve footprint');
         let last = 0,
             total = 0;
         for (const [start, count, under, owned = a.palette.indexOf(curve.texture)] of curve.runs) {
@@ -172,8 +180,38 @@ export function prepareCurve(a, c, textureIndex) {
                 throw new Error('Invalid saved curve footprint');
             last = start + count;
             if (under < 0) continue;
-            for (let k = start; k < last; k++) if (affected.has(k)) layers.set(k, { under, owned });
+            for (let k = start; k < last; k++) {
+                if (!affected.has(k)) continue;
+                layers.set(k, { under, owned });
+                if (repainting && afterSelected) above.set(k, owned);
+            }
         }
+    }
+    if (repainting) {
+        // The saved runs are the exact footprint, including adopted roads with
+        // mixed materials and manual-paint holes. Do not sample a new footprint
+        // or promote this curve above its crossing roads.
+        if (!previous.size) throw new Error('This road has no saved paint footprint');
+        const runs = [],
+            materials = [];
+        for (const [k, { under, owned }] of previous) {
+            const current = a.materials[k],
+                other = layers.get(k);
+            if (!Number.isInteger(current) || current < 0 || current >= a.palette.length) throw new Error('Invalid current road material');
+            // Preserve a clean underlay that is still owned. A relinquished
+            // sample takes its current manual paint as the new underlay, unless
+            // it is already covered by a surviving curve (use its clean ground).
+            const clean =
+                under >= 0 && (current === owned || current === other?.owned) ? under : current === other?.owned ? other.under : current;
+            const tail = runs.at(-1);
+            if (tail && tail[0] + tail[1] === k && tail[2] === clean && tail[3] === owned) tail[1]++;
+            else runs.push([k, 1, clean, owned]);
+            materials.push([k, above.get(k) ?? owned]);
+        }
+        return () => {
+            for (const [k, owned] of materials) a.materials[k] = owned;
+            a.paintCurves = a.paintCurves.map(curve => (curve === old ? { ...old, version, runs } : curve));
+        };
     }
     for (const [k, { under, owned }] of previous)
         previous.set(k, a.materials[k] === owned || a.materials[k] === layers.get(k)?.owned ? under : -1);
