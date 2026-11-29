@@ -3,7 +3,7 @@
 
 // Prepare and validate semantic edits before taking an undo step. The host uses
 // the editor's own terrain, water and entrance algorithms; guests apply patches.
-import { requireWholeGroups } from './persistent-groups.js';
+import { groupPose, requireWholeGroups, stableIdentity } from './persistent-groups.js';
 import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { carve, fitInTile } from './entrance.js';
 import { prepareCurve } from './paint-curve.js';
@@ -273,14 +273,51 @@ export function prepareEdit(doc, c) {
             if (c.part !== 'movement') delete a.originals.edited[key];
         };
     }
-    if (c.type === 'edit' || c.type === 'remove') {
+    if (c.type === 'remove') {
+        let targets;
+        if (Object.hasOwn(c, 'members')) {
+            if (Object.hasOwn(c, 'identity') || !Array.isArray(c.members) || !c.members.length || c.members.length > 1024)
+                throw new Error('Remove needs 1–1024 selected objects');
+            const all = new Map(),
+                seen = new Set();
+            for (const o of doc.objects()) {
+                if (all.has(o.identity)) throw new Error('Ambiguous stable identity in this area');
+                all.set(o.identity, o);
+            }
+            targets = Array.from(c.members, m => {
+                if (!stableIdentity(m?.identity) || seen.has(m.identity)) throw new Error('Invalid or duplicate removal identity');
+                seen.add(m.identity);
+                const o = all.get(m.identity);
+                if (!o) throw new Error('Selected object is missing; reselect before removing');
+                const expected = m.expected,
+                    actual = groupPose(o);
+                if (
+                    !expected ||
+                    typeof expected !== 'object' ||
+                    Array.isArray(expected) ||
+                    Object.keys(expected).length !== Object.keys(actual).length ||
+                    Object.keys(actual).some(k => expected[k] !== actual[k])
+                )
+                    throw new Error('Selected object changed; reselect before removing');
+                return o;
+            });
+        } else targets = [doc.find(c.identity)];
+        const ids = new Set(targets.map(o => o.identity));
+        return () => {
+            for (const o of targets) if (o.identity.startsWith('original:')) a.originals.removed.push(o.key);
+            a.objects = a.objects.filter(o => !ids.has(`object:${o.id}`));
+            a.things = a.things.filter(o => !ids.has(`thing:${o.id}`));
+            // Explicit removal also removes membership, not the other objects.
+            // A saved group needs at least two members; Undo restores both.
+            a.groups = (a.groups ?? []).flatMap(g => {
+                if (!g.members.some(id => ids.has(id))) return [g];
+                const members = g.members.filter(id => !ids.has(id));
+                return members.length >= 2 ? [{ ...g, members }] : [];
+            });
+        };
+    }
+    if (c.type === 'edit') {
         const object = doc.find(c.identity);
-        if (c.type === 'remove')
-            return () => {
-                if (object.identity.startsWith('original:')) a.originals.removed.push(object.key);
-                else if (object.identity.startsWith('object:')) a.objects = a.objects.filter(o => o.id !== object.id);
-                else a.things = a.things.filter(o => o.id !== object.id);
-            };
         const kind = object.identity.startsWith('object:') ? 'object' : 'thing';
         const props = fields(a, c.properties, kind);
         if (['x', 'y', 'z', 'bearing', 'outline', 'scale'].some(k => Object.hasOwn(props, k))) requireWholeGroups(a, [object.identity]);

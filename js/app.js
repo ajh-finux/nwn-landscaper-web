@@ -17,6 +17,7 @@ import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
 import { TOOLS } from './tools.js';
 import { createToolbox } from './toolbox.js';
+import { selectionPanel } from './selection-panel.js';
 import { ICONS } from './icons.js';
 import { TextureLibrary } from './textures.js';
 import { ThingsTool } from './things.js';
@@ -87,6 +88,7 @@ let brushSettings = null;
  *  read each time they are needed. */
 const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: () => readOnly || shared.active, view };
 
+const selectOptions = selectionPanel($('selectionPanel'), $('selectionClose'), $('selectionReopen'));
 const toolbox = createToolbox({ root: $('toolButtons'), panels: $('viewport'), tools: TOOLS, bindings, setIcon, select: selectTool });
 
 // Whether the next click on the ground in the Paint tool picks its texture up (see setPicking).
@@ -115,7 +117,7 @@ let skyOpen = false;
 function updatePanels() {
     $('skyPanel').hidden = !skyOpen;
     toolbox.sync(tool, skyOpen);
-    $('selectionPanel').hidden = skyOpen || tool !== 'select';
+    selectOptions.sync(!skyOpen && tool === 'select');
     $('palette').hidden = skyOpen || !['paint', 'pullRoad'].includes(tool);
     $('streamReshapePanel').hidden = skyOpen || !shared.active || !['water', 'pullStream'].includes(tool);
     $('roadReshapePanel').hidden = !shared.active;

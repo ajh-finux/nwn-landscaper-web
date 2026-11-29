@@ -244,27 +244,31 @@
                     <div class="chips"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button></div>
                     <p class="note">Use Add node or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node takes out the selected anchor. Enter applies; Escape discards the draft. In Paint, click ground to extend a new road.</p>
         </section>
-        <section id="selectionPanel" class="side-panel" hidden>
-            <h3>Select</h3>
+        <button id="selectionReopen" type="button" aria-controls="selectionPanel" hidden>Select options</button>
+        <section id="selectionPanel" class="side-panel" aria-labelledby="selectionHeading" hidden>
+            <div class="selection-panel-heading"><h3 id="selectionHeading">Select</h3><button id="selectionClose" type="button" aria-label="Close Select options">Close</button></div>
             <label>Selection shape <select id="selectionShape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
-            <p id="selectionLinesHelp" class="note">Click a line or handle to open its options. Click empty ground to deselect. Changes stay in preview until Apply.</p>
+            <p id="selectionLinesHelp" class="note">Click a line or handle to open its options. Click an object to select it; Delete removes selected objects. Right-click for the object menu.</p>
             <p id="selectionSummary" class="note"></p>
             <div id="selectionObjects" hidden>
                 <label>Action <select id="selectionObjectMode"><option value="select">Select objects</option><option value="move">Move selection</option></select></label>
                 <label>Selection operation <select id="selectionOperation"><option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
                 <label>Match objects <select id="selectionMatch"><option value="touching">Touching the shape</option><option value="enclosed">Fully enclosed</option></select></label>
-                <p class="note">Drag around objects. Circle starts at its centre; Lasso follows the pointer. Shift adds; Alt subtracts.</p>
+                <p class="note">Drag around objects. Circle starts at its centre; Lasso follows the pointer. Shift adds; Alt subtracts. Delete removes the selection.</p>
                 <p id="selectionObjectsCount" class="note" role="status">0 selected</p>
                 <button id="selectionObjectsClear" type="button">Clear selection</button>
                 <button id="selectionFocus" type="button" disabled>Focus selection <kbd>Shift+f</kbd></button>
                 <div class="chips"><button id="selectionSameModel" type="button" disabled title="Use the selected models to match displayed objects across the whole area, including off screen. Uses Selection operation; unknown models do not match.">Select same model</button><button id="selectionSameType" type="button" disabled title="Use selected types, such as Placeable or Door, to match displayed objects across the whole area, including off screen. Uses Selection operation.">Select same type</button></div>
-                <h4>Saved groups</h4>
+                <details>
+                    <summary>Saved groups</summary>
                 <label>Group <select id="savedGroup"><option value="">Choose a group</option></select></label>
                 <label>Name <input id="savedGroupName" maxlength="120" type="text"></label>
                 <div class="chips"><button id="savedGroupCreate" type="button">Create from selection</button><button id="savedGroupRename" type="button">Rename</button><button id="savedGroupUngroup" type="button">Ungroup</button></div>
                 <p class="note">Select the building, doors and return waypoints explicitly. The first member is the rotation pivot. Selecting any saved member selects its whole group.</p>
+                </details>
+                <details id="selectionMovement">
+                    <summary>Move together</summary>
                 <label>Rotation (degrees) <input id="savedGroupAngle" type="number" min="-360" max="360" step="any" value="0"></label>
-                <h4>Move together</h4>
                 <p class="note">Drag in Move selection mode or enter offsets. Yellow marks the selection; dashed cyan shows its destination.</p>
                 <label>Δ east (m) <input id="selectionDeltaEast" type="number" step="any" value="0"></label>
                 <label>Δ north (m) <input id="selectionDeltaNorth" type="number" step="any" value="0"></label>
@@ -275,6 +279,7 @@
                 <div class="chips"><button id="selectionNudgeWest" type="button">← West</button><button id="selectionNudgeEast" type="button">East →</button><button id="selectionNudgeSouth" type="button">↓ South</button><button id="selectionNudgeNorth" type="button">North ↑</button></div>
                 <p id="selectionObjectsPreview" class="note"></p>
                 <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply transform</button><button id="selectionObjectsCancel" type="button" disabled>Cancel transform</button></div>
+                </details>
             </div>
             <div id="selectionWater" hidden>
                 <h4>Water body</h4>

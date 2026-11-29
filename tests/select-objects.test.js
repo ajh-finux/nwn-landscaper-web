@@ -628,3 +628,68 @@ test('saved group selection expands a single building hit and submits rotation w
         f.area.groups[0].members,
     );
 });
+
+test('Delete uses the selection binding, sends one removal, stays in Select and supports Undo', async () => {
+    const f = fixture(true);
+    f.shape();
+    f.drag(8, 8, 23, 23);
+    const key = { key: 'Delete', target: { closest: () => null } };
+    for (const target of [{ closest: () => ({}) }, { isContentEditable: true, closest: () => null }])
+        assert.equal(f.controller.key({ ...key, target }), false);
+    assert.equal(f.controller.key({ ...key, isComposing: true }), false);
+    assert.equal(f.controller.key({ ...key, repeat: true }), true);
+    assert.equal(f.sent.length, 0);
+    const heights = [...f.area.heights];
+    assert.equal(f.controller.key(key), true);
+    await Promise.resolve();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0].type, 'remove');
+    assert.deepEqual(f.sent[0].members.map(m => m.identity).sort(), ['object:1', 'object:2']);
+    assert.equal(f.ctx.tool(), 'select');
+    assert.equal(f.area.objects.length, 1);
+    assert.deepEqual([...f.area.heights], heights);
+    assert.equal(f.area.undoStack.length, 1);
+    f.doc.apply({ type: 'undo' });
+    assert.equal(f.area.objects.length, 3);
+});
+
+test('context removal in Select uses the same submit path, targets only the clicked object outside the selection', async () => {
+    const f = fixture(true);
+    f.shape('box');
+    f.drag(8, 8, 16, 16);
+    const item = f.controller.menuFor('original:door:7')[0];
+    assert.equal(item.label, 'Delete');
+    f.setConnected(false);
+    assert.equal(f.controller.menuFor('original:door:7')[0].disabled, true);
+    await item.run();
+    assert.equal(f.sent.length, 0);
+    f.setConnected(true);
+    await f.controller.menuFor('original:door:7')[0].run();
+    assert.deepEqual(f.area.originals.removed, ['door:7']);
+    assert.equal(f.area.objects.length, 3);
+    assert.equal(f.ctx.tool(), 'select');
+    assert.equal(f.sent[0].type, 'remove');
+    assert.equal(f.sent[0].members[0].identity, 'original:door:7');
+    f.doc.apply({ type: 'undo' });
+    assert.deepEqual(f.area.originals.removed, []);
+});
+
+test('Lines and handles permits single-object deletion but does not delete a road or terrain on empty selection', async () => {
+    const f = fixture(true);
+    const key = { key: 'Delete', target: { closest: () => null } };
+    assert.equal(f.controller.key(key), false);
+    f.controller.pickLine('object:1');
+    assert.equal(f.controller.key({ ...key, key: 'Escape' }), true);
+    assert.equal(f.controller.key(key), false);
+    f.controller.pickLine('object:1');
+    f.setReadOnly(true);
+    assert.equal(f.controller.key(key), true);
+    assert.equal(f.sent.length, 0);
+    f.setReadOnly(false);
+    assert.equal(f.controller.key(key), true);
+    await Promise.resolve();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.area.objects.length, 2);
+    assert.equal(f.ctx.tool(), 'select');
+    assert.equal($('selectionShape').value, 'lines');
+});

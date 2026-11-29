@@ -144,6 +144,20 @@ export async function initCanvas(ctx) {
             ...ctx,
             readOnly: () => ctx.canvasReadOnly?.() ?? ctx.readOnly?.() ?? false,
             connected: () => !shared.active || shared.connected,
+            clearLineSelection: identity => {
+                if (selected === identity) {
+                    selected = null;
+                    $('canvasSelection').textContent = 'No selection';
+                }
+                if (ctx.view.selected && identity === `object:${ctx.view.selected.id}`) selectObject(null);
+                if (
+                    (ctx.thingsTool.selectedId != null && identity === `thing:${ctx.thingsTool.selectedId}`) ||
+                    (ctx.thingsTool.selectedKey != null && identity === `original:${ctx.thingsTool.selectedKey}`)
+                ) {
+                    ctx.thingsTool.selectedId = ctx.thingsTool.selectedKey = null;
+                    ctx.thingsTool.refresh();
+                }
+            },
             beforeSelectionFocus: () => {
                 participantView.localInput();
                 updateViewChoice();
@@ -167,6 +181,7 @@ export async function initCanvas(ctx) {
             shared.refreshSelection();
         },
     );
+    shared.selectObjectMenu = identity => objectSelection.menuFor(identity);
     shared.refreshSelection = () => {
         if (objectSelection.active()) selection.clear();
         selection.refresh();
@@ -717,7 +732,11 @@ export async function initCanvas(ctx) {
         if (!list.children.length) list.textContent = 'No active shared session. Open a saved map and host it.';
     });
     $('canvasSearch').oninput = () => objects();
-    $('canvasSelect').onclick = action(() => command({ type: 'select', identity: $('canvasObjects').value }));
+    $('canvasSelect').onclick = action(() => {
+        const identity = $('canvasObjects').value;
+        if (ctx.tool() === 'select' && !objectSelection.active()) objectSelection.pickLine(identity);
+        return command({ type: 'select', identity });
+    });
     $('canvasFocus').onclick = action(() => command({ type: 'focus', identity: $('canvasObjects').value }));
     $('canvasMove').onclick = action(() => {
         const identity = selected || $('canvasObjects').value,
@@ -858,6 +877,7 @@ export async function initCanvas(ctx) {
             stop(e);
             if (shared.active && !shared.connected) return;
             if (objectSelection.down(e)) return;
+            if (ctx.tool() === 'select') objectSelection.pickLine(null);
             const selectionHit = ctx.tool() === 'select' ? selection.down(e) : null;
             if (selectionHit === true) return;
             const p = ctx.view.pick(e.clientX, e.clientY);
@@ -870,6 +890,7 @@ export async function initCanvas(ctx) {
                     const o = ctx.view.pickObject(e.clientX, e.clientY),
                         t = ctx.view.pickThing(e.clientX, e.clientY, true);
                     const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
+                    if (identity && ctx.tool() === 'select' && !e.shiftKey) objectSelection.pickLine(identity);
                     if (identity && !shared.active) {
                         if (o) selectObject(o);
                         else ctx.thingsTool.pick(t);
@@ -922,6 +943,7 @@ export async function initCanvas(ctx) {
     );
     function end(e) {
         if (!shared.active && ctx.tool() !== 'select') return;
+        if (e.type === 'pointerup' && e.button !== 0) return;
         if (objectSelection.up(e)) {
             stop(e);
             return;

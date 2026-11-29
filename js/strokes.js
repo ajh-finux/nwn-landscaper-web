@@ -6,6 +6,8 @@
 // on a marker, the status line's position, and ?debug's pointer readout.
 
 import { TILE, DEFAULT_TEXTURE, SHALLOW, CAVE_ROCK } from './area.js';
+import { shared } from './canvas-state.js';
+import { selectContextItems } from './select-context.js';
 import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent, DIG_MIN } from './tools.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
@@ -53,9 +55,12 @@ function closeCtx() {
     const m = $('ctxMenu');
     if (m) m.hidden = true;
 }
-function openCtx(x, y, hit) {
-    const items = ctx.thingsTool.menuFor(hit);
-    if (!items.length) return;
+function openCtx(x, y, hit, selectItems = null) {
+    const items = selectItems ?? ctx.thingsTool.menuFor(hit);
+    if (!items.length) {
+        closeCtx();
+        return;
+    }
     const m = $('ctxMenu');
     m.textContent = '';
     for (const it of items) {
@@ -63,10 +68,13 @@ function openCtx(x, y, hit) {
         b.type = 'button';
         b.className = 'menu-item';
         b.textContent = it.label;
+        b.disabled = !!it.disabled;
         b.onclick = () => {
             closeCtx();
-            ctx.selectTool('things');
-            ctx.thingsTool.pick(hit);
+            if (!selectItems) {
+                ctx.selectTool('things');
+                ctx.thingsTool.pick(hit);
+            }
             it.run();
         };
         m.appendChild(b);
@@ -376,13 +384,22 @@ export function initStrokes(c) {
         const moved = Math.hypot(e.clientX - rmb.x, e.clientY - rmb.y),
             quick = performance.now() - rmb.t < 600;
         rmb = null;
-        if (moved > 4 || !quick || !ctx.area() || ctx.readOnly()) return;
+        if (moved > 4 || !quick || !ctx.area() || transformer.active) return;
+        const items = selectContextItems(ctx, shared, e.clientX, e.clientY);
+        if (items !== null) {
+            openCtx(e.clientX, e.clientY, null, items);
+            return;
+        }
+        if (ctx.readOnly()) return;
         const hit = ctx.view.pickThing(e.clientX, e.clientY, true);
         if (hit == null) {
             closeCtx();
             return;
         }
         openCtx(e.clientX, e.clientY, hit);
+    });
+    canvas.addEventListener('pointercancel', () => {
+        rmb = null;
     });
     document.addEventListener(
         'pointerdown',

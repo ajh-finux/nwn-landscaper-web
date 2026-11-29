@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CanvasDocument } from './canvas-document.js';
 import { $, say } from './dom.js';
-import { bindings } from './keybindings.js';
+import { bindings, textFocus } from './keybindings.js';
 import { focusSelection } from './focus-selection.js';
 import { precisionDelta, precisionStep } from './selection-precision.js';
 import { groupPose, groupFor, groupIdsFor } from './persistent-groups.js';
@@ -192,6 +192,7 @@ export function selectObjects(ctx, submit, changeMode) {
     let svg = null,
         areaName = ctx.area().name,
         members = new Map(),
+        lineMember = null,
         gesture = null,
         pending = false,
         wasActive = false;
@@ -207,6 +208,55 @@ export function selectObjects(ctx, submit, changeMode) {
     const payload = () => [...members].map(([identity, expected]) => ({ identity, expected }));
     const savedPayload = g => g.members.map(identity => ({ identity, expected: members.get(identity) }));
     const degrees = () => Number(angle.value);
+    const editable = () => !ctx.readOnly() && (!ctx.connected || ctx.connected());
+    const selectedMembers = () => (active() ? payload() : lineMember ? [lineMember] : []);
+    function pickLine(identity) {
+        const o = identity && objects().find(x => x.identity === identity);
+        if (lineMember && !o) ctx.clearLineSelection?.(lineMember.identity);
+        lineMember = o ? { identity: o.identity, expected: pose(o) } : null;
+        refresh();
+    }
+    async function removeSelection(targets = selectedMembers(), name = ctx.area().name, created = ctx.area().created) {
+        if (pending || gesture || !targets.length || ctx.tool() !== 'select' || !editable()) return;
+        if (ctx.area().name !== name || ctx.area().created !== created) throw new Error('Map changed; reselect before removing');
+        const current = new Map(targets.map(m => [m.identity, m.expected]));
+        if (staleMembers(current, objects()).length) throw new Error('Selection changed or was removed. Reselect before removing.');
+        pending = true;
+        refresh();
+        try {
+            await submit({ type: 'remove', members: targets });
+            if (ctx.area().name === name && ctx.area().created === created) {
+                let selectionChanged = false;
+                for (const id of current.keys()) if (members.delete(id)) selectionChanged = true;
+                if (lineMember && current.has(lineMember.identity)) {
+                    ctx.clearLineSelection?.(lineMember.identity);
+                    lineMember = null;
+                    selectionChanged = true;
+                }
+                if (selectionChanged) resetDelta();
+                say(`Removed ${targets.length} selected object(s). Undo restores them.`);
+            }
+        } finally {
+            pending = false;
+            refresh();
+        }
+    }
+    function menuFor(identity) {
+        if (ctx.tool() !== 'select') return [];
+        const o = objects().find(x => x.identity === identity);
+        if (!o) return [];
+        const name = ctx.area().name,
+            created = ctx.area().created,
+            selection = selectedMembers(),
+            targets = selection.some(m => m.identity === identity) ? selection : [{ identity, expected: pose(o) }];
+        return [
+            {
+                label: targets.length > 1 ? `Delete ${targets.length} selected objects` : 'Delete',
+                disabled: pending || !!gesture || !editable(),
+                run: () => removeSelection(targets, name, created).catch(err => say(err.message)),
+            },
+        ];
+    }
     let groupOptions = '',
         shownGroup = '';
     function chooseGroup(g) {
@@ -294,6 +344,7 @@ export function selectObjects(ctx, submit, changeMode) {
         if (areaName !== ctx.area().name) {
             areaName = ctx.area().name;
             members.clear();
+            lineMember = null;
             gesture = null;
             resetDelta();
         }
@@ -306,7 +357,7 @@ export function selectObjects(ctx, submit, changeMode) {
         $('selectionObjects').hidden = !active();
         $('selectionLinesHelp').hidden = active();
         $('selectionSummary').hidden = active();
-        if (!active()) return;
+        if (!active() && !(ctx.tool() === 'select' && lineMember)) return;
         if (!svg) {
             svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             svg.classList.add('object-selection-overlay');
@@ -319,8 +370,12 @@ export function selectObjects(ctx, submit, changeMode) {
         const rect = canvas.getBoundingClientRect();
         Object.assign(svg.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
         svg.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
-        const all = objects(),
-            stale = staleMembers(members, all),
+        const all = objects();
+        if (!active()) {
+            for (const [id, outline] of projectedObjects(view, all)) if (id === lineMember.identity) polygon(outline, '#ffe17c');
+            return;
+        }
+        const stale = staleMembers(members, all),
             { dx, dy, error } = delta();
         const displayed = renderedObjectIds(view, all),
             seeds = all.filter(o => members.has(o.identity) && displayed.has(o.identity));
@@ -399,6 +454,7 @@ export function selectObjects(ctx, submit, changeMode) {
     function clear() {
         if (pending) return;
         members.clear();
+        lineMember = null;
         gesture = null;
         resetDelta();
         refresh();
@@ -406,11 +462,13 @@ export function selectObjects(ctx, submit, changeMode) {
     shape.onchange = () => {
         if (pending) return;
         cancelGesture();
+        lineMember = null;
         resetDelta();
         changeMode(active());
         refresh();
     };
     mode.onchange = () => {
+        if (mode.value === 'move') $('selectionMovement').open = true;
         cancelGesture();
         refresh();
     };
@@ -541,6 +599,9 @@ export function selectObjects(ctx, submit, changeMode) {
         active,
         refresh,
         clear,
+        pickLine,
+        menuFor,
+        removeSelection,
         cancelGesture,
         get dragging() {
             return !!gesture;
@@ -618,13 +679,24 @@ export function selectObjects(ctx, submit, changeMode) {
         },
         key(e) {
             if (
-                !active() ||
+                ctx.tool() !== 'select' ||
                 e.defaultPrevented ||
                 e.isComposing ||
+                textFocus(e) ||
                 e.target?.isContentEditable ||
-                e.target?.closest?.('input,textarea,select,button,dialog,[contenteditable="true"]')
+                document.querySelector?.('dialog[open]')
             )
                 return false;
+            if (bindings.is('selection.delete', e) && selectedMembers().length) {
+                if (!e.repeat) removeSelection().catch(err => say(err.message));
+                return true;
+            }
+            if (!active()) {
+                if (!lineMember || !bindings.is('cancel', e)) return false;
+                if (!pending) pickLine(null);
+                return true;
+            }
+            if (e.target?.closest?.('button')) return false;
             if (bindings.is('selection.focus', e)) {
                 focus();
                 return true;

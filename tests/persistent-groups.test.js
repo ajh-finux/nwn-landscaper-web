@@ -182,3 +182,34 @@ test('rotation of a previously moved original outline uses its current, not impo
     assert(Math.abs(point[0] - 13) < 1e-8);
     assert(Math.abs(point[1] - 15) < 1e-8);
 });
+
+test('explicit removal updates only affected group membership and Undo restores it on host and guest', () => {
+    const host = fixture(),
+        guest = fixture();
+    guest.patch(create(host).patch);
+    const before = snapshot(host);
+    const target = id => ({ identity: id, expected: groupPose(host.find(id)) });
+    const stale = target(ids[1]);
+    stale.expected.x++;
+    assert.throws(() => host.apply({ type: 'remove', members: [target(ids[0]), stale] }));
+    assert.throws(() => host.apply({ type: 'remove', members: [target(ids[0]), target(ids[0])] }));
+    assert.throws(() => host.apply({ type: 'remove', members: [target(ids[0]), { identity: 'object:999', expected: {} }] }));
+    assert.deepEqual(snapshot(host), before);
+    assert.equal(host.area.undoStack.length, 1);
+    guest.patch(host.apply({ type: 'remove', members: [target(ids[1])] }).patch);
+    assert.deepEqual(host.area.groups[0].members, [ids[0], ids[2]]);
+    assert.deepEqual(host.area.originals.removed, [host.originals[0].key]);
+    assert.deepEqual(host.area.objects, before.objects);
+    assert.deepEqual(host.area.things, before.things);
+    assert.deepEqual(snapshot(guest), snapshot(host));
+    const after = snapshot(host);
+    guest.patch(host.apply({ type: 'undo' }).patch);
+    assert.deepEqual(snapshot(host), before);
+    assert.deepEqual(snapshot(guest), before);
+    guest.patch(host.apply({ type: 'redo' }).patch);
+    assert.deepEqual(snapshot(guest), after);
+    guest.patch(host.apply({ type: 'remove', identity: ids[0] }).patch);
+    assert.equal(host.area.groups.length, 0);
+    assert.equal(host.area.things.length, 1);
+    assert.deepEqual(snapshot(guest), snapshot(host));
+});
