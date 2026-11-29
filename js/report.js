@@ -75,6 +75,7 @@ export function showReport(r, checkOnly = false, area = null) {
                 p('note', 'The markers are hidden: Markers in the top bar (M) shows them.'),
             p('', `Walkable ground kept: ${(100 * r.coverage).toFixed(1)}%`),
             groundLine(r.ground, checkOnly),
+            settingsLine(r.export_settings),
             ...originalLines(r.original, checkOnly),
             band > 0 &&
                 p(
@@ -122,7 +123,6 @@ export function showReport(r, checkOnly = false, area = null) {
     $('report').hidden = false;
 }
 
-/** The report's line on how the ground where textures meet was drawn (newer engines say: `r.ground`), or null. */
 /** An imported area's original tiles (newer engines' `original`): how many stay the original tileset's own, and why not more. */
 export function originalLines(o, checkOnly = false) {
     if (!o) return [];
@@ -138,6 +138,7 @@ export function originalLines(o, checkOnly = false) {
     return lines;
 }
 
+/** The report's line on how the ground where textures meet was drawn (newer engines say: `r.ground`), or null. */
 export function groundLine(g, checkOnly = false) {
     if (!g?.drawn) return null;
     const tiles = n => `${n} tile${n === 1 ? '' : 's'}`;
@@ -149,8 +150,21 @@ export function groundLine(g, checkOnly = false) {
     const kept = g.drawn === 'blended' && g.baked_tiles > 0 ? `; ${tiles(g.baked_tiles)} still baked (imported ground or a decal)` : '';
     const size = !checkOnly && g.hak_bytes > 0 ? `. Hak: ${(g.hak_bytes / 1024 / 1024).toFixed(1)} MB` : '';
     const small = g.smaller_download ? '; its pictures encoded for a smaller download' : '';
-    const where = g.smaller_download ? 'Ground and Download' : 'Ground';
-    return el('p', { textContent: `Ground where textures meet: ${how}${kept}${small}${size} (Sky & fog, ${where}).` });
+    return el('p', { textContent: `Ground where textures meet: ${how}${kept}${small}${size} (Export settings).` });
+}
+
+/** The report's line on the export settings not already said (newer engines' `export_settings`): those other than the
+ *  defaults, and the debugging switches that overrode the area's choices; null when there are none. */
+export function settingsLine(s) {
+    if (!s) return null;
+    const said = [];
+    if (s.edge === 'none') said.push('no scenery past the edge');
+    if (s.tiles === 'rebuild') said.push('every imported tile rebuilt');
+    if (s.picture && s.picture !== 512) said.push(`ground pictures ${s.picture} px`);
+    const switches = s.switches?.length ? ` Debugging switches set: ${s.switches.join(', ')}, over the area's choices.` : '';
+    if (!said.length && !switches) return null;
+    const text = said.length ? `Export settings: ${said.join(', ')}.${switches}` : switches.trim();
+    return el('p', { textContent: text });
 }
 
 // What happened to a module that was already installed (and maybe built on): its paragraphs.

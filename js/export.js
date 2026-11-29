@@ -16,8 +16,10 @@ import { shadersForExport } from './gamefolder.js';
 import { exportBlocked } from './missing.js';
 import { blendForSave } from './blend.js';
 import { pieceOf } from './canvaspub.js';
+import { askExportSettings } from './exportdialog.js';
+import { lastFrom, rememberKept, saveSettings, settingsOf } from './exportsettings.js';
 
-/** What app.js gives this file (initExport): `area()`, `readOnly()` and `view`. */
+/** What app.js gives this file (initExport): `area()`, `readOnly()`, `view` and `saveSoon()`. */
 let ctx = null;
 
 /** The area open, as landscaper serve takes it: the query string has its name and simple settings (tiles, shadow, kind, roof,
@@ -44,6 +46,8 @@ export function areaRequest() {
             settings: a.settings,
             originals: a.originals,
             ambience: ambienceForExport(a),
+            // (as saved, none when never chosen: the engine reads an older area's ground and download from its atmosphere)
+            export: a.export ?? undefined,
             // (in the JSON, not after the paint: an engine from before the layer reads all that follows the paint as JSON)
             blend: blendForSave(band ? band.blend : a.blend) ?? undefined,
         }),
@@ -159,6 +163,12 @@ async function exportInPage(name) {
     }
 }
 
+/** Keeps what the export of `a` with settings `s`, started at `started` (ms), measured: shown in its next Export dialog. */
+function noteLast(a, report, s, started) {
+    a.lastExport = lastFrom(report, s, (performance.now() - started) / 1000);
+    ctx.saveSoon?.();
+}
+
 /** The markers of `report` (an export's or a path check's of area `a`) on the ground, when `a` is still the area open: another
  *  area opened meanwhile gets none of them, and the status line says whose the report is. */
 function showMarkers(a, report) {
@@ -177,10 +187,13 @@ export async function exportCanvas(a) {
         if (!a.canvas.pieces?.length) throw new Error('Cut the canvas into pieces first: Pieces, then Grid… makes an even grid.');
         await ctx.flushSave?.();
         say(`Exporting ${a.name}…`);
+        const started = performance.now();
         const res = await api(`/api/canvas-export/job?name=${encodeURIComponent(a.name)}`, { method: 'POST' });
         if (res.status === 404 || res.status === 501)
             throw new Error('This engine has no canvas export yet: it needs the update that publishes canvases.');
-        showCanvasReport(await followJob(res, a.name));
+        const report = await followJob(res, a.name);
+        showCanvasReport(report);
+        noteLast(a, report, settingsOf(a), started);
         say('');
     } catch (err) {
         say('');
@@ -227,17 +240,25 @@ export function initExport(c) {
     ctx = c;
     $('btnExport').onclick = async () => {
         if (ctx.readOnly()) return;
-        if (!ctx.area()) return;
-        if (ctx.area().canvas) return exportCanvas(ctx.area());
+        const a = ctx.area();
+        if (!a) return;
         // Textures the library hasn't got: the engine would refuse the area anyway; this says which, and how to fix it.
-        const blocked = exportBlocked();
+        const blocked = !a.canvas && exportBlocked();
         if (blocked) {
             showError(blocked, 'Export refused');
             return;
         }
+        // The export settings, every time: the area keeps them, so Enter exports as last time.
+        const s = await askExportSettings(a);
+        if (!s || ctx.area() !== a) return;
+        if (JSON.stringify(a.export) !== JSON.stringify({ ...settingsOf(a), ...s })) {
+            saveSettings(a, s);
+            ctx.saveSoon?.();
+        }
+        if (a.canvas) return exportCanvas(a);
         const btn = $('btnExport');
         btn.disabled = true;
-        const a = ctx.area();
+        const started = performance.now();
         try {
             // (In the browser: the game's shaders first, from the visitor's game folder, asked for once a visit.)
             const shaders = web.on && (await shadersForExport());
@@ -247,6 +268,8 @@ export function initExport(c) {
             if (web.on) Object.assign(report, { download: await downloadExport(report), shaders });
             showReport(report, false, a);
             showMarkers(a, report);
+            rememberKept(a, report);
+            noteLast(a, report, s, started);
         } catch (err) {
             say('');
             showError(err.message, err.cancelled ? 'Export cancelled' : engine.up ? 'Export failed' : 'Export needs the engine');
@@ -267,6 +290,7 @@ export function initExport(c) {
         say('Checking how NWN will path this area…');
         try {
             const report = await sendArea('check');
+            rememberKept(a, report);
             showReport(report, true, a);
             showMarkers(a, report);
         } catch (err) {

@@ -487,3 +487,69 @@ dialog div:where(.dialog-buttons) button.primary {
     border-radius: 4px;
     background: repeating-conic-gradient(#ff00ff 0 25%, #140014 0 50%) 0 0 / 14px 14px;
 }
+
+/* Export to NWN's settings (exportdialog.js): each option on a line, its choices in one column, its cost under them. */
+#exportDialog {
+    width: min(640px, calc(100vw - 32px));
+}
+#exportDialog .note {
+    color: var(--muted);
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+}
+#exportDialog .note:empty {
+    display: none;
+}
+.export-options {
+    display: grid;
+    gap: 14px;
+    margin-top: 14px;
+}
+.export-option {
+    display: grid;
+    grid-template-columns: 11.5em minmax(0, 1fr);
+    column-gap: 14px;
+    align-items: baseline;
+}
+.export-option[hidden] {
+    display: none;
+}
+.export-name {
+    grid-row: span 2;
+    font-weight: 600;
+}
+.export-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+}
+#exportDialog .export-choices label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    white-space: nowrap;
+}
+.export-option .note {
+    grid-column: 2;
+}
+.export-total {
+    margin: 18px 0 0;
+    font-weight: 600;
+}
+.export-total:empty {
+    display: none;
+}
+/* (A narrow window: the option's name above its choices.) */
+@media (max-width: 560px) {
+    .export-option {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .export-name {
+        grid-row: auto;
+    }
+    .export-option .note {
+        grid-column: 1;
+    }
+}

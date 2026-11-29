@@ -120,6 +120,10 @@ export class Area {
         this.blend = new Uint16Array(this.nx * this.ny);
         // Light and fog (see atmosphere.js).
         this.atmosphere = defaultAtmosphere();
+        // What the export builds (exportsettings.js; null: the defaults, or an older save's ground and download in atmosphere),
+        // and what the last export measured (its hak's bytes, seconds and the settings it was made with).
+        this.export = null;
+        this.lastExport = null;
         // Bodies of water, each filled from sample (i, j) to `level`; and
         // each sample's water level from them (NaN: dry), as landscaper
         // floods them.
@@ -919,6 +923,8 @@ export class Area {
             chasm: this.hasChasm() ? toBase64(this.chasm) : null,
             palette: this.palette,
             atmosphere: this.atmosphere,
+            ...(this.export && { export: this.export }),
+            ...(this.lastExport && { lastExport: this.lastExport }),
             water: this.water,
             shadow: this.shadow,
             lights: this.lightsForExport(),
@@ -952,6 +958,8 @@ export class Area {
             if (chasm.length === area.nx * area.ny) area.chasm = chasm;
         }
         if (o.atmosphere) area.atmosphere = o.atmosphere;
+        if (o.export && typeof o.export === 'object') area.export = o.export;
+        if (o.lastExport && typeof o.lastExport === 'object') area.lastExport = o.lastExport;
         if (typeof o.shadow === 'number') area.shadow = o.shadow;
         if (validLights(o.lights, area.tiles * area.tilesY)) area.lights = o.lights;
         if (o.entrances) area.entrances = o.entrances;

@@ -10,7 +10,6 @@
 import { PRESETS, WATER_LOOKS, copyPreset, installedSkies, setInstalledSkies, waterLook } from './atmosphere.js';
 import { api } from './api.js';
 import { $, el, store } from './dom.js';
-import { blended, groundNote, smallerDownload, downloadNote } from './ground.js';
 
 /** What app.js gives this file (initSky): `area()`, `view` and `saveSoon()`. */
 let ctx = null;
@@ -145,12 +144,6 @@ function showSky() {
     $('grassHeight').value = g.height;
     $('grassHeightOut').textContent = `${g.height} m`;
     $('grassDensity').disabled = $('grassHeight').disabled = !a.grass?.on;
-    // How the game draws ground where textures meet (atmosphere.ground): baked unless blended, with what each costs here.
-    for (const r of document.querySelectorAll('[name=groundWay]')) r.checked = r.value === (blended(ctx.area()) ? 'blended' : 'baked');
-    if (!$('skyPanel').hidden) $('groundNote').textContent = groundNote(ctx.area());
-    // How the baked pictures are encoded (atmosphere.download): as usual unless a smaller download is asked for.
-    $('smallerDownload').checked = smallerDownload(ctx.area());
-    $('downloadNote').textContent = downloadNote(ctx.area());
     ctx.view.setAtmosphere($('skyPreview').checked ? a : null, skyNight);
     showSkyRow();
 }
@@ -308,21 +301,6 @@ export function initSky(c) {
         $(id).addEventListener('change', () => {
             if (dragging === $(id)) dragging = null;
         });
-    for (const r of document.querySelectorAll('[name=groundWay]'))
-        r.onchange = () => {
-            step(r, false);
-            const a = ctx.area().atmosphere;
-            if (r.value === 'blended') a.ground = 'blended';
-            else delete a.ground;
-            skyChanged();
-        };
-    $('smallerDownload').onchange = e => {
-        step(e.target, false);
-        const a = ctx.area().atmosphere;
-        if (e.target.checked) a.download = 'smaller';
-        else delete a.download;
-        skyChanged();
-    };
     for (const r of document.querySelectorAll('[name=skyTime]')) {
         r.onchange = e =>
             editSky(e, a => {
