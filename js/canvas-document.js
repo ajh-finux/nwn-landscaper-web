@@ -5,6 +5,7 @@
 // calls apply(); guests receive its patches, including the outcome of global undo.
 import { stamp } from './tools.js';
 import { prepareEdit } from './canvas-edits.js';
+import { prepareLegacyPurge } from './legacy-purge.js';
 import { prepareGroupMove } from './group-move.js';
 import { preparePersistentGroup, groupTransformCommand, requireWholeGroups, resolveGroupMembers } from './persistent-groups.js';
 const copy = x => structuredClone(x);
@@ -52,9 +53,11 @@ export class CanvasDocument {
         if (named.length !== 1) throw new Error(named.length ? 'ambiguous name: use stable identity' : 'object not found');
         return named[0];
     }
-    apply(c) {
+    apply(c, legacySource = null) {
         const a = this.area;
         if (!c || typeof c.type !== 'string') throw new Error('command type required');
+        const legacy = Object.hasOwn(c, 'legacyPurge') ? prepareLegacyPurge(a, c, legacySource) : null;
+        if (legacy?.preview || legacy?.edit.noop) return { changed: false, legacyPurge: legacy.summary };
         if (c.type === 'select' || c.type === 'focus') return { changed: false, selection: this.find(c.identity) };
         if (c.type === 'camera') {
             for (const key of ['position', 'target']) {
@@ -75,7 +78,7 @@ export class CanvasDocument {
             };
         }
         if (c.type === 'check' || c.type === 'checkpoint') return { changed: false };
-        const edit = c.type === 'group' ? preparePersistentGroup(this, c) : prepareEdit(this, c);
+        const edit = legacy?.edit ?? (c.type === 'group' ? preparePersistentGroup(this, c) : prepareEdit(this, c));
         if (edit?.noop) return { changed: false };
         let object, group;
         if (c.type === 'group-transform') {
@@ -119,7 +122,7 @@ export class CanvasDocument {
             finite(extent, 0, 64, 'stroke extent in metres');
         } else if (!edit && !['undo', 'redo'].includes(c.type)) throw new Error('unsupported shared command');
         const before = a.snapshot();
-        const painting = c.type === 'brush' && c.tool === 'paint';
+        const painting = c.type === 'brush' && c.tool === 'paint' && !legacy;
         let changed = true;
         if (c.type === 'undo') changed = a.undo();
         else if (c.type === 'redo') changed = a.redo();
@@ -167,6 +170,7 @@ export class CanvasDocument {
         const updated = group ? new Map(this.objects().map(o => [o.identity, o])) : null;
         return {
             changed: true,
+            ...(legacy ? { legacyPurge: legacy.summary } : {}),
             ...(group ? { objects: group.identities.map(identity => updated.get(identity)) } : {}),
             patch: {
                 rect,

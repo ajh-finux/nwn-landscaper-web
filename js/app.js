@@ -859,6 +859,7 @@ if (!readOnly) await moveBrowserAreas();
 
 await initCanvas({
     ...editor,
+    stroke: currentStroke,
     canvasReadOnly: () => readOnly,
     editorSettings,
     thingsTool,

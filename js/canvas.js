@@ -3,6 +3,8 @@
 
 import { Area } from './area.js';
 import { CanvasDocument } from './canvas-document.js';
+import { initLegacyPurge } from './legacy-purge-ui.js';
+import { assertLegacyPurgeAccess } from './legacy-purge.js';
 import { captureGroup, translateCapturedGroup } from './persistent-groups.js';
 import { shared } from './canvas-state.js';
 import { ParticipantView, validCamera } from './participant-view.js';
@@ -227,8 +229,7 @@ export async function initCanvas(ctx) {
     ]) {
         $(mode).onclick = () => ctx.selectTool(ctx.tool() === mode ? base : mode);
     }
-    shared.run = async c => {
-        const op = crypto.randomUUID();
+    shared.run = async (c, op = crypto.randomUUID()) => {
         await command(c, op);
         for (let n = 0; n < 1800; n++) {
             const r = await request('/api/canvas/result', null, `&op=${encodeURIComponent(op)}`);
@@ -240,6 +241,55 @@ export async function initCanvas(ctx) {
         }
         throw new Error(`Host has not finished; operation ${op}`);
     };
+    function purgeGuard(c) {
+        assertLegacyPurgeAccess(
+            {
+                readOnly: ctx.canvasReadOnly?.() ?? (!shared.active && ctx.readOnly()),
+                disconnected: shared.active && (!shared.connected || lostHost),
+                pending:
+                    switchingMap ||
+                    pendingAck ||
+                    objectSelection.hasPreview ||
+                    curve.hasPreview ||
+                    inputs.hasPreview ||
+                    pull.active ||
+                    drag ||
+                    transformer.active ||
+                    ctx.stroke?.() ||
+                    ctx.thingsTool.draft?.length,
+                revision: shared.active ? shared.revision : 0,
+                catalogue: ctx.library?.catalog,
+            },
+            c,
+        );
+    }
+    async function purgeSource(c) {
+        purgeGuard(c);
+        const a = ctx.area(),
+            session = shared.active ? shared.session : null;
+        const r = await api('/api/legacy-tile-provenance?name=' + encodeURIComponent(a.name));
+        if (!r.ok) throw new Error(await failure(r));
+        const source = await r.json();
+        purgeGuard(c);
+        if (a !== ctx.area() || session !== (shared.active ? shared.session : null))
+            throw new Error('Map changed while checking legacy provenance');
+        return source;
+    }
+    initLegacyPurge(ctx, {
+        guard: purgeGuard,
+        revision: () => (shared.active ? shared.revision : 0),
+        session: () => (shared.active ? shared.session : null),
+        async submit(c, op) {
+            purgeGuard(c);
+            if (shared.active) return shared.run(c, op);
+            const a = ctx.area(),
+                source = await purgeSource(c);
+            if (a !== ctx.area() || shared.active) throw new Error('Map changed; preview again');
+            const result = new CanvasDocument(a, ctx.thingsTool.originals).apply(c, source);
+            if (result.changed) ctx.refreshAll();
+            return { result };
+        },
+    });
     const action = f => async () => {
         try {
             await f();
@@ -462,6 +512,9 @@ export async function initCanvas(ctx) {
                     check = null;
                     objects();
                 }
+            } else if (Object.hasOwn(c, 'legacyPurge')) {
+                const source = await purgeSource(c);
+                result = doc.apply(c, source);
             } else {
                 if (c.type === 'brush' && (c.conversion || ['pullRoad', 'pullStream'].includes(c.tool)) && c.revision !== shared.revision)
                     throw new Error('The map changed; check the current ground and submit the edit again');
@@ -524,7 +577,7 @@ export async function initCanvas(ctx) {
             }
             if (result.changed) {
                 ctx.refreshAll();
-                if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(c.type)) objects();
+                if (c.legacyPurge || !['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(c.type)) objects();
             }
             showResult(input, result);
         } catch (err) {
@@ -600,7 +653,11 @@ export async function initCanvas(ctx) {
                             objects();
                         } else doc.patch(event.patch);
                         ctx.refreshAll();
-                        if (!['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(event.command.type)) objects();
+                        if (
+                            event.command.legacyPurge ||
+                            !['terrain', 'brush', 'water', 'room', 'ramp', 'descent', 'properties'].includes(event.command.type)
+                        )
+                            objects();
                     }
                     showResult(
                         { seq: event.seq, command: event.command, contributor: event.receipt.contributor },

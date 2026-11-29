@@ -84,6 +84,7 @@
                 <label class="menu-item" data-stay title="Preview only: replace the primary imported ground image with plain green ground. Painted textures and other imported layers stay visible."><input type="checkbox" id="showImportedBase" checked><span>Imported base image</span></label>
                 <label class="menu-item" data-stay title="Preview only: show the original imported ground instead of current paint. Overrides Imported base image while active without changing that toggle. Legacy tile details remain independent. Untick to return."><input type="checkbox" id="showOriginalGround"><span>Original ground only</span></label>
                 <label class="menu-item" data-stay title="Preview only: show or hide scenery retained from imported tiles, including its ground patches. Painted terrain and original placeables stay visible."><input type="checkbox" id="showLegacyTiles" checked><span>Legacy tile details</span></label>
+                <button class="menu-item" id="btnLegacyPurge" type="button">Inspect and purge legacy tiles…</button>
                 <label class="menu-item" data-stay title="For an imported building: hide what is above this height, to look inside"><input type="checkbox" id="showCut"><span>Cut away roofs and upper floors</span></label>
                 <div class="menu-item" data-stay id="cutRow"><label for="cutHeight">Cut at</label><input type="range" id="cutHeight" min="1" max="8" step="0.25" value="3"><output id="cutOut">3 m</output></div>
                 <hr class="menu-sep">
@@ -575,6 +576,18 @@
         <pre>google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshader --ignore-gpu-blocklist URL</pre>
     </div>
 
+    <dialog id="legacyPurgeDialog" aria-labelledby="legacyPurgeTitle">
+        <h2 id="legacyPurgeTitle">Outdoor legacy tile purge</h2>
+        <p>Only verified original tile ground and scenery are eligible. Current paint, road geometry, placed objects and groups are retained.</p>
+        <label><input id="legacyPurgeGround" type="checkbox"> Reset primary imported ground to grass</label>
+        <label>Grass <select id="legacyPurgeGrass"></select></label>
+        <label><input id="legacyPurgeScenery" type="checkbox"> Remove original tile scenery and ground patches</label>
+        <p id="legacyPurgeStatus" role="status">Choose scope and preview.</p>
+        <pre id="legacyPurgeReport" style="max-height: 35vh; overflow: auto; white-space: pre-wrap"></pre>
+        <button id="legacyPurgePreview" type="button">Dry-run preview</button>
+        <button id="legacyPurgeApply" type="button" disabled>Apply purge</button>
+        <button id="legacyPurgeClose" type="button">Close</button>
+    </dialog>
     <script type="module" src="js/app.js"></script>
 <dialog id="canvasJoin">
     <h2>Shared canvas</h2>
