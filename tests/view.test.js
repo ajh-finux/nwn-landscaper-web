@@ -138,13 +138,39 @@ test('imported base preview affects only an imported layer zero and keeps other 
         return shader;
     };
     const shader = shaderFor([0, 4]);
-    assert.match(shader.fragmentShader, /if \(layer == 0\.0 && !uShowImportedBase\)/);
+    assert.match(shader.fragmentShader, /if \(layer == 0\.0 && !uShowImportedBase && !uOriginalGroundOnly\)/);
     assert.match(shader.fragmentShader, /if \(layer == 4\.0\) return ground1/);
     assert.equal(shader.uniforms.uShowImportedBase.value, true);
     view.setImportedBaseImage(false);
     assert.equal(shader.uniforms.uShowImportedBase.value, false);
     assert.doesNotMatch(shaderFor([4]).fragmentShader, /layer == 0\.0 && !uShowImportedBase/);
     assert.match(shaderFor([4]).fragmentShader, /return texture\(uTex, vec3\(uv, layer\)\)/);
+});
+
+test('original ground inspection changes only its own shader uniform', () => {
+    const view = Object.create(View.prototype);
+    view.uniforms = { uShowImportedBase: { value: true }, uOriginalGroundOnly: { value: false } };
+    view.area = { palette: ['@import:base', 'grassMedium', '@import:paint'], materials: [0, 1, 2], objects: [] };
+    view.camera = { position: { x: 1, y: 2, z: 3 } };
+    view.showLegacyTileDetails = false;
+    const before = JSON.stringify({ area: view.area, camera: view.camera });
+    const shaderFor = layers => {
+        view.importLayers = layers;
+        const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <common>\n#include <color_fragment>' };
+        view.splatMaterial().onBeforeCompile(shader);
+        return shader;
+    };
+    const shader = shaderFor([0, 2]);
+    assert.match(shader.fragmentShader, /if \(uOriginalGroundOnly\) layer = 0\.0/);
+    assert.equal(shader.uniforms.uOriginalGroundOnly.value, false);
+    view.setOriginalGroundOnly(true);
+    assert.equal(shader.uniforms.uOriginalGroundOnly.value, true);
+    assert.equal(view.showLegacyTileDetails, false);
+    assert.equal(shader.uniforms.uShowImportedBase.value, true);
+    assert.equal(JSON.stringify({ area: view.area, camera: view.camera }), before);
+    assert.doesNotMatch(shaderFor([2]).fragmentShader, /if \(uOriginalGroundOnly\) layer = 0\.0/);
+    view.setOriginalGroundOnly(false);
+    assert.equal(shader.uniforms.uOriginalGroundOnly.value, false);
 });
 
 test('camera preferences keep the pose and apply to keyboard and OrbitControls wheel zoom', async () => {

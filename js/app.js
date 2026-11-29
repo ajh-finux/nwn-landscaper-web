@@ -477,7 +477,9 @@ initStrokes({
     const boxes = [...document.querySelectorAll('#menuShow input[data-kind]')];
     // In the Things tool everything shows, whatever is ticked: the button says so.
     const label = () => {
-        $('btnShow').textContent = thingsTool.active ? 'Show: all (Things tool)' : `Show (${thingsTool.shown.size})`;
+        $('btnShow').textContent =
+            (thingsTool.active ? 'Show: all (Things tool)' : `Show (${thingsTool.shown.size})`) +
+            ($('showOriginalGround').checked ? ' · Original ground' : '');
     };
     showLabel = label;
     for (const cb of boxes) {
@@ -501,6 +503,10 @@ initStrokes({
         if (view.selected && !view.objectVisible(view.selected)) selectObject(null);
     };
     $('showImportedBase').onchange = () => view.setImportedBaseImage($('showImportedBase').checked);
+    $('showOriginalGround').onchange = () => {
+        view.setOriginalGroundOnly($('showOriginalGround').checked);
+        label();
+    };
     // Imported buildings: cut the roofs and upper floors away to see inside (the height is kept in this browser).
     const cutOn = $('showCut'),
         cutH = $('cutHeight'),

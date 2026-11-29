@@ -94,9 +94,11 @@ function terrainSampler(layers) {
     return `
         ${layers.length ? `uniform sampler2D uGround[${layers.length}]; uniform vec2 uGroundSize[${layers.length}];` : ''}
         uniform bool uShowImportedBase;
+        uniform bool uOriginalGroundOnly;
         ${layers.map((_, i) => `vec4 ground${i};`).join('\n')}
         vec4 terrainSample(float layer, vec2 uv) {
-            ${layers.includes(0) ? 'if (layer == 0.0 && !uShowImportedBase) return vec4(0.31, 0.48, 0.20, 1.0);' : ''}
+            ${layers.includes(0) ? 'if (uOriginalGroundOnly) layer = 0.0;' : ''}
+            ${layers.includes(0) ? 'if (layer == 0.0 && !uShowImportedBase && !uOriginalGroundOnly) return vec4(0.31, 0.48, 0.20, 1.0);' : ''}
             ${layers.map((layer, i) => `if (layer == ${layer}.0) return ground${i};`).join('\n')}
             return texture(uTex, vec3(uv, layer));
         }`;
@@ -189,6 +191,7 @@ export class View {
             uSize: { value: new THREE.Vector2(1, 1) },
             uTextured: { value: false },
             uShowImportedBase: { value: true },
+            uOriginalGroundOnly: { value: false },
             // Baked shadows (shade.js): a grid SHADE_STEP apart over the area.
             uShade: { value: null },
             uShadeCells: { value: new THREE.Vector2(1, 1) },
@@ -896,6 +899,12 @@ export class View {
     /** Replaces only the primary imported image with plain ground in this view. */
     setImportedBaseImage(show) {
         this.uniforms.uShowImportedBase.value = show;
+    }
+
+    /** Inspect the primary imported image, ignoring all painted layers in this view only.
+     *  Non-imported areas (no imported layer zero) keep their normal appearance. */
+    setOriginalGroundOnly(show) {
+        this.uniforms.uOriginalGroundOnly.value = !!show;
     }
 
     /** Shows or hides imported tile scenery and its ground patches in this view only. */

@@ -82,6 +82,7 @@
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="placeable"><span class="dot"></span><span>Placeables</span></label>
                 <hr class="menu-sep">
                 <label class="menu-item" data-stay title="Preview only: replace the primary imported ground image with plain green ground. Painted textures and other imported layers stay visible."><input type="checkbox" id="showImportedBase" checked><span>Imported base image</span></label>
+                <label class="menu-item" data-stay title="Preview only: show the original imported ground instead of current paint. Overrides Imported base image while active without changing that toggle. Legacy tile details remain independent. Untick to return."><input type="checkbox" id="showOriginalGround"><span>Original ground only</span></label>
                 <label class="menu-item" data-stay title="Preview only: show or hide scenery retained from imported tiles, including its ground patches. Painted terrain and original placeables stay visible."><input type="checkbox" id="showLegacyTiles" checked><span>Legacy tile details</span></label>
                 <label class="menu-item" data-stay title="For an imported building: hide what is above this height, to look inside"><input type="checkbox" id="showCut"><span>Cut away roofs and upper floors</span></label>
                 <div class="menu-item" data-stay id="cutRow"><label for="cutHeight">Cut at</label><input type="range" id="cutHeight" min="1" max="8" step="0.25" value="3"><output id="cutOut">3 m</output></div>
