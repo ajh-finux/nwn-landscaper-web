@@ -147,9 +147,9 @@ export async function initCanvas(ctx) {
                 if (ctx.tool() === 'select' && selection.selectedId === `road:${identity}`) selection.deselect();
             },
         },
-        async c => {
+        async (c, op) => {
             if (ctx.canvasReadOnly?.() ?? (!shared.active && ctx.readOnly())) throw new Error('This map is read-only');
-            if (shared.active) return shared.run(c);
+            if (shared.active) return shared.run(c, op);
             const result = new CanvasDocument(ctx.area(), ctx.thingsTool.originals).apply(c);
             if (result.changed) ctx.refreshAll();
             return result;
@@ -213,9 +213,16 @@ export async function initCanvas(ctx) {
         apply: p => objectSelection.applyDefaults(p),
     });
     const cancelCurve = $('paintCurveCancel').onclick;
-    $('paintCurveCancel').onclick = () => (ctx.tool() === 'select' ? selection.deselect() : cancelCurve());
+    $('paintCurveCancel').onclick = () => {
+        if (!curve.awaiting) return ctx.tool() === 'select' ? selection.deselect() : cancelCurve();
+    };
+    const closeCurve = $('paintCurveClose').onclick;
+    $('paintCurveClose').onclick = () => {
+        if (!curve.awaiting) return ctx.tool() === 'select' ? selection.deselect() : closeCurve();
+    };
     const chooseCurve = $('paintCurveList').onchange;
-    $('paintCurveList').onchange = () => (ctx.tool() === 'select' ? selection.select(`road:${$('paintCurveList').value}`) : chooseCurve());
+    $('paintCurveList').onchange = () =>
+        ctx.tool() === 'select' && !curve.awaiting ? selection.select(`road:${$('paintCurveList').value}`) : chooseCurve();
     shared.paintTextureChanged = curve.selectMaterial;
     shared.resetPaint = () => {
         inputs.resetPaint();
@@ -932,7 +939,10 @@ export async function initCanvas(ctx) {
             const localRoadDelete = ctx.tool() === 'paint' && bindings.is('selection.delete', e);
             if ((!shared.active && ctx.tool() !== 'select' && !localRoadDelete) || textFocus(e)) return;
             try {
-                if (objectSelection.key(e) || (!objectSelection.active() && (selection.key(e) || curve.key(e) || inputs.key(e)))) {
+                if (
+                    objectSelection.key(e) ||
+                    (!objectSelection.active() && ((curve.awaiting && curve.key(e)) || selection.key(e) || curve.key(e) || inputs.key(e)))
+                ) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
                 }

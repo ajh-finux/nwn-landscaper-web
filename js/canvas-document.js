@@ -9,6 +9,14 @@ import { prepareLegacyPurge } from './legacy-purge.js';
 import { prepareGroupMove } from './group-move.js';
 import { preparePersistentGroup, groupTransformCommand, requireWholeGroups, resolveGroupMembers } from './persistent-groups.js';
 const copy = x => structuredClone(x);
+// Match serve::body_max::AREA (ack, save, export). Leave room for relay
+// sequence/result envelope. Measure UTF-8, not JS string length.
+export const FILL_ACK_LIMIT = (8 << 20) - 1024;
+export function assertFillPayload(snapshot, patch, result = {}) {
+    const bytes = new TextEncoder().encode(JSON.stringify({ snapshot, patch, result })).byteLength;
+    if (bytes > FILL_ACK_LIMIT)
+        throw new Error('Filled curve edit exceeds the 8 MiB shared acknowledgement limit; reduce fragmented paint or map data first.');
+}
 const finite = (x, lo, hi, label) => {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
     return x;
@@ -122,6 +130,21 @@ export class CanvasDocument {
             finite(extent, 0, 64, 'stroke extent in metres');
         } else if (!edit && !['undo', 'redo'].includes(c.type)) throw new Error('unsupported shared command');
         const before = a.snapshot();
+        const fillRelated =
+            !!c.curve?.fill ||
+            before.curves.some(curve => curve.fill) ||
+            (c.type === 'redo' && a.redoStack.at(-1)?.curves?.some(curve => curve.fill)) ||
+            (c.type === 'undo' && a.undoStack.at(-1)?.curves?.some(curve => curve.fill));
+        const rollback = fillRelated
+            ? {
+                  undo: a.undoStack.slice(),
+                  redo: a.redoStack.slice(),
+                  lastChange: a.lastChange,
+                  nextObjectId: a.nextObjectId,
+                  nextThingId: a.nextThingId,
+                  entranceNextId: a.entranceNextId,
+              }
+            : null;
         const painting = c.type === 'brush' && c.tool === 'paint' && !legacy;
         let changed = true;
         if (c.type === 'undo') changed = a.undo();
@@ -159,22 +182,25 @@ export class CanvasDocument {
             if (!rect && a.palette.length === before.p.length && a.paintCurves === before.curves) return { changed: false };
             a.beginStroke(before);
         } else a.floodWater();
+        // Material-only edits do not need to resend a rectangle of unchanged floats.
+        // This keeps a full 320 m × 320 m filled lot well within the relay limit.
+        const sendHeights = !fillRelated || !!a.lastChange.heights;
         const heights = [],
             materials = [];
         if (rect)
             for (let j = rect.j0; j <= rect.j1; j++)
                 for (let i = rect.i0; i <= rect.i1; i++) {
-                    heights.push(a.heights[j * a.nx + i]);
+                    if (sendHeights) heights.push(a.heights[j * a.nx + i]);
                     materials.push(a.materials[j * a.nx + i]);
                 }
         const updated = group ? new Map(this.objects().map(o => [o.identity, o])) : null;
-        return {
+        const result = {
             changed: true,
             ...(legacy ? { legacyPurge: legacy.summary } : {}),
             ...(group ? { objects: group.identities.map(identity => updated.get(identity)) } : {}),
             patch: {
                 rect,
-                heights,
+                ...(sendHeights ? { heights } : {}),
                 materials,
                 palette: copy(a.palette),
                 ...(a.paintCurves !== before.curves ? { paintCurves: a.paintCurves } : {}),
@@ -201,6 +227,24 @@ export class CanvasDocument {
                       ? this.find(`${c.kind}:${c.kind === 'object' ? a.nextObjectId - 1 : a.nextThingId - 1}`)
                       : undefined,
         };
+        if (fillRelated) {
+            try {
+                const { patch, ...receipt } = result;
+                assertFillPayload(a.toJSON(), patch, receipt);
+            } catch (err) {
+                // No result/patch has escaped. Restore the entire pre-command state
+                // and the exact undo/redo boundary, including monotonic counters.
+                a.restore(before);
+                a.undoStack = rollback.undo;
+                a.redoStack = rollback.redo;
+                a.lastChange = rollback.lastChange;
+                a.nextObjectId = rollback.nextObjectId;
+                a.nextThingId = rollback.nextThingId;
+                a.entranceNextId = rollback.entranceNextId;
+                throw err;
+            }
+        }
+        return result;
     }
     patch(p) {
         const a = this.area;
@@ -209,7 +253,7 @@ export class CanvasDocument {
             let k = 0;
             for (let j = p.rect.j0; j <= p.rect.j1; j++)
                 for (let i = p.rect.i0; i <= p.rect.i1; i++) {
-                    a.heights[j * a.nx + i] = p.heights[k];
+                    if (p.heights) a.heights[j * a.nx + i] = p.heights[k];
                     if (p.materials) a.materials[j * a.nx + i] = p.materials[k];
                     k++;
                 }

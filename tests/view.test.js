@@ -276,3 +276,64 @@ test('framing keeps its pose and both wheel and keyboard zoom clamp at one metre
     verify(340);
     controls.dispose();
 });
+
+test('fill preview uses private terrain samples and texture, and clears superseded loads', async t => {
+    const pending = new Map();
+    t.mock.method(THREE.TextureLoader.prototype, 'loadAsync', url => {
+        const request = Promise.withResolvers();
+        pending.set(url, request);
+        return request.promise;
+    });
+    const view = Object.create(View.prototype);
+    view.area = { nx: 3, ny: 3, materials: new Uint8Array(9), palette: ['grassMedium'] };
+    view.library = { byId: new Map([['stone', { render: 'stone.png' }]]) };
+    view.uniforms = {
+        uFillPreview: { value: false },
+        uFillReady: { value: false },
+        uFillMask: { value: null },
+        uFillMap: { value: null },
+        uFillImportSize: { value: new THREE.Vector2() },
+    };
+    view.importLayers = [0];
+    const before = JSON.stringify(view.area);
+    view.setCurveFillPreview(new Set([0, 4, 8]), 'stone');
+    const u = view.uniforms;
+    assert.equal(u.uFillPreview.value, true);
+    assert.deepEqual(Array.from(u.uFillMask.value.image.data), [255, 0, 0, 0, 255, 0, 0, 0, 255]);
+    const mask = u.uFillMask.value;
+    view.setCurveFillPreview(new Set([1]), 'stone');
+    assert.equal(u.uFillMask.value, mask);
+    assert.deepEqual(Array.from(mask.image.data), [0, 255, 0, 0, 0, 0, 0, 0, 0]);
+    const stone = new THREE.Texture({ width: 128, height: 128 });
+    t.mock.method(stone, 'dispose');
+    pending.get('textures/stone.png').resolve(stone);
+    await pending.get('textures/stone.png').promise;
+    assert.equal(u.uFillMap.value, stone);
+    assert.equal(u.uFillReady.value, true);
+    assert.equal(stone.flipY, false);
+    assert.equal(stone.wrapS, THREE.RepeatWrapping);
+    const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <common>\n#include <color_fragment>' };
+    view.splatMaterial().onBeforeCompile(shader);
+    assert.match(shader.fragmentShader, /texelFetch\(uFillMask, cell, 0\)/);
+    assert.match(shader.fragmentShader, /texture2D\(uFillMap, coord\)/);
+    assert.match(shader.fragmentShader, /!uFillPreview \|\| uOriginalGroundOnly/);
+    view.setCurveFillPreview(new Set([4]), '@import:lot');
+    assert.equal(stone.dispose.mock.callCount(), 1);
+    const imported = new THREE.Texture({ width: 256, height: 128 });
+    pending.get('/api/import/lot').resolve(imported);
+    await pending.get('/api/import/lot').promise;
+    assert.equal(imported.flipY, true);
+    assert.equal(imported.wrapS, THREE.ClampToEdgeWrapping);
+    assert.deepEqual(u.uFillImportSize.value.toArray(), [20, 10]);
+    view.setCurveFillPreview(new Set([8]), 'stone');
+    const late = new THREE.Texture();
+    t.mock.method(late, 'dispose');
+    view.clearCurveFillPreview();
+    pending.get('textures/stone.png').resolve(late);
+    await pending.get('textures/stone.png').promise;
+    assert.equal(late.dispose.mock.callCount(), 1);
+    assert.equal(u.uFillPreview.value, false);
+    assert.equal(u.uFillMap.value, null);
+    assert.equal(u.uFillMask.value, null);
+    assert.equal(JSON.stringify(view.area), before);
+});

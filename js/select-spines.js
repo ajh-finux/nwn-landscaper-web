@@ -4,7 +4,7 @@
 import { bindings, textFocus } from './keybindings.js';
 import * as THREE from 'three';
 import { SPACING } from './area.js';
-import { handles, sampleCurve } from './paint-curve.js';
+import { handles, sampleCurve, filledOutline } from './paint-curve.js';
 import { $, say } from './dom.js';
 
 // Providers expose real saved geometry and activate its existing editor. Keeping
@@ -12,12 +12,12 @@ import { $, say } from './dom.js';
 export function roadSpines(ctx, editor) {
     return () =>
         ctx.area().paintCurves.map((curve, index) => {
-            const lines = [sampleCurve(curve.anchors, 0.625, ctx.area())],
+            const lines = [curve.fill ? filledOutline(ctx.area(), curve.anchors) : sampleCurve(curve.anchors, 0.625, ctx.area())],
                 markers = [...curve.anchors];
             for (let i = 0; i < curve.anchors.length; i++) {
-                const h = handles(curve.anchors, i);
+                const h = handles(curve.anchors, i, !!curve.fill);
                 for (const part of ['incoming', 'outgoing']) {
-                    if (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1) continue;
+                    if (!curve.fill && (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1)) continue;
                     // Vector2.height aliases its y coordinate; overlay points use
                     // height only for an explicit elevation, as water seeds do.
                     const point = { x: h[part].x, y: h[part].y };
@@ -27,7 +27,7 @@ export function roadSpines(ctx, editor) {
             }
             return {
                 id: `road:${curve.id}`,
-                label: curve.name || `Road ${index + 1}`,
+                label: curve.name || `${curve.fill ? 'Shape' : 'Road'} ${index + 1}`,
                 lines,
                 markers,
                 editable: true,
@@ -131,7 +131,7 @@ export function selectSpines(ctx, providers) {
         entries.find(e => e.id === selected && !e.editable)?.activate();
         if (entries.length) view.scene.add(group);
         $('selectionSummary').textContent =
-            `${entries.length} editable lines or water bodies. ${selected ? (entries.find(e => e.id === selected)?.label ?? '') : 'Nothing selected.'}`;
+            `${entries.length} editable curves or water bodies. ${selected ? (entries.find(e => e.id === selected)?.label ?? '') : 'Nothing selected.'}`;
     }
     function nearest(e) {
         const rect = canvas.getBoundingClientRect(),

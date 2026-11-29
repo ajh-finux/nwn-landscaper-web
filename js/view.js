@@ -78,12 +78,13 @@ const splatFragment = layers => `
         if (vNormalUp < ${WALKABLE_NZ.toFixed(2)}) {
             vec2 side = vec2(vArea.x + vArea.y, -vUp) / ${TEXTURE_METRES.toFixed(1)};
             float nearest = t.x < 0.5 ? (t.y < 0.5 ? m00 : m01) : (t.y < 0.5 ? m10 : m11);
-            splat = terrainSample(nearest, side);
+            ivec2 nearestCell = b + ivec2(t.x < 0.5 ? 0 : 1, t.y < 0.5 ? 0 : 1);
+            splat = fillPreviewSample(terrainSample(nearest, side), side, folded, nearestCell);
         } else {
-            splat = terrainSample(m00, uv) * (1.0 - t.x) * (1.0 - t.y)
-                  + terrainSample(m10, uv) * t.x * (1.0 - t.y)
-                  + terrainSample(m01, uv) * (1.0 - t.x) * t.y
-                  + terrainSample(m11, uv) * t.x * t.y;
+            splat = fillPreviewSample(terrainSample(m00, uv), uv, folded, b) * (1.0 - t.x) * (1.0 - t.y)
+                  + fillPreviewSample(terrainSample(m10, uv), uv, folded, b + ivec2(1, 0)) * t.x * (1.0 - t.y)
+                  + fillPreviewSample(terrainSample(m01, uv), uv, folded, b + ivec2(0, 1)) * (1.0 - t.x) * t.y
+                  + fillPreviewSample(terrainSample(m11, uv), uv, folded, b + ivec2(1, 1)) * t.x * t.y;
         }
         diffuseColor.rgb *= splat.rgb;
     }`;
@@ -101,6 +102,19 @@ function terrainSampler(layers) {
             ${layers.includes(0) ? 'if (layer == 0.0 && !uShowImportedBase && !uOriginalGroundOnly) return vec4(0.31, 0.48, 0.20, 1.0);' : ''}
             ${layers.map((layer, i) => `if (layer == ${layer}.0) return ground${i};`).join('\n')}
             return texture(uTex, vec3(uv, layer));
+        }
+        uniform bool uFillPreview;
+        uniform bool uFillReady;
+        uniform sampler2D uFillMask;
+        uniform sampler2D uFillMap;
+        uniform vec2 uFillImportSize;
+        vec4 fillPreviewSample(vec4 original, vec2 uv, vec2 folded, ivec2 cell) {
+            if (!uFillPreview ${layers.includes(0) ? '|| uOriginalGroundOnly' : ''} ||
+                any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, uSize))) return original;
+            if (texelFetch(uFillMask, cell, 0).r < 0.5) return original;
+            if (!uFillReady) return mix(original, vec4(0.31, 0.65, 0.65, 1.0), 0.35);
+            vec2 coord = uFillImportSize.x > 0.0 ? folded / uFillImportSize : uv;
+            return texture2D(uFillMap, coord);
         }`;
 }
 
@@ -192,6 +206,11 @@ export class View {
             uTextured: { value: false },
             uShowImportedBase: { value: true },
             uOriginalGroundOnly: { value: false },
+            uFillPreview: { value: false },
+            uFillReady: { value: false },
+            uFillMask: { value: null },
+            uFillMap: { value: null },
+            uFillImportSize: { value: new THREE.Vector2() },
             // Baked shadows (shade.js): a grid SHADE_STEP apart over the area.
             uShade: { value: null },
             uShadeCells: { value: new THREE.Vector2(1, 1) },
@@ -262,6 +281,7 @@ export class View {
 
     /** Shows a new area and frames the camera on it. */
     setArea(area) {
+        this.clearCurveFillPreview();
         this.area = area;
         for (const o of [
             this.mesh,
@@ -373,6 +393,69 @@ export class View {
         this.uniforms.uShade.value = tex;
         this.uniforms.uShadeCells.value.set(mx, my);
         old?.dispose();
+    }
+
+    /** Preview a local fill on the real terrain shader, without changing Area or its palette. */
+    setCurveFillPreview(samples, texture) {
+        const a = this.area,
+            u = this.uniforms;
+        if (!a || !samples.size) {
+            this.clearCurveFillPreview();
+            return;
+        }
+        let mask = u.uFillMask.value;
+        if (!mask) {
+            mask = new THREE.DataTexture(new Uint8Array(a.nx * a.ny), a.nx, a.ny, THREE.RedFormat, THREE.UnsignedByteType);
+            mask.minFilter = mask.magFilter = THREE.NearestFilter;
+            mask.unpackAlignment = 1;
+            u.uFillMask.value = mask;
+        }
+        mask.image.data.fill(0);
+        for (const k of samples) mask.image.data[k] = 255;
+        mask.needsUpdate = true;
+        u.uFillPreview.value = true;
+        if (this.fillPreviewRequest?.texture === texture) return;
+        const request = { texture };
+        this.fillPreviewRequest = request;
+        u.uFillMap.value?.dispose();
+        u.uFillMap.value = null;
+        u.uFillReady.value = false;
+        u.uFillImportSize.value.set(0, 0);
+        const imported = texture.startsWith('@import:');
+        const entry = this.library?.byId.get(texture);
+        const url = imported ? '/api/import/' + encodeURIComponent(texture.slice('@import:'.length)) : entry && 'textures/' + entry.render;
+        if (!url) return;
+        new THREE.TextureLoader()
+            .loadAsync(url)
+            .then(map => {
+                if (this.fillPreviewRequest !== request) {
+                    map.dispose();
+                    return;
+                }
+                map.colorSpace = THREE.SRGBColorSpace;
+                // Catalog array layers come from top-first canvas pixels; imported pictures use TextureLoader UVs.
+                map.flipY = imported;
+                map.wrapS = map.wrapT = imported ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+                map.anisotropy = 4;
+                if (imported) u.uFillImportSize.value.set(map.image.width / 12.8, map.image.height / 12.8);
+                u.uFillMap.value = map;
+                u.uFillReady.value = true;
+            })
+            .catch(() => {
+                // Retain the boundary and a muted coverage tint if the selected image is unavailable.
+            });
+    }
+
+    /** Clear only the participant's preview, including any pending image load. */
+    clearCurveFillPreview() {
+        const u = this.uniforms;
+        if (!u?.uFillPreview) return;
+        this.fillPreviewRequest = null;
+        u.uFillPreview.value = false;
+        u.uFillReady.value = false;
+        u.uFillMask.value?.dispose();
+        u.uFillMap.value?.dispose();
+        u.uFillMask.value = u.uFillMap.value = null;
     }
 
     /** Uses the texture library to show painted textures. */

@@ -69,7 +69,26 @@ test('an exported editor header carries explicit group membership, without rewri
     a.objects = [{ id: 1, model: 'house', x: 10, y: 10, bearing: 0 }];
     a.things = [{ id: 2, kind: 'door', x: 11, y: 10, fields: { LinkedTo: 'inside', LinkedToFlags: 2 } }];
     a.groups = [{ id: 'house', name: 'House', members: ['object:1', 'thing:2'] }];
-    a.paintCurves = [{ id: 'road-fixture' }];
+    a.paintCurves = [
+        { id: 'road-fixture' },
+        {
+            id: 'yard',
+            version: 'v2',
+            fill: true,
+            texture: 'cobble',
+            radius: 1,
+            strength: 1,
+            anchors: [
+                { x: 1, y: 2, incoming: { x: 0, y: 0 } },
+                { x: 3, y: 2 },
+                { x: 3, y: 4 },
+            ],
+            runs: [
+                [1, 3, 0],
+                [5, 1, -1],
+            ],
+        },
+    ];
     a.nextObjectId = 12;
     a.nextThingId = 20;
     a.things[0].label = 'Exterior door';
@@ -85,6 +104,7 @@ test('an exported editor header carries explicit group membership, without rewri
     assert.equal(extra.nextThingId, 20);
     assert.deepEqual(extra.things[0].fields, a.things[0].fields);
     // Same header shape used by the server when reopening the last export.
-    const reopened = Area.fromJSON({ ...a.toJSON(), groups: extra.groups });
+    const reopened = Area.fromJSON({ ...a.toJSON(), groups: extra.groups, paintCurves: extra.paintCurves });
     assert.deepEqual(reopened.groups, a.groups);
+    assert.deepEqual(reopened.paintCurves, a.paintCurves);
 });

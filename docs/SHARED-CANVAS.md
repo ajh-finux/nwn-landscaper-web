@@ -70,3 +70,45 @@ selected placed object and Delete removes it through shared commands. The G/R/S
 local transform handles stay inactive while sharing. Starting a host commits any
 active local transform first; joining cancels a pending local transform before
 accepting the authoritative snapshot.
+
+## Filled spline shapes
+
+Choose **Paint → Road / filled shape → New curve**, then **Filled freeform**,
+**Filled rectangle**, or **Filled ellipse**. Freeform starts with corner nodes
+(click three or more positions); rectangle and ellipse use two opposite corners.
+Choose a paint texture. The closed outline and selected texture preview are local
+to your controller: the preview shades the real terrain, without changing its
+height, palette, or paint. An unavailable texture image uses a muted coverage
+tint. Original-ground inspection takes precedence. Buildings remain visible above
+the ground and do not carve holes in the painted footprint.
+
+Drag a node, handle, or boundary segment; use **Corner** or **Smooth** to change
+the node's handles. Double-click a boundary or use **Add node** to subdivide even
+the closing segment; use **Remove node** to remove the selected node. Toggle
+**Move whole shape** and drag an outline or node to translate the draft. Select
+**Apply** to publish one undoable operation. **Cancel**, **Close**, or Escape
+discard an unapplied draft. After Apply the shape stays selected. Reopen saved
+shapes through Select mode or the curve list. **Delete** removes the selected
+record and restores the ground it still owns; **Repaint** explicitly reclaims
+manual clips in its footprint. Ordinary reshape/move/texture edits preserve
+manual clips in the retained footprint. Later authored curves cover earlier
+ones, and deleting an overlapping curve reveals the surviving layer or clean
+underlay. All controllers share chronological Undo/Redo.
+
+Shapes need 3–128 nodes (roads retain their existing 2–48 range). A closed
+outline must be simple and inside the map: crossing, overlapping, degenerate
+edges and holes are not supported. Curves flatten to at most 4,096 segments at
+a target chord tolerance of 0.625/64 metres. The fill includes boundary samples
+on the 0.625-metre ground lattice; rendering blends neighbouring samples.
+The shape's footprint is limited by the map grid, not the road's 100,000-sample
+limit. A 32 × 32 tile map can therefore use all 263,169 samples in one shape.
+The relay caps command inputs at 256 KiB and acknowledgements at 8 MiB.
+A 128-node shape sends only coordinates and texture/identity, not samples.
+The host measures the UTF-8 snapshot plus patch and result before publishing
+a fill-related edit; an oversized result is rolled back without consuming an
+undo step. Material-only patches omit unchanged heights to reduce size.
+Exceptionally fragmented underlays or very large map metadata can still hit
+the wire limit; simplify fragmentation or map metadata before retrying.
+Saved records carry the existing curve identity/version and runs, plus
+`fill: true`; old open-road records are unchanged. Native export/editor
+round-trip uses the existing paint-curve JSON preservation path.

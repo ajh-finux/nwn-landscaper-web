@@ -6,15 +6,16 @@ import { SPACING } from './area.js';
 import { paintRadius, visitPaintSamples } from './tools.js';
 
 export const MAX_ANCHORS = 48;
+export const MAX_FILL_ANCHORS = 128;
 const vec = p => new Vector2(p.x, p.y);
 const clamp = (v, max) => Math.max(0, Math.min(max, v));
 
 // Automatic handles follow the centripetal Catmull–Rom tangent at each anchor.
 // Manually positioned handles are offsets, so moving an anchor carries its handles.
-export function handles(anchors, i) {
+export function handles(anchors, i, fill = false) {
     const p = vec(anchors[i]),
-        prev = vec(anchors[Math.max(0, i - 1)]),
-        next = vec(anchors[Math.min(i + 1, anchors.length - 1)]);
+        prev = vec(anchors[fill ? (i + anchors.length - 1) % anchors.length : Math.max(0, i - 1)]),
+        next = vec(anchors[fill ? (i + 1) % anchors.length : Math.min(i + 1, anchors.length - 1)]);
     const a = Math.sqrt(prev.distanceTo(p)),
         b = Math.sqrt(next.distanceTo(p));
     const tangent = new Vector2();
@@ -24,22 +25,28 @@ export function handles(anchors, i) {
     return { incoming: offset('incoming', -a / 3), outgoing: offset('outgoing', b / 3) };
 }
 
-function segment(anchors, i) {
-    return new CubicBezierCurve(vec(anchors[i]), handles(anchors, i).outgoing, handles(anchors, i + 1).incoming, vec(anchors[i + 1]));
+function segment(anchors, i, fill = false) {
+    const next = (i + 1) % anchors.length;
+    return new CubicBezierCurve(
+        vec(anchors[i]),
+        handles(anchors, i, fill).outgoing,
+        handles(anchors, next, fill).incoming,
+        vec(anchors[next]),
+    );
 }
 
-export function sampleCurve(anchors, spacing, area) {
+export function sampleCurve(anchors, spacing, area, fill = false) {
     if (!anchors.length) return [];
     const points = [{ x: anchors[0].x, y: anchors[0].y, segment: 0, t: 0 }];
-    for (let i = 0; i < anchors.length - 1; i++) {
-        const c = segment(anchors, i);
+    for (let i = 0; i < anchors.length - (fill ? 0 : 1); i++) {
+        const c = segment(anchors, i, fill);
         // A cubic's derivative is a blend of three times its control-polygon edges.
         const longest = Math.max(c.v0.distanceTo(c.v1), c.v1.distanceTo(c.v2), c.v2.distanceTo(c.v3));
         const steps = Math.max(1, Math.ceil((3 * longest) / spacing));
         if (points.length + steps > 16384) throw new Error('Curve too long. Use a shorter section.');
         for (let j = 1; j <= steps; j++) {
             const p = c.getPoint(j / steps);
-            points.push({ x: clamp(p.x, area.sizeX), y: clamp(p.y, area.sizeY), segment: i, t: j / steps });
+            points.push({ x: fill ? p.x : clamp(p.x, area.sizeX), y: fill ? p.y : clamp(p.y, area.sizeY), segment: i, t: j / steps });
         }
     }
     return points;
@@ -48,10 +55,10 @@ export function sampleCurve(anchors, spacing, area) {
 const offset = (p, origin) => ({ x: p.x - origin.x, y: p.y - origin.y });
 
 // de Casteljau subdivision inserts an anchor without moving the existing path.
-export function insertAnchor(anchors, i, t) {
-    const c = segment(anchors, i);
+export function insertAnchor(anchors, i, t, fill = false) {
+    const c = segment(anchors, i, fill);
     const fixed = anchors.map((p, k) => {
-        const h = handles(anchors, k);
+        const h = handles(anchors, k, fill);
         return { x: p.x, y: p.y, incoming: offset(h.incoming, p), outgoing: offset(h.outgoing, p) };
     });
     const a = c.v0.clone().lerp(c.v1, t),
@@ -61,15 +68,18 @@ export function insertAnchor(anchors, i, t) {
         right = b.lerp(d, t),
         p = left.clone().lerp(right, t);
     fixed[i].outgoing = offset(a, c.v0);
-    fixed[i + 1].incoming = offset(d, c.v3);
+    fixed[(i + 1) % fixed.length].incoming = offset(d, c.v3);
     fixed.splice(i + 1, 0, { x: p.x, y: p.y, incoming: offset(left, p), outgoing: offset(right, p) });
     return fixed;
 }
 
 const identifier = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id);
 const between = (n, low, high) => Number.isFinite(n) && n >= low && n <= high;
-export function validateAnchors(a, anchors) {
-    if (!Array.isArray(anchors) || anchors.length < 2 || anchors.length > MAX_ANCHORS) throw new Error('A curve needs 2–48 anchors');
+export function validateAnchors(a, anchors, fill = false) {
+    const min = fill ? 3 : 2,
+        max = fill ? MAX_FILL_ANCHORS : MAX_ANCHORS;
+    if (!Array.isArray(anchors) || anchors.length < min || anchors.length > max)
+        throw new Error(`A ${fill ? 'filled shape' : 'curve'} needs ${min}–${max} anchors`);
     return anchors.map(p => {
         if (!between(p?.x, 0, a.sizeX) || !between(p?.y, 0, a.sizeY)) throw new Error('Curve anchor outside the area');
         const out = { x: p.x, y: p.y };
@@ -81,6 +91,124 @@ export function validateAnchors(a, anchors) {
         }
         return out;
     });
+}
+
+// Flatten each closed cubic to a deterministic polygon. Bound the deviation
+// from its chord and the control polygon's excess length (including backtracking).
+// This polygon is also used for the on-map preview and the authoritative fill.
+export function filledOutline(a, anchors) {
+    anchors = validateAnchors(a, anchors, true);
+    const eps = 1e-7,
+        tolerance = SPACING / 64,
+        points = [{ ...anchors[0], segment: 0, t: 0 }];
+    function flatten(p, q, r, s, index, t0, t1, depth) {
+        const chord = p.distanceTo(s);
+        const excess = p.distanceTo(q) + q.distanceTo(r) + r.distanceTo(s) - chord;
+        const deviation =
+            chord < eps
+                ? Math.max(p.distanceTo(q), p.distanceTo(r))
+                : Math.max(
+                      Math.abs((s.x - p.x) * (q.y - p.y) - (s.y - p.y) * (q.x - p.x)),
+                      Math.abs((s.x - p.x) * (r.y - p.y) - (s.y - p.y) * (r.x - p.x)),
+                  ) / chord;
+        if (depth >= 2 && deviation <= tolerance && excess <= tolerance) {
+            if (points.length >= 4097) throw new Error('Filled shape outline too complex (4096 segments)');
+            points.push({ x: s.x, y: s.y, segment: index, t: t1 });
+            return;
+        }
+        if (depth >= 16) throw new Error('Filled shape outline too complex');
+        const pq = p.clone().lerp(q, 0.5),
+            qr = q.clone().lerp(r, 0.5),
+            rs = r.clone().lerp(s, 0.5);
+        const left = pq.clone().lerp(qr, 0.5),
+            right = qr.clone().lerp(rs, 0.5),
+            mid = left.clone().lerp(right, 0.5);
+        const t = (t0 + t1) / 2;
+        flatten(p, pq, left, mid, index, t0, t, depth + 1);
+        flatten(mid, right, rs, s, index, t, t1, depth + 1);
+    }
+    for (let i = 0; i < anchors.length; i++) {
+        const c = segment(anchors, i, true);
+        if (c.v0.distanceTo(c.v3) < eps) throw new Error('Filled shape has duplicate neighbouring anchors');
+        flatten(c.v0, c.v1, c.v2, c.v3, i, 0, 1, 0);
+    }
+    const n = points.length - 1;
+    const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const within = (p, q, r) =>
+        r.x >= Math.min(p.x, q.x) - eps &&
+        r.x <= Math.max(p.x, q.x) + eps &&
+        r.y >= Math.min(p.y, q.y) - eps &&
+        r.y <= Math.max(p.y, q.y) + eps;
+    const on = (p, q, r) => Math.abs(cross(p, q, r)) <= eps && within(p, q, r);
+    let twiceArea = 0;
+    for (let i = 0; i < n; i++) {
+        const p = points[i],
+            q = points[i + 1],
+            prev = points[(i + n - 1) % n];
+        if (p.x < -eps || p.y < -eps || p.x > a.sizeX + eps || p.y > a.sizeY + eps)
+            throw new Error('Filled shape outline outside the area');
+        if (Math.hypot(q.x - p.x, q.y - p.y) < eps || on(p, q, prev) || on(prev, p, q))
+            throw new Error('Filled shape has a degenerate or overlapping edge');
+        twiceArea += p.x * q.y - q.x * p.y;
+        for (let j = i + 2; j < n; j++) {
+            if (i === 0 && j === n - 1) continue;
+            const r = points[j],
+                s = points[j + 1];
+            if (
+                Math.max(p.x, q.x) < Math.min(r.x, s.x) - eps ||
+                Math.max(r.x, s.x) < Math.min(p.x, q.x) - eps ||
+                Math.max(p.y, q.y) < Math.min(r.y, s.y) - eps ||
+                Math.max(r.y, s.y) < Math.min(p.y, q.y) - eps
+            )
+                continue;
+            if (
+                on(p, q, r) ||
+                on(p, q, s) ||
+                on(r, s, p) ||
+                on(r, s, q) ||
+                (cross(p, q, r) * cross(p, q, s) < 0 && cross(r, s, p) * cross(r, s, q) < 0)
+            )
+                throw new Error('Filled shape outline intersects itself');
+        }
+    }
+    if (Math.abs(twiceArea) < SPACING ** 2) throw new Error('Filled shape has too little interior');
+    return points;
+}
+
+// Scanline parity on the ground lattice, including the boundary. Object
+// footprints are deliberately irrelevant; this changes material samples only.
+export function filledSamples(a, anchors, outline = filledOutline(a, anchors)) {
+    const covered = new Set(),
+        eps = 1e-7;
+    const ymin = Math.min(...outline.map(p => p.y)),
+        ymax = Math.max(...outline.map(p => p.y));
+    for (let j = Math.max(0, Math.ceil((ymin - eps) / SPACING)); j <= Math.min(a.ny - 1, Math.floor((ymax + eps) / SPACING)); j++) {
+        const y = j * SPACING,
+            crossings = [];
+        const span = (lo, hi) => {
+            for (let i = Math.max(0, Math.ceil((lo - eps) / SPACING)); i <= Math.min(a.nx - 1, Math.floor((hi + eps) / SPACING)); i++) {
+                covered.add(j * a.nx + i);
+                // The area grid itself bounds the filled footprint (at most 513 × 513 samples).
+            }
+        };
+        for (let k = 1; k < outline.length; k++) {
+            const p = outline[k - 1],
+                q = outline[k];
+            if (Math.abs(p.y - q.y) < eps) {
+                if (Math.abs(y - p.y) < eps) span(Math.min(p.x, q.x), Math.max(p.x, q.x));
+                continue;
+            }
+            if (y >= Math.min(p.y, q.y) - eps && y <= Math.max(p.y, q.y) + eps) {
+                const x = p.x + ((y - p.y) * (q.x - p.x)) / (q.y - p.y);
+                span(x, x);
+                if (p.y > y !== q.y > y) crossings.push(x);
+            }
+        }
+        crossings.sort((x, y) => x - y);
+        for (let i = 0; i + 1 < crossings.length; i += 2) span(crossings[i], crossings[i + 1]);
+    }
+    if (!covered.size) throw new Error('Filled shape contains no ground samples');
+    return covered;
 }
 
 // One compact shared brush command produces one global undo step. All work and
@@ -97,20 +225,29 @@ export function prepareCurve(a, c, textureIndex) {
     if ((old?.version ?? null) !== base || ((deleting || repainting) && (!old || !identifier(base))))
         throw new Error('This curve changed. Reopen it to edit the current version.');
     if (!old && a.paintCurves.length >= 128) throw new Error('This area already has 128 editable curves');
-    const anchors = deleting || repainting ? [] : validateAnchors(a, c.curve.anchors);
+    if (c.curve.fill !== undefined && c.curve.fill !== true) throw new Error('Invalid curve fill mode');
+    if ((deleting || repainting) && c.curve.fill !== undefined) throw new Error('Unexpected fill mode for saved footprint action');
+    const fill = c.curve.fill === true;
+    const radius = fill ? 1 : c.radius,
+        strength = fill ? 1 : c.strength;
+    if (old && !deleting && !repainting && !!old.fill !== fill)
+        throw new Error('Cannot change a saved curve between road and filled shape');
+    const anchors = deleting || repainting ? [] : validateAnchors(a, c.curve.anchors, fill);
     if (
         !deleting &&
         !repainting &&
         old &&
         old.texture === c.texture &&
-        old.radius === c.radius &&
-        old.strength === c.strength &&
+        old.radius === radius &&
+        old.strength === strength &&
         JSON.stringify(old.anchors) === JSON.stringify(anchors)
     )
         return Object.assign(() => {}, { noop: true });
     const covered = new Set();
-    if (!deleting && !repainting) {
-        const core = paintRadius(c.radius, c.strength);
+    if (!deleting && !repainting && fill) {
+        for (const k of filledSamples(a, anchors)) covered.add(k);
+    } else if (!deleting && !repainting) {
+        const core = paintRadius(radius, strength);
         const points = sampleCurve(anchors, Math.min(2.5, core), a);
         if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000)
             throw new Error('Curve too large. Use a shorter or narrower section.');
@@ -137,7 +274,7 @@ export function prepareCurve(a, c, textureIndex) {
             start < end ||
             count < 1 ||
             start + count > a.materials.length ||
-            length > 100000
+            length > (old.fill ? a.materials.length : 100000)
         )
             throw new Error('Invalid saved curve footprint');
         end = start + count;
@@ -169,7 +306,7 @@ export function prepareCurve(a, c, textureIndex) {
                 start < last ||
                 count < 1 ||
                 start + count > a.materials.length ||
-                total > 100000 ||
+                total > (curve.fill ? a.materials.length : 100000) ||
                 !Number.isInteger(under) ||
                 under < -1 ||
                 under >= a.palette.length ||
@@ -191,7 +328,7 @@ export function prepareCurve(a, c, textureIndex) {
         // The saved runs are the exact footprint, including adopted roads with
         // mixed materials and manual-paint holes. Do not sample a new footprint
         // or promote this curve above its crossing roads.
-        if (!previous.size) throw new Error('This road has no saved paint footprint');
+        if (!previous.size) throw new Error('This curve has no saved paint footprint');
         const runs = [],
             materials = [];
         for (const [k, { under, owned }] of previous) {
@@ -239,8 +376,9 @@ export function prepareCurve(a, c, textureIndex) {
             version,
             ...(old?.name ? { name: old.name } : {}),
             anchors,
-            radius: c.radius,
-            strength: c.strength,
+            ...(fill ? { fill: true } : {}),
+            radius,
+            strength,
             texture: c.texture,
             runs,
         };

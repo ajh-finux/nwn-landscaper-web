@@ -281,7 +281,7 @@
                     <h3>Textures</h3>
                     <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button></div>
                     <div id="sharedCurvePanel" hidden>
-                        <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road options</button>
+                        <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road / filled shape</button>
                     </div>
                     <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
                     <div id="roadReshapePanel" hidden>
@@ -300,13 +300,15 @@
                     <button type="button" id="thingDelete" class="danger" hidden>Delete it</button>
                 </section>
                 <section id="paintCurveTools" class="side-panel right" hidden>
-                    <h3>Road options</h3>
-                    <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button><button id="paintCurveRepaint" type="button" disabled>Repaint</button><button id="paintCurveDelete" type="button" class="danger" disabled>Delete road</button></div>
-                    <label>Road <select id="paintCurveList"></select></label>
-                    <label>Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
-                    <label>Road material <select id="paintCurveMaterial"></select></label>
+                    <h3>Road / filled shape</h3>
+                    <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply</button><button id="paintCurveCancel" type="button">Cancel</button><button id="paintCurveRepaint" type="button" disabled>Repaint</button><button id="paintCurveDelete" type="button" class="danger" disabled>Delete</button><button id="paintCurveClose" type="button">Close</button></div>
+                    <label>Saved curve <select id="paintCurveList"></select></label>
+                    <label>New curve <select id="paintCurveKind"><option value="road">Open road</option><option value="freeform">Filled freeform</option><option value="rectangle">Filled rectangle</option><option value="ellipse">Filled ellipse</option></select></label>
+                    <label id="paintCurveWidthLabel">Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
+                    <label>Ground material <select id="paintCurveMaterial"></select></label>
                     <div class="chips"><button id="paintCurveAddNode" type="button">Add node</button><button id="paintCurveRemoveNode" type="button">Remove node</button></div>
-                    <p class="note">Use Add node or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node (Shift+Delete) takes out the selected anchor. Enter applies; Escape discards the draft. Delete road (Delete or Backspace) removes the saved road and restores its owned paint. Repaint restores the saved footprint without changing its shape or crossing order. It replaces manual paint within the footprint and keeps that paint underneath for later move or deletion. Apply or cancel draft changes first. In Paint, click ground to extend a new road.</p>
+                    <div id="paintCurveShapeActions" class="chips" hidden><button id="paintCurveMove" type="button" aria-pressed="false">Move whole shape</button><button id="paintCurveCorner" type="button">Corner</button><button id="paintCurveSmooth" type="button">Smooth</button></div>
+                    <p class="note">Filled freeform: click 3–128 outline nodes; rectangle or ellipse: click opposite bounding corners. The chosen texture previews on the actual ground, with a cyan outline; buildings do not clip the fill. If the image is unavailable, the preview uses a muted tint. Move whole shape: toggle then drag its outline. Corner makes a sharp node; Smooth restores automatic handles. Use Add node or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node (Shift+Delete) takes out the selected anchor. Enter applies; Escape discards the draft. Delete (Delete or Backspace) removes the saved curve and restores its owned paint. Repaint restores the saved footprint without changing its shape or crossing order. It replaces manual paint within the footprint and keeps that paint underneath for later move or deletion. Apply or cancel draft changes first. In Paint, click ground to extend a new road or freeform outline. Filled shapes ignore road width and strength. Invalid outlines turn red.</p>
                 </section>
             </div>
             <aside id="canvasPanel" hidden>
