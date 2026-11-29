@@ -11,6 +11,7 @@
 import { THING_COLOURS } from './thingcolours.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { cameraBounds, EDITOR_DEFAULTS } from './editor-settings.js';
 import { SPACING, TILE, VOID_BELOW, WALKABLE_NZ } from './area.js';
 import { fogRange } from './atmosphere.js';
 import { shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
@@ -433,6 +434,13 @@ export class View {
         return request.ready;
     }
 
+    /** Set local zoom bounds without moving the camera or changing its target. */
+    setEditorCamera(preferences = EDITOR_DEFAULTS) {
+        this.editorCamera = preferences;
+        const size = this.area ? Math.max(this.area.sizeX, this.area.sizeY) : 0;
+        Object.assign(this.controls, cameraBounds(preferences, size));
+    }
+
     frame() {
         const { sizeX: sx, sizeY: sy } = this.area,
             s = Math.max(sx, sy);
@@ -440,8 +448,7 @@ export class View {
         const mid = this.area.heightAt(sx / 2, sy / 2);
         this.controls.target.set(sx / 2, mid, sy / 2);
         this.camera.position.set(sx / 2, mid + s * 0.95, sy / 2 + s * 1.15);
-        this.controls.minDistance = 1;
-        this.controls.maxDistance = s * 3 + 100;
+        this.setEditorCamera(this.editorCamera);
         this.controls.update();
     }
 

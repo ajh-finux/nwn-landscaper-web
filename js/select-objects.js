@@ -7,6 +7,7 @@ import { $, say } from './dom.js';
 import { bindings, textFocus } from './keybindings.js';
 import { focusSelection } from './focus-selection.js';
 import { precisionDelta, precisionStep } from './selection-precision.js';
+import { writeSelectionDefaults } from './editor-settings.js';
 import { groupPose, groupFor, groupIdsFor } from './persistent-groups.js';
 import { matchKey, matchingObjects, renderedObjectIds } from './select-match.js';
 
@@ -317,6 +318,7 @@ export function selectObjects(ctx, submit, changeMode) {
             return { dx: NaN, dy: NaN, error: err.message };
         }
     }
+    const hasPreview = () => pending || !!gesture || Number(east.value) !== 0 || Number(north.value) !== 0 || degrees() !== 0;
     const hasDelta = () => {
         const d = delta();
         return d.dx !== 0 || d.dy !== 0 || degrees() !== 0;
@@ -599,6 +601,16 @@ export function selectObjects(ctx, submit, changeMode) {
         active,
         refresh,
         clear,
+        get hasPreview() {
+            return hasPreview();
+        },
+        applyDefaults(p) {
+            if (hasPreview()) throw new Error('Apply or cancel the active selection preview before changing defaults.');
+            const changed = shape.value !== p.shape;
+            writeSelectionDefaults({ shape, operation, match, axis: moveAxis, snap: gridSnap, spacing: gridSpacing, nudge: nudgeStep }, p);
+            if (changed) shape.onchange();
+            else refresh();
+        },
         pickLine,
         menuFor,
         removeSelection,

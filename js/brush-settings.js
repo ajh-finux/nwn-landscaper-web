@@ -108,11 +108,16 @@ export function initBrushSettings({ tools, tool, size, strength, show, store, as
     const picker = $('brushPreset'),
         remove = $('brushPresetDelete'),
         status = $('brushPresetStatus');
-    let key = null;
+    let key = null,
+        ceiling = +size.max,
+        lastSaved = true,
+        displayed = null;
     const read = () => ({ size: +size.value, strength: +strength.value });
+    const maxSize = (limit = ceiling, id = tool()) => Math.min(limit, model.maxSize(id));
     function persist() {
         if (!key) return false;
         const saved = store.set(key, model.serialize());
+        lastSaved = saved;
         if (!saved) status.textContent = 'Settings apply for this page; browser storage is unavailable.';
         return saved;
     }
@@ -123,13 +128,26 @@ export function initBrushSettings({ tools, tool, size, strength, show, store, as
         remove.disabled = !selected;
     }
     function apply(value) {
-        size.max = String(model.maxSize(tool()));
-        size.value = value.size;
+        size.max = String(maxSize());
+        size.value = Math.min(maxSize(), value.size);
         strength.value = value.strength;
+        displayed = { tool: tool(), ...read() };
         show();
     }
     const remember = id => {
-        if (model.set(id, read())) persist();
+        const value = read(),
+            previous = model.get(id);
+        const limit = maxSize(ceiling, id);
+        if (value.size > limit) {
+            size.value = limit;
+            value.size = limit;
+        }
+        if (displayed?.tool === id && displayed.size === value.size && displayed.strength === value.strength) return;
+        // A strength-only change while the radius is capped must not erase its remembered size.
+        const shown = displayed?.tool === id ? displayed.size : Math.min(limit, previous.size);
+        const remembered = value.size === shown ? previous.size : value.size;
+        displayed = { tool: id, ...value };
+        if (model.set(id, { ...value, size: remembered })) persist();
     };
     picker.onchange = () => {
         const value = model.preset(tool(), picker.value);
@@ -167,6 +185,26 @@ export function initBrushSettings({ tools, tool, size, strength, show, store, as
     render();
     return {
         remember,
+        current: read,
+        maxSize,
+        saved: () => lastSaved,
+        setCeiling(value) {
+            const before = read();
+            ceiling = value;
+            apply(model.get(tool()));
+            if (read().size !== before.size) size.dispatchEvent?.(new Event('input'));
+        },
+        setCurrent(value, { keepSize = false } = {}) {
+            const before = read();
+            if (!keepSize && (!Number.isFinite(value.size) || value.size < +size.min || value.size > maxSize()))
+                throw new Error(`Brush radius must be ${size.min}–${maxSize()} m for this tool.`);
+            const next = keepSize ? { ...value, size: model.get(tool()).size } : value;
+            const changed = model.set(tool(), next);
+            apply(model.get(tool()));
+            if (changed) persist();
+            if (read().size !== before.size) size.dispatchEvent?.(new Event('input'));
+            if (read().strength !== before.strength) strength.dispatchEvent?.(new Event('input'));
+        },
         select() {
             apply(model.get(tool()));
             render();
@@ -177,6 +215,8 @@ export function initBrushSettings({ tools, tool, size, strength, show, store, as
             if (next === key) return;
             if (key) remember(tool());
             key = next;
+            displayed = null;
+            lastSaved = true;
             const valid = model.load(store.get(key));
             apply(model.get(tool()));
             render();

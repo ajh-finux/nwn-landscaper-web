@@ -407,3 +407,51 @@ for (const host of [true, false]) {
         );
     });
 }
+
+test('gear preview guard distinguishes a clean saved road from active, dirty, new and pending drafts', async () => {
+    const f = fixture(),
+        before = structuredClone(f.a.toJSON());
+    assert.equal(f.editor.hasPreview, false);
+    assert.equal(f.editor.open('north'), true);
+    assert.equal(f.editor.hasPreview, false);
+    f.editor.down(f.event(5, 20), { x: 5, y: 20 });
+    assert.equal(f.editor.hasPreview, true);
+    f.editor.release();
+    assert.equal(f.editor.hasPreview, false);
+    $('paintCurveAddNode').onclick();
+    assert.equal(f.editor.hasPreview, true);
+    assert.deepEqual(f.a.toJSON(), before);
+    f.editor.reset();
+    assert.equal(f.editor.hasPreview, false);
+    f.editor.open('north');
+    assert.equal(f.editor.hasPreview, false);
+    f.ctx.strengthIn.value = 0.5;
+    assert.equal(f.editor.hasPreview, true);
+    f.editor.reset();
+    $('btnPaintCurve').onclick();
+    assert.equal(f.editor.hasPreview, false);
+    f.editor.down(f.event(8, 8), { x: 8, y: 8 });
+    f.editor.release();
+    assert.equal(f.editor.hasPreview, true);
+    f.editor.reset();
+    assert.equal(f.editor.hasPreview, false);
+    assert.deepEqual(f.a.toJSON(), before);
+    assert.equal(f.sent.length, 0);
+
+    let resolve;
+    const pending = paintCurveEditor(
+        f.ctx,
+        () =>
+            new Promise(r => {
+                resolve = r;
+            }),
+    );
+    f.ctx.selectTool('select');
+    pending.open('north');
+    assert.equal(pending.hasPreview, false);
+    $('paintCurveApply').onclick();
+    assert.equal(pending.hasPreview, true);
+    resolve();
+    await Promise.resolve();
+    assert.equal(pending.hasPreview, false);
+});

@@ -10,7 +10,8 @@ const tools = {
     smooth: { label: 'Smooth' },
     paint: { label: 'Paint' },
     ramp: { label: 'Ramp' },
-    pullRoad: { label: 'Pull' },
+    pullRoad: { label: 'Pull road' },
+    pullStream: { label: 'Pull stream' },
 };
 
 test('each tool keeps independent size and strength; defaults stay untouched and presets are tool-local', () => {
@@ -55,7 +56,7 @@ test('stored values are clamped to actual slider bounds and malformed data canno
     assert.equal(brushStorageKey({ team: true, user: 'alice', viewing: 'bob' }), 'landscaper.brush.alice');
 });
 
-function fixture({ storageAvailable = true } = {}) {
+function fixture({ storageAvailable = true, max = '30' } = {}) {
     const saved = new Map(),
         writes = [];
     const store = {
@@ -66,7 +67,7 @@ function fixture({ storageAvailable = true } = {}) {
             return storageAvailable;
         },
     };
-    const size = { value: 6, defaultValue: '6', min: '0.5', max: '50' },
+    const size = { value: 6, defaultValue: '6', min: '0.5', max },
         strength = { value: 0.5, defaultValue: '0.5', min: '0.05', max: '1' };
     let tool = 'raise',
         settings,
@@ -182,7 +183,7 @@ test('default brush settings retain six metres and support presets up to 50 metr
 });
 
 test('geometry tools retain their explicit smaller limit without shrinking the terrain slider', () => {
-    const f = fixture();
+    const f = fixture({ max: '50' });
     f.settings.load({ team: false });
     f.size.value = 50;
     f.show();
@@ -212,4 +213,64 @@ test('configured brush limits can lower but never exceed the hard radius cap', (
     assert.equal(settings.preset('raise', 'Wide').size, 50);
     const smaller = new BrushSettings({ tools: ['raise'], limits: { size: [0.5, 20], strength: [0.05, 1] } });
     assert.equal(smaller.maxSize('raise'), 20);
+});
+
+test('a personal ceiling clamps the display without destroying wider remembered brushes or presets', async () => {
+    const f = fixture({ max: '50' });
+    f.settings.load({ team: true, user: 'alice' });
+    f.settings.setCurrent({ size: 45, strength: 0.75 });
+    await $('brushPresetSave').onclick();
+    f.settings.setCeiling(10);
+    assert.equal(f.size.value, 10);
+    assert.equal(f.size.max, '10');
+    f.switchTool('smooth');
+    f.switchTool('raise');
+    assert.equal(f.size.value, 10);
+    $('brushPreset').value = 'Fine';
+    $('brushPreset').onchange();
+    assert.equal(f.size.value, 10);
+    f.settings.setCeiling(50);
+    assert.equal(f.size.value, 45);
+    const data = JSON.parse(f.saved.get('landscaper.brush.alice'));
+    assert.equal(data.presets.raise.Fine.size, 45);
+    assert.equal(data.tools.raise.size, 45);
+    f.settings.setCurrent({ size: 50, strength: 0.5 });
+    assert.equal(f.size.value, 50);
+});
+
+test('personal ceiling combines with each tool maximum across switching, presets and direct settings input', async () => {
+    const f = fixture({ max: '50' });
+    f.settings.load({ team: true, user: 'alice' });
+    f.settings.setCurrent({ size: 40, strength: 0.75 });
+    await $('brushPresetSave').onclick();
+    for (const tool of ['ramp', 'pullRoad', 'pullStream']) {
+        f.switchTool(tool);
+        assert.equal(f.size.max, '25');
+        assert.equal(f.settings.maxSize(50), 25);
+        assert.throws(() => f.settings.setCurrent({ size: 40, strength: 0.5 }), /25 m/);
+        f.settings.setCurrent({ size: 24, strength: 0.5 });
+        await $('brushPresetSave').onclick();
+        f.settings.setCeiling(10);
+        assert.equal(f.size.max, '10');
+        assert.equal(f.size.value, 10);
+        f.settings.setCurrent({ size: 10, strength: 0.8 }, { keepSize: true });
+        f.settings.setCeiling(50);
+        assert.equal(f.size.max, '25');
+        assert.equal(f.size.value, 24);
+        assert.equal(f.strength.value, 0.8);
+    }
+    f.settings.setCeiling(10);
+    f.switchTool('raise');
+    assert.equal(f.size.max, '10');
+    assert.equal(f.size.value, 10);
+    f.strength.value = 0.9;
+    f.show();
+    f.settings.setCeiling(50);
+    assert.equal(f.size.max, '50');
+    assert.equal(f.size.value, 40);
+    const data = JSON.parse(f.saved.get('landscaper.brush.alice'));
+    assert.equal(data.tools.raise.size, 40);
+    assert.equal(data.tools.raise.strength, 0.9);
+    assert.equal(data.presets.raise.Fine.size, 40);
+    for (const tool of ['ramp', 'pullRoad', 'pullStream']) assert.equal(data.presets[tool].Fine.size, 24);
 });

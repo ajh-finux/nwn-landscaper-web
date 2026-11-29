@@ -380,6 +380,9 @@ export function paintCurveEditor(ctx, submit) {
         move,
         selectMaterial,
         refreshDelete,
+        get hasPreview() {
+            return enabled && (!!pending || !!drag || (anchors.length > 0 && (!id || draftSignature() !== loadedDraft)));
+        },
         get dragging() {
             return !!drag;
         },

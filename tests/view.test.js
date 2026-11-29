@@ -147,7 +147,43 @@ test('imported base preview affects only an imported layer zero and keeps other 
     assert.match(shaderFor([4]).fragmentShader, /return texture\(uTex, vec3\(uv, layer\)\)/);
 });
 
-test('framing keeps its pose and both wheel and keyboard zoom clamp at one metre', () => {
+test('camera preferences keep the pose and apply to keyboard and OrbitControls wheel zoom', async () => {
+    const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+    const handlers = new Map();
+    const root = { addEventListener() {}, removeEventListener() {} };
+    const element = {
+        style: {},
+        ownerDocument: root,
+        getRootNode: () => root,
+        addEventListener: (name, handler) => handlers.set(name, handler),
+        removeEventListener: name => handlers.delete(name),
+    };
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 4000);
+    camera.position.set(3, 4, 12);
+    const controls = new OrbitControls(camera, element);
+    const view = Object.assign(Object.create(View.prototype), { camera, controls, area: { sizeX: 320, sizeY: 320 } });
+    const before = camera.position.toArray(),
+        target = controls.target.toArray();
+    view.setEditorCamera({ near: 2, far: 25, wheel: 2 });
+    assert.deepEqual(camera.position.toArray(), before);
+    assert.deepEqual(controls.target.toArray(), target);
+    assert.equal(controls.zoomSpeed, 2);
+    assert.equal(camera.near, 0.5);
+    assert.equal(camera.far, 4000);
+    view.zoomBy(0.001);
+    assert.ok(Math.abs(controls.getDistance() - 2) < 1e-9);
+    view.zoomBy(1000);
+    assert.ok(Math.abs(controls.getDistance() - 25) < 1e-9);
+    const wheel = deltaY => handlers.get('wheel')({ deltaY, deltaMode: 0, preventDefault() {}, ctrlKey: false });
+    wheel(-10000);
+    assert.ok(Math.abs(controls.getDistance() - 2) < 1e-9);
+    wheel(10000);
+    assert.ok(Math.abs(controls.getDistance() - 25) < 1e-9);
+    controls.dispose();
+});
+
+test('framing keeps its pose and both wheel and keyboard zoom clamp at one metre', async () => {
+    const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
     const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 4000);
     const handlers = new Map();
     const root = { addEventListener() {}, removeEventListener() {} };
@@ -161,7 +197,7 @@ test('framing keeps its pose and both wheel and keyboard zoom clamp at one metre
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2.05;
-    const view = { area: { sizeX: 80, sizeY: 40, heightAt: () => 5 }, camera, controls };
+    const view = Object.assign(Object.create(View.prototype), { area: { sizeX: 80, sizeY: 40, heightAt: () => 5 }, camera, controls });
     View.prototype.frame.call(view);
     const near = (a, b) => assert(Math.abs(a - b) < 1e-8, `${a} differs from ${b}`);
     const vectorNear = (a, b) => near(a.distanceTo(b), 0);

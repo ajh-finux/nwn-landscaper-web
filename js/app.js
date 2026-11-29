@@ -12,6 +12,7 @@ import { shared } from './canvas-state.js';
 import { bindings, textFocus } from './keybindings.js';
 import { initKeybindingSettings } from './keybindings-ui.js';
 import { initBrushSettings } from './brush-settings.js';
+import { initEditorSettings } from './editor-settings.js';
 import { initCanvas } from './canvas.js';
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
@@ -82,6 +83,7 @@ let area = null;
 let tool = 'raise';
 let keySettings = null;
 let brushSettings = null;
+let editorSettings = null;
 
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
@@ -572,6 +574,7 @@ async function loadMe() {
     } else engine.up = false; // no engine: stopped (503 from api()), or a plain file server (404)
     keySettings?.load(me);
     brushSettings?.load(me);
+    editorSettings?.load(me);
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
     showWho();
@@ -796,6 +799,13 @@ window.addEventListener('keydown', e => {
     else if (action.element) $(action.element).click();
 });
 keySettings = initKeybindingSettings();
+editorSettings = initEditorSettings({
+    view,
+    brush: brushSettings,
+    keys: keySettings,
+    store,
+    busy: () => !!currentStroke() || transformer.active || !!thingsTool.draft?.length,
+});
 
 // The area last open: from landscaper, or this browser if it couldn't take it.
 // (loadMe loads the texture library when the engine answers: showEngine)
@@ -844,6 +854,7 @@ if (!readOnly) await moveBrowserAreas();
 await initCanvas({
     ...editor,
     canvasReadOnly: () => readOnly,
+    editorSettings,
     thingsTool,
     setArea,
     refreshAll,

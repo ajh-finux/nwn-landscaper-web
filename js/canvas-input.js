@@ -318,6 +318,9 @@ export function canvasInput(ctx, send, sendTimed = send) {
         get timedDragging() {
             return isTimed();
         },
+        get hasPreview() {
+            return !!drag || !!paint || polygon.length > 0;
+        },
         get dragging() {
             return !!drag;
         },

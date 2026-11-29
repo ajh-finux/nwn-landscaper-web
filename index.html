@@ -49,6 +49,7 @@
             </div>
         </div>
         <div id="areaInfo"></div>
+        <button type="button" class="top-btn" id="btnEditorSettings" aria-label="Settings" title="Editor settings" aria-haspopup="dialog" aria-controls="editorSettingsDialog"><span aria-hidden="true">⚙</span> Settings</button>
         <button type="button" class="top-btn" id="btnKeybindings" title="Help and keybinding settings (F1)">Help / Keys</button>
         <button type="button" class="top-btn" id="btnCanvas">Shared canvas</button>
         <div class="menu" id="menuArea">
@@ -511,6 +512,44 @@
                 <button type="button" id="importGo" class="primary" disabled>Import</button>
             </div>
         </form>
+    </dialog>
+
+    <dialog id="editorSettingsDialog" aria-labelledby="editorSettingsTitle">
+        <h2 id="editorSettingsTitle">Editor settings</h2>
+        <p class="note">Personal preferences in this browser, not area settings or shared map limits.</p>
+        <fieldset>
+            <legend>Camera</legend>
+            <label>Nearest zoom (m) <input id="editorPref-near" type="number" min="1" max="2999" step="any"></label>
+            <label>Farthest zoom (m; blank = map-relative) <input id="editorPref-far" type="number" min="1" max="3000" step="any" placeholder="Automatic"></label>
+            <label>Wheel sensitivity <input id="editorPref-wheel" type="number" min="0.1" max="5" step="any"></label>
+            <p class="note">Shift+right-drag keeps the camera angle fixed while moving. Zoom bounds apply to the wheel and zoom keys. The farthest setting leaves room inside the existing clipping plane.</p>
+        </fieldset>
+        <fieldset>
+            <legend>Brush</legend>
+            <label>Radius ceiling (m) <input id="editorPref-ceiling" type="number" min="0.5" max="50" step="0.5"></label>
+            <label>Current tool radius (m) <input id="editorBrushRadius" type="number" min="0.5" max="50" step="0.5"></label>
+            <label>Current tool strength (0.05–1) <input id="editorBrushStrength" type="number" min="0.05" max="1" step="0.05"></label>
+            <p class="note">Size and strength are remembered per tool. The 50 m ceiling is a UI preference; road and stream tools may retain smaller limits. Brush shape painting is not supported.</p>
+            <button type="button" id="editorSettingsPresets">Go to current tool’s brush presets</button>
+        </fieldset>
+        <fieldset>
+            <legend>Selection defaults</legend>
+            <label>Shape <select id="editorPref-shape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
+            <label>Match <select id="editorPref-match"><option value="touching">Touching</option><option value="enclosed">Enclosed</option></select></label>
+            <label>Operation <select id="editorPref-operation"><option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
+            <label>Move axis <select id="editorPref-axis"><option value="free">Free</option><option value="east-west">East–West</option><option value="north-south">North–South</option></select></label>
+            <label><input id="editorPref-snap" type="checkbox"> Snap group reference to grid</label>
+            <label>Grid spacing (m) <input id="editorPref-spacing" type="number" min="0.1" max="100" step="any"></label>
+            <label>Nudge step (m) <input id="editorPref-nudge" type="number" min="0.1" max="100" step="any"></label>
+            <p class="note">Selection shapes select objects, not brush paint. Changes to defaults also set the contextual controls when applied. Contextual selection controls remain available. Joining curves is not supported.</p>
+        </fieldset>
+        <button type="button" id="editorSettingsKeys">Help / Keys</button>
+        <p id="editorSettingsStatus" role="status" aria-live="polite"></p>
+        <div class="dialog-buttons">
+            <button type="button" id="editorSettingsReset">Reset defaults</button>
+            <button type="button" id="editorSettingsApply" class="primary">Apply</button>
+            <button type="button" data-close="editorSettingsDialog">Close</button>
+        </div>
     </dialog>
 
     <dialog id="keybindingsDialog" aria-labelledby="keybindingsTitle">

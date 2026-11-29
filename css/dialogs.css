@@ -131,3 +131,33 @@ dialog div:where(.dialog-buttons) button.primary {
     padding: 12px 0;
     background: var(--panel);
 }
+
+#editorSettingsDialog {
+    width: min(540px, calc(100vw - 72px));
+    max-height: calc(100vh - 80px);
+    overflow: auto;
+}
+#editorSettingsDialog fieldset {
+    margin: 12px 0;
+    border: 1px solid var(--panel-2);
+    border-radius: 8px;
+}
+#editorSettingsDialog fieldset label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 6px 0;
+}
+#editorSettingsDialog input[type="number"],
+#editorSettingsDialog select {
+    width: 140px;
+    max-width: 50%;
+}
+#editorSettingsDialog .dialog-buttons {
+    position: sticky;
+    bottom: -22px;
+    padding: 12px 0;
+    background: var(--panel);
+    flex-wrap: wrap;
+}

@@ -206,6 +206,10 @@ export async function initCanvas(ctx) {
         if (!objectSelection.active()) curve.refresh();
         objectSelection.refresh();
     };
+    ctx.editorSettings?.attachSelection({
+        busy: () => objectSelection.hasPreview || curve.hasPreview || inputs.hasPreview || pull.active || !!drag,
+        apply: p => objectSelection.applyDefaults(p),
+    });
     const cancelCurve = $('paintCurveCancel').onclick;
     $('paintCurveCancel').onclick = () => (ctx.tool() === 'select' ? selection.deselect() : cancelCurve());
     const chooseCurve = $('paintCurveList').onchange;

@@ -370,8 +370,14 @@ for (const host of [true, false]) {
         f.view.renderer.domElement.addEventListener = (type, fn) => listeners.set(type, fn);
         f.view.select = () => {};
         f.view.controls.target = new THREE.Vector3(20, 0, 20);
-        let viewing = false;
+        let viewing = false,
+            selectionSettings;
         Object.assign(f.ctx, {
+            editorSettings: {
+                attachSelection: controller => {
+                    selectionSettings = controller;
+                },
+            },
             readOnly: () => viewing || shared.active,
             canvasReadOnly: () => viewing,
             selectTool: f.setTool,
@@ -394,8 +400,20 @@ for (const host of [true, false]) {
             commands.push(c);
             return { result: f.doc.apply(c) };
         };
-        $('selectionShape').value = 'box';
-        $('selectionShape').onchange();
+        const { EDITOR_DEFAULTS } = await import('../js/editor-settings.js');
+        const beforeSettings = structuredClone(f.area.toJSON()),
+            revision = shared.revision;
+        assert.ok(selectionSettings);
+        viewing = true;
+        selectionSettings.apply({ ...EDITOR_DEFAULTS, shape: 'box', axis: 'east-west', nudge: 2 });
+        assert.equal($('selectionShape').value, 'box');
+        assert.equal($('selectionMoveAxis').value, 'east-west');
+        assert.equal($('selectionNudgeStep').value, '2');
+        assert.equal(shared.revision, revision);
+        assert.equal(commands.length, 0);
+        assert.equal(f.area.undoStack.length, 0);
+        assert.deepEqual(f.area.toJSON(), beforeSettings);
+        viewing = false;
         const e = (x, y, type) => f.event(x, y, { type, button: 0, preventDefault() {}, stopImmediatePropagation() {} });
         listeners.get('pointerdown')(e(7, 8, 'pointerdown'));
         listeners.get('pointermove')(e(32, 32, 'pointermove'));
@@ -403,6 +421,12 @@ for (const host of [true, false]) {
         assert.match($('selectionObjectsCount').textContent, /^4 selected/);
         $('selectionDeltaEast').value = '2';
         $('selectionDeltaEast').oninput();
+        assert.equal(selectionSettings.busy(), true);
+        assert.throws(() => selectionSettings.apply({ ...EDITOR_DEFAULTS, shape: 'lines' }), /active selection preview/);
+        assert.equal($('selectionShape').value, 'box');
+        assert.equal(Number($('selectionDeltaEast').value), 2);
+        assert.equal(shared.revision, revision);
+        assert.equal(commands.length, 0);
         assert.equal(f.ctx.readOnly(), true); // direct writes stay guarded in shared mode
         assert.equal($('selectionObjectsApply').disabled, false);
         viewing = true;
