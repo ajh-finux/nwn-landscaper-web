@@ -16,10 +16,14 @@ export function prepareGroupMove(doc, command, rotation = null) {
     if (['identity', 'x', 'y', 'bearing'].some(key => Object.hasOwn(command, key))) throw new Error('Group move accepts one XY delta');
     finite(dx, -a.sizeX, a.sizeX, 'east delta');
     finite(dy, -a.sizeY, a.sizeY, 'north delta');
-    const angle = rotation?.angle ?? 0,
-        pivot = rotation?.pivot,
-        cos = Math.cos(angle),
-        sin = Math.sin(angle);
+    // Exact cardinal rotations avoid tiny off-map coordinates at boundaries.
+    // A full turn is the same transform as zero, with no pose drift or undo.
+    const angle = (rotation?.angle ?? 0) % (Math.PI * 2),
+        pivot = rotation?.pivot;
+    const quarter = angle / (Math.PI / 2),
+        cardinal = Number.isInteger(quarter) ? ((quarter % 4) + 4) % 4 : -1,
+        cos = cardinal < 0 ? Math.cos(angle) : [1, 0, -1, 0][cardinal],
+        sin = cardinal < 0 ? Math.sin(angle) : [0, 1, 0, -1][cardinal];
     const rotate = (x, y) =>
         angle === 0
             ? [x + dx, y + dy]

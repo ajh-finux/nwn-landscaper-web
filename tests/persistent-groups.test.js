@@ -213,3 +213,42 @@ test('explicit removal updates only affected group membership and Undo restores 
     assert.equal(host.area.things.length, 1);
     assert.deepEqual(snapshot(guest), snapshot(host));
 });
+
+test('cardinal turns at the map edge are exact, full turns are no-ops, and real overflow still fails', () => {
+    const doc = fixture();
+    Object.assign(doc.area.objects[0], { x: 10, y: 0 });
+    Object.assign(doc.originals[0], { x: 20, y: 0 });
+    Object.assign(doc.area.things[0], { x: 15, y: 0 });
+    create(doc);
+    const before = snapshot(doc),
+        steps = doc.area.undoStack.length;
+    for (const angle of [2 * Math.PI, -2 * Math.PI]) {
+        assert.equal(doc.apply({ ...move(doc), dx: 0, dy: 0, angle }).changed, false);
+        assert.deepEqual(snapshot(doc), before);
+        assert.equal(doc.area.undoStack.length, steps);
+    }
+    assert.throws(() => doc.apply({ ...move(doc), dx: -0.001, dy: 0, angle: -Math.PI }));
+    assert.deepEqual(snapshot(doc), before);
+    assert.equal(doc.area.undoStack.length, steps);
+    doc.apply({ ...move(doc), dx: 0, dy: 0, angle: -Math.PI });
+    assert.deepEqual(
+        ids.map(id => [doc.find(id).x, doc.find(id).y]),
+        [
+            [10, 0],
+            [0, 0],
+            [5, 0],
+        ],
+    );
+    assert.equal(doc.area.undoStack.length, steps + 1);
+    doc.apply({ type: 'undo' });
+    assert.deepEqual(snapshot(doc), before);
+    doc.apply({ ...move(doc), dx: 0, dy: 0, angle: Math.PI / 2 });
+    assert.deepEqual(
+        ids.map(id => [doc.find(id).x, doc.find(id).y]),
+        [
+            [10, 0],
+            [10, 10],
+            [10, 5],
+        ],
+    );
+});
