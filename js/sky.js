@@ -10,7 +10,7 @@
 import { PRESETS, WATER_LOOKS, copyPreset, installedSkies, setInstalledSkies, waterLook } from './atmosphere.js';
 import { api } from './api.js';
 import { $, el, store } from './dom.js';
-import { blended, groundNote } from './ground.js';
+import { blended, groundNote, smallerDownload, downloadNote } from './ground.js';
 
 /** What app.js gives this file (initSky): `area()`, `view` and `saveSoon()`. */
 let ctx = null;
@@ -148,6 +148,9 @@ function showSky() {
     // How the game draws ground where textures meet (atmosphere.ground): baked unless blended, with what each costs here.
     for (const r of document.querySelectorAll('[name=groundWay]')) r.checked = r.value === (blended(ctx.area()) ? 'blended' : 'baked');
     if (!$('skyPanel').hidden) $('groundNote').textContent = groundNote(ctx.area());
+    // How the baked pictures are encoded (atmosphere.download): as usual unless a smaller download is asked for.
+    $('smallerDownload').checked = smallerDownload(ctx.area());
+    $('downloadNote').textContent = downloadNote(ctx.area());
     ctx.view.setAtmosphere($('skyPreview').checked ? a : null, skyNight);
     showSkyRow();
 }
@@ -205,11 +208,12 @@ export function initSky(c) {
         b.append(look, el('span', { textContent: p.name }));
         b.onclick = () => {
             step(b, false);
-            // (A look sets the light, not the ground: the grass and how the ground is drawn stay.)
-            const { grass, ground } = ctx.area().atmosphere;
+            // (A look sets the light, not the ground: the grass, how the ground is drawn and its download stay.)
+            const { grass, ground, download } = ctx.area().atmosphere;
             ctx.area().atmosphere = copyPreset(p);
             if (grass) ctx.area().atmosphere.grass = grass;
             if (ground) ctx.area().atmosphere.ground = ground;
+            if (download) ctx.area().atmosphere.download = download;
             skyNight = p.time === 'night';
             ctx.view.updateWater();
             skyChanged();
@@ -312,6 +316,13 @@ export function initSky(c) {
             else delete a.ground;
             skyChanged();
         };
+    $('smallerDownload').onchange = e => {
+        step(e.target, false);
+        const a = ctx.area().atmosphere;
+        if (e.target.checked) a.download = 'smaller';
+        else delete a.download;
+        skyChanged();
+    };
     for (const r of document.querySelectorAll('[name=skyTime]')) {
         r.onchange = e =>
             editSky(e, a => {

@@ -17,6 +17,9 @@ export const MAP_BYTES = 18 + 64 * 64 * 4 + 9;
 /** Whether `area` is drawn blended. */
 export const blended = area => area.atmosphere?.ground === 'blended';
 
+/** Whether `area`'s baked pictures are encoded for a smaller download (atmosphere.download, the engine's `smaller_download`). */
+export const smallerDownload = area => area.atmosphere?.download === 'smaller';
+
 /**
  * The tiles of `area` that mix textures, as the export counts them (its painter.rs `tile_materials`: the soft paint's two
  * heaviest a sample over the tile's samples, the second where it shows): `mixed` tiles, how many of them mix more than four
@@ -66,5 +69,14 @@ export function groundNote(area) {
         `${mixed} tile${mixed === 1 ? ' mixes' : 's mix'} textures here. Baked: a picture each, about ${mb(baked)} of the hak. ` +
         `Blended: about ${mb(maps)}, a faster export and sharper up close, but slower to draw where textures meet ` +
         `(on a GTX 1050 or a laptop's Intel Iris Plus, about a tenth to a third fewer frames there).${kept}`
+    );
+}
+
+/** The Download box's guidance for `area`: what a smaller download saves and costs. */
+export function downloadNote(area) {
+    if (blended(area)) return 'Blended ground has few baked pictures (imported ground only), so there is little to save here.';
+    return (
+        'Players download about a tenth less of the hak (7 to 10 % on the showcase); the hak stays the same size. ' +
+        'The export takes about a sixth longer, and the ground is a little softer up close.'
     );
 }

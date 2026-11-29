@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { mixedTiles, groundNote, blended, BAKED_BYTES, MAP_BYTES } = await import('../js/ground.js');
+const { mixedTiles, groundNote, blended, smallerDownload, downloadNote, BAKED_BYTES, MAP_BYTES } = await import('../js/ground.js');
 const { groundLine } = await import('../js/report.js');
 const { Area } = await import('../js/area.js');
 
@@ -72,4 +72,21 @@ test("the report says which ground the export used, from newer engines' report",
         groundLine({ drawn: 'blended' }, true).textContent,
         'Ground where textures meet: blended by the game as it draws (Sky & fog, Ground).',
     );
+    assert.equal(
+        text({ drawn: 'baked', blended_tiles: 0, baked_tiles: 144, hak_bytes: 72.35 * 1024 * 1024, smaller_download: true }),
+        'Ground where textures meet: baked, a picture a tile (144 tiles); its pictures encoded for a smaller download. Hak: 72.3 MB (Sky & fog, Ground and Download).',
+    );
+});
+
+test('the download is the usual one unless the area asks for a smaller one, and the choice survives saving', () => {
+    const a = Area.create('dd', 3, 'flat', 5);
+    assert.equal(smallerDownload(a), false);
+    assert.match(downloadNote(a), /^Players download about a tenth less of the hak .+; the hak stays the same size\./);
+    assert.match(downloadNote(a), /The export takes about a sixth longer, and the ground is a little softer up close\.$/);
+    a.atmosphere.download = 'smaller';
+    const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+    assert.equal(back.atmosphere.download, 'smaller');
+    assert.equal(smallerDownload(back), true);
+    back.atmosphere.ground = 'blended';
+    assert.match(downloadNote(back), /little to save/);
 });
