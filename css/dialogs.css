@@ -306,6 +306,12 @@ dialog div:where(.dialog-buttons) button.primary {
     border-radius: 8px;
     resize: vertical;
 }
+/* Locked by LANDSCAPER_HAKS or --haks: greyed like the dialog's disabled buttons, so it doesn't read as editable. */
+#haksList:disabled {
+    color: var(--muted);
+    background: var(--panel);
+    cursor: not-allowed;
+}
 #haksFromModule {
     margin-top: 10px;
     padding: 8px 14px;
