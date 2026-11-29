@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import './importmap.js';
 const THREE = await import('three');
+const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
 const { View } = await import('../js/view.js');
 
 test('the moved ring stays in the camera frustum on both sides of the zoom cutoff', () => {
@@ -144,4 +145,61 @@ test('imported base preview affects only an imported layer zero and keeps other 
     assert.equal(shader.uniforms.uShowImportedBase.value, false);
     assert.doesNotMatch(shaderFor([4]).fragmentShader, /layer == 0\.0 && !uShowImportedBase/);
     assert.match(shaderFor([4]).fragmentShader, /return texture\(uTex, vec3\(uv, layer\)\)/);
+});
+
+test('framing keeps its pose and both wheel and keyboard zoom clamp at one metre', () => {
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 4000);
+    const handlers = new Map();
+    const root = { addEventListener() {}, removeEventListener() {} };
+    const canvas = {
+        style: {},
+        addEventListener: (type, fn) => handlers.set(type, fn),
+        removeEventListener: type => handlers.delete(type),
+        getRootNode: () => root,
+        ownerDocument: root,
+    };
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI / 2.05;
+    const view = { area: { sizeX: 80, sizeY: 40, heightAt: () => 5 }, camera, controls };
+    View.prototype.frame.call(view);
+    const near = (a, b) => assert(Math.abs(a - b) < 1e-8, `${a} differs from ${b}`);
+    const vectorNear = (a, b) => near(a.distanceTo(b), 0);
+    const target = new THREE.Vector3(40, 5, 20);
+    vectorNear(controls.target, target);
+    vectorNear(camera.position, new THREE.Vector3(40, 81, 112));
+    assert.equal(controls.minDistance, 1);
+    assert.equal(controls.maxDistance, 340);
+    assert.equal(camera.near, 0.5);
+    assert.equal(camera.far, 4000);
+    const direction = camera.position.clone().sub(target).normalize();
+    const verify = distance => {
+        near(camera.position.distanceTo(controls.target), distance);
+        vectorNear(controls.target, target);
+        vectorNear(camera.position.clone().sub(target).normalize(), direction);
+    };
+    const wheel = deltaY => {
+        let prevented = false;
+        handlers.get('wheel')({
+            deltaY,
+            deltaMode: 0,
+            clientX: 0,
+            clientY: 0,
+            preventDefault() {
+                prevented = true;
+            },
+        });
+        assert(prevented);
+    };
+    for (let i = 0; i < 100; i++) wheel(-100);
+    verify(1);
+    for (let i = 0; i < 200; i++) wheel(100);
+    verify(340);
+    View.prototype.zoomBy.call(view, 0.0001);
+    verify(1);
+    View.prototype.zoomBy.call(view, 0.5);
+    verify(1);
+    View.prototype.zoomBy.call(view, 10000);
+    verify(340);
+    controls.dispose();
 });
