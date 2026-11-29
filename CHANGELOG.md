@@ -5,6 +5,21 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.8.3
+
+- **Ground where textures meet: baked or blended.** **Sky & fog** has a **Ground** choice: **Baked**, a picture a tile, as
+  before and the default, or **Blended**, the game mixing the library textures as it draws. Under it the panel says what each
+  costs for the open area: how many tiles mix textures, the hak each way, and that blended ground draws slower where textures
+  meet (on a GTX 1050 or a laptop's Intel Iris Plus, about a tenth to a third fewer frames there). A look's preset keeps the
+  choice, and the export's report says which ground it drew and the hak's size. Needs an engine that knows the choice; an older
+  one bakes as before.
+- **Area > Module haks…** on your own machine (the app or `landscaper serve`): the haks Place and Scatter offer placeables from,
+  and that an export bakes and lists, set in the editor instead of `LANDSCAPER_HAKS`. Type them, one a line with the highest
+  first, or **Use a module's haks…** to fill the list from a module in your user folder's `modules` (or one you uploaded); the
+  haks it can't find are named, and saving reloads the editor with the new placeables. Not on a team server, whose module gives
+  the haks, nor in the browser's page; a list set with `LANDSCAPER_HAKS` or `--haks` is shown and can't be changed here. The
+  notice for placeables whose models aren't found points to it. Needs the engine's `/api/haks` (the same release).
+
 ## 0.8.2
 
 - **File → Open a showcase says what each area costs to export:** its size in tiles and metres, its hak's size and its
