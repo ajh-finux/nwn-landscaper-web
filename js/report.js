@@ -75,6 +75,7 @@ export function showReport(r, checkOnly = false, area = null) {
                 p('note', 'The markers are hidden: Markers in the top bar (M) shows them.'),
             p('', `Walkable ground kept: ${(100 * r.coverage).toFixed(1)}%`),
             groundLine(r.ground, checkOnly),
+            ...originalLines(r.original, checkOnly),
             band > 0 &&
                 p(
                     '',
@@ -122,6 +123,21 @@ export function showReport(r, checkOnly = false, area = null) {
 }
 
 /** The report's line on how the ground where textures meet was drawn (newer engines say: `r.ground`), or null. */
+/** An imported area's original tiles (newer engines' `original`): how many stay the original tileset's own, and why not more. */
+export function originalLines(o, checkOnly = false) {
+    if (!o) return [];
+    const tiles = n => `${n} tile${n === 1 ? '' : 's'}`;
+    const lines = [
+        el('p', {
+            textContent: o.kept
+                ? `Original tiles: ${tiles(o.kept)} ${checkOnly ? 'would stay' : 'stay'} ${o.tileset}'s own (as before, nothing in the hak); ${o.rebuilt} rebuilt where you changed them.`
+                : `Original tiles: all ${tiles(o.rebuilt)} rebuilt.`,
+        }),
+    ];
+    for (const n of o.notes ?? []) lines.push(el('p', { className: 'note', textContent: n }));
+    return lines;
+}
+
 export function groundLine(g, checkOnly = false) {
     if (!g?.drawn) return null;
     const tiles = n => `${n} tile${n === 1 ? '' : 's'}`;

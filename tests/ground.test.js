@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { mixedTiles, groundNote, blended, smallerDownload, downloadNote, BAKED_BYTES, MAP_BYTES } = await import('../js/ground.js');
-const { groundLine } = await import('../js/report.js');
+const { groundLine, originalLines } = await import('../js/report.js');
 const { Area } = await import('../js/area.js');
 
 /** A flat 4 x 3 area with `paint` (texture, samples i0..i1, j0..j1) laid over its grass. */
@@ -89,4 +89,17 @@ test('the download is the usual one unless the area asks for a smaller one, and 
     assert.equal(smallerDownload(back), true);
     back.atmosphere.ground = 'blended';
     assert.match(downloadNote(back), /little to save/);
+});
+
+test("the report says how many of an import's original tiles stay its tileset's own", () => {
+    assert.deepEqual(originalLines(undefined), [], 'not an import, or an older engine: nothing');
+    const text = (o, check) => originalLines(o, check).map(p => p.textContent);
+    assert.deepEqual(text({ tileset: 'wsf10', kept: 137, rebuilt: 3, notes: [] }), [
+        "Original tiles: 137 tiles stay wsf10's own (as before, nothing in the hak); 3 rebuilt where you changed them.",
+    ]);
+    assert.deepEqual(text({ tileset: 'ttr01', kept: 1, rebuilt: 63, notes: [] }, true), [
+        "Original tiles: 1 tile would stay ttr01's own (as before, nothing in the hak); 63 rebuilt where you changed them.",
+    ]);
+    const why = 'every tile rebuilt: this import is from an older Landscaper (import the area again to keep its tiles)';
+    assert.deepEqual(text({ tileset: '', kept: 0, rebuilt: 64, notes: [why] }), ['Original tiles: all 64 tiles rebuilt.', why]);
 });
