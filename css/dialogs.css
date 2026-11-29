@@ -283,6 +283,45 @@ dialog div:where(.dialog-buttons) button.primary {
     font-weight: 600;
 }
 
+/* Area > Module haks… (haks.js). */
+#haksDialog .note {
+    color: var(--muted);
+}
+#haksDialog .note.err {
+    color: var(--bad);
+}
+#haksDialog .note:empty {
+    display: none;
+}
+#haksList {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    font:
+        13px / 1.5 ui-monospace,
+        monospace;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid #000;
+    border-radius: 8px;
+    resize: vertical;
+}
+#haksFromModule {
+    margin-top: 10px;
+    padding: 8px 14px;
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 8px;
+}
+.haks-modules[hidden] {
+    display: none;
+}
+.haks-modules {
+    min-width: 0;
+    max-height: 30vh;
+    margin-top: 10px;
+}
+
 #nowebgl {
     position: fixed;
     inset: 0;
