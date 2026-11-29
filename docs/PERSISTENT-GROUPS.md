@@ -19,7 +19,8 @@ Verification: run the existing web test runner with tests/persistent-groups.test
 
 Select's Delete shortcut and object context menu submit a removal command through the host in shared mode, or the same
 document command locally. A shape selection includes the saved groups selected by that shape; right-clicking an unselected
-object targets that object alone. The command checks the identities and captured poses before taking one Undo step.
+object targets that object alone. A marker takes precedence over tile scenery beneath it, as in the original marker menu.
+The command checks the identities and captured poses before taking one Undo step.
 An explicit removal drops only the removed identities from saved groups. Groups with fewer than two remaining members
 are dissolved. No other object or link is removed. Undo restores the objects, original visibility and group records.
 Restoring an original by itself does not recreate former group membership. Unexpected missing members still remain

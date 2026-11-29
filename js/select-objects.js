@@ -684,6 +684,7 @@ export function selectObjects(ctx, submit, changeMode) {
                 e.isComposing ||
                 textFocus(e) ||
                 e.target?.isContentEditable ||
+                e.target?.closest?.('#canvasChat') ||
                 document.querySelector?.('dialog[open]')
             )
                 return false;

@@ -356,7 +356,7 @@ test('selection Apply uses the real atomic backend, supports repeat moves and on
 });
 
 for (const host of [true, false]) {
-    test(`initCanvas ${host ? 'host' : 'guest'} routes shape Apply through shared.run despite direct editor write lock`, async t => {
+    test(`initCanvas ${host ? 'host' : 'guest'} routes shape Apply and Delete through shared.run despite direct editor write lock`, async t => {
         const { initCanvas } = await import('../js/canvas.js'),
             { initPlace } = await import('../js/place.js'),
             { shared } = await import('../js/canvas-state.js'),
@@ -418,6 +418,27 @@ for (const host of [true, false]) {
         assert.equal(f.area.undoStack.length, 1);
         assert.equal(f.doc.find('object:1').x, 14);
         assert.equal(f.doc.find('original:door:7').x, 32);
+        const moved = structuredClone(f.area.toJSON());
+        const item = shared.selectObjectMenu('object:1')[0];
+        assert.equal(item.label, 'Delete 4 selected objects');
+        viewing = true;
+        assert.equal(shared.selectObjectMenu('object:1')[0].disabled, true);
+        await item.run();
+        assert.equal(commands.length, 1);
+        viewing = false;
+        await shared.selectObjectMenu('object:1')[0].run();
+        assert.equal(commands.length, 2);
+        assert.equal(commands[1].type, 'remove');
+        assert.equal(commands[1].members.length, 4);
+        assert.equal(f.area.undoStack.length, 2);
+        assert.equal(f.ctx.tool(), 'select');
+        assert.deepEqual(
+            f.area.objects.map(o => o.id),
+            [3],
+        );
+        assert.deepEqual(f.area.originals.removed, ['door:7']);
+        f.doc.apply({ type: 'undo' });
+        assert.deepEqual(f.area.toJSON(), moved);
     });
 }
 
@@ -634,10 +655,21 @@ test('Delete uses the selection binding, sends one removal, stays in Select and 
     f.shape();
     f.drag(8, 8, 23, 23);
     const key = { key: 'Delete', target: { closest: () => null } };
-    for (const target of [{ closest: () => ({}) }, { isContentEditable: true, closest: () => null }])
+    for (const target of [
+        { closest: () => ({}) },
+        { isContentEditable: true, closest: () => null },
+        { closest: selector => (selector === '#canvasChat' ? {} : null) },
+    ])
         assert.equal(f.controller.key({ ...key, target }), false);
     assert.equal(f.controller.key({ ...key, isComposing: true }), false);
     assert.equal(f.controller.key({ ...key, repeat: true }), true);
+    const querySelector = document.querySelector;
+    try {
+        document.querySelector = selector => (selector === 'dialog[open]' ? {} : null);
+        assert.equal(f.controller.key(key), false);
+    } finally {
+        document.querySelector = querySelector;
+    }
     assert.equal(f.sent.length, 0);
     const heights = [...f.area.heights];
     assert.equal(f.controller.key(key), true);

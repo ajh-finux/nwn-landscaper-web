@@ -28,7 +28,7 @@ test('Select secondary-click resolves placed scenery and original things for hos
             ['Delete'],
         );
         await items[0].run();
-        object = null;
+        // An original marker over imported scenery still opens its own menu.
         thing = 'door:7';
         items = selectContextItems(ctx, shared, 1, 2);
         await items[0].run();
@@ -37,6 +37,7 @@ test('Select secondary-click resolves placed scenery and original things for hos
             { type: 'remove', identity: 'original:door:7' },
         ]);
         assert.equal(tool, 'select');
+        object = null;
         thing = null;
         assert.deepEqual(selectContextItems(ctx, shared, 1, 2), []);
     }

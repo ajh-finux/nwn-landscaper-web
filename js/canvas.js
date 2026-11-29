@@ -737,7 +737,11 @@ export async function initCanvas(ctx) {
         if (ctx.tool() === 'select' && !objectSelection.active()) objectSelection.pickLine(identity);
         return command({ type: 'select', identity });
     });
-    $('canvasFocus').onclick = action(() => command({ type: 'focus', identity: $('canvasObjects').value }));
+    $('canvasFocus').onclick = action(() => {
+        const identity = $('canvasObjects').value;
+        if (ctx.tool() === 'select' && !objectSelection.active()) objectSelection.pickLine(identity);
+        return command({ type: 'focus', identity });
+    });
     $('canvasMove').onclick = action(() => {
         const identity = selected || $('canvasObjects').value,
             x = +$('canvasEast').value,
@@ -887,8 +891,8 @@ export async function initCanvas(ctx) {
                 if (['pullRoad', 'pullStream'].includes(ctx.tool()))
                     pull.down(p, ctx.tool(), Math.min(25, +ctx.sizeIn.value), shared.revision);
                 else if (selectionHit === 'empty' || (!curve.down(e, p) && !inputs.down(e, p))) {
-                    const o = ctx.view.pickObject(e.clientX, e.clientY),
-                        t = ctx.view.pickThing(e.clientX, e.clientY, true);
+                    const t = ctx.view.pickThing(e.clientX, e.clientY, true),
+                        o = ctx.tool() === 'select' && t != null ? null : ctx.view.pickObject(e.clientX, e.clientY);
                     const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
                     if (identity && ctx.tool() === 'select' && !e.shiftKey) objectSelection.pickLine(identity);
                     if (identity && !shared.active) {
