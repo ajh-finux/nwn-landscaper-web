@@ -89,7 +89,7 @@ let brushSettings = null;
 const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: () => readOnly || shared.active, view };
 
 const selectOptions = selectionPanel($('selectionPanel'), $('selectionClose'), $('selectionReopen'));
-const toolbox = createToolbox({ root: $('toolButtons'), panels: $('viewport'), tools: TOOLS, bindings, setIcon, select: selectTool });
+const toolbox = createToolbox({ root: $('toolButtons'), panels: $('toolPanels'), tools: TOOLS, bindings, setIcon, select: selectTool });
 
 // Whether the next click on the ground in the Paint tool picks its texture up (see setPicking).
 let picking = false;
@@ -104,6 +104,7 @@ function selectTool(id) {
     tool = id;
     if (switched) brushSettings?.select();
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
+    if (id === 'select') view.setCursor(null);
     picking = false;
     $('btnPick')?.classList.remove('active');
     if (toolbox.groupFor(id)) skyOpen = false;

@@ -116,191 +116,215 @@
     </nav>
 
     <main id="viewport">
-        <section id="streamReshapePanel" class="side-panel" hidden>
-            <h3>Water</h3>
-            <button type="button" id="pullStream" aria-pressed="false">Pull existing channel</button>
-            <p class="note">Drag a handle on flooded ground to bend its channel. Brush size sets the fixed outer boundary, up to 25 m. On imported water the ring fits inside its bounds and holds the seams fixed.</p>
-        </section>
-        <section id="skyPanel" class="side-panel" hidden>
-            <button type="button" class="panel-close" id="skyClose" title="Close">×</button>
-            <h3>Sky &amp; fog</h3>
-            <div class="segmented" id="dayNight">
-                <button type="button" data-night="0" class="active">☀ Day</button>
-                <button type="button" data-night="1">☾ Night</button>
+        <div id="editorPanels">
+            <div id="toolPanels">
+                <section id="streamReshapePanel" class="side-panel" hidden>
+                    <h3>Water</h3>
+                    <button type="button" id="pullStream" aria-pressed="false">Pull existing channel</button>
+                    <p class="note">Drag a handle on flooded ground to bend its channel. Brush size sets the fixed outer boundary, up to 25 m. On imported water the ring fits inside its bounds and holds the seams fixed.</p>
+                </section>
+                <section id="skyPanel" class="side-panel" hidden>
+                    <button type="button" class="panel-close" id="skyClose" title="Close">×</button>
+                    <h3>Sky &amp; fog</h3>
+                    <div class="segmented" id="dayNight">
+                        <button type="button" data-night="0" class="active">☀ Day</button>
+                        <button type="button" data-night="1">☾ Night</button>
+                    </div>
+                    <label class="check"><input type="checkbox" id="skyPreview" checked> Show in the view</label>
+                    <h4>Looks</h4>
+                    <div class="presets" id="skyPresets"></div>
+                    <h4>Time</h4>
+                    <div class="radios" id="skyTime">
+                        <label><input type="radio" name="skyTime" value="cycle"> Day and night</label>
+                        <label><input type="radio" name="skyTime" value="day"> Always day</label>
+                        <label><input type="radio" name="skyTime" value="night"> Always night</label>
+                    </div>
+                    <h4 id="skyWhich">Sun</h4>
+                    <div class="colours">
+                        <label><input type="color" id="skyAmbient"> Shade <small>(ambient)</small></label>
+                        <label><input type="color" id="skyDiffuse"> Light <small>(diffuse)</small></label>
+                        <label><input type="color" id="skyFog"> Fog colour</label>
+                    </div>
+                    <div class="slider"><label for="skyFogAmount">Fog</label> <output id="skyFogOut"></output>
+                        <input type="range" id="skyFogAmount" min="0" max="40" step="1"></div>
+                    <label class="check"><input type="checkbox" id="skyShadows"> Shadows</label>
+                    <h4>Shadows</h4>
+                    <div class="slider"><label for="shadowStrength">Baked shadows</label> <output id="shadowOut"></output>
+                        <input type="range" id="shadowStrength" min="0" max="1" step="0.05"></div>
+                    <h4>View</h4>
+                    <div class="slider"><label for="skyClip">View distance</label> <output id="skyClipOut"></output>
+                        <input type="range" id="skyClip" min="20" max="200" step="5"></div>
+                </section>
+                <section id="placePanel" class="side-panel" hidden>
+                    <h3>Place</h3>
+                    <div id="objPanel" hidden>
+                        <h4>Selected</h4>
+                        <div class="numgrid">
+                            <label>East <small>m</small><input type="number" id="objX" step="0.1"></label>
+                            <label>North <small>m</small><input type="number" id="objY" step="0.1"></label>
+                            <label>Turn <small>°</small><input type="number" id="objAngle" step="5"></label>
+                            <label>Size <small>×</small><input type="number" id="objScale" step="0.05" min="0.1" max="5"></label>
+                        </div>
+                        <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes.</p>
+                    </div>
+                    <input id="placeSearch" type="search" placeholder="Search placeables…" autocomplete="off">
+                    <div class="chips" id="placeChips"></div>
+                    <div class="slider"><label for="placeScale">Size</label> <output id="placeScaleOut"></output>
+                        <input type="range" id="placeScale" min="0.5" max="2" step="0.05" value="1"></div>
+                    <label class="check"><input type="checkbox" id="placeRandom" checked> Random turn</label>
+                    <label class="check"><input type="checkbox" id="placeSolid" checked> Blocks walking</label>
+                    <div class="segmented" id="placeMode">
+                        <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
+                        <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
+                    </div>
+                    <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows.</p>
+                    <p class="note">Place puts scenery down from a model. For a placeable with settings (a chest that holds items, a lever with a script), use Things, which places one from its blueprint.</p>
+                    <div class="swatches" id="placeResults"></div>
+                </section>
+                <section id="scatterPanel" class="side-panel" hidden>
+                    <h3>Scatter</h3>
+                    <input id="scatterSearch" type="search" placeholder="Search placeables…" autocomplete="off">
+                    <div class="chips" id="scatterChips"></div>
+                    <p class="note">Click models to add them to the mix (click again to take one out). Drag to scatter; Shift-drag to erase.</p>
+                    <div class="slider"><label for="scatterDensity">Density</label> <output id="scatterDensityOut"></output>
+                        <input type="range" id="scatterDensity" min="1" max="60" step="1" value="12"></div>
+                    <div class="slider"><label for="scatterMin">Smallest</label> <output id="scatterMinOut"></output>
+                        <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
+                    <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>
+                        <input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25"></div>
+                    <label class="check"><input type="checkbox" id="scatterSolid" checked> Blocks walking</label>
+                    <label class="check"><input type="checkbox" id="scatterSteep" checked> Not on steep ground or water</label>
+                    <div class="swatches" id="scatterResults"></div>
+                </section>
+                <section id="thingsPanel" class="side-panel" hidden>
+                    <h3>Things</h3>
+                    <div class="chips" id="thingKinds"></div>
+                    <p class="note" id="thingHint"></p>
+                    <div id="thingPick" hidden>
+                        <input id="thingSearch" type="search" placeholder="Search by name or resref…" autocomplete="off">
+                        <div id="thingResults" class="bplist"></div>
+                        <div id="thingMake" class="thingmake" hidden></div>
+                    </div>
+                    <button type="button" id="thingFinish" hidden>Finish the outline (Enter)</button>
+                    <div id="thingOrigs" class="thingprops" hidden></div>
+                </section>
+                <section id="rampPanel" class="side-panel" hidden>
+                    <h3>Ramp</h3>
+                    <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
+                    <label>Rise <small>metres; blank: to where you let go. Negative goes down</small><input id="rampRise" type="number" step="0.25" placeholder="to where I let go"></label>
+                    <label class="check"><input type="checkbox" id="rampStairs"> Stairs</label>
+                    <label>Step height <small>metres</small><input id="rampStep" type="number" min="0.1" max="0.7" step="0.05" value="0.25"></label>
+                    <label class="check"><input type="checkbox" id="rampCarve"> Cut through rock <small>(in a cave or interior: also dig where there is no floor. Better to dig or make a room first)</small></label>
+                    <label class="check"><input type="checkbox" id="rampWalkable" checked> Keep it walkable <small>(eases a slope that is too steep)</small></label>
+                </section>
+                <section id="descentPanel" class="side-panel" hidden>
+                    <h3>Descent</h3>
+                    <p class="note">In a cave or interior, drag a box over whole tiles. It is filled with halls side by side, each lower than the last, joined by a ramp at alternating ends. Each floor takes two tiles across the box; the halls run along its longer side.</p>
+                    <label>Floors<input id="descentFloors" type="number" min="2" max="12" step="1" value="6"></label>
+                    <label>Drop per floor <small>metres</small><input id="descentDrop" type="number" min="1" max="20" step="0.5" value="5"></label>
+                    <label>Ceiling over the floor <small>metres, kept all the way down</small><input id="descentCeiling" type="number" min="2" max="20" step="0.5" value="4"></label>
+                    <label class="check"><input type="checkbox" id="descentFlip"> Start from the other side</label>
+                </section>
+                <section id="entrancePanel" class="side-panel" hidden>
+                    <h3>Entrances</h3>
+                    <p class="note">Click a slope (or a cave wall) to carve one; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
+                    <div id="entranceList"></div>
+                </section>
+                <button id="selectionReopen" type="button" aria-controls="selectionPanel" hidden>Select options</button>
+                <section id="selectionPanel" class="side-panel" aria-labelledby="selectionHeading" hidden>
+                    <div class="selection-panel-heading"><h3 id="selectionHeading">Select</h3><button id="selectionClose" type="button" aria-label="Close Select options">Close</button></div>
+                    <label>Selection shape <select id="selectionShape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
+                    <p id="selectionLinesHelp" class="note">Click a line or handle to open its options. Click an object to select it; Delete removes selected objects. Right-click for the object menu.</p>
+                    <p id="selectionSummary" class="note"></p>
+                    <div id="selectionObjects" hidden>
+                        <label>Action <select id="selectionObjectMode"><option value="select">Select objects</option><option value="move">Move selection</option></select></label>
+                        <label>Selection operation <select id="selectionOperation"><option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
+                        <label>Match objects <select id="selectionMatch"><option value="touching">Touching the shape</option><option value="enclosed">Fully enclosed</option></select></label>
+                        <p class="note">Drag around objects. Circle starts at its centre; Lasso follows the pointer. Shift adds; Alt subtracts. Delete removes the selection.</p>
+                        <p id="selectionObjectsCount" class="note" role="status">0 selected</p>
+                        <button id="selectionObjectsClear" type="button">Clear selection</button>
+                        <button id="selectionFocus" type="button" disabled>Focus selection <kbd>Shift+f</kbd></button>
+                        <div class="chips"><button id="selectionSameModel" type="button" disabled title="Use the selected models to match displayed objects across the whole area, including off screen. Uses Selection operation; unknown models do not match.">Select same model</button><button id="selectionSameType" type="button" disabled title="Use selected types, such as Placeable or Door, to match displayed objects across the whole area, including off screen. Uses Selection operation.">Select same type</button></div>
+                        <details>
+                            <summary>Saved groups</summary>
+                        <label>Group <select id="savedGroup"><option value="">Choose a group</option></select></label>
+                        <label>Name <input id="savedGroupName" maxlength="120" type="text"></label>
+                        <div class="chips"><button id="savedGroupCreate" type="button">Create from selection</button><button id="savedGroupRename" type="button">Rename</button><button id="savedGroupUngroup" type="button">Ungroup</button></div>
+                        <p class="note">Select the building, doors and return waypoints explicitly. The first member is the rotation pivot. Selecting any saved member selects its whole group.</p>
+                        </details>
+                        <details id="selectionMovement">
+                            <summary>Move together</summary>
+                        <label>Rotation (degrees) <input id="savedGroupAngle" type="number" min="-360" max="360" step="any" value="0"></label>
+                        <p class="note">Drag in Move selection mode or enter offsets. Yellow marks the selection; dashed cyan shows its destination.</p>
+                        <label>Δ east (m) <input id="selectionDeltaEast" type="number" step="any" value="0"></label>
+                        <label>Δ north (m) <input id="selectionDeltaNorth" type="number" step="any" value="0"></label>
+                        <label>Movement axis <select id="selectionMoveAxis"><option value="free">Free</option><option value="east-west">East–West</option><option value="north-south">North–South</option></select></label>
+                        <label class="check" title="The first selected object’s origin is the grid reference. Only moving axes snap; other objects keep their spacing."><input id="selectionGridSnap" type="checkbox"> Snap group reference to grid</label>
+                        <label>Grid spacing (m) <input id="selectionGridSpacing" type="number" min="0.1" max="100" step="any" value="1"></label>
+                        <label>Nudge step (m) <input id="selectionNudgeStep" type="number" min="0.1" max="100" step="any" value="1"></label>
+                        <div class="chips"><button id="selectionNudgeWest" type="button">← West</button><button id="selectionNudgeEast" type="button">East →</button><button id="selectionNudgeSouth" type="button">↓ South</button><button id="selectionNudgeNorth" type="button">North ↑</button></div>
+                        <p id="selectionObjectsPreview" class="note"></p>
+                        <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply transform</button><button id="selectionObjectsCancel" type="button" disabled>Cancel transform</button></div>
+                        </details>
+                    </div>
+                    <div id="selectionWater" hidden>
+                        <h4>Water body</h4>
+                        <p id="selectionWaterInfo" class="note"></p>
+                        <div class="chips"><button id="selectionWaterEdit" type="button">Open Water tool</button></div>
+                        <p class="note">Water has flood seeds and bounds, without a saved centreline. Open the Water tool to change its level.</p>
+                    </div>
+                </section>
+                <section id="palette" class="side-panel" hidden>
+                    <h3>Textures</h3>
+                    <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button></div>
+                    <div id="sharedCurvePanel" hidden>
+                        <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road options</button>
+                    </div>
+                    <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
+                    <div id="roadReshapePanel" hidden>
+                        <button type="button" id="pullRoad" aria-pressed="false">Pull painted strip</button>
+                        <p class="note">Click-drag a painted strip to show its pull handle. Vacated samples take nearby ground. For persistent nodes, open Road options and choose a saved road. Imported paving needs conversion first.</p>
+                    </div>
+                    <div id="paletteBody"></div>
+                </section>
             </div>
-            <label class="check"><input type="checkbox" id="skyPreview" checked> Show in the view</label>
-            <h4>Looks</h4>
-            <div class="presets" id="skyPresets"></div>
-            <h4>Time</h4>
-            <div class="radios" id="skyTime">
-                <label><input type="radio" name="skyTime" value="cycle"> Day and night</label>
-                <label><input type="radio" name="skyTime" value="day"> Always day</label>
-                <label><input type="radio" name="skyTime" value="night"> Always night</label>
-            </div>
-            <h4 id="skyWhich">Sun</h4>
-            <div class="colours">
-                <label><input type="color" id="skyAmbient"> Shade <small>(ambient)</small></label>
-                <label><input type="color" id="skyDiffuse"> Light <small>(diffuse)</small></label>
-                <label><input type="color" id="skyFog"> Fog colour</label>
-            </div>
-            <div class="slider"><label for="skyFogAmount">Fog</label> <output id="skyFogOut"></output>
-                <input type="range" id="skyFogAmount" min="0" max="40" step="1"></div>
-            <label class="check"><input type="checkbox" id="skyShadows"> Shadows</label>
-            <h4>Shadows</h4>
-            <div class="slider"><label for="shadowStrength">Baked shadows</label> <output id="shadowOut"></output>
-                <input type="range" id="shadowStrength" min="0" max="1" step="0.05"></div>
-            <h4>View</h4>
-            <div class="slider"><label for="skyClip">View distance</label> <output id="skyClipOut"></output>
-                <input type="range" id="skyClip" min="20" max="200" step="5"></div>
-        </section>
-        <section id="placePanel" class="side-panel" hidden>
-            <h3>Place</h3>
-            <div id="objPanel" hidden>
-                <h4>Selected</h4>
-                <div class="numgrid">
-                    <label>East <small>m</small><input type="number" id="objX" step="0.1"></label>
-                    <label>North <small>m</small><input type="number" id="objY" step="0.1"></label>
-                    <label>Turn <small>°</small><input type="number" id="objAngle" step="5"></label>
-                    <label>Size <small>×</small><input type="number" id="objScale" step="0.05" min="0.1" max="5"></label>
-                </div>
-                <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes.</p>
-            </div>
-            <input id="placeSearch" type="search" placeholder="Search placeables…" autocomplete="off">
-            <div class="chips" id="placeChips"></div>
-            <div class="slider"><label for="placeScale">Size</label> <output id="placeScaleOut"></output>
-                <input type="range" id="placeScale" min="0.5" max="2" step="0.05" value="1"></div>
-            <label class="check"><input type="checkbox" id="placeRandom" checked> Random turn</label>
-            <label class="check"><input type="checkbox" id="placeSolid" checked> Blocks walking</label>
-            <div class="segmented" id="placeMode">
-                <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
-                <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
-            </div>
-            <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows.</p>
-            <p class="note">Place puts scenery down from a model. For a placeable with settings (a chest that holds items, a lever with a script), use Things, which places one from its blueprint.</p>
-            <div class="swatches" id="placeResults"></div>
-        </section>
-        <section id="scatterPanel" class="side-panel" hidden>
-            <h3>Scatter</h3>
-            <input id="scatterSearch" type="search" placeholder="Search placeables…" autocomplete="off">
-            <div class="chips" id="scatterChips"></div>
-            <p class="note">Click models to add them to the mix (click again to take one out). Drag to scatter; Shift-drag to erase.</p>
-            <div class="slider"><label for="scatterDensity">Density</label> <output id="scatterDensityOut"></output>
-                <input type="range" id="scatterDensity" min="1" max="60" step="1" value="12"></div>
-            <div class="slider"><label for="scatterMin">Smallest</label> <output id="scatterMinOut"></output>
-                <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
-            <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>
-                <input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25"></div>
-            <label class="check"><input type="checkbox" id="scatterSolid" checked> Blocks walking</label>
-            <label class="check"><input type="checkbox" id="scatterSteep" checked> Not on steep ground or water</label>
-            <div class="swatches" id="scatterResults"></div>
-        </section>
-        <section id="thingsPanel" class="side-panel" hidden>
-            <h3>Things</h3>
-            <div class="chips" id="thingKinds"></div>
-            <p class="note" id="thingHint"></p>
-            <div id="thingPick" hidden>
-                <input id="thingSearch" type="search" placeholder="Search by name or resref…" autocomplete="off">
-                <div id="thingResults" class="bplist"></div>
-                <div id="thingMake" class="thingmake" hidden></div>
-            </div>
-            <button type="button" id="thingFinish" hidden>Finish the outline (Enter)</button>
-            <div id="thingOrigs" class="thingprops" hidden></div>
-        </section>
-        <!-- The selected thing's properties, on the right so the list on the left and the form don't share one scroll. -->
-        <section id="inspector" class="side-panel right" hidden>
-            <button type="button" class="panel-close" id="inspectorClose" title="Close (Esc)">×</button>
-            <h3>Properties</h3>
-            <div id="thingProps" class="thingprops" hidden></div>
-            <button type="button" id="thingDelete" class="danger" hidden>Delete it</button>
-        </section>
-        <section id="rampPanel" class="side-panel" hidden>
-            <h3>Ramp</h3>
-            <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
-            <label>Rise <small>metres; blank: to where you let go. Negative goes down</small><input id="rampRise" type="number" step="0.25" placeholder="to where I let go"></label>
-            <label class="check"><input type="checkbox" id="rampStairs"> Stairs</label>
-            <label>Step height <small>metres</small><input id="rampStep" type="number" min="0.1" max="0.7" step="0.05" value="0.25"></label>
-            <label class="check"><input type="checkbox" id="rampCarve"> Cut through rock <small>(in a cave or interior: also dig where there is no floor. Better to dig or make a room first)</small></label>
-            <label class="check"><input type="checkbox" id="rampWalkable" checked> Keep it walkable <small>(eases a slope that is too steep)</small></label>
-        </section>
-        <section id="descentPanel" class="side-panel" hidden>
-            <h3>Descent</h3>
-            <p class="note">In a cave or interior, drag a box over whole tiles. It is filled with halls side by side, each lower than the last, joined by a ramp at alternating ends. Each floor takes two tiles across the box; the halls run along its longer side.</p>
-            <label>Floors<input id="descentFloors" type="number" min="2" max="12" step="1" value="6"></label>
-            <label>Drop per floor <small>metres</small><input id="descentDrop" type="number" min="1" max="20" step="0.5" value="5"></label>
-            <label>Ceiling over the floor <small>metres, kept all the way down</small><input id="descentCeiling" type="number" min="2" max="20" step="0.5" value="4"></label>
-            <label class="check"><input type="checkbox" id="descentFlip"> Start from the other side</label>
-        </section>
-        <section id="entrancePanel" class="side-panel" hidden>
-            <h3>Entrances</h3>
-            <p class="note">Click a slope (or a cave wall) to carve one; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
-            <div id="entranceList"></div>
-        </section>
-        <section id="paintCurveTools" class="side-panel right" hidden>
+            <div id="itemPanels">
+                <!-- Selected-item options have their own scroll region, independent of tool options. -->
+                <section id="inspector" class="side-panel right" hidden>
+                    <button type="button" class="panel-close" id="inspectorClose" title="Close (Esc)">×</button>
+                    <h3>Properties</h3>
+                    <div id="thingProps" class="thingprops" hidden></div>
+                    <button type="button" id="thingDelete" class="danger" hidden>Delete it</button>
+                </section>
+                <section id="paintCurveTools" class="side-panel right" hidden>
                     <h3>Road options</h3>
+                    <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button></div>
                     <label>Road <select id="paintCurveList"></select></label>
                     <label>Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
                     <label>Road material <select id="paintCurveMaterial"></select></label>
                     <div class="chips"><button id="paintCurveAddNode" type="button">Add node</button><button id="paintCurveRemoveNode" type="button">Remove node</button></div>
-                    <div class="chips"><button id="paintCurveApply" type="button">Apply curve</button><button id="paintCurveCancel" type="button">Cancel</button></div>
                     <p class="note">Use Add node or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node takes out the selected anchor. Enter applies; Escape discards the draft. In Paint, click ground to extend a new road.</p>
-        </section>
-        <button id="selectionReopen" type="button" aria-controls="selectionPanel" hidden>Select options</button>
-        <section id="selectionPanel" class="side-panel" aria-labelledby="selectionHeading" hidden>
-            <div class="selection-panel-heading"><h3 id="selectionHeading">Select</h3><button id="selectionClose" type="button" aria-label="Close Select options">Close</button></div>
-            <label>Selection shape <select id="selectionShape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
-            <p id="selectionLinesHelp" class="note">Click a line or handle to open its options. Click an object to select it; Delete removes selected objects. Right-click for the object menu.</p>
-            <p id="selectionSummary" class="note"></p>
-            <div id="selectionObjects" hidden>
-                <label>Action <select id="selectionObjectMode"><option value="select">Select objects</option><option value="move">Move selection</option></select></label>
-                <label>Selection operation <select id="selectionOperation"><option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
-                <label>Match objects <select id="selectionMatch"><option value="touching">Touching the shape</option><option value="enclosed">Fully enclosed</option></select></label>
-                <p class="note">Drag around objects. Circle starts at its centre; Lasso follows the pointer. Shift adds; Alt subtracts. Delete removes the selection.</p>
-                <p id="selectionObjectsCount" class="note" role="status">0 selected</p>
-                <button id="selectionObjectsClear" type="button">Clear selection</button>
-                <button id="selectionFocus" type="button" disabled>Focus selection <kbd>Shift+f</kbd></button>
-                <div class="chips"><button id="selectionSameModel" type="button" disabled title="Use the selected models to match displayed objects across the whole area, including off screen. Uses Selection operation; unknown models do not match.">Select same model</button><button id="selectionSameType" type="button" disabled title="Use selected types, such as Placeable or Door, to match displayed objects across the whole area, including off screen. Uses Selection operation.">Select same type</button></div>
-                <details>
-                    <summary>Saved groups</summary>
-                <label>Group <select id="savedGroup"><option value="">Choose a group</option></select></label>
-                <label>Name <input id="savedGroupName" maxlength="120" type="text"></label>
-                <div class="chips"><button id="savedGroupCreate" type="button">Create from selection</button><button id="savedGroupRename" type="button">Rename</button><button id="savedGroupUngroup" type="button">Ungroup</button></div>
-                <p class="note">Select the building, doors and return waypoints explicitly. The first member is the rotation pivot. Selecting any saved member selects its whole group.</p>
+                </section>
+            </div>
+            <aside id="canvasPanel" hidden>
+                <div class="shared-panel-heading"><strong id="canvasStatus" role="status"></strong><button type="button" id="canvasPanelClose" aria-label="Close Shared options">Close</button></div>
+                <div id="canvasPeople"></div>
+                <label class="canvas-view-choice">Camera view <select id="canvasViewFollow" aria-describedby="canvasViewStatus"><option value="">Independent</option></select></label>
+                <p id="canvasViewStatus" class="note">Your camera, tool, brush and selection stay yours.</p>
+                <details><summary>Objects and shared actions</summary>
+                    <label>Find named object <input id="canvasSearch" placeholder="Name, tag or stable identity"></label>
+                    <select id="canvasObjects" size="5" aria-label="Map objects"></select>
+                    <p id="canvasSelection">No selection</p>
+                    <button type="button" id="canvasSelect">Select</button> <button type="button" id="canvasFocus">Focus</button>
+                    <div class="canvas-coordinates"><label>East m <input id="canvasEast" type="number" step="0.1"></label><label>North m <input id="canvasNorth" type="number" step="0.1"></label><button type="button" id="canvasMove">Move</button></div>
+                    <p>Choose any editing tool, then click or drag the ground. Each bounded dab is one global undo step. Place / Things: pick and drag an object.</p>
+                    <button type="button" id="canvasSave">Save through host</button> <button type="button" id="canvasCheckpoint">Checkpoint</button>
+                    <button type="button" id="canvasCheck">Check paths</button> <button type="button" id="canvasReconnect">Reconnect</button>
+                    <button type="button" id="canvasEnd">End session</button>
+                    <p id="canvasCheckStatus"></p>
                 </details>
-                <details id="selectionMovement">
-                    <summary>Move together</summary>
-                <label>Rotation (degrees) <input id="savedGroupAngle" type="number" min="-360" max="360" step="any" value="0"></label>
-                <p class="note">Drag in Move selection mode or enter offsets. Yellow marks the selection; dashed cyan shows its destination.</p>
-                <label>Δ east (m) <input id="selectionDeltaEast" type="number" step="any" value="0"></label>
-                <label>Δ north (m) <input id="selectionDeltaNorth" type="number" step="any" value="0"></label>
-                <label>Movement axis <select id="selectionMoveAxis"><option value="free">Free</option><option value="east-west">East–West</option><option value="north-south">North–South</option></select></label>
-                <label class="check" title="The first selected object’s origin is the grid reference. Only moving axes snap; other objects keep their spacing."><input id="selectionGridSnap" type="checkbox"> Snap group reference to grid</label>
-                <label>Grid spacing (m) <input id="selectionGridSpacing" type="number" min="0.1" max="100" step="any" value="1"></label>
-                <label>Nudge step (m) <input id="selectionNudgeStep" type="number" min="0.1" max="100" step="any" value="1"></label>
-                <div class="chips"><button id="selectionNudgeWest" type="button">← West</button><button id="selectionNudgeEast" type="button">East →</button><button id="selectionNudgeSouth" type="button">↓ South</button><button id="selectionNudgeNorth" type="button">North ↑</button></div>
-                <p id="selectionObjectsPreview" class="note"></p>
-                <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply transform</button><button id="selectionObjectsCancel" type="button" disabled>Cancel transform</button></div>
-                </details>
-            </div>
-            <div id="selectionWater" hidden>
-                <h4>Water body</h4>
-                <p id="selectionWaterInfo" class="note"></p>
-                <div class="chips"><button id="selectionWaterEdit" type="button">Open Water tool</button></div>
-                <p class="note">Water has flood seeds and bounds, without a saved centreline. Open the Water tool to change its level.</p>
-            </div>
-        </section>
-        <section id="palette" class="side-panel" hidden>
-            <h3>Textures</h3>
-            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button></div>
-            <div id="sharedCurvePanel" hidden>
-                <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road options</button>
-            </div>
-            <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
-            <div id="roadReshapePanel" hidden>
-                <button type="button" id="pullRoad" aria-pressed="false">Pull painted strip</button>
-                <p class="note">Click-drag a painted strip to show its pull handle. Vacated samples take nearby ground. For persistent nodes, open Road options and choose a saved road. Imported paving needs conversion first.</p>
-            </div>
-            <div id="paletteBody"></div>
-        </section>
+            </aside>
+        </div>
     </main>
 
     <aside id="report" hidden>
@@ -519,24 +543,6 @@
     <p><button type="button" id="canvasStart">Host this map</button> <button type="button" id="canvasFind">Find sessions</button> <button type="button" id="canvasClose">Close</button></p>
     <div id="canvasSessions"></div>
 </dialog>
-<aside id="canvasPanel" hidden>
-    <strong id="canvasStatus" role="status"></strong>
-    <div id="canvasPeople"></div>
-    <label class="canvas-view-choice">Camera view <select id="canvasViewFollow" aria-describedby="canvasViewStatus"><option value="">Independent</option></select></label>
-    <p id="canvasViewStatus" class="note">Your camera, tool, brush and selection stay yours.</p>
-    <details><summary>Objects and shared actions</summary>
-        <label>Find named object <input id="canvasSearch" placeholder="Name, tag or stable identity"></label>
-        <select id="canvasObjects" size="5" aria-label="Map objects"></select>
-        <p id="canvasSelection">No selection</p>
-        <button type="button" id="canvasSelect">Select</button> <button type="button" id="canvasFocus">Focus</button>
-        <div class="canvas-coordinates"><label>East m <input id="canvasEast" type="number" step="0.1"></label><label>North m <input id="canvasNorth" type="number" step="0.1"></label><button type="button" id="canvasMove">Move</button></div>
-        <p>Choose any editing tool, then click or drag the ground. Each bounded dab is one global undo step. Place / Things: pick and drag an object.</p>
-        <button type="button" id="canvasSave">Save through host</button> <button type="button" id="canvasCheckpoint">Checkpoint</button>
-        <button type="button" id="canvasCheck">Check paths</button> <button type="button" id="canvasReconnect">Reconnect</button>
-        <button type="button" id="canvasEnd">End session</button>
-        <p id="canvasCheckStatus"></p>
-    </details>
-</aside>
 <section id="canvasChat" aria-label="Shared session chat" hidden>
     <div id="canvasChatResize" role="separator" aria-orientation="horizontal" aria-label="Resize chat" tabindex="0" title="Drag to resize chat, or use Up and Down arrows"></div>
     <header><strong>Session chat</strong><span id="canvasChatHint">Last 100 messages · this session only</span><button type="button" id="canvasChatToggle" aria-expanded="true" aria-controls="canvasChatBody">Minimize chat</button></header>

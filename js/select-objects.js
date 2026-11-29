@@ -606,6 +606,9 @@ export function selectObjects(ctx, submit, changeMode) {
         get dragging() {
             return !!gesture;
         },
+        get moving() {
+            return !!gesture?.move;
+        },
         down(e) {
             if (!active()) return false;
             if (pending) return true;

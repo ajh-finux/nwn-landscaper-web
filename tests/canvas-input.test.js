@@ -124,7 +124,7 @@ test('the brush ring tracks shared paint while independent views ignore peers an
         controls: { addEventListener() {}, update() {}, target: { fromArray() {} } },
         camera: { position: { fromArray: p => cameras.push(p) } },
         pick: (x, y) => ({ x, y, z: 5 }),
-        setCursor: p => rings.push([p.x, p.y]),
+        setCursor: p => rings.push(p ? [p.x, p.y] : null),
     };
     ctx.thingsTool = {};
     t.mock.method(globalThis, 'setInterval', () => 0);
@@ -156,6 +156,12 @@ test('the brush ring tracks shared paint while independent views ignore peers an
         [3, 4],
         [10, 12],
     ]);
+    ctx.tool = () => 'select';
+    ctx.view.onFrame();
+    assert.equal(rings.at(-1), null); // no ring even without moving the pointer
+    ctx.tool = () => 'paint';
+    ctx.view.onFrame();
+    assert.deepEqual(rings.at(-1), [10, 12]);
     const events = ['camera', 'camera', 'focus'].map((type, i) => ({
         seq: i + 1,
         command: { type },

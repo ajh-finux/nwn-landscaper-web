@@ -16,6 +16,7 @@ import { mapFile, rememberMap } from './canvas-files.js';
 import { paintCurveEditor } from './paint-curve-editor.js';
 import { selectSpines, roadSpines, waterHandles } from './select-spines.js';
 import { selectObjects } from './select-objects.js';
+import { selectPointerStyle } from './select-feedback.js';
 import { canvasInput } from './canvas-input.js';
 import { ask } from './ask.js';
 import { reshapeHandle } from './reshape-handle.js';
@@ -700,6 +701,10 @@ export async function initCanvas(ctx) {
         if (shared.active) $('canvasPanel').hidden = !$('canvasPanel').hidden;
         else $('canvasJoin').showModal();
     };
+    $('canvasPanelClose').onclick = () => {
+        $('canvasPanel').hidden = true;
+        $('btnCanvas').focus({ preventScroll: true });
+    };
     $('canvasClose').onclick = () => $('canvasJoin').close();
     $('canvasStart').onclick = action(async () => {
         if (transformer.active) transformer.confirm();
@@ -858,6 +863,12 @@ export async function initCanvas(ctx) {
         true,
     );
     const canvas = ctx.view.renderer.domElement;
+    function selectPointer(e, released = false) {
+        if (ctx.tool() !== 'select' || !canvas.style) return;
+        const moving = !released && (objectSelection.moving || curve.dragging || !!drag);
+        const handle = !moving && !objectSelection.active() && ['pointermove', 'pointerup'].includes(e.type) && curve.hit(e);
+        canvas.style.cursor = selectPointerStyle(moving, handle);
+    }
     const stop = e => {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -925,6 +936,7 @@ export async function initCanvas(ctx) {
         'pointermove',
         e => {
             if (!shared.active && ctx.tool() !== 'select') return;
+            selectPointer(e);
             if (objectSelection.move(e)) {
                 stop(e);
                 return;
@@ -948,6 +960,7 @@ export async function initCanvas(ctx) {
     function end(e) {
         if (!shared.active && ctx.tool() !== 'select') return;
         if (e.type === 'pointerup' && e.button !== 0) return;
+        selectPointer(e, true);
         if (objectSelection.up(e)) {
             stop(e);
             return;
@@ -987,7 +1000,8 @@ export async function initCanvas(ctx) {
     canvas.addEventListener('pointercancel', end, true);
     canvas.addEventListener(
         'lostpointercapture',
-        () => {
+        e => {
+            selectPointer(e, true);
             objectSelection.cancelGesture();
             drag = null;
             inputs.release();

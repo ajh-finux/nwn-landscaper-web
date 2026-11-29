@@ -1,20 +1,165 @@
 /* SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors */
 /* SPDX-License-Identifier: MIT */
+/* Keep the renderer out of panel layout. All open panels share one overlay
+   bounded by the actual map cell, including when chat takes another row. */
+#viewport {
+    container-type: inline-size;
+    min-width: 0;
+}
+#editorPanels {
+    position: absolute;
+    inset: 12px;
+    z-index: 1;
+    display: flex;
+    gap: 12px;
+    pointer-events: none;
+}
+#toolPanels,
+#itemPanels {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    min-height: 0;
+}
+#toolPanels {
+    flex: 0 1 268px;
+    margin-right: auto;
+}
+#itemPanels {
+    flex: 0 1 360px;
+    margin-left: auto;
+}
+#toolPanels:not(:has(> :not([hidden]))),
+#itemPanels:not(:has(> :not([hidden]))) {
+    display: none;
+}
+#editorPanels .side-panel {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 0;
+    pointer-events: auto;
+}
+#editorPanels #selectionPanel,
+#editorPanels .tool-options-panel {
+    flex: 0 1 auto;
+}
+#editorPanels #selectionPanel {
+    width: 248px;
+}
+#editorPanels .tool-options-panel {
+    width: 220px;
+}
+#editorPanels #selectionReopen {
+    position: static;
+    align-self: flex-start;
+    pointer-events: auto;
+}
+#editorPanels #paintCurveTools label {
+    display: block;
+}
+#editorPanels #paintCurveTools .curve-actions {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 4px 0;
+    background: var(--panel);
+}
+#editorPanels #paintCurveTools input,
+#editorPanels #paintCurveTools select {
+    width: 100%;
+    min-width: 0;
+}
 #canvasPanel {
-    position: fixed;
-    right: 14px;
-    top: 64px;
-    width: 310px;
-    max-height: 85vh;
+    flex: 0 1 310px;
+    align-self: flex-start;
+    margin-left: auto;
+    min-width: 0;
+    min-height: 0;
+    max-height: 100%;
+    pointer-events: auto;
     overflow: auto;
     background: #1d252fef;
     color: #eee;
     border: 1px solid #687b8d;
     border-radius: 8px;
     padding: 12px;
-    z-index: 25;
     font-size: 13px;
     box-shadow: 0 4px 20px #0008;
+}
+#editorPanels:has(#itemPanels > :not([hidden])) #canvasPanel {
+    margin-left: 0;
+}
+.shared-panel-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    overflow-wrap: anywhere;
+}
+
+/* Three panels don't fit at their normal widths on a small map cell.
+   Give selected-item controls the full height of one lane; put the tool
+   and sharing panels in separate scroll regions in the other lane. */
+@container (360px < width <= 740px) {
+    #editorPanels:has(#toolPanels > :not([hidden])):has(#itemPanels > :not([hidden])):has(#canvasPanel:not([hidden])) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    #editorPanels #toolPanels {
+        grid-area: 1 / 1;
+    }
+    #editorPanels #itemPanels {
+        grid-area: 1 / 2 / 3;
+    }
+    #editorPanels #canvasPanel {
+        grid-area: 2 / 1;
+    }
+    #editorPanels:has(#toolPanels > :not([hidden])):has(#itemPanels > :not([hidden])):has(#canvasPanel:not([hidden])) > * {
+        margin: 0;
+        align-self: stretch;
+    }
+}
+
+/* On a very narrow map, a single scrollable rail is more usable than
+   two clipped forms. Selected-item actions come first; no panel is closed. */
+@container (max-width: 360px) {
+    #editorPanels:has(#toolPanels > :not([hidden])),
+    #editorPanels:has(#itemPanels > :not([hidden])),
+    #editorPanels:has(#canvasPanel:not([hidden])) {
+        display: flex;
+        flex-direction: column;
+        bottom: auto;
+        max-height: calc(100% - 24px);
+        overflow: auto;
+        pointer-events: auto;
+    }
+    #editorPanels #toolPanels,
+    #editorPanels #itemPanels,
+    #editorPanels #canvasPanel,
+    #editorPanels .side-panel {
+        flex: none;
+        width: 100%;
+        max-height: none;
+        margin: 0;
+        align-self: stretch;
+    }
+    #editorPanels #itemPanels {
+        order: -1;
+    }
+    #editorPanels #paintCurveTools .curve-actions {
+        position: static;
+    }
+    #editorPanels .side-panel,
+    #editorPanels #canvasPanel {
+        overflow: visible;
+    }
 }
 #canvasPanel[hidden] {
     display: none;

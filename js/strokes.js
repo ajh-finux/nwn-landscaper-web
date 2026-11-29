@@ -413,8 +413,9 @@ export function initStrokes(c) {
     });
 
     canvas.addEventListener('pointermove', e => {
-        // A marker you can click shows a pointer, whichever tool is on.
+        // Outside Select, a clickable marker shows a pointer. Select owns its handle/move feedback.
         if (
+            ctx.tool() !== 'select' &&
             ctx.tool() !== 'things' &&
             ctx.tool() !== 'place' &&
             !stroke &&
@@ -490,7 +491,7 @@ export function initStrokes(c) {
         if (!ctx.area() || !mouse) return;
         const p = ctx.view.pick(mouse.x, mouse.y);
         const radius = +ctx.sizeIn.value;
-        ctx.view.setCursor(p, radius);
+        ctx.view.setCursor(ctx.tool() === 'select' ? null : p, radius);
         if (p) {
             const tx = Math.floor(p.x / TILE),
                 ty = Math.floor(p.y / TILE);
