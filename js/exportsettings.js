@@ -6,7 +6,7 @@
 // what each costs in the open area, as the Export dialog says it: estimates from what the editor knows, the measured numbers
 // they rest on named.
 
-import { mixedTiles, BAKED_BYTES, MAP_BYTES } from './ground.js';
+import { mixedTiles, BAKED_BYTES } from './ground.js';
 
 /** Each setting's default: what an area exports with when it never chose (an import's edge: `original`, IMPORT_EDGE). */
 export const DEFAULTS = Object.freeze({ ground: 'blended', download: 'standard', edge: 'build', tiles: 'keep', picture: 512 });
@@ -94,7 +94,7 @@ export function duration(seconds) {
  * a band, whether it is an import, and (from the last path check or export) how many of its tiles were kept.
  */
 export function factsOf(area, kept = null) {
-    const { mixed, many, imported } = mixedTiles(area);
+    const { mixed, many, imported, mapBytes } = mixedTiles(area);
     let near = 0,
         far = 0;
     for (const o of area.objects) {
@@ -107,6 +107,7 @@ export function factsOf(area, kept = null) {
         mixed,
         many,
         imported,
+        mapBytes,
         near,
         far,
         // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
@@ -142,7 +143,7 @@ export function parts(f, s) {
     const bakedTiles = (s.ground === 'blended' ? 0 : f.mixed) + bakedImported(f, s);
     return {
         pictures: bakedTiles * BAKED_BYTES * scale,
-        maps: s.ground === 'blended' ? (f.mixed + f.many) * MAP_BYTES : 0,
+        maps: s.ground === 'blended' ? f.mapBytes : 0,
         edge:
             s.edge === 'none' || !f.edgeArea
                 ? 0

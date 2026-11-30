@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const S = await import('../js/exportsettings.js');
-const { BAKED_BYTES, MAP_BYTES } = await import('../js/ground.js');
+const { BAKED_BYTES, MAP_BYTES_RGB } = await import('../js/ground.js');
 const { Area } = await import('../js/area.js');
 const { CanvasArea } = await import('../js/canvas.js');
 
@@ -81,7 +81,7 @@ test("the ground's and the picture size's costs follow the tiles that mix textur
     const c = S.costs(f, BAKED);
     // Without the edge: the tiles' pictures and maps alone; with it, its ground pictures too, which blending shrinks as well.
     const alone = S.costs(f, { ...BAKED, edge: 'none' });
-    assert.match(alone.ground, /^2 tiles here mix textures\. Baked: about 341 KB of pictures\. Blended: about 32 KB,/);
+    assert.match(alone.ground, /^2 tiles here mix textures\. Baked: about 341 KB of pictures\. Blended: about 24 KB,/);
     assert.match(
         c.ground,
         /^2 tiles here mix textures\. Baked: about 3\.5 MB of pictures here and past the edge\. Blended: about 1\.4 MB,/,
@@ -94,7 +94,7 @@ test("the ground's and the picture size's costs follow the tiles that mix textur
     assert.equal(at(512), 2 * BAKED_BYTES);
     // Blended: maps, no pictures, and nothing for a smaller download to shrink.
     const blended = { ...BAKED, ground: 'blended' };
-    assert.deepEqual(S.parts(f, blended), { pictures: 0, maps: 2 * MAP_BYTES, edge: S.parts(f, blended).edge, rebuilt: 0 });
+    assert.deepEqual(S.parts(f, blended), { pictures: 0, maps: 2 * MAP_BYTES_RGB, edge: S.parts(f, blended).edge, rebuilt: 0 });
     assert.match(S.costs(f, blended).download, /nothing to make smaller/);
     assert.match(S.costs(f, BAKED).download, /about 7 to 10 % less .+ about 13 to 16 % longer/);
     // No mixed tile: both ways the same.
@@ -152,7 +152,7 @@ test("the whole hak's estimate starts from the last export's, and the last expor
     assert.equal(S.costs(f, BAKED, last).hak, 10_000_000);
     const blended = S.costs(f, { ...BAKED, ground: 'blended' }, last).hak;
     const edge = f.edgeArea * (S.EDGE_GROUND_BYTES_PER_M2 - S.EDGE_BLENDED_BYTES_PER_M2);
-    assert.equal(blended, 10_000_000 - 2 * BAKED_BYTES + 2 * MAP_BYTES - edge);
+    assert.equal(blended, 10_000_000 - 2 * BAKED_BYTES + 2 * MAP_BYTES_RGB - edge);
     assert.equal(S.lastLine(null), '');
     assert.equal(S.lastLine(last), 'Last export: hak 9.5 MB, took 1 min 15 s.');
     // From a report: the engine's time, else the one measured here; a canvas's pieces summed.
