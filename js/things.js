@@ -11,6 +11,7 @@ import { blueprintModel, creaturePreview, itemPreview, modelPreview } from './pr
 import { api, failure, json } from './api.js';
 import { store } from './dom.js';
 import { Transformer } from './transform.js';
+import { edit, editLive } from './edits.js';
 
 const KINDS = [
     { id: 'creature', kind: 'creature', label: 'Creature', blueprint: true, bearing: true },
@@ -93,7 +94,11 @@ export class ThingsTool {
             selected: () => this.handle,
             flat: async () => null,
             settle: o => this.area().floorAt(o.x, o.y),
-            moved: o => this.putHandle(o),
+            command: o => this.handleCommand(o),
+            moved: (h, o) => {
+                Object.assign(h, { x: o.x, y: o.y, z: o.z, bearing: o.bearing });
+                this.refreshSoon();
+            },
             say: text => ctx.say(text),
             changed: (_o, final) => final && this.changed(),
             sizes: false,
@@ -256,13 +261,16 @@ export class ThingsTool {
         else this.syncHandle();
     }
 
-    /** Writes where the handles put the selected one back to it: the thing, or the original's move. */
-    putHandle(o) {
-        const a = this.area();
+    /** The edit that writes where the handles put the selected one (`o`, the transform's copy) back to it: the thing, or the
+     *  original's move. */
+    handleCommand(o) {
         const at = { x: round(o.x), y: round(o.y), bearing: round(o.bearing, 3) };
-        if (o.key) a.originals.moved[o.key] = { ...a.originals.moved[o.key], ...at };
-        else Object.assign(a.things.find(x => x.id === o.id) ?? {}, at);
-        this.refreshSoon();
+        if (o.key)
+            return {
+                type: 'set',
+                changes: [{ path: ['originals', 'moved', o.key], value: { ...this.area().originals.moved[o.key], ...at } }],
+            };
+        return { type: 'set', changes: Object.entries(at).map(([f, value]) => ({ path: ['things', { id: o.id }, f], value })) };
     }
 
     selectedGhost() {
@@ -481,11 +489,11 @@ export class ThingsTool {
             this.ctx.say(`Pick a ${k.label.toLowerCase()} below first.`);
             return false;
         }
-        area.beginStroke();
-        const t = this.make(k, { x: round(p.x), y: round(p.y) });
-        area.things.push(t);
+        // (its drag turns it, in the same edit)
+        const live = editLive(area, { type: 'add', list: 'things', values: [this.make(k, { x: round(p.x), y: round(p.y) })] }),
+            t = live.result.added[0];
         this.select(t.id);
-        this.drag = { t, from: p, turn: true, began: true };
+        this.drag = { t, from: p, turn: true, began: true, live };
         this.changed();
         return true;
     }
@@ -493,50 +501,44 @@ export class ThingsTool {
     move(p) {
         const d = this.drag;
         if (!d) return;
-        // One undo step for a drag, taken when it first moves something (a click that only selects makes none).
-        if (!d.began && Math.hypot(p.x - d.from.x, p.y - d.from.y) > 0.05) {
-            this.area().beginStroke();
-            d.began = true;
-        }
+        // One edit (and undo step) for a drag, taken when it first moves something (a click that only selects makes none).
+        if (!d.began && Math.hypot(p.x - d.from.x, p.y - d.from.y) > 0.05) d.began = true;
         if (!d.began) return;
+        const cmd = this.dragCommand(d, p);
+        if (cmd && d.live?.open) d.live.update(cmd);
+        else if (cmd) d.live = editLive(this.area(), cmd);
+        // (the original's next move reads its new shape)
+        if (d.c?.ghost) d.c.ghost = this.ghosts().find(x => x.key === d.c.ghost.key) ?? d.c.ghost;
+        this.refreshSoon();
+    }
+
+    /** The edit drag `d` makes with the pointer at `p`: a corner moved, an original or a thing moved, or a new thing turned; null
+     *  when it changes nothing yet. Each is the whole drag's, from where it began. */
+    dragCommand(d, p) {
+        const a = this.area(),
+            clamp = (v, hi) => Math.min(hi, Math.max(0, v)),
+            dx = p.x - d.from.x,
+            dy = p.y - d.from.y;
         if (d.corner !== undefined) {
-            const a = this.area(),
-                clamp = (v, hi) => Math.min(hi, Math.max(0, v));
-            this.setCorner(d.c, d.corner, [round(clamp(p.x, a.sizeX)), round(clamp(p.y, a.sizeY))]);
-            this.refreshSoon();
-            return;
+            d.outline ??= (d.c.thing ?? d.c.ghost).outline.map(q => [...q]);
+            const outline = d.outline.map(q => [...q]);
+            outline[d.corner] = [round(clamp(p.x, a.sizeX)), round(clamp(p.y, a.sizeY))];
+            return this.outlineCommand(d.c, outline);
         }
+        const shifted = () => d.outline?.map(([x, y]) => [round(clamp(x + dx, a.sizeX)), round(clamp(y + dy, a.sizeY))]);
         if (d.orig) {
-            const a = this.area(),
-                clamp = (v, hi) => Math.min(hi, Math.max(0, v)),
-                dx = p.x - d.from.x,
-                dy = p.y - d.from.y;
-            a.originals.moved[d.orig] = {
-                x: round(clamp(d.x + dx, a.sizeX)),
-                y: round(clamp(d.y + dy, a.sizeY)),
-                bearing: d.bearing,
-            };
+            const at = { x: round(clamp(d.x + dx, a.sizeX)), y: round(clamp(d.y + dy, a.sizeY)), bearing: d.bearing };
             // A reshaped outline moves with it (without one, ghosts() shifts the imported shape).
-            if (d.outline)
-                a.originals.moved[d.orig].outline = d.outline.map(([x, y]) => [
-                    round(clamp(x + dx, a.sizeX)),
-                    round(clamp(y + dy, a.sizeY)),
-                ]);
-            this.refreshSoon();
-            return;
+            if (d.outline) at.outline = shifted();
+            return { type: 'set', changes: [{ path: ['originals', 'moved', d.orig], value: at }] };
         }
         if (d.turn) {
-            if (Math.hypot(p.x - d.t.x, p.y - d.t.y) > 0.5) d.t.bearing = round(Math.atan2(p.y - d.t.y, p.x - d.t.x), 3);
-        } else {
-            const dx = p.x - d.from.x,
-                dy = p.y - d.from.y,
-                a = this.area();
-            const clamp = (v, hi) => Math.min(hi, Math.max(0, v));
-            d.t.x = round(clamp(d.x + dx, a.sizeX));
-            d.t.y = round(clamp(d.y + dy, a.sizeY));
-            if (d.outline) d.t.outline = d.outline.map(([x, y]) => [round(clamp(x + dx, a.sizeX)), round(clamp(y + dy, a.sizeY))]);
+            if (Math.hypot(p.x - d.t.x, p.y - d.t.y) <= 0.5) return null;
+            return { type: 'add', list: 'things', values: [{ ...d.t, bearing: round(Math.atan2(p.y - d.t.y, p.x - d.t.x), 3) }] };
         }
-        this.refreshSoon();
+        const at = { x: round(clamp(d.x + dx, a.sizeX)), y: round(clamp(d.y + dy, a.sizeY)) };
+        if (d.outline) at.outline = shifted();
+        return { type: 'set', changes: Object.entries(at).map(([f, value]) => ({ path: ['things', { id: d.t.id }, f], value })) };
     }
 
     /** The outline being edited: the selected thing's (`{ id, thing }`), or the selected original's (`{ id: key, ghost }`). */
@@ -547,25 +549,23 @@ export class ThingsTool {
         return g?.outline?.length >= 3 ? { id: g.key, ghost: g } : null;
     }
 
-    /** Writes `outline` back: onto the thing (its first corner is where it stands), or as the original's new shape. */
-    putOutline(c, outline) {
+    /** The edit that writes `outline` back: onto the thing (its first corner is where it stands), or as the original's new shape. */
+    outlineCommand(c, outline) {
         if (c.thing) {
-            c.thing.outline = outline;
-            [c.thing.x, c.thing.y] = outline[0];
-        } else {
-            const o = this.area().originals,
-                g = c.ghost,
-                m = o.moved[g.key];
-            o.moved[g.key] = { x: m?.x ?? g.x, y: m?.y ?? g.y, bearing: m?.bearing ?? g.bearing, outline };
+            const at = { outline, x: outline[0][0], y: outline[0][1] };
+            return { type: 'set', changes: Object.entries(at).map(([f, value]) => ({ path: ['things', { id: c.thing.id }, f], value })) };
         }
-    }
-
-    setCorner(c, index, point) {
-        const outline = (c.thing ?? c.ghost).outline.map(q => [...q]);
-        outline[index] = point;
-        this.putOutline(c, outline);
-        // (the original's next move reads the new shape)
-        if (c.ghost) c.ghost = this.ghosts().find(x => x.key === c.ghost.key) ?? c.ghost;
+        const m = this.area().originals.moved[c.ghost.key],
+            g = c.ghost;
+        return {
+            type: 'set',
+            changes: [
+                {
+                    path: ['originals', 'moved', g.key],
+                    value: { x: m?.x ?? g.x, y: m?.y ?? g.y, bearing: m?.bearing ?? g.bearing, outline },
+                },
+            ],
+        };
     }
 
     removeCorner(c, index) {
@@ -574,10 +574,12 @@ export class ThingsTool {
             this.ctx.say('An outline needs at least three corners.');
             return;
         }
-        this.area().beginStroke();
-        this.putOutline(
-            c,
-            outline.filter((_, i) => i !== index).map(q => [...q]),
+        edit(
+            this.area(),
+            this.outlineCommand(
+                c,
+                outline.filter((_, i) => i !== index).map(q => [...q]),
+            ),
         );
         this.changed();
     }
@@ -596,10 +598,9 @@ export class ThingsTool {
             if (d < 2 && (!best || d < best.d)) best = { i, q, d };
         }
         if (!best) return false;
-        this.area().beginStroke();
         const next = o.map(q => [...q]);
         next.splice(best.i + 1, 0, [round(best.q[0]), round(best.q[1])]);
-        this.putOutline(c, next);
+        edit(this.area(), this.outlineCommand(c, next));
         this.changed();
         return true;
     }
@@ -618,8 +619,10 @@ export class ThingsTool {
         const d = this.drag;
         if (!d) return;
         this.drag = null;
-        if (d.began) this.changed();
-        else this.refresh();
+        if (d.began) {
+            d.live?.end();
+            this.changed();
+        } else this.refresh();
     }
 
     // --- Things ------------------------------------------------------------------------------------------------------
@@ -658,7 +661,7 @@ export class ThingsTool {
 
     make(k, at) {
         const a = this.area(),
-            id = a.nextThingId++;
+            id = a.nextThingId;
         const t = {
             id,
             kind: k.kind,
@@ -688,13 +691,12 @@ export class ThingsTool {
             this.refresh();
             return;
         }
-        a.beginStroke();
         if (this.redrawing) {
-            Object.assign(this.redrawing, { outline: pts, x: pts[0][0], y: pts[0][1] });
+            edit(a, this.outlineCommand({ thing: this.redrawing }, pts));
             this.redrawing = null;
         } else {
             const t = this.make(this.armed, { x: pts[0][0], y: pts[0][1], outline: pts });
-            a.things.push(t);
+            edit(a, { type: 'add', list: 'things', values: [t] });
             this.select(t.id);
         }
         this.changed();
@@ -711,9 +713,7 @@ export class ThingsTool {
 
     remove(t) {
         if (!t) return;
-        const a = this.area();
-        a.beginStroke();
-        a.things = a.things.filter(x => x !== t);
+        edit(this.area(), { type: 'remove', list: 'things', ids: [t.id] });
         this.selectedId = null;
         this.changed();
     }
@@ -757,9 +757,9 @@ export class ThingsTool {
             const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
             if (g && turn && !e.ctrlKey && !e.metaKey) {
                 const a = this.area();
-                a.beginStroke();
                 // (keeping a reshaped outline)
-                a.originals.moved[g.key] = { ...a.originals.moved[g.key], x: g.x, y: g.y, bearing: round(g.bearing + turn, 3) };
+                const value = { ...a.originals.moved[g.key], x: g.x, y: g.y, bearing: round(g.bearing + turn, 3) };
+                edit(a, { type: 'set', changes: [{ path: ['originals', 'moved', g.key], value }] });
                 this.changed();
                 return true;
             }
@@ -784,8 +784,10 @@ export class ThingsTool {
         }
         const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
         if (turn && !e.ctrlKey && !e.metaKey) {
-            this.area().beginStroke();
-            t.bearing = round((t.bearing ?? 0) + turn, 3);
+            edit(this.area(), {
+                type: 'set',
+                changes: [{ path: ['things', { id: t.id }, 'bearing'], value: round((t.bearing ?? 0) + turn, 3) }],
+            });
             this.changed();
             return true;
         }
@@ -794,22 +796,27 @@ export class ThingsTool {
 
     takeOut(key) {
         const a = this.area();
-        a.beginStroke();
-        if (!a.originals.removed.includes(key)) a.originals.removed.push(key);
-        delete a.originals.moved[key];
+        edit(a, {
+            type: 'set',
+            changes: [
+                {
+                    path: ['originals', 'removed'],
+                    value: a.originals.removed.includes(key) ? a.originals.removed : [...a.originals.removed, key],
+                },
+                { path: ['originals', 'moved', key] },
+            ],
+        });
         this.selectedKey = null;
         this.changed();
     }
 
     putBack(key) {
         const a = this.area();
-        a.beginStroke();
-        a.originals.removed = a.originals.removed.filter(k => k !== key);
+        edit(a, { type: 'set', changes: [{ path: ['originals', 'removed'], value: a.originals.removed.filter(k => k !== key) }] });
         this.changed();
     }
 
     changed() {
-        if (this.workOrig) this.syncOriginal();
         this.refresh();
         this.ctx.saveSoon();
     }
@@ -837,11 +844,9 @@ export class ThingsTool {
         return t;
     }
 
-    /** Keeps, for the original being edited, only what differs from what it had. */
-    syncOriginal() {
-        const { g, t } = this.workOrig,
-            a = this.area();
-        a.originals.edited ??= {};
+    /** The edit that keeps, for the original being edited, only what differs from what it had. */
+    originalCommand() {
+        const { g, t } = this.workOrig;
         const e = {};
         if ((t.tag ?? '') !== (g.tag ?? '')) e.tag = t.tag ?? '';
         if ((t.name ?? '') !== (g.name ?? '')) e.name = t.name ?? '';
@@ -859,8 +864,8 @@ export class ThingsTool {
         if (t.creatures !== undefined && !same(t.creatures, g.contents?.creatures)) e.creatures = t.creatures;
         const worn = x => JSON.stringify((x ?? []).map(i => [i.slot, i.resref]).sort());
         if (t.equipment !== undefined && worn(t.equipment) !== worn(g.contents?.equipment)) e.equipment = t.equipment;
-        if (Object.keys(e).length) a.originals.edited[g.key] = e;
-        else delete a.originals.edited[g.key];
+        const path = ['originals', 'edited', g.key];
+        return { type: 'set', changes: [Object.keys(e).length ? { path, value: e } : { path }] };
     }
 
     /** After undo, redo or opening an area. */

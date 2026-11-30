@@ -76,7 +76,7 @@ export const UNDO_STEPS = 40;
 /** Rough hills' patches of too steep ground smaller than this many samples (about 16 m²) are smoothed away (Area.easeSpecks). */
 const SPECK = 40;
 // What undo brings back besides the ground's grids (heights, paint, chasm). Not `entranceNextId` (see the constructor).
-const UNDO_FIELDS = [
+export const UNDO_FIELDS = [
     'palette',
     'water',
     'entrances',

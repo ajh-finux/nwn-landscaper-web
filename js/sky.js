@@ -10,6 +10,7 @@
 import { PRESETS, WATER_LOOKS, copyPreset, installedSkies, setInstalledSkies, waterLook } from './atmosphere.js';
 import { api } from './api.js';
 import { $, el, store } from './dom.js';
+import { edit, editLive } from './edits.js';
 
 /** What app.js gives this file (initSky): `area()`, `view` and `saveSoon()`. */
 let ctx = null;
@@ -161,14 +162,25 @@ export function refreshSky() {
     showSky();
 }
 
-// Each change is one undo step. A slider dragged or a colour picked sends many `input` events and one `change` at the end:
-// they make one step, as the Place tool's size slider does.
-let dragging = null;
-/** Takes the undo step for a change made with `field`: once per drag when `drag` is true, else every time. */
-function step(field, drag) {
-    if (drag && dragging === field) return;
-    ctx.area().beginStroke();
-    dragging = drag ? field : null;
+// Each change is one edit (and undo step). A slider dragged or a colour picked sends many `input` events and one `change` at the
+// end: they make one edit, as the Place tool's size slider does.
+let dragging = null; // { input, live }
+/** Gives the area `field` (`atmosphere` or `shadow`) as `value`, an edit made with `input`: one for its whole drag when `drag`
+ *  is true, else one each time. */
+function step(input, drag, field, value) {
+    const cmd = { type: 'set', changes: [{ path: [field], value }] };
+    if (drag && dragging?.input === input && dragging.live.open) {
+        dragging.live.update(cmd);
+        return;
+    }
+    dragging = drag ? { input, live: editLive(ctx.area(), cmd) } : null;
+    if (!drag) edit(ctx.area(), cmd);
+}
+/** The atmosphere changed by `change(copy)` as an edit made with `input` (see step). */
+function editAtmosphere(input, drag, change) {
+    const a = structuredClone(ctx.area().atmosphere);
+    change(a);
+    step(input, drag, 'atmosphere', a);
 }
 
 function skyChanged() {
@@ -178,9 +190,10 @@ function skyChanged() {
 
 // Hand edits make it the area's own look. `e`: the field's event (`input` events are part of a drag).
 function editSky(e, change) {
-    step(e.target, e.type === 'input');
-    change(ctx.area().atmosphere, currentSky());
-    ctx.area().atmosphere.preset = 'custom';
+    editAtmosphere(e.target, e.type === 'input', a => {
+        change(a, skyNight ? a.moon : a.sun);
+        a.preset = 'custom';
+    });
     skyChanged();
 }
 let shadeTimer = null;
@@ -200,13 +213,13 @@ export function initSky(c) {
         look.style.background = `linear-gradient(${s.diffuse}, ${s.fog} 70%, ${s.ambient})`;
         b.append(look, el('span', { textContent: p.name }));
         b.onclick = () => {
-            step(b, false);
             // (A look sets the light, not the ground: the grass, how the ground is drawn and its download stay.)
-            const { grass, ground, download } = ctx.area().atmosphere;
-            ctx.area().atmosphere = copyPreset(p);
-            if (grass) ctx.area().atmosphere.grass = grass;
-            if (ground) ctx.area().atmosphere.ground = ground;
-            if (download) ctx.area().atmosphere.download = download;
+            const { grass, ground, download } = ctx.area().atmosphere,
+                look = copyPreset(p);
+            if (grass) look.grass = grass;
+            if (ground) look.ground = ground;
+            if (download) look.download = download;
+            step(b, false, 'atmosphere', look);
             skyNight = p.time === 'night';
             ctx.view.updateWater();
             skyChanged();
@@ -219,21 +232,21 @@ export function initSky(c) {
     $('skyWater').onchange = e => {
         const l = WATER_LOOKS.find(w => w.id === e.target.value);
         if (!l) return;
-        step(e.target, false);
-        const a = ctx.area().atmosphere;
-        if (l.water) a.water = { ...l.water };
-        else delete a.water;
+        editAtmosphere(e.target, false, a => {
+            if (l.water) a.water = { ...l.water };
+            else delete a.water;
+        });
         ctx.view.updateWater();
         skyChanged();
     };
     $('skyPick').onchange = e => {
-        step(e.target, false);
-        const a = ctx.area().atmosphere,
-            v = e.target.value;
-        delete a.sky;
-        delete a.skyRow;
-        if (v.startsWith('sky:')) a.sky = v.slice(4);
-        else if (v.startsWith('row:')) a.skyRow = Number(v.slice(4));
+        const v = e.target.value;
+        editAtmosphere(e.target, false, a => {
+            delete a.sky;
+            delete a.skyRow;
+            if (v.startsWith('sky:')) a.sky = v.slice(4);
+            else if (v.startsWith('row:')) a.skyRow = Number(v.slice(4));
+        });
         skyChanged();
     };
     // A picture the engine can't make (a sky that isn't installed, a game sky whose model isn't there) shows nothing.
@@ -272,10 +285,10 @@ export function initSky(c) {
             a.fogClip = +e.target.value;
         });
     const grassEdit = change => e => {
-        step(e.target, e.type === 'input');
-        const a = ctx.area().atmosphere;
-        a.grass = { ...GRASS, ...a.grass };
-        change(a.grass);
+        editAtmosphere(e.target, e.type === 'input', a => {
+            a.grass = { ...GRASS, ...a.grass };
+            change(a.grass);
+        });
         skyChanged();
     };
     $('grassOn').onchange = grassEdit(g => {
@@ -289,8 +302,7 @@ export function initSky(c) {
     });
     // Not part of the .are's settings: baked into the tiles.
     $('shadowStrength').oninput = e => {
-        step(e.target, true);
-        ctx.area().shadow = +e.target.value;
+        step(e.target, true, 'shadow', +e.target.value);
         showSky();
         clearTimeout(shadeTimer);
         shadeTimer = setTimeout(() => ctx.view.updateShade(true), 150);
@@ -299,7 +311,10 @@ export function initSky(c) {
     // The end of a drag: the next change is another step.
     for (const id of ['skyAmbient', 'skyDiffuse', 'skyFog', 'skyFogAmount', 'skyClip', 'shadowStrength', 'grassDensity', 'grassHeight'])
         $(id).addEventListener('change', () => {
-            if (dragging === $(id)) dragging = null;
+            if (dragging?.input === $(id)) {
+                dragging.live.end();
+                dragging = null;
+            }
         });
     for (const r of document.querySelectorAll('[name=skyTime]')) {
         r.onchange = e =>

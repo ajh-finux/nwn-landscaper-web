@@ -1,0 +1,96 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// The editor's side of the edit commands (commands.js): the tools change the open area only through edit() and editLive(), and
+// each command applied is kept, in order, in a log of the area's edits since it was opened. With ?debug, replayEdits() applies
+// the log to the area as it was opened and says whether that makes the area as it is.
+
+import { Area } from './area.js';
+import { applyCommand, startCommand, extendStroke, updateCommand, endCommand, cancelCommand } from './commands.js';
+
+/** The area the log is of, its commands, the area as it was opened (JSON text; only when asked to keep it), and the live edit
+ *  under way. */
+let area = null;
+const log = [];
+let start = null;
+let open = null;
+
+/** Starts the log of area `a`'s edits (it was opened, or made): empty, and with `keepStart`, the area as it is now, to replay. */
+export function editsFor(a, { keepStart = false } = {}) {
+    finishEdit();
+    area = a;
+    log.length = 0;
+    start = keepStart ? JSON.stringify(a.toJSON()) : null;
+}
+
+/** Another area's edit begins its own log. */
+function track(a) {
+    if (a !== area) editsFor(a);
+}
+
+/** Applies `cmd` to area `a` as one undo step and logs it, ending the live edit under way first. Returns what changed
+ *  (applyCommand). */
+export function edit(a, cmd) {
+    finishEdit();
+    track(a);
+    const run = startCommand(a, cmd);
+    const out = { ...run.result, ...endCommand(a, run) };
+    log.push(run.cmd);
+    return out;
+}
+
+/**
+ * Starts `cmd` on area `a` as an edit that a drag builds: `add(points)` adds a stroke's points, `update(cmd)` makes `cmd` the
+ * edit instead (a level, a move), `end()` ends it and logs what it came to, `cancel()` (a `defer`red set: see startCommand)
+ * takes it back unlogged. The edit ends by itself when another begins. `result` is what it changed when it began.
+ */
+export function editLive(a, cmd, opts) {
+    finishEdit();
+    track(a);
+    const run = startCommand(a, cmd, {}, opts);
+    const live = {
+        result: run.result,
+        get open() {
+            return open === live;
+        },
+        add: points => (live.open ? extendStroke(a, run, points) : null),
+        update: next => (live.open ? updateCommand(a, run, next) : null),
+        end: () => (live.open ? finishEdit() : null),
+        cancel() {
+            if (!live.open) return;
+            open = null;
+            cancelCommand(a, run);
+        },
+        run,
+        area: a,
+    };
+    open = live;
+    return live;
+}
+
+/** Ends the live edit under way, if any, and logs it. Returns what its end changed. */
+export function finishEdit() {
+    if (!open) return null;
+    const { run, area: a } = open;
+    open = null;
+    const out = endCommand(a, run);
+    if (a === area) log.push(run.cmd);
+    return out;
+}
+
+/** The open area's logged commands (the live one under way isn't one yet). */
+export const editLog = () => log;
+
+/**
+ * Applies the log to a copy of the area as it was opened, and compares it with the area as it is: `{ same, commands, differ }`
+ * (`differ`: the fields of the area's JSON that came out otherwise). Only when the log kept its start (editsFor's keepStart).
+ */
+export function replayEdits() {
+    if (!area || start === null) return { error: 'the log kept no start: open the area with ?debug' };
+    const copy = Area.fromJSON(JSON.parse(start));
+    for (const cmd of log) applyCommand(copy, cmd);
+    const a = copy.toJSON(),
+        b = area.toJSON();
+    const differ = Object.keys({ ...a, ...b }).filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+    return { same: !differ.length, commands: log.length, differ, open: !!open };
+}

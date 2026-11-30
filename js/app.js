@@ -74,6 +74,7 @@ import { initLive, showLive, checkSoon } from './live.js';
 import { initMissing, showMissing } from './missing.js';
 import { initExport } from './export.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
+import { edit, editsFor } from './edits.js';
 
 /** An icon from icons.js: fixed SVG markup, written in this repository (no data reaches it). */
 function setIcon(e, name) {
@@ -626,6 +627,8 @@ function setArea(a, blank = false) {
     // The area open until now: its last change is saved before it goes (not 800 ms later, or never).
     flushSave();
     area = a;
+    // (with ?debug, the area as it opens is kept, to replay its edits onto: window.landscaper.replay())
+    editsFor(a, { keepStart: new URLSearchParams(location.search).has('debug') });
     view.setArea(a);
     thingsTool.selectedId = null;
     if (!blank) thingsTool.loadOriginals();
@@ -790,16 +793,17 @@ $('btnCeiling').onclick = async () => {
         submit: v => (v === '' || (+v >= 2 && +v <= 20) ? undefined : 'Between 2 and 20 metres, or empty.'),
     });
     if (text === null) return;
-    area.clearance = text === '' ? null : +text;
+    // (part of the undo step before, as it has always been)
+    edit(area, { type: 'set', step: false, changes: [{ path: ['clearance'], value: text === '' ? null : +text }] });
     view.markDirty(view.everything(), false);
     saveSoon();
     say(area.clearance ? `The ceiling stays ${area.clearance} m over the floor.` : 'One flat roof.');
 };
 $('btnUndo').onclick = () => {
-    if (area?.undo()) refreshAll();
+    if (area && edit(area, { type: 'undo' }).done) refreshAll();
 };
 $('btnRedo').onclick = () => {
-    if (area?.redo()) refreshAll();
+    if (area && edit(area, { type: 'redo' }).done) refreshAll();
 };
 
 // The New area dialog (newarea.js).

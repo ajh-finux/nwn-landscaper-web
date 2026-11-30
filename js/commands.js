@@ -1,0 +1,583 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// Every change the editor makes to an area's map, as a command: plain JSON (`{ type, ... }`) that carries all it needs (area
+// metres, each brush point's frame time, a seed for anything random, texture ids, models' bases), applied here and nowhere
+// else. Nothing here reads the page, the clock or Math.random, so the same commands on the same area always make the same
+// area: an edit can be logged, replayed, or one day sent to someone else's editor.
+//
+// One command is one undo step. A drag builds its command as it goes (a stroke's points, a water level, a move) and applies it
+// as it grows, through the same code a whole command takes (startCommand, extendStroke, updateCommand, endCommand), so the
+// command that ends up logged makes what the drag made.
+
+import { UNDO_FIELDS, fromBase64 } from './area.js';
+import { stamp, chasmStamp, chasmEdge, roomRect, roomFloor, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
+import { mixPlan, mixStamp } from './mix.js';
+import { StrokePaint } from './blend.js';
+import { carve } from './entrance.js';
+import { lightStamp, lightFill } from './lights.js';
+import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
+import { pointsOnBase, firmUnder } from './footing.js';
+
+/** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
+const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
+/** The brushes that move the ground, so the water floods again when they end. */
+const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chasm']);
+/** What a `set` may change: the fields undo brings back, and the underlay (which undo leaves alone, as before). */
+const SETTABLE = new Set([...UNDO_FIELDS, 'underlay']);
+/** The lists `add` and `remove` work on, with the counter that gives their ids. */
+const LISTS = { objects: 'nextObjectId', things: 'nextThingId' };
+
+/** `cmd` as JSON keeps it: what is applied and logged, so a replay reads exactly the numbers the editor applied. (JSON would
+ *  write NaN or Infinity as null: refused instead.) */
+const copy = cmd =>
+    JSON.parse(
+        JSON.stringify(cmd, (_k, v) => {
+            if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('an edit holds numbers that are finite');
+            return v;
+        }),
+    );
+
+/**
+ * Applies `cmd` to `area` as one undo step (undo and redo take none). `env`: read-only lookups; none is needed yet, as commands
+ * carry their texture ids and models' bases. Returns what changed, for the view: `rect` (samples, i0..i1, j0..j1), `wet` (samples
+ * whose water changed), `band`, `added` and `removed` (objects or things), and each type's own (see HANDLERS).
+ */
+export function applyCommand(area, cmd, env = {}) {
+    const run = startCommand(area, cmd, env);
+    return { ...run.result, ...endCommand(area, run) };
+}
+
+/**
+ * Starts `cmd` (its undo step, and what it holds so far) and returns the run for extendStroke, updateCommand and endCommand.
+ * `defer`: a `set` whose undo step is taken only when it ends (endCommand), so a cancelled one (cancelCommand) leaves the undo
+ * and redo history as it was: a transform the builder may still cancel.
+ */
+export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
+    const h = handler(cmd);
+    const run = { cmd: copy(cmd), state: {}, env, before: null };
+    if (defer) {
+        if (cmd.type !== 'set') throw new Error('only a set can wait for its undo step');
+        run.before = area.snapshot();
+    } else if (takesStep(cmd)) area.beginStroke();
+    run.result = h.apply(area, run.cmd, run.state, env);
+    return run;
+}
+
+/** Adds `points` to a stroke under way and applies them. Returns what they changed. */
+export function extendStroke(area, run, points) {
+    const from = run.cmd.points.length;
+    run.cmd.points.push(...copy(points));
+    return applyStrokePoints(area, run.cmd, from, run.state);
+}
+
+/** Makes `cmd` (of the same type, and the same records) the run's command, as if it had been applied in its place. */
+export function updateCommand(area, run, cmd) {
+    const h = handler(run.cmd);
+    if (!h.update || cmd.type !== run.cmd.type) throw new Error(`a ${run.cmd.type} can't change into a ${cmd.type}`);
+    run.cmd = copy(cmd);
+    run.result = h.update(area, run.cmd, run.state, run.env);
+    return run.result;
+}
+
+/** Ends a run: what its end changes (a stroke's water), and a deferred one's undo step. */
+export function endCommand(area, run) {
+    const out = handler(run.cmd).end?.(area, run.cmd, run.state) ?? {};
+    if (run.before) area.beginStroke(run.before);
+    return out;
+}
+
+/** Takes a deferred run back: its fields as they were, no undo step. */
+export function cancelCommand(area, run) {
+    if (!run.before) throw new Error('only a deferred set can be cancelled');
+    restore(area, run.state);
+}
+
+function handler(cmd) {
+    const h = Object.hasOwn(HANDLERS, cmd?.type) ? HANDLERS[cmd.type] : null;
+    if (!h) throw new Error(`no such edit: ${cmd?.type}`);
+    return h;
+}
+
+/** Whether `cmd` takes an undo step of its own: not undo and redo, nor a set of fields undo leaves alone, nor a set made part
+ *  of the step before (`step: false`, as the ceiling height has always been). */
+function takesStep(cmd) {
+    if (cmd.type === 'undo' || cmd.type === 'redo') return false;
+    if (cmd.type === 'set') return cmd.step !== false && cmd.changes.some(c => UNDO_FIELDS.includes(c.path[0]));
+    return true;
+}
+
+// --- Strokes ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * A brush stroke: `{ type: 'stroke', tool, radius, points: [{ x, y, dt, radius?, strength? }, ...] }` (area metres, seconds
+ * since the last point; a point's own radius or strength when the builder changed them mid-stroke) and the tool's own:
+ * sculpting `strength` (and `flattenTo`); paint `strength` and a `texture` with its `softness`, or a `mix` ({ textures: [{ id,
+ * weight }], patch, soft, seed }); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`,
+ * `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model, appearance, base }]); ambience `kind`, `erase`,
+ * `density`, `wind` and `seed`.
+ */
+function strokeState(area, cmd, state) {
+    if (cmd.tool === 'paint') {
+        if (cmd.mix)
+            state.mix = mixPlan(
+                cmd.mix,
+                cmd.mix.textures.map(t => area.materialIndex(t.id)),
+            );
+        else state.paintIndex = area.materialIndex(cmd.texture);
+        // (each sample takes the most the stroke gives it, so a soft rim passed over again doesn't build up)
+        state.painter = new StrokePaint(area);
+        state.bandPainter = area.band ? new StrokePaint(area.band) : null;
+    } else if (cmd.tool === 'dig') state.paintIndex = area.materialIndex(cmd.texture);
+    else if (cmd.tool === 'scatter' || cmd.tool === 'ambience') state.rand = seeded(cmd.seed);
+}
+
+/** Applies stroke `cmd`'s points from `from` on, with the stroke's `state` (strokeState's). Returns what they changed: `rect`,
+ *  `band`, the objects `added` and `removed` (scatter), and `changed` (light, ambience). */
+export function applyStrokePoints(area, cmd, from, state) {
+    const out = { rect: null, band: false, added: [], removed: [], changed: false };
+    for (let n = from; n < cmd.points.length; n++) {
+        const p = cmd.points[n],
+            radius = p.radius ?? cmd.radius,
+            strength = p.strength ?? cmd.strength;
+        if (cmd.tool === 'light') out.changed = lightStamp(area, p.x, p.y, radius, cmd.pair) || out.changed;
+        else if (cmd.tool === 'scatter') scatterAt(area, cmd, p, radius, state.rand, out);
+        else if (cmd.tool === 'ambience') {
+            const r = ambienceStamp(area, { id: cmd.kind }, p.x, p.y, radius, {
+                erase: cmd.erase,
+                density: cmd.density,
+                wind: cmd.wind,
+                rand: state.rand,
+            });
+            out.changed ||= r.added > 0 || r.removed > 0;
+        } else if (cmd.tool === 'chasm') out.rect = union(out.rect, chasmStamp(area, p.x, p.y, radius, cmd.fill));
+        else {
+            out.rect = union(
+                out.rect,
+                state.mix
+                    ? mixStamp(area, p.x, p.y, radius, strength, state.mix, 0, state.painter)
+                    : stamp(
+                          area,
+                          cmd.tool,
+                          p.x,
+                          p.y,
+                          radius,
+                          strength,
+                          p.dt ?? 0,
+                          cmd.flattenTo,
+                          state.paintIndex,
+                          cmd.softness,
+                          state.painter,
+                      ),
+            );
+            out.band = bandStamp(area, cmd, state, p, radius, strength) || out.band;
+        }
+    }
+    return out;
+}
+
+/** Stamps the band beyond the area's edge with the stroke's brush at point `p`, as the area was stamped. Whether it changed. */
+function bandStamp(area, cmd, state, p, radius, strength) {
+    const band = area.band;
+    if (!band || !BAND_TOOLS.has(cmd.tool)) return false;
+    if (p.x - radius > 0 && p.y - radius > 0 && p.x + radius < area.sizeX && p.y + radius < area.sizeY) return false;
+    // (its middle the area's as it is now, so a brush across the edge reads both sides)
+    band.sync(area);
+    const o = band.offset;
+    return !!(state.mix
+        ? mixStamp(band, p.x + o, p.y + o, radius, strength, state.mix, o, state.bandPainter)
+        : stamp(
+              band,
+              cmd.tool,
+              p.x + o,
+              p.y + o,
+              radius,
+              strength,
+              p.dt ?? 0,
+              cmd.flattenTo,
+              state.paintIndex,
+              cmd.softness,
+              state.bandPainter,
+          ));
+}
+
+/** A scatter stroke's point: a few tries at a random point in the brush, each kept when no object is nearer than the density's
+ *  spacing and the ground suits (Shift's `erase`: the objects under the brush go). */
+function scatterAt(area, cmd, p, radius, rand, out) {
+    if (cmd.erase) {
+        const gone = new Set(area.objects.filter(o => Math.hypot(o.x - p.x, o.y - p.y) <= radius));
+        if (gone.size) {
+            area.objects = area.objects.filter(o => !gone.has(o));
+            out.removed.push(...gone);
+        }
+        return;
+    }
+    const mix = cmd.models;
+    if (!mix?.length) return;
+    const spacing = Math.sqrt(100 / cmd.density),
+        lo = Math.min(cmd.min, cmd.max),
+        hi = Math.max(cmd.min, cmd.max);
+    for (let k = 0; k < 4; k++) {
+        const a = rand() * Math.PI * 2,
+            d = radius * Math.sqrt(rand());
+        const x = p.x + Math.cos(a) * d,
+            y = p.y + Math.sin(a) * d;
+        // (On the band too, where it has one: scenery past the edge.)
+        if (!area.onGround(x, y, 0.5)) continue;
+        if (area.objects.some(o => Math.hypot(o.x - x, o.y - y) < spacing)) continue;
+        const m = mix[Math.floor(rand() * mix.length)];
+        const bearing = rand() * Math.PI * 2,
+            scale = lo + rand() * (hi - lo);
+        if (cmd.steep && !firmUnder(area, { x, y, bearing, scale }, m.base)) continue;
+        const o = {
+            id: area.nextObjectId++,
+            model: m.model,
+            appearance: m.appearance,
+            x,
+            y,
+            z: 0,
+            bearing,
+            scale,
+            solid: cmd.solid,
+            baked: true,
+        };
+        o.z = Math.min(...pointsOnBase(o, m.base).map(([u, v]) => area.groundAt(u, v)));
+        area.objects.push(o);
+        out.added.push(o);
+    }
+}
+
+// --- The handlers ------------------------------------------------------------------------------------------------------------
+
+/** Each type's `apply(area, cmd, state, env)` (after its undo step began), and for a command a drag builds, `update` (the run's
+ *  command changed: the same as applying the new one in its place) and `end`. */
+const HANDLERS = {
+    stroke: {
+        apply(area, cmd, state) {
+            strokeState(area, cmd, state);
+            return applyStrokePoints(area, cmd, 0, state);
+        },
+        end: (area, cmd) => ({ wet: MOVE_GROUND.has(cmd.tool) ? reflood(area) : null }),
+    },
+    /** `{ width }`: a chasm along the whole edge, `width` metres in. */
+    chasmEdge: {
+        apply: (area, cmd) => ({ rect: chasmEdge(area, cmd.width), wet: reflood(area) }),
+    },
+    /** `{ from, to, texture? }`: the room a drag from `from` to `to` makes (roomRect), its floor painted `texture`. */
+    room: {
+        apply(area, cmd) {
+            const floor = roomFloor(area, cmd.from),
+                rect = cutRoom(area, roomRect(cmd.from, cmd.to, area.sizeX, area.sizeY), floor, paintable(area, cmd.texture));
+            return { rect, wet: reflood(area) };
+        },
+    },
+    /** `{ from, to, rise, keepWalkable, width, step, carve }`: a ramp (rampPlan, cutRamp). */
+    ramp: {
+        apply(area, cmd) {
+            const plan = rampPlan(area, cmd.from, cmd.to, { rise: cmd.rise, keepWalkable: cmd.keepWalkable });
+            return { plan, rect: cutRamp(area, plan, cmd.width, cmd.step, cmd.carve), wet: reflood(area) };
+        },
+    },
+    /** `{ from, to, floors, drop, flip, headroom, texture? }`: a descent (descentPlan); `headroom` (2 to 20 m) the ceiling
+     *  height it keeps. `plan.error` when it can't be made: nothing changes. */
+    descent: {
+        apply(area, cmd) {
+            const plan = descentPlan(area, cmd.from, cmd.to, { floors: cmd.floors, drop: cmd.drop, flip: cmd.flip });
+            if (plan.error) return { plan, rect: null };
+            // The same headroom all the way down, or the walls grow as the floors drop.
+            if (cmd.headroom >= 2 && cmd.headroom <= 20) area.clearance = cmd.headroom;
+            return { plan, rect: cutDescent(area, plan, paintable(area, cmd.texture)), wet: reflood(area) };
+        },
+    },
+    /** `{ entrance: { x, y, dir, width, depth, floor, id, rock } }`: a cave entrance carved, its walls painted `rock`. */
+    entranceAdd: {
+        apply(area, cmd) {
+            const e = structuredClone(cmd.entrance);
+            // (the counter only goes up: an id is never given twice)
+            e.id ??= area.newEntranceId();
+            area.entranceNextId = Math.max(area.entranceNextId, e.id + 1);
+            area.entrances.push(e);
+            // (unpainted when the area has 255 textures without it)
+            const rock = paintable(area, e.rock);
+            return { entrance: e, painted: rock !== undefined, rect: carve(area, e, rock), wet: reflood(area) };
+        },
+    },
+    /** `{ id }`: takes entrance `id` out; its carving stays. */
+    entranceRemove: {
+        apply(area, cmd) {
+            const e = area.entrances.find(x => x.id === cmd.id);
+            area.entrances = area.entrances.filter(x => x !== e);
+            return { entrance: e ?? null };
+        },
+    },
+    /** `{ i, j, level }`: a body of water filling the hollow round sample (i, j) up to `level`; a drag changes its level. */
+    waterAdd: {
+        apply(area, cmd, state) {
+            state.body = area.water.length;
+            area.water.push({ i: cmd.i, j: cmd.j, level: cmd.level });
+            return { body: state.body, wet: reflood(area, true) };
+        },
+        update(area, cmd, state) {
+            area.water[state.body].level = cmd.level;
+            return { body: state.body, wet: reflood(area, true) };
+        },
+    },
+    /** `{ body, level }`: body `body` (its place in the area's list) to `level`. */
+    waterLevel: {
+        apply(area, cmd) {
+            area.water[cmd.body].level = cmd.level;
+            return { body: cmd.body, wet: reflood(area, true) };
+        },
+        update(area, cmd) {
+            return HANDLERS.waterLevel.apply(area, cmd);
+        },
+    },
+    /** `{ body }`: drains body `body`. */
+    waterDrain: {
+        apply(area, cmd) {
+            area.water = area.water.filter((_, k) => k !== cmd.body);
+            return { wet: reflood(area, true) };
+        },
+    },
+    /** `{ heights }`: the whole ground's heights (base64 of their Float32 bytes, as a save keeps them): a heightmap's. */
+    heights: {
+        apply(area, cmd) {
+            const h = new Float32Array(fromBase64(cmd.heights).buffer);
+            if (h.length !== area.heights.length) throw new Error('heights of another size');
+            area.heights.set(h);
+            return { rect: { i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 }, wet: reflood(area, true) };
+        },
+    },
+    /** `{ pair }`: every tile's two lights. */
+    lightFill: {
+        apply: (area, cmd) => ({ changed: lightFill(area, cmd.pair) }),
+    },
+    /** `{ kinds, known, density, wind, seed, names, crowns, categories }`: Fill's rules (ambience.js fill) for kinds `kinds`, of
+     *  the pack's `known`; what Fill reads besides the area as plain lists: the placeables' `names` and the trees' `crowns`
+     *  (model: metres), and the textures' `categories` (id: category). */
+    ambienceFill: {
+        apply(area, cmd) {
+            const env = {
+                nameOf: o => cmd.names?.[o.model] ?? o.model ?? '',
+                crownOf: o => (cmd.crowns && Object.hasOwn(cmd.crowns, o.model) ? cmd.crowns[o.model] * (o.scale ?? 1) : null),
+                categoryOf: id => cmd.categories?.[id] ?? '',
+            };
+            const r = fill(
+                area,
+                cmd.known.map(id => ({ id })),
+                cmd.kinds,
+                { density: cmd.density, wind: cmd.wind, env, rand: seeded(cmd.seed) },
+            );
+            return { placed: r.placed, byKind: Object.fromEntries(r.byKind) };
+        },
+    },
+    /** `{ kinds }`: those kinds' particles taken out. */
+    ambienceClear: {
+        apply: (area, cmd) => ({ removed: clearKinds(area, cmd.kinds) }),
+    },
+    /**
+     * `{ changes: [{ path, value }], step? }`: each `path`'s value set (a change without `value` deletes it). A path starts at one
+     * of the area's fields (SETTABLE) and goes on by key, by place in a list (a number), or by id (`{ id }`) in a list of records
+     * (things, objects, entrances): `['things', { id: 4 }, 'fields', 'Plot']`. A whole record (a path ending at an id) keeps its
+     * identity: only its fields are replaced. `step: false` makes it part of the step before.
+     */
+    set: {
+        apply: (area, cmd, state) => setValues(area, cmd, state),
+        update: (area, cmd, state) => setValues(area, cmd, state),
+    },
+    /** `{ list, values }`: records added to list `list` (objects, things), each with its id; the list's counter moves past them. */
+    add: {
+        apply(area, cmd, state) {
+            const counter = listOf(cmd.list);
+            state.added = cmd.values.map(v => {
+                if (!Number.isInteger(v.id)) throw new Error('a record needs its id');
+                const r = structuredClone(v);
+                area[cmd.list].push(r);
+                area[counter] = Math.max(area[counter], r.id + 1);
+                return r;
+            });
+            return { added: state.added };
+        },
+        update(_area, cmd, state) {
+            for (const [k, v] of cmd.values.entries()) replaceRecord(state.added[k], v);
+            return { added: state.added };
+        },
+    },
+    /** `{ list, ids }`: the records of those ids taken out of list `list`. */
+    remove: {
+        apply(area, cmd) {
+            listOf(cmd.list);
+            const gone = area[cmd.list].filter(r => cmd.ids.includes(r.id));
+            area[cmd.list] = area[cmd.list].filter(r => !cmd.ids.includes(r.id));
+            return { removed: gone };
+        },
+    },
+    undo: {
+        apply: area => ({ done: area.undo(), change: area.lastChange ?? null }),
+    },
+    redo: {
+        apply: area => ({ done: area.redo(), change: area.lastChange ?? null }),
+    },
+};
+
+/** The command types there are. */
+export const COMMAND_TYPES = Object.keys(HANDLERS);
+
+function listOf(list) {
+    if (!Object.hasOwn(LISTS, list)) throw new Error(`no list ${list}`);
+    return LISTS[list];
+}
+
+/** Texture `id`'s palette index, added when new; undefined with no id, or with no room left for it (255 textures). */
+function paintable(area, id) {
+    return id && area.canPaint(id) ? area.materialIndex(id) : undefined;
+}
+
+/** Floods the water again after the ground or the water changed (`always`; else only when the area has water: without any its
+ *  levels are all dry already). Returns the samples that got wetter or drier, for the view. */
+function reflood(area, always = false) {
+    if (!always && !area.water.length) return null;
+    const was = area.waterLevel.slice();
+    area.floodWater();
+    const now = area.waterLevel,
+        nx = area.nx;
+    let r = null;
+    for (let k = 0; k < now.length; k++) {
+        // (NaN is dry, and never equal to itself)
+        if (now[k] === was[k] || (Number.isNaN(now[k]) && Number.isNaN(was[k]))) continue;
+        r = union(r, { i0: k % nx, i1: k % nx, j0: Math.floor(k / nx), j1: Math.floor(k / nx) });
+    }
+    return r;
+}
+
+/** Rectangles `a` and `b` (either may be null) as one. */
+function union(a, b) {
+    if (!a) return b ? { i0: b.i0, i1: b.i1, j0: b.j0, j1: b.j1 } : null;
+    if (!b) return a;
+    return { i0: Math.min(a.i0, b.i0), i1: Math.max(a.i1, b.i1), j0: Math.min(a.j0, b.j0), j1: Math.max(a.j1, b.j1) };
+}
+
+// --- set ---------------------------------------------------------------------------------------------------------------------
+
+/** Applies a set's changes; `state.old` keeps what each path held before, so an update starts again from there (and a cancel
+ *  goes back to it). */
+function setValues(area, cmd, state) {
+    restore(area, state);
+    state.old = new Map();
+    const fields = new Set();
+    for (const c of cmd.changes) {
+        checkPath(c.path);
+        if ('value' in c) checkValue(c.value);
+        const key = JSON.stringify(c.path);
+        if (!state.old.has(key)) state.old.set(key, { path: c.path, ...read(area, c.path) });
+        write(area, c.path, 'value' in c, c.value);
+        fields.add(c.path[0]);
+    }
+    return { fields: [...fields] };
+}
+
+function restore(area, state) {
+    if (!state.old) return;
+    for (const o of [...state.old.values()].reverse()) write(area, o.path, o.had, o.value);
+    state.old = null;
+}
+
+const BAD_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+function checkPath(path) {
+    if (!Array.isArray(path) || !path.length || !SETTABLE.has(path[0])) throw new Error(`can't set ${JSON.stringify(path?.[0])}`);
+    for (const s of path) {
+        const ok =
+            (typeof s === 'string' && !BAD_KEYS.has(s)) ||
+            (Number.isInteger(s) && s >= 0) ||
+            (s && typeof s === 'object' && !Array.isArray(s) && (Number.isInteger(s.id) || typeof s.id === 'string'));
+        if (!ok) throw new Error(`a path can't hold ${JSON.stringify(s)}`);
+    }
+}
+
+/** Throws unless `v` is plain data: null, a boolean, a finite number, a string, or lists and objects of those. */
+function checkValue(v) {
+    if (v === null || typeof v === 'boolean' || typeof v === 'string') return;
+    if (typeof v === 'number') {
+        if (!Number.isFinite(v)) throw new Error('a value must be a finite number');
+        return;
+    }
+    if (Array.isArray(v)) {
+        for (const x of v) checkValue(x);
+        return;
+    }
+    if (typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+        for (const [k, x] of Object.entries(v)) {
+            if (BAD_KEYS.has(k)) throw new Error(`a value can't hold ${k}`);
+            checkValue(x);
+        }
+        return;
+    }
+    throw new Error('a value must be plain data');
+}
+
+/** What `seg` names in `o`: a key, a place in a list, or (`{ id }`) the record of that id in a list. */
+function child(o, seg) {
+    if (o == null || typeof o !== 'object') return undefined;
+    if (typeof seg === 'object') return Array.isArray(o) ? o.find(r => r?.id === seg.id) : undefined;
+    return Object.hasOwn(o, seg) ? o[seg] : undefined;
+}
+
+/** The parent of `path`'s last step, made (as plain objects) where it is missing when `make`; undefined when it can't be. */
+function parentOf(area, path, make) {
+    let o = area;
+    for (let k = 0; k < path.length - 1; k++) {
+        let next = child(o, path[k]);
+        if (next === undefined && make && typeof path[k] === 'string' && o && typeof o === 'object') {
+            next = {};
+            o[path[k]] = next;
+        }
+        if (next == null || typeof next !== 'object') return undefined;
+        o = next;
+    }
+    return o;
+}
+
+/** `{ had, value }`: whether `path` holds a value now, and a copy of it. */
+function read(area, path) {
+    const p = parentOf(area, path, false),
+        v = p === undefined ? undefined : child(p, path.at(-1));
+    return v === undefined ? { had: false, value: undefined } : { had: true, value: structuredClone(v) };
+}
+
+/** Sets `path` to a copy of `value` (`has`), or deletes it. */
+function write(area, path, has, value) {
+    const last = path.at(-1),
+        p = parentOf(area, path, has);
+    if (p === undefined) {
+        if (has) throw new Error(`nothing at ${JSON.stringify(path)}`);
+        return;
+    }
+    if (typeof last === 'object') {
+        const r = child(p, last);
+        if (!r) throw new Error(`no record ${JSON.stringify(last)} at ${JSON.stringify(path)}`);
+        if (!has) throw new Error('a record is taken out with remove, not set');
+        replaceRecord(r, value);
+        return;
+    }
+    if (path.length === 1 && !has) throw new Error(`the area's ${last} can't be deleted`);
+    if (has) p[last] = structuredClone(value);
+    else if (Array.isArray(p)) throw new Error('a list keeps its places: set the whole list');
+    else delete p[last];
+}
+
+/** Record `r` given `value`'s fields, keeping its identity (the view and the panels hold it). */
+function replaceRecord(r, value) {
+    for (const k of Object.keys(r)) delete r[k];
+    Object.assign(r, structuredClone(value));
+}
+
+/** The changes that make record `before` into `after` (a copy edited by a panel), field by field, under `path`: for a set. */
+export function recordChanges(path, before, after) {
+    const out = [];
+    for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
+        out.push(after[k] === undefined ? { path: [...path, k] } : { path: [...path, k], value: after[k] });
+    }
+    return out;
+}

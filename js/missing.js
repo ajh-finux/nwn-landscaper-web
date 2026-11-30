@@ -11,6 +11,7 @@ import { api, failure, json } from './api.js';
 import { DEFAULT_TEXTURE } from './area.js';
 import { categoriesOf } from './palette.js';
 import { $, el, say } from './dom.js';
+import { edit } from './edits.js';
 
 /** The palette id of an imported area's own ground: drawn from the import's picture, never from the library. */
 const IMPORT = '@import:';
@@ -179,8 +180,7 @@ async function addStarters(ids, button) {
 function swap(from, to) {
     const a = ctx.area();
     if (!a || ctx.readOnly() || !ctx.library.byId.has(to)) return;
-    a.beginStroke();
-    a.palette = swapped(a.palette, from, to);
+    edit(a, { type: 'set', changes: [{ path: ['palette'], value: swapped(a.palette, from, to) }] });
     ctx.refresh();
     say(`${from} is ${ctx.library.byId.get(to).name} now (undo takes it back).`);
     showMissing();
