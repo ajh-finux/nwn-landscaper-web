@@ -665,7 +665,8 @@
                 <div class="export-option" role="radiogroup" aria-labelledby="exportName3">
                     <span class="export-name" id="exportName3">Scenery past the edge</span>
                     <div class="export-choices">
-                        <label><input type="radio" name="exportEdge" value="build"> Build it</label>
+                        <label id="exportEdgeOriginal"><input type="radio" name="exportEdge" value="original"> Keep the original border</label>
+                        <label><input type="radio" name="exportEdge" value="build"> <span id="exportEdgeBuild">Build it</span></label>
                         <label><input type="radio" name="exportEdge" value="none"> None</label>
                     </div>
                     <p class="note" id="exportEdgeNote"></p>

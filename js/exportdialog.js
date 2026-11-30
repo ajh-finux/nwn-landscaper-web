@@ -45,6 +45,9 @@ export function askExportSettings(area) {
     for (const [key, name] of Object.entries(GROUPS))
         for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === String(s[key]);
     $('exportTilesRow').hidden = !f.import;
+    // (an import: its original border, or the Landscaper's scenery rebuilt in its place)
+    $('exportEdgeOriginal').hidden = !f.import;
+    $('exportEdgeBuild').textContent = f.import ? 'Rebuild the edge scenery' : 'Build it';
     $('exportFor').textContent = area.canvas
         ? `For every piece of ${area.name}. The canvas keeps these choices.`
         : `For ${area.name}. The area keeps these choices, so Enter exports the same way next time.`;

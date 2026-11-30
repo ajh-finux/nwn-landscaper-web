@@ -8,8 +8,10 @@
 
 import { mixedTiles, BAKED_BYTES, MAP_BYTES } from './ground.js';
 
-/** Each setting's default: what an area exports with when it never chose. */
+/** Each setting's default: what an area exports with when it never chose (an import's edge: `original`, IMPORT_EDGE). */
 export const DEFAULTS = Object.freeze({ ground: 'baked', download: 'standard', edge: 'build', tiles: 'keep', picture: 512 });
+/** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
+export const IMPORT_EDGE = 'original';
 /** The ground picture sizes the dialog offers (pixels a side of a tile's picture). */
 export const PICTURES = [256, 512, 1024];
 
@@ -25,6 +27,9 @@ export const EDGE_BLENDED_BYTES_PER_M2 = 83;
 const BAND = 50;
 /** The band's square metres round an area or piece `w` by `h` metres: its sides and its corners. */
 const bandOf = (w, h) => 2 * (w + h) * BAND + 4 * BAND * BAND;
+/** The original border's cost: the original tileset's edge table in the hak, a few KB (ttr01's 24 rows 1 KB, Layonara's wsf10's
+ *  232 about 12 KB: Lake Dantuc's hak 2.0 MB with it, 25.9 MB with the edge scenery rebuilt; measured 2026-11-30). */
+export const BORDER_BYTES = 12 * 1024;
 /** An imported tile rebuilt as the Landscaper's own rather than kept: Lake Dantuc's 140 tiles took 56.8 MB rebuilt, 2.3 kept. */
 export const REBUILT_TILE_BYTES = Math.round(((56.8 - 2.3) * MB) / 140);
 /** How far past the edge an object is drawn as its own model; farther, as a card. */
@@ -35,10 +40,12 @@ export function settingsOf(area) {
     const e = area.export ?? {},
         a = area.atmosphere ?? {};
     const pick = (key, values, old) => (values.includes(e[key]) ? e[key] : old && values.includes(a[key]) ? a[key] : DEFAULTS[key]);
+    const imported = isImport(area);
+    const edge = ['original', 'build', 'none'].includes(e.edge) && (imported || e.edge !== 'original') ? e.edge : null;
     return {
         ground: pick('ground', ['baked', 'blended'], true),
         download: pick('download', ['standard', 'smaller'], true),
-        edge: pick('edge', ['build', 'none'], false),
+        edge: edge ?? (imported ? IMPORT_EDGE : DEFAULTS.edge),
         tiles: pick('tiles', ['keep', 'rebuild'], false),
         picture: PICTURES.includes(e.picture) ? e.picture : DEFAULTS.picture,
     };
@@ -55,14 +62,16 @@ export function saveSettings(area, s) {
 
 /** Whether `area` is an imported area's (its ground or objects come from one: the engine's keep.rs looks the same way). */
 export const isImport = area =>
-    area.palette.some(id => id.startsWith('@import:')) || area.objects.some(o => String(o.model).startsWith('@import:'));
+    (area.palette ?? []).some(id => id.startsWith('@import:')) || (area.objects ?? []).some(o => String(o.model).startsWith('@import:'));
 
-/** The band an export of `area` sends, the engine's halo (null: none). An import's band nobody shaped, with nothing standing on it,
- *  stays out: the import recorded its edge tiles without one, and the scenery past the edge would rebuild every one of them. */
+/** Whether `area` is an import whose band nobody shaped, with nothing standing on it: the band as the import left it. */
+const bandAsImported = area => !!area.band && isImport(area) && !area.band.shaped(area) && !area.objects.some(o => area.beyond(o.x, o.y));
+
+/** The band an export of `area` sends, the engine's halo (null: none). An import's band as it came stays out, unless its edge
+ *  scenery is rebuilt (`edge: 'build'`): the import recorded its edge tiles without one, and the scenery past the edge rebuilds
+ *  every one of them. */
 export function bandSent(area) {
-    const b = area.band;
-    if (!b || !isImport(area) || b.shaped(area)) return b;
-    return area.objects.some(o => area.beyond(o.x, o.y)) ? b : null;
+    return bandAsImported(area) && settingsOf(area).edge !== 'build' ? null : area.band;
 }
 
 /** `bytes` as a size to read: "380 KB", "4.2 MB", "56 MB". */
@@ -103,15 +112,17 @@ export function factsOf(area, kept = null) {
         // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
         edgeArea: area.enclosed()
             ? 0
-            : !area.canvas && !bandSent(area)
+            : !area.canvas && !area.band
               ? 0
               : area.canvas?.pieces?.length
                 ? area.canvas.pieces.reduce((n, p) => n + bandOf(10 * p.w, 10 * p.h), 0)
                 : bandOf(area.sizeX, area.sizeY),
         canvas: !!area.canvas,
         import: isImport(area),
-        // (an import whose band nobody shaped: no scenery past its edge, which keeps its edge tiles)
-        bandLeft: !area.enclosed() && !area.canvas && !bandSent(area),
+        // (an import whose band nobody shaped: its edge tiles kept, the original border past them, unless the scenery is rebuilt)
+        bandLeft: !area.enclosed() && !area.canvas && bandAsImported(area),
+        // (its tiles along the edge, which rebuilding the edge scenery of such an import rebuilds)
+        edgeTiles: area.tiles > 1 && area.tilesY > 1 ? 2 * (area.tiles + area.tilesY) - 4 : area.tiles * area.tilesY,
         kept,
     };
 }
@@ -135,10 +146,19 @@ export function parts(f, s) {
         edge:
             s.edge === 'none' || !f.edgeArea
                 ? 0
-                : f.edgeArea * (s.ground === 'blended' ? EDGE_BLENDED_BYTES_PER_M2 : EDGE_GROUND_BYTES_PER_M2) + f.near * EDGE_OBJECT_BYTES,
+                : f.bandLeft && s.edge !== 'build'
+                  ? BORDER_BYTES
+                  : f.edgeArea * (s.ground === 'blended' ? EDGE_BLENDED_BYTES_PER_M2 : EDGE_GROUND_BYTES_PER_M2) +
+                    f.near * EDGE_OBJECT_BYTES +
+                    edgeRebuilt(f, s),
         rebuilt: f.import && s.tiles === 'rebuild' ? untouched(f) * (REBUILT_TILE_BYTES - BAKED_BYTES) : 0,
     };
 }
+
+/** The tiles along an untouched import's edge that rebuilding its edge scenery rebuilds (kept otherwise), in bytes: their pictures
+ *  are in `pictures` only when every tile is rebuilt anyway. */
+const edgeRebuilt = (f, s) =>
+    f.bandLeft && s.edge === 'build' && s.tiles !== 'rebuild' ? Math.min(f.edgeTiles, untouched(f)) * REBUILT_TILE_BYTES : 0;
 
 const total = p => p.pictures + p.maps + p.edge + p.rebuilt;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -178,18 +198,22 @@ export function costs(f, s, last = null) {
             : `Players download about 7 to 10 % less of the hak; the hak stays the same size. The export takes about 13 to 16 % longer, ` +
               'and the ground is a little softer up close (measured on the grassland and canyon showcases).';
     // Scenery past the edge.
-    if (f.bandLeft)
+    if (f.bandLeft) {
+        const rebuilt = parts(f, { ...s, edge: 'build' }).edge;
         out.edge =
-            "The band past this import's edge is as it came, so nothing is built there either way: its edge tiles stay the original " +
-            "tileset's. Sculpt or paint the band, or place something on it, to build scenery past the edge (the tiles along the edge " +
-            'are then rebuilt to draw it).';
-    else if (!f.edgeArea) out.edge = 'A cave or an interior has no scenery past its edge, so both ways export the same.';
+            `Original border: the game draws the original tileset's own hills and trees past the edge, as in the original area, for ` +
+            `about ${size(BORDER_BYTES)}; the tiles along the edge stay the original's. Rebuilt: about ${size(rebuilt)}, the ` +
+            `${plural(Math.min(f.edgeTiles, untouched(f)), 'tile')} along the edge rebuilt to draw the Landscaper's scenery past them ` +
+            '(Lake Dantuc: 25.9 MB against 2.0 MB). None: nothing past the edge but the fog colour. A tile along the edge you change ' +
+            "gets the Landscaper's scenery past it either way.";
+    } else if (!f.edgeArea) out.edge = 'A cave or an interior has no scenery past its edge, so both ways export the same.';
     else {
         const edge = parts(f, { ...s, edge: 'build' }).edge;
         const objects = f.near + f.far ? ` with ${plural(f.near + f.far, 'object')} on the band (${f.near} within 25 m)` : '';
         out.edge =
             `Built: about ${size(edge)} of the hak${objects}. None: the game shows nothing past the edge but the fog colour. ` +
-            `In a forest it was about a quarter of the hak (75 of 287 MB).${f.canvas ? ' None also leaves out the neighbouring pieces past each cut.' : ''}`;
+            `In a forest it was about a quarter of the hak (75 of 287 MB).${f.canvas ? ' None also leaves out the neighbouring pieces past each cut.' : ''}` +
+            (f.import ? " The band was shaped, so the original border can't be kept: the tiles along the edge draw it." : '');
     }
     // Imported tiles.
     if (!f.import) out.tiles = null;
