@@ -5,6 +5,25 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.8.5
+
+- **Export settings: Blended is the default ground where textures meet.** An area that never chose now exports blended, for a
+  hak about half the size and an export about five times faster, at about a tenth to a third fewer frames where textures meet
+  on older graphics cards; Baked stays a choice
+  ([Ground where textures meet](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#ground-where-textures-meet)).
+- **Export settings: blended maps at their new size.** The estimate counts a tile of two or three textures at 12 KB, as the
+  engine now writes its map as a 24-bit TGA, and a tile of four at 16 KB.
+- **Export settings: rebuilt imported tiles are estimated about 6% smaller**, as the engine's thinner walkmesh and ground make
+  them (Lake Dantuc rebuilt: about 53 MB, was 56.8).
+- **Trees as placeables**: the Export settings note says the trees keep their shade under other crowns, cost about 2.4 KB of
+  module each, and aren't cut away between the camera and the player as a baked crown is. Needs an engine with shaded tree
+  placeables ([Trees as placeables](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#trees-as-placeables)).
+- **Trees as placeables** in the Export settings dialog, off by default: on, the area's trees (objects over 4 m tall) are
+  written as static placeables the game draws from its own model, instead of a copy in every tile they stand over, and keep
+  their shadows and footprint. With blended ground, the vale showcase's hak went from 53 to 29 MB, the forest's from 268 to
+  188 MB. Needs an engine with the setting
+  ([Trees as placeables](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#trees-as-placeables)).
+
 ## 0.8.4
 
 - **Chasms in caves and interiors.** The Chasm tool no longer refuses an enclosed area. There it opens only in dug floor, never
