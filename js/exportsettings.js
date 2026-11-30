@@ -37,8 +37,9 @@ const bandOf = (w, h) => 2 * (w + h) * BAND + 4 * BAND * BAND;
 /** The original border's cost: the original tileset's edge table in the hak, a few KB (ttr01's 24 rows 1 KB, Layonara's wsf10's
  *  232 about 12 KB: Lake Dantuc's hak 2.0 MB with it, 25.9 MB with the edge scenery rebuilt; measured 2026-11-30). */
 export const BORDER_BYTES = 12 * 1024;
-/** An imported tile rebuilt as the Landscaper's own rather than kept: Lake Dantuc's 140 tiles took 56.8 MB rebuilt, 2.3 kept. */
-export const REBUILT_TILE_BYTES = Math.round(((56.8 - 2.3) * MB) / 140);
+/** An imported tile rebuilt as the Landscaper's own rather than kept: Lake Dantuc's 140 tiles took 56.8 MB rebuilt, 2.3 kept;
+ *  about 53.3 with the engine's thinner walkmesh and ground (nwn-landscaper #190) (its rebuilt export 55.4 to 51.9 MB, measured 2026-11-30). */
+export const REBUILT_TILE_BYTES = Math.round(((53.3 - 2.3) * MB) / 140);
 /** How far past the edge an object is drawn as its own model; farther, as a card. */
 const NEAR = 25;
 
@@ -231,11 +232,11 @@ export function costs(f, s, last = null) {
         out.tiles =
             many == null
                 ? 'Untouched tiles add nothing to the hak; rebuilt, each adds about ' +
-                  `${size(REBUILT_TILE_BYTES)}. Check paths counts the untouched tiles (Lake Dantuc: 2.3 MB kept, 56.8 MB rebuilt).`
+                  `${size(REBUILT_TILE_BYTES)}. Check paths counts the untouched tiles (Lake Dantuc: 2.3 MB kept, about 53 MB rebuilt).`
                 : many === 0
                   ? 'No tile is untouched, so both ways export the same.'
                   : `${plural(many, 'untouched tile')}: kept, nothing in the hak; rebuilt, about ${size(many * REBUILT_TILE_BYTES)} more and a longer export ` +
-                    '(Lake Dantuc: 2.3 MB kept, 56.8 MB rebuilt).';
+                    '(Lake Dantuc: 2.3 MB kept, about 53 MB rebuilt).';
     }
     // Ground picture size.
     const at = px => parts(f, { ...s, picture: px }).pictures;

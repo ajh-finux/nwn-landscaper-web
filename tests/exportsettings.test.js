@@ -140,7 +140,7 @@ test("an import's untouched tiles: kept add nothing, rebuilt about Lake Dantuc's
     assert.equal(S.isImport(a), true);
     assert.match(
         S.costs(S.factsOf(a), BAKED).tiles,
-        /Check paths counts the untouched tiles \(Lake Dantuc: 2\.3 MB kept, 56\.8 MB rebuilt\)/,
+        /Check paths counts the untouched tiles \(Lake Dantuc: 2\.3 MB kept, about 53 MB rebuilt\)/,
     );
     S.rememberKept(a, { original: { tileset: 'wsf10', kept: 10, rebuilt: 2 } });
     const f = S.factsOf(a, S.keptOf(a));
@@ -149,7 +149,7 @@ test("an import's untouched tiles: kept add nothing, rebuilt about Lake Dantuc's
     const rebuild = S.parts(f, { ...BAKED, tiles: 'rebuild' }),
         keep = S.parts(f, BAKED);
     assert.equal(rebuild.pictures + rebuild.rebuilt - keep.pictures - keep.rebuilt, f.imported * S.REBUILT_TILE_BYTES);
-    assert.match(S.costs(f, BAKED).tiles, /^10 untouched tiles: kept, nothing in the hak; rebuilt, about 3\.9 MB more/);
+    assert.match(S.costs(f, BAKED).tiles, /^10 untouched tiles: kept, nothing in the hak; rebuilt, about 3\.6 MB more/);
 });
 
 test("the whole hak's estimate starts from the last export's, and the last export's line", () => {
