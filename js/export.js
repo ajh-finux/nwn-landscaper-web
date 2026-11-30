@@ -5,22 +5,38 @@
 // area sent to the engine, its report shown.
 
 import { thingsForExport } from './things.js';
+import { ambienceForExport } from './ambience.js';
 import { api, engine, failure } from './api.js';
-import { $, say } from './dom.js';
+import { $, el, say } from './dom.js';
+import { exportProgressOf } from './exportjob.js';
 import { showReport, showError } from './report.js';
+import { web } from './web.js';
+import { downloadExport } from './webdemo.js';
+import { shadersForExport } from './gamefolder.js';
+import { exportBlocked } from './missing.js';
+import { blendForSave } from './blend.js';
+import { pieceOf } from './canvaspub.js';
 
 /** What app.js gives this file (initExport): `area()`, `readOnly()` and `view`. */
 let ctx = null;
 
 /** The area open, as landscaper serve takes it: the query string has its name and simple settings (tiles, shadow, kind, roof,
- *  clearance, module); the body is its heights (f32 a sample), each sample's palette index (u8), then JSON with its lists and
- *  objects (palette, water, entrances, atmosphere, objects, things, settings, originals). */
+ *  clearance, module, halo: its band's samples a side); the body is its heights (its band's, with one) (f32 a sample), each sample's palette index (u8), then JSON with its lists and
+ *  objects (palette, water, chasm, lights, entrances, atmosphere, objects, things, settings, originals, ambience, and the
+ *  blend layer when any sample has a weight). */
 export function areaRequest() {
     const a = ctx.area();
+    if (a.canvas) throw new Error('A canvas is exported and checked by its pieces, once it is cut into areas.');
+    // With a band, its grids (the area's in their middle): the engine's halo, drawn past the edge in the game. The chasm and the
+    // water stay in the area's own samples; the engine moves them into the larger grid.
+    const band = a.band;
+    band?.sync(a);
     const extra = new TextEncoder().encode(
         JSON.stringify({
             palette: a.palette,
             water: a.water,
+            chasm: a.chasmRuns(),
+            lights: a.lightsForExport(),
             entrances: a.entrances,
             atmosphere: a.atmosphere,
             objects: a.objects,
@@ -35,14 +51,20 @@ export function areaRequest() {
             nextObjectId: a.nextObjectId,
             nextThingId: a.nextThingId,
             created: a.created,
+            ambience: ambienceForExport(a),
+            // (in the JSON, not after the paint: an engine from before the layer reads all that follows the paint as JSON)
+            blend: blendForSave(band ? band.blend : a.blend) ?? undefined,
         }),
     );
-    const heights = new Uint8Array(a.heights.buffer, a.heights.byteOffset, a.heights.byteLength);
-    const body = new Uint8Array(heights.byteLength + a.materials.byteLength + extra.byteLength);
+    const h = band ? band.heights : a.heights,
+        paint = band ? band.materials : a.materials;
+    const heights = new Uint8Array(h.buffer, h.byteOffset, h.byteLength);
+    const body = new Uint8Array(heights.byteLength + paint.byteLength + extra.byteLength);
     body.set(heights);
-    body.set(a.materials, heights.byteLength);
-    body.set(extra, heights.byteLength + a.materials.byteLength);
+    body.set(paint, heights.byteLength);
+    body.set(extra, heights.byteLength + paint.byteLength);
     const query = new URLSearchParams({ name: a.name, tiles: a.tiles, tilesY: a.tilesY, shadow: a.shadow });
+    if (band) query.set('halo', band.n);
     if (a.enclosed()) {
         query.set('kind', a.kind);
         query.set('roof', a.roof);
@@ -61,6 +83,90 @@ export async function sendArea(what) {
     return await res.json();
 }
 
+/** How often a running export's progress is asked for (ms). */
+const POLL_MS = 1000;
+
+/** The report box while area `name` exports: its estimate, a bar with the step and time left, and Cancel when `cancel` is
+ *  given (the engine stops between tiles; the browser page's engine can't be reached until it is done). `show(p)` updates it
+ *  from the engine's progress. */
+function progressBox(name, cancel) {
+    const estimate = el('p', { className: 'export-eta', textContent: 'Estimating the time…' });
+    const bar = el('progress', { className: 'export-bar', max: 1 });
+    const step = el('p', { className: 'note export-step' });
+    const stop = cancel
+        ? el('button', {
+              type: 'button',
+              className: 'export-cancel',
+              textContent: 'Cancel export',
+              onclick: () => {
+                  stop.disabled = true;
+                  stop.textContent = 'Cancelling…';
+                  cancel();
+              },
+          })
+        : null;
+    const title = el('h3', { className: 'export-title', textContent: `Exporting ${name}` });
+    $('reportBody').replaceChildren(title, estimate, bar, step, ...(stop ? [stop] : []));
+    $('report').hidden = false;
+    // (The bar never goes back: a slower tile than expected stretches the time left, not the work done.)
+    let most = 0;
+    return {
+        /** `label`: a canvas job's ("rivl: rivl02 (piece 2 of 3)"); its bar is the whole canvas's. */
+        show(p, label) {
+            const v = exportProgressOf(p);
+            const piece = pieceOf(label, v.fraction ?? 0);
+            if (piece) title.textContent = `Exporting ${name}: ${piece.piece}, piece ${piece.k} of ${piece.n}`;
+            if (v.estimate) estimate.textContent = v.estimate;
+            step.textContent = v.step;
+            const f = piece ? piece.overall : v.fraction;
+            if (f == null) bar.removeAttribute('value');
+            else bar.value = most = Math.max(most, f);
+        },
+    };
+}
+
+/** Exports the area open as a job, its progress in the report box: its report, or throws. An engine older than the job route
+ *  exports as before, with no progress. */
+async function exportWithProgress(name) {
+    const { query, body } = areaRequest();
+    const res = await api(`/api/export/job?${query}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body,
+    });
+    if (res.status === 404 || res.status === 501) return sendArea('export');
+    return followJob(res, name);
+}
+
+/** Follows the export job `res` started, its progress in the report box: its result, or throws. */
+async function followJob(res, name) {
+    if (!res.ok) throw new Error(await failure(res));
+    const box = progressBox(name, () => api('/api/export/job/cancel', { method: 'POST' }));
+    let job = await res.json();
+    for (;;) {
+        box.show(job.progress, job.area);
+        if (!job.running) break;
+        await new Promise(r => setTimeout(r, POLL_MS));
+        const next = await api('/api/export/job');
+        if (!next.ok) throw new Error(await failure(next));
+        job = await next.json();
+    }
+    if (job.cancelled) throw Object.assign(new Error('The export was cancelled: the last export is as it was.'), { cancelled: true });
+    if (job.error) throw new Error(job.error);
+    return job.result;
+}
+
+/** Exports the area open in the browser page, whose engine says how far it is in its log (worker.js): its report. */
+async function exportInPage(name) {
+    const box = progressBox(name, null);
+    web.progress = p => box.show(p);
+    try {
+        return await sendArea('export');
+    } finally {
+        web.progress = null;
+    }
+}
+
 /** The markers of `report` (an export's or a path check's of area `a`) on the ground, when `a` is still the area open: another
  *  area opened meanwhile gets none of them, and the status line says whose the report is. */
 function showMarkers(a, report) {
@@ -70,23 +176,88 @@ function showMarkers(a, report) {
     } else say(`The report is ${a.name}'s, which is no longer open: open it again to see where on the ground.`);
 }
 
+/** Exports every piece of canvas `a` into its module as one job: the canvas's report in the report box. */
+export async function exportCanvas(a) {
+    if (ctx.readOnly() || !a?.canvas) return;
+    const btn = $('btnExport');
+    btn.disabled = true;
+    try {
+        if (!a.canvas.pieces?.length) throw new Error('Cut the canvas into pieces first: Pieces, then Grid… makes an even grid.');
+        await ctx.flushSave?.();
+        say(`Exporting ${a.name}…`);
+        const res = await api(`/api/canvas-export/job?name=${encodeURIComponent(a.name)}`, { method: 'POST' });
+        if (res.status === 404 || res.status === 501)
+            throw new Error('This engine has no canvas export yet: it needs the update that publishes canvases.');
+        showCanvasReport(await followJob(res, a.name));
+        say('');
+    } catch (err) {
+        say('');
+        showError(err.message, err.cancelled ? 'Export cancelled' : engine.up ? 'Export failed' : 'Export needs the engine');
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+/** A canvas export's report: each piece's warnings and the routes across the canvas. */
+function showCanvasReport(r) {
+    const problems = r.routes?.problems ?? [];
+    const warned = (r.pieces ?? []).reduce((n, p) => n + (p.report?.warnings?.length ?? 0), 0);
+    const level = problems.length ? 'bad' : warned ? 'warn' : 'good';
+    $('reportBody').replaceChildren(
+        el('h3', {
+            className: level,
+            textContent: `Exported ${r.canvas}: ${r.pieces.length} piece${r.pieces.length === 1 ? '' : 's'} into ${r.module}.mod`,
+        }),
+        el(
+            'ul',
+            { className: 'findings' },
+            ...r.pieces.map(p => {
+                const w = p.report?.warnings?.length ?? 0;
+                return el('li', {
+                    className: `finding ${w ? 'warn' : ''}`,
+                    textContent: `${p.name}: ${w ? `${w} path warning${w === 1 ? '' : 's'}` : 'no path warnings'}`,
+                });
+            }),
+            ...problems.map(p => el('li', { className: 'finding error', textContent: `${p.piece}: ${p.why}` })),
+        ),
+        el('p', {
+            className: 'note',
+            textContent: problems.length
+                ? "Some pieces can't be walked into from the start piece: Pieces mode marks them."
+                : `Every piece can be walked into from ${r.routes?.start ?? 'the start piece'}. Open a piece to see its warnings on the ground.`,
+        }),
+    );
+    $('report').hidden = false;
+}
+
 /** Sets up the Export and Check paths buttons. */
 export function initExport(c) {
     ctx = c;
     $('btnExport').onclick = async () => {
         if (ctx.readOnly()) return;
         if (!ctx.area()) return;
+        if (ctx.area().canvas) return exportCanvas(ctx.area());
+        // Textures the library hasn't got: the engine would refuse the area anyway; this says which, and how to fix it.
+        const blocked = exportBlocked();
+        if (blocked) {
+            showError(blocked, 'Export refused');
+            return;
+        }
         const btn = $('btnExport');
         btn.disabled = true;
         const a = ctx.area();
-        say(`Exporting ${a.name}…`);
         try {
-            const report = await sendArea('export');
-            showReport(report);
+            // (In the browser: the game's shaders first, from the visitor's game folder, asked for once a visit.)
+            const shaders = web.on && (await shadersForExport());
+            say(`Exporting ${a.name}…`);
+            const report = web.on ? await exportInPage(a.name) : await exportWithProgress(a.name);
+            // (In the browser the export is a download: its zip, named in the report.)
+            if (web.on) Object.assign(report, { download: await downloadExport(report), shaders });
+            showReport(report, false, a);
             showMarkers(a, report);
         } catch (err) {
             say('');
-            showError(err.message, engine.up ? 'Export failed' : 'Export needs the engine');
+            showError(err.message, err.cancelled ? 'Export cancelled' : engine.up ? 'Export failed' : 'Export needs the engine');
         } finally {
             btn.disabled = false;
         }
@@ -96,13 +267,15 @@ export function initExport(c) {
     $('btnCheck').onclick = async () => {
         if (ctx.readOnly()) return;
         if (!ctx.area()) return;
+        // (A canvas: every piece and the routes across it, as Pieces mode's Check paths (all pieces).)
+        if (ctx.area().canvas) return $('piecesCheckAll').click();
         const btn = $('btnCheck');
         btn.disabled = true;
         const a = ctx.area();
         say('Checking how NWN will path this area…');
         try {
             const report = await sendArea('check');
-            showReport(report, true);
+            showReport(report, true, a);
             showMarkers(a, report);
         } catch (err) {
             say('');

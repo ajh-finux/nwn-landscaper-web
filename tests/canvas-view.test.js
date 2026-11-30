@@ -6,7 +6,7 @@ import { engine } from './browser.js';
 const THREE = await import('three');
 const { Area } = await import('../js/area.js');
 const { CanvasDocument } = await import('../js/canvas-document.js');
-const { initCanvas } = await import('../js/canvas.js');
+const { initCanvas } = await import('../js/shared-canvas.js');
 const { initPlace } = await import('../js/place.js');
 const { shared } = await import('../js/canvas-state.js');
 const $ = id => document.getElementById(id);
@@ -72,6 +72,7 @@ test('guest join and same-map reconnect preserve local UI; explicit follow and s
         },
         sizeIn: slider(7),
         strengthIn: slider(0.8),
+        softnessIn: slider(0.35),
         view,
         library: { catalog: [{ id: 'floorCobble' }] },
         thingsTool: { originals: [], selectedId: 5, selectedKey: null, refresh() {}, async loadOriginals() {} },
@@ -85,6 +86,7 @@ test('guest join and same-map reconnect preserve local UI; explicit follow and s
             texture = 'grassMedium';
             ctx.sizeIn.value = 1;
             ctx.strengthIn.value = 1;
+            ctx.softnessIn.value = 1;
             ctx.thingsTool.selectedId = null;
         },
     };
@@ -111,12 +113,14 @@ test('guest join and same-map reconnect preserve local UI; explicit follow and s
     assert.equal(texture, 'floorCobble');
     assert.equal(ctx.sizeIn.value, 7);
     assert.equal(ctx.strengthIn.value, 0.8);
+    assert.equal(ctx.softnessIn.value, 0.35);
     assert.equal(ctx.thingsTool.selectedId, 5);
     assert.equal($('canvasViewFollow').value, '');
     view.camera.position.set(20, 60, 70);
     view.controls.update();
     await $('canvasReconnect').onclick();
     assert.deepEqual(view.camera.position.toArray(), [20, 60, 70]);
+    assert.equal(ctx.softnessIn.value, 0.35);
     assert.equal(ctx.thingsTool.selectedId, 5);
     assert.equal(
         engine.log.some(path => path.startsWith('POST /api/canvas/command')),

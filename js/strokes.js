@@ -8,19 +8,26 @@
 import { TILE, DEFAULT_TEXTURE, SHALLOW, CAVE_ROCK } from './area.js';
 import { shared } from './canvas-state.js';
 import { selectContextItems } from './select-context.js';
-import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent, DIG_MIN } from './tools.js';
+import { stamp, chasmStamp, chasmEdge, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent, DIG_MIN } from './tools.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
 import { models, transformer, selectObject, placeDown, placeDrag } from './place.js';
 import { scatterMix, scatterStamp } from './scatter.js';
+import { ambienceBrush, ambienceReady } from './ambiencetool.js';
+import { mixPlan, mixStamp } from './mix.js';
+import { StrokePaint } from './blend.js';
 import { waterDown, waterDrag, waterChanged } from './water.js';
 import { entranceDown } from './entrancetool.js';
 import { live } from './live.js';
+import { lightStamp } from './lights.js';
+import { showLightTool } from './lighttool.js';
 import { saveSoon } from './save.js';
+import { placeText } from './piecesui.js';
 
 /** What app.js gives this file (initStrokes): `area()`, `tool()`, `readOnly()`, `view`, the Things tool (`thingsTool`),
- *  `selectTool(id)`, the Paint tool's `paintTexture()`, `picking()`, `setPicking(on)` and `pickTexture(p)`, the texture
- *  `library`, and the brush's `sizeIn` and `strengthIn` sliders. */
+ *  `selectTool(id)`, the Paint tool's `paintTexture()`, `mixOn()`, `currentMix()`, `picking()`, `setPicking(on)` and
+ *  `pickTexture(p, add)`, the texture
+ *  `library`, the brush's `sizeIn`, `strengthIn` and `softnessIn` sliders, and the Light tool's `lightPair()`. */
 let ctx = null;
 
 // ?debug: show what the pointer is doing (to diagnose input on other machines).
@@ -33,7 +40,7 @@ function showDebug() {
 
 let canvas = null;
 let stroke = null; // { flattenTo, last }
-const isSculpt = () => ['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig'].includes(stroke?.tool);
+const isSculpt = () => ['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig', 'chasm'].includes(stroke?.tool);
 let mouse = null; // last client position over the canvas
 let rmb = null; // where and when a right-click began, to tell a click from a drag that turns the view
 let placePointer = null; // the pointer whose Place press is waiting for its model
@@ -52,6 +59,8 @@ function capture(pointerId) {
 
 /** The stroke under way (null between strokes). */
 export const currentStroke = () => stroke;
+/** The handles' move or turn under way, the Place tool's or the Things tool's, or null. */
+export const moving = () => (transformer.active ? transformer : ctx?.thingsTool?.transformer?.active ? ctx.thingsTool.transformer : null);
 
 function closeCtx() {
     const m = $('ctxMenu');
@@ -85,6 +94,13 @@ function openCtx(x, y, hit, selectItems = null) {
     m.style.top = `${Math.min(y, window.innerHeight - items.length * 44 - 12)}px`;
     m.hidden = false;
 }
+
+/** What a tool that works only inside the area says when pressed on the band past its edge. */
+const PAST_EDGE = {
+    things: 'Things stay inside the area: the band past its edge is scenery the game shows but nobody reaches.',
+    entrance: 'Entrances stay inside the area: the band past its edge is scenery the game shows but nobody reaches.',
+    ambience: "Particles stay inside the area: the game's scenery past its edge has none.",
+};
 
 /** The ramp tool's settings: the rise you typed (blank: to where the button comes up), and whether to keep it walkable. */
 const rampOptions = () => ({ rise: $('rampRise').value === '' ? null : +$('rampRise').value, keepWalkable: $('rampWalkable').checked });
@@ -155,10 +171,12 @@ export const endStroke = () => {
         ctx.view.syncPalette();
         say(stroke.bare ? `The room's floor isn't painted: ${FULL_PALETTE}.` : '');
     }
-    // The ground moved: its shadows too.
-    if (!stroke.water && !stroke.place && !stroke.scatter && stroke.tool !== 'paint') ctx.view.updateShade();
+    // The ground moved: its shadows too, and the particles standing on it. (Paint, light and particles leave it where it was.)
+    const still = stroke.tool === 'paint' || stroke.tool === 'light' || !!stroke.ambience;
+    if (!stroke.water && !stroke.place && !stroke.scatter && !still) ctx.view.updateShade();
     // Sculpting may have flooded or drained hollows.
-    if (!stroke.water && ctx.area().water.length && stroke.tool !== 'paint') waterChanged();
+    if (!stroke.water && ctx.area().water.length && !still) waterChanged();
+    if (!still && !stroke.place && !stroke.scatter && ctx.area().ambience.length) ctx.view.updateAmbience();
     if (stroke.water) say('');
     stroke = null;
     saveSoon();
@@ -203,20 +221,40 @@ export function initStrokes(c) {
     canvas.addEventListener('pointerdown', trackPointer, true);
     canvas.addEventListener('pointermove', trackPointer, true);
 
+    // The Chasm tool's "Along the whole edge": a chasm the brush size wide round the area.
+    $('chasmEdge').onclick = () => {
+        const a = ctx.area();
+        if (!a || ctx.readOnly() || currentStroke()) return;
+        a.beginStroke();
+        ctx.view.markDirty(chasmEdge(a, +ctx.sizeIn.value));
+        ctx.view.updateShade();
+        if (a.water.length) waterChanged();
+        saveSoon();
+        say(`A chasm ${ctx.sizeIn.value} m wide round the edge. Shift-drag fills parts of it in.`);
+    };
+
     canvas.addEventListener('pointerdown', e => {
         // Moving, turning or sizing the selected object: a click keeps it, a right click cancels.
-        if (transformer.active) {
+        const busy = moving();
+        if (busy) {
             e.preventDefault();
-            if (e.button === 0) transformer.confirm();
-            else if (e.button === 2) transformer.cancel();
+            if (e.button === 0) busy.confirm();
+            else if (e.button === 2) busy.cancel();
             return;
         }
-        if (e.button === 0 && ctx.area() && ctx.tool() === 'place' && ctx.view.selected) {
-            const h = transformer.pickHandle(e.clientX, e.clientY);
+        // Its handles: the Place tool's selected object, or the Things tool's door or placeable.
+        const handles =
+            ctx.tool() === 'place' && ctx.view.selected
+                ? transformer
+                : ctx.tool() === 'things' && !ctx.readOnly()
+                  ? ctx.thingsTool.transformer
+                  : null;
+        if (e.button === 0 && ctx.area() && handles) {
+            const h = handles.pickHandle(e.clientX, e.clientY);
             if (h) {
                 const p = ctx.view.pick(e.clientX, e.clientY);
-                transformer.last = { clientX: e.clientX, clientY: e.clientY };
-                if (transformer.begin(h.kind, h.axis, true, p ? { x: p.x, y: p.y } : null)) {
+                handles.last = { clientX: e.clientX, clientY: e.clientY };
+                if (handles.begin(h.kind, h.axis, true, p ? { x: p.x, y: p.y } : null)) {
                     capture(e.pointerId);
                 }
                 return;
@@ -248,6 +286,11 @@ export function initStrokes(c) {
         if (!p) {
             dbg.note = '(down missed the terrain)';
             showDebug();
+            return;
+        }
+        // Things, entrances and particles are the game's own, which has none past the area's edge: the band takes scenery only.
+        if (PAST_EDGE[ctx.tool()] && ctx.area().beyond(p.x, p.y) && ctx.view.pickThing(e.clientX, e.clientY) == null) {
+            say(PAST_EDGE[ctx.tool()]);
             return;
         }
         if (ctx.tool() === 'things') {
@@ -286,6 +329,14 @@ export function initStrokes(c) {
             capture(e.pointerId);
             return;
         }
+        if (ctx.tool() === 'ambience') {
+            if (!ambienceReady()) return;
+            ctx.area().beginStroke();
+            // Shift clears the chosen kind.
+            stroke = { ambience: { erase: e.shiftKey } };
+            capture(e.pointerId);
+            return;
+        }
         if (ctx.tool() === 'place') {
             const pointerId = e.pointerId;
             // Placing waits for the model: a quick click may be released first,
@@ -307,17 +358,47 @@ export function initStrokes(c) {
             }
             return;
         }
-        // The eyedropper (its button, the I key, or Alt-click): one click picks the texture, no paint goes down.
-        if (ctx.tool() === 'paint' && (ctx.picking() || e.altKey)) {
-            e.preventDefault();
-            ctx.setPicking(false);
-            ctx.pickTexture(p);
+        if (ctx.tool() === 'light') {
+            ctx.area().beginStroke();
+            // Shift turns the lights off.
+            stroke = { tool: 'light', pair: e.shiftKey ? [0, 0] : [...ctx.lightPair()], last: performance.now() };
+            capture(e.pointerId);
             return;
         }
+        if (ctx.tool() === 'chasm') {
+            ctx.area().beginStroke();
+            // Shift fills it in. The brush stays at the level where it started (see View.pickLevel).
+            stroke = { tool: 'chasm', pointerId: e.pointerId, fill: e.shiftKey, level: p.z, last: performance.now() };
+            capture(e.pointerId);
+            return;
+        }
+        // The eyedropper (its button, the I key, or Alt-click): one click picks the texture, no paint goes down. With Shift it goes
+        // into the mix, and the eyedropper stays on for the next.
+        if (ctx.tool() === 'paint' && (ctx.picking() || e.altKey)) {
+            e.preventDefault();
+            if (!e.shiftKey) ctx.setPicking(false);
+            ctx.pickTexture(p, e.shiftKey);
+            return;
+        }
+        // A mix: all its textures must fit in the area's palette before the stroke starts.
+        const mix = ctx.tool() === 'paint' && ctx.mixOn() ? ctx.currentMix() : null;
+        if (mix) {
+            const ids = mix.textures.map(t => t.id);
+            if (!ids.length) {
+                say('The mix is empty: click textures in the panel to add them, or choose One texture.');
+                return;
+            }
+            const missing = ids.filter(id => !ctx.area().palette.includes(id)).length;
+            if (ctx.area().palette.length + missing > 255) {
+                say(`This area has room for ${255 - ctx.area().palette.length} more textures; the mix needs ${missing}.`);
+                return;
+            }
+        }
         // A texture the area has no room for (255 at most) stops the stroke before it starts, not halfway with no paint.
-        const texture = { paint: ctx.paintTexture(), dig: ctx.paintTexture() === DEFAULT_TEXTURE ? 'dirt' : ctx.paintTexture() }[
-            ctx.tool()
-        ];
+        const texture = {
+            paint: mix ? null : ctx.paintTexture(),
+            dig: ctx.paintTexture() === DEFAULT_TEXTURE ? 'dirt' : ctx.paintTexture(),
+        }[ctx.tool()];
         if (texture && !ctx.area().canPaint(texture)) {
             say('This area has 255 textures, the most it can: paint with one it already has.');
             return;
@@ -327,7 +408,18 @@ export function initStrokes(c) {
         // The tool is kept with the stroke: it is the one that stamps until the button comes up.
         stroke = { tool: ctx.tool(), pointerId: e.pointerId, flattenTo: ctx.area().heightAt(p.x, p.y), last: performance.now() };
         if (ctx.tool() === 'paint') {
-            stroke.paintIndex = ctx.area().materialIndex(ctx.paintTexture());
+            if (mix)
+                stroke.mix = mixPlan(
+                    mix,
+                    mix.textures.map(t => ctx.area().materialIndex(t.id)),
+                );
+            else {
+                stroke.paintIndex = ctx.area().materialIndex(ctx.paintTexture());
+                stroke.softness = +ctx.softnessIn.value;
+            }
+            // (each sample takes the most the stroke gives it, so a soft rim passed over again doesn't build up)
+            stroke.painter = new StrokePaint(ctx.area());
+            stroke.bandPainter = ctx.area().band ? new StrokePaint(ctx.area().band) : null;
             ctx.view.syncPalette();
         }
         if (ctx.tool() === 'ramp') {
@@ -418,19 +510,21 @@ export function initStrokes(c) {
     });
 
     canvas.addEventListener('pointermove', e => {
+        mouse = { x: e.clientX, y: e.clientY };
         // Outside Select, a clickable marker shows a pointer. Select owns its handle/move feedback.
         if (
             ctx.tool() !== 'select' &&
             ctx.tool() !== 'things' &&
             ctx.tool() !== 'place' &&
             !stroke &&
-            !transformer.active &&
+            !moving() &&
             ctx.area() &&
             !ctx.readOnly() &&
             e.buttons === 0
         )
             canvas.style.cursor = ctx.view.pickThing(e.clientX, e.clientY, true) != null ? 'pointer' : '';
         transformer.move(e);
+        ctx.thingsTool.transformer.move(e);
         if (ctx.thingsTool.drag) {
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) ctx.thingsTool.move(p);
@@ -489,16 +583,16 @@ export function initStrokes(c) {
     });
     canvas.addEventListener('pointerup', e => {
         if (isSculpt() && e.pointerId !== stroke.pointerId) return;
-        if (transformer.active && transformer.held) {
-            transformer.confirm();
+        if (moving()?.held) {
+            moving().confirm();
             return;
         }
         endStroke();
     });
     canvas.addEventListener('pointercancel', e => {
         if (isSculpt() && e.pointerId !== stroke.pointerId) return;
-        if (transformer.active && transformer.held) {
-            transformer.cancel();
+        if (moving()?.held) {
+            moving().cancel();
             return;
         }
         endStroke();
@@ -507,8 +601,13 @@ export function initStrokes(c) {
     ctx.view.onFrame = () => {
         if (ctx.view.selected) transformer.place(ctx.view.selected);
         if (isSculpt() && stroke.tool !== ctx.tool()) endStroke();
+        ctx.thingsTool.frame();
         if (!ctx.area() || !mouse) return;
-        const p = ctx.view.pick(mouse.x, mouse.y);
+        // (The Light brush looks through rock tops to the floor behind: the hall the pointer is over, not the rock in front.)
+        const p =
+            stroke?.tool === 'chasm'
+                ? ctx.view.pickLevel(mouse.x, mouse.y, stroke.level)
+                : ctx.view.pick(mouse.x, mouse.y, ctx.tool() === 'light');
         const radius = Math.min(50, +ctx.sizeIn.value);
         ctx.view.setCursor(ctx.tool() === 'select' ? null : p, radius);
         if (p) {
@@ -517,8 +616,13 @@ export function initStrokes(c) {
             const { i, j } = ctx.area().sampleAt(p.x, p.y);
             const walk = ctx.area().walkable(i, j),
                 deep = ctx.area().depth(i, j);
-            const what =
-                deep > SHALLOW
+            const a = ctx.area();
+            const beyond = a.band && (p.x < 0 || p.y < 0 || p.x > a.sizeX || p.y > a.sizeY);
+            const what = beyond
+                ? 'the band round the area: shown past its edge in the game, never walked'
+                : ctx.area().isChasm(i, j)
+                  ? 'a chasm: nobody walks here'
+                  : deep > SHALLOW
                     ? `water ${deep.toFixed(1)} m deep: too deep to walk`
                     : deep > 0
                       ? `shallow water ${deep.toFixed(1)} m: wading`
@@ -526,10 +630,23 @@ export function initStrokes(c) {
                         ? 'walkable'
                         : 'too steep to walk';
             $('statusPos').textContent =
-                `x ${p.x.toFixed(1)} m · y ${p.y.toFixed(1)} m · height ${p.z.toFixed(1)} m · tile ${tx},${ty} · ${what}`;
+                `${placeText(p.x, p.y) ?? `x ${p.x.toFixed(1)} m · y ${p.y.toFixed(1)} m`} · height ${p.z.toFixed(1)} m · tile ${tx},${ty} · ${what}`;
+        }
+        if (stroke?.tool === 'light' && p) {
+            if (lightStamp(ctx.area(), p.x, p.y, radius, stroke.pair)) {
+                ctx.view.updateLights();
+                showLightTool();
+            }
+            dbg.stamps++;
+            return;
         }
         if (stroke?.scatter && p) {
             scatterStamp(p, radius, stroke.scatter);
+            dbg.stamps++;
+            return;
+        }
+        if (stroke?.ambience && p) {
+            ambienceBrush(p, radius, stroke.ambience.erase);
             dbg.stamps++;
             return;
         }
@@ -538,11 +655,59 @@ export function initStrokes(c) {
             const dt = (now - stroke.last) / 1000;
             stroke.last = now;
             ctx.view.markDirty(
-                stamp(ctx.area(), stroke.tool, p.x, p.y, radius, +ctx.strengthIn.value, dt, stroke.flattenTo, stroke.paintIndex),
+                stroke.tool === 'chasm'
+                    ? chasmStamp(ctx.area(), p.x, p.y, radius, stroke.fill)
+                    : stroke.mix
+                      ? mixStamp(ctx.area(), p.x, p.y, radius, +ctx.strengthIn.value, stroke.mix, 0, stroke.painter)
+                      : stamp(
+                            ctx.area(),
+                            stroke.tool,
+                            p.x,
+                            p.y,
+                            radius,
+                            +ctx.strengthIn.value,
+                            dt,
+                            stroke.flattenTo,
+                            stroke.paintIndex,
+                            stroke.softness,
+                            stroke.painter,
+                        ),
                 stroke.tool !== 'paint',
             );
+            bandStamp(stroke, p, radius, dt);
             dbg.stamps++;
             if (dbg.stamps % 10 === 0) showDebug();
         }
     };
+}
+
+/** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
+const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
+
+/** Stamps the band beyond the area's edge with the stroke's brush at area point `p`, as the area was stamped. */
+function bandStamp(stroke, p, radius, dt) {
+    const area = ctx.area(),
+        band = area.band;
+    if (!band || !BAND_TOOLS.has(stroke.tool)) return;
+    if (p.x - radius > 0 && p.y - radius > 0 && p.x + radius < area.sizeX && p.y + radius < area.sizeY) return;
+    // (its middle the area's as it is now, so a brush across the edge reads both sides)
+    band.sync(area);
+    const o = band.offset,
+        strength = +ctx.strengthIn.value;
+    const changed = stroke.mix
+        ? mixStamp(band, p.x + o, p.y + o, radius, strength, stroke.mix, o, stroke.bandPainter)
+        : stamp(
+              band,
+              stroke.tool,
+              p.x + o,
+              p.y + o,
+              radius,
+              strength,
+              dt,
+              stroke.flattenTo,
+              stroke.paintIndex,
+              stroke.softness,
+              stroke.bandPainter,
+          );
+    if (changed) ctx.view.markBand();
 }

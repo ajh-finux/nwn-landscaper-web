@@ -23,6 +23,8 @@ path = [
     "scripts/check.sh",
     # nwn-bake's SHA-256s of those shared files (scripts/shared-files.sh).
     "scripts/shared-files.sha256",
+    # New area's card pictures, drawn by the editor from its own starts.
+    "css/start/*.webp",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Copyright (C) 2026 plenarius"
@@ -40,6 +42,12 @@ path = "vendor/simplex-noise/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) 2018 Jonas Wagner"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "vendor/browser_wasi_shim/**"
+precedence = "override"
+SPDX-FileCopyrightText = "bjorn3 and the browser_wasi_shim contributors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 [[annotations]]
 path = "vendor/codemirror/**"

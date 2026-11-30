@@ -17,6 +17,28 @@ export function assertFillPayload(snapshot, patch, result = {}) {
     if (bytes > FILL_ACK_LIMIT)
         throw new Error('Filled curve edit exceeds the 8 MiB shared acknowledgement limit; reduce fragmented paint or map data first.');
 }
+// Contiguous changed samples of the band's exterior only. The interior is
+// derived from the ordinary area patch and must not be transmitted twice.
+function bandPatch(a, before) {
+    const b = a.band, runs = [];
+    if (!b || !before) return runs;
+    let run = null;
+    for (let j = 0, k = 0; j < b.ny; j++)
+        for (let i = 0; i < b.nx; i++, k++) {
+            if (b.inArea(i, j, a) || (b.heights[k] === before.h[k] && b.materials[k] === before.m[k] && b.blend[k] === before.b[k])) {
+                run = null;
+                continue;
+            }
+            if (!run) {
+                run = [k, [], [], []];
+                runs.push(run);
+            }
+            run[1].push(b.heights[k]);
+            run[2].push(b.materials[k]);
+            run[3].push(b.blend[k]);
+        }
+    return runs;
+}
 const finite = (x, lo, hi, label) => {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
     return x;
@@ -64,6 +86,8 @@ export class CanvasDocument {
     apply(c, legacySource = null) {
         const a = this.area;
         if (!c || typeof c.type !== 'string') throw new Error('command type required');
+        if (a.canvas && (c.curve || c.conversion || c.legacyPurge || ['group', 'group-transform'].includes(c.type)))
+            throw new Error('This edit requires a single area until multi-area piece metadata supports Finux edits.');
         const legacy = Object.hasOwn(c, 'legacyPurge') ? prepareLegacyPurge(a, c, legacySource) : null;
         if (legacy?.preview || legacy?.edit.noop) return { changed: false, legacyPurge: legacy.summary };
         if (c.type === 'select' || c.type === 'focus') return { changed: false, selection: this.find(c.identity) };
@@ -129,16 +153,20 @@ export class CanvasDocument {
             }
             finite(extent, 0, 64, 'stroke extent in metres');
         } else if (!edit && !['undo', 'redo'].includes(c.type)) throw new Error('unsupported shared command');
-        const before = a.snapshot();
+        // Settle the previous region step before capturing the command boundary.
+        a.settle(a.undoStack.at(-1));
+        const before = a.sharedSnapshot();
         const fillRelated =
             !!c.curve?.fill ||
             before.curves.some(curve => curve.fill) ||
-            (c.type === 'redo' && a.redoStack.at(-1)?.curves?.some(curve => curve.fill)) ||
-            (c.type === 'undo' && a.undoStack.at(-1)?.curves?.some(curve => curve.fill));
-        const rollback = fillRelated
+            (c.type === 'redo' && a.redoStack.at(-1)?.meta?.paintCurves?.some(curve => curve.fill)) ||
+            (c.type === 'undo' && a.undoStack.at(-1)?.meta?.paintCurves?.some(curve => curve.fill));
+        const rollback = (fillRelated || c.type === 'brush' || c.type === 'undo' || c.type === 'redo')
             ? {
-                  undo: a.undoStack.slice(),
-                  redo: a.redoStack.slice(),
+                  undo: structuredClone(a.undoStack),
+                  redo: structuredClone(a.redoStack),
+                  undoBase: structuredClone(a.undoBase),
+                  bandBase: structuredClone(a.bandBase),
                   lastChange: a.lastChange,
                   nextObjectId: a.nextObjectId,
                   nextThingId: a.nextThingId,
@@ -146,11 +174,13 @@ export class CanvasDocument {
               }
             : null;
         const painting = c.type === 'brush' && c.tool === 'paint' && !legacy;
+        const undoBeforePaint = painting ? a.undoStack.slice() : null;
+        const redoBeforePaint = a.redoStack;
         let changed = true;
         if (c.type === 'undo') changed = a.undo();
         else if (c.type === 'redo') changed = a.redo();
         else {
-            if (!painting) a.beginStroke(before);
+            a.beginStroke();
             if (edit) edit();
             else if (group) group.apply();
             else if (c.type === 'move') {
@@ -177,21 +207,32 @@ export class CanvasDocument {
         }
         if (!changed) return { changed: false };
         a.noteChange(before);
-        const rect = a.lastChange.rect;
+        const rect = a.lastChange.rect, bandRuns = bandPatch(a, before.band);
         if (painting) {
-            if (!rect && a.palette.length === before.p.length && a.paintCurves === before.curves) return { changed: false };
-            a.beginStroke(before);
+            if (!rect && !bandRuns.length && a.palette.length === before.meta.palette.length && a.paintCurves === before.curves) {
+                a.undoStack = undoBeforePaint;
+                a.redoStack = redoBeforePaint;
+                return { changed: false };
+            }
         } else a.floodWater();
         // Material-only edits do not need to resend a rectangle of unchanged floats.
         // This keeps a full 320 m × 320 m filled lot well within the relay limit.
         const sendHeights = !fillRelated || !!a.lastChange.heights;
         const heights = [],
-            materials = [];
+            materials = [],
+            blend = [],
+            chasm = [];
+        let blendChanged = false, chasmChanged = false;
         if (rect)
             for (let j = rect.j0; j <= rect.j1; j++)
                 for (let i = rect.i0; i <= rect.i1; i++) {
-                    if (sendHeights) heights.push(a.heights[j * a.nx + i]);
-                    materials.push(a.materials[j * a.nx + i]);
+                    const k = j * a.nx + i;
+                    if (sendHeights) heights.push(a.heights[k]);
+                    materials.push(a.materials[k]);
+                    blend.push(a.blend[k]);
+                    chasm.push(a.chasm?.[k] ?? 0);
+                    blendChanged ||= a.blend[k] !== before.b[k];
+                    chasmChanged ||= chasm.at(-1) !== before.ch[k];
                 }
         const updated = group ? new Map(this.objects().map(o => [o.identity, o])) : null;
         const result = {
@@ -202,6 +243,9 @@ export class CanvasDocument {
                 rect,
                 ...(sendHeights ? { heights } : {}),
                 materials,
+                ...(blendChanged ? { blend } : {}),
+                ...(bandRuns.length ? { bandRuns } : {}),
+                ...(chasmChanged ? { chasm, chasmNull: a.chasm === null } : {}),
                 palette: copy(a.palette),
                 ...(a.paintCurves !== before.curves ? { paintCurves: a.paintCurves } : {}),
                 water: copy(a.water),
@@ -227,14 +271,16 @@ export class CanvasDocument {
                       ? this.find(`${c.kind}:${c.kind === 'object' ? a.nextObjectId - 1 : a.nextThingId - 1}`)
                       : undefined,
         };
-        if (fillRelated) {
+        if (rollback && (fillRelated || blendChanged || bandRuns.length)) {
             try {
                 const { patch, ...receipt } = result;
-                assertFillPayload(a.toJSON(), patch, receipt);
+                assertFillPayload(a.toJSON({ exactObjects: true }), patch, receipt);
             } catch (err) {
                 // No result/patch has escaped. Restore the entire pre-command state
                 // and the exact undo/redo boundary, including monotonic counters.
-                a.restore(before);
+                a.restoreShared(before);
+                a.undoBase = rollback.undoBase;
+                a.bandBase = rollback.bandBase;
                 a.undoStack = rollback.undo;
                 a.redoStack = rollback.redo;
                 a.lastChange = rollback.lastChange;
@@ -248,15 +294,26 @@ export class CanvasDocument {
     }
     patch(p) {
         const a = this.area;
-        const before = a.snapshot();
+        const before = a.sharedSnapshot();
         if (p.rect) {
+            if (p.chasm) a.chasm ??= new Uint8Array(a.heights.length);
             let k = 0;
             for (let j = p.rect.j0; j <= p.rect.j1; j++)
                 for (let i = p.rect.i0; i <= p.rect.i1; i++) {
                     if (p.heights) a.heights[j * a.nx + i] = p.heights[k];
                     if (p.materials) a.materials[j * a.nx + i] = p.materials[k];
+                    if (p.blend) a.blend[j * a.nx + i] = p.blend[k];
+                    if (p.chasm) a.chasm[j * a.nx + i] = p.chasm[k];
                     k++;
                 }
+        }
+        if (p.chasmNull) a.chasm = null;
+        if (p.bandRuns && a.band) {
+            for (const [start, heights, materials, blend] of p.bandRuns) {
+                a.band.heights.set(heights, start);
+                a.band.materials.set(materials, start);
+                a.band.blend.set(blend, start);
+            }
         }
         for (const key of [
             'palette',

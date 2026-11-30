@@ -4,12 +4,20 @@
 // The report box over the view: what an export or a path check found, or why something failed.
 
 import { $, el } from './dom.js';
+import { clickCount } from './routes.js';
 
-/** Shows what an export or a path check (`checkOnly`) found in the report box: `r` is the engine's report. */
-export function showReport(r, checkOnly = false) {
+/** How many of `area`'s objects stand on its band, past its edge: scenery, not objects outside the area. */
+export const onBand = area => area?.objects.filter(o => area.beyond(o.x, o.y)).length ?? 0;
+
+/** Shows what an export or a path check (`checkOnly`) found in the report box: `r` is the engine's report, `area` the area sent. */
+export function showReport(r, checkOnly = false, area = null) {
+    const band = onBand(area);
     const failed = r.warnings.filter(w => w.kind === 'failed_route').length;
     const closed = r.warnings.filter(w => w.kind === 'closed_passage').length;
     const winding = r.warnings.length - failed - closed;
+    // Routes too long for one click that shorter clicks complete (newer engines): no fault, said apart.
+    const long = r.routes.long ?? 0,
+        clicks = (r.long_routes ?? []).map(w => w.clicks);
     const level = failed ? 'bad' : r.warnings.length ? 'warn' : 'good';
     const explain = text =>
         el('details', {}, el('summary', { textContent: 'What this means' }), el('p', { className: 'note', textContent: text }));
@@ -17,8 +25,19 @@ export function showReport(r, checkOnly = false) {
     $('reportBody').replaceChildren(
         ...[
             el('h3', { textContent: checkOnly ? 'Path check' : `Exported ${r.name}` }),
-            el('div', { className: `big ${level}`, textContent: `${r.routes.ok} of ${r.routes.total} routes work` }),
+            el('div', { className: `big ${level}`, textContent: `${r.routes.ok + long} of ${r.routes.total} routes work` }),
             p('', "NWN's pathfinding, simulated on random routes between places your ground joins."),
+            ...(long
+                ? [
+                      p(
+                          '',
+                          `● ${long} of them ${long > 1 ? 'are' : 'is'} too long for one click: ${clickCount(clicks)} shorter clicks get there.`,
+                      ),
+                      explain(
+                          `NWN's pathfinding gives up when the way is about 20 tiles (200 m) longer than going straight across the tiles between its ends, as from one end of a long descent to the other: a player who clicks that far walks a few metres and stops. Clicking part of the way, or walking with the keys, gets there; the ground is fine. Shorten the way (fewer or shorter halls) only if players should cross it in one click.`,
+                      ),
+                  ]
+                : []),
             ...(failed
                 ? [
                       p('bad', `● ${failed} route(s) stop short: red markers, where the walker stops.`),
@@ -43,11 +62,29 @@ export function showReport(r, checkOnly = false) {
                       ),
                   ]
                 : []),
+            ...(r.missing_models?.length
+                ? [
+                      p(
+                          'warn',
+                          `● ${r.missing_models.length} model(s) the engine doesn't have (${r.missing_models.slice(0, 3).join(', ')}${r.missing_models.length > 3 ? ', …' : ''}): their placeables block nothing here${checkOnly ? '' : ' and the baked ones are left out of the tiles'}.`,
+                      ),
+                  ]
+                : []),
+            r.warnings.length &&
+                !$('btnMarkers').classList.contains('active') &&
+                p('note', 'The markers are hidden: Markers in the top bar (M) shows them.'),
             p('', `Walkable ground kept: ${(100 * r.coverage).toFixed(1)}%`),
+            groundLine(r.ground, checkOnly),
+            ...originalLines(r.original, checkOnly),
+            band > 0 &&
+                p(
+                    '',
+                    `${band} object${band === 1 ? '' : 's'} on the band past the edge: scenery the game draws beyond the area (near ones as models, farther ones as pictures), casting shade and never in the way.`,
+                ),
             ...(checkOnly
                 ? [p('note', 'Nothing was exported: this only checks.')]
                 : [
-                      ...updated(r.updated),
+                      ...updated(r.updated, !!r.download),
                       r.added_to_module &&
                           el(
                               'p',
@@ -56,23 +93,69 @@ export function showReport(r, checkOnly = false) {
                               el('b', { textContent: r.added_to_module.module }),
                               ` as area ${r.added_to_module.area}: link its entrances to the others there (Entrance tool, Leads to).`,
                           ),
-                      el(
-                          'p',
-                          {},
-                          'Ready to play: ',
-                          el('b', { textContent: r.name }),
-                          ' is in your NWN modules list.',
-                          el('br'),
-                          el('code', { textContent: r.installed_module || r.module }),
-                      ),
+                      r.download
+                          ? el(
+                                'p',
+                                {},
+                                'Downloaded ',
+                                el('b', { textContent: r.download }),
+                                ": its module goes in your NWN user folder's modules folder, its haks in hak (its README says where).",
+                            )
+                          : el(
+                                'p',
+                                {},
+                                'Ready to play: ',
+                                el('b', { textContent: r.name }),
+                                ' is in your NWN modules list.',
+                                el('br'),
+                                el('code', { textContent: r.installed_module || r.module }),
+                            ),
+                      r.download &&
+                          !r.shaders &&
+                          p(
+                              'warn',
+                              "● Made without your game folder: the tiles' shaders are stand-ins, so the area doesn't draw right in the game. Export again to choose it.",
+                          ),
                   ]),
         ].filter(Boolean),
     );
     $('report').hidden = false;
 }
 
+/** The report's line on how the ground where textures meet was drawn (newer engines say: `r.ground`), or null. */
+/** An imported area's original tiles (newer engines' `original`): how many stay the original tileset's own, and why not more. */
+export function originalLines(o, checkOnly = false) {
+    if (!o) return [];
+    const tiles = n => `${n} tile${n === 1 ? '' : 's'}`;
+    const lines = [
+        el('p', {
+            textContent: o.kept
+                ? `Original tiles: ${tiles(o.kept)} ${checkOnly ? 'would stay' : 'stay'} ${o.tileset}'s own (as before, nothing in the hak); ${o.rebuilt} rebuilt where you changed them.`
+                : `Original tiles: all ${tiles(o.rebuilt)} rebuilt.`,
+        }),
+    ];
+    for (const n of o.notes ?? []) lines.push(el('p', { className: 'note', textContent: n }));
+    return lines;
+}
+
+export function groundLine(g, checkOnly = false) {
+    if (!g?.drawn) return null;
+    const tiles = n => `${n} tile${n === 1 ? '' : 's'}`;
+    const count = n => (n != null ? ` (${tiles(n)})` : '');
+    const how =
+        g.drawn === 'blended'
+            ? `blended by the game as it draws${count(g.blended_tiles)}`
+            : `baked, a picture a tile${count(g.baked_tiles)}`;
+    const kept = g.drawn === 'blended' && g.baked_tiles > 0 ? `; ${tiles(g.baked_tiles)} still baked (imported ground or a decal)` : '';
+    const size = !checkOnly && g.hak_bytes > 0 ? `. Hak: ${(g.hak_bytes / 1024 / 1024).toFixed(1)} MB` : '';
+    const small = g.smaller_download ? '; its pictures encoded for a smaller download' : '';
+    const where = g.smaller_download ? 'Ground and Download' : 'Ground';
+    return el('p', { textContent: `Ground where textures meet: ${how}${kept}${small}${size} (Sky & fog, ${where}).` });
+}
+
 // What happened to a module that was already installed (and maybe built on): its paragraphs.
-function updated(u) {
+// `download`: the export is a download (the page in the browser), so no module of the visitor's own was changed on disk.
+function updated(u, download = false) {
     if (!u) return [];
     const p = (className, text) => el('p', { className, textContent: text });
     const out = [
@@ -104,7 +187,7 @@ function updated(u) {
             '',
             u.atmosphere ? 'Light and fog: set from the editor.' : 'Light and fog: unchanged in the editor, so the module keeps its own.',
         ),
-        p('note', 'Close the module in the toolset before exporting, or saving there will overwrite this update.'),
+        !download && p('note', 'Close the module in the toolset before exporting, or saving there will overwrite this update.'),
     );
     return out;
 }

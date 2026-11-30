@@ -55,6 +55,7 @@ test('explicit group survives save/load, host patch, rotation, translation, undo
     assert.deepEqual(snapshot(guest), before);
     const reopened = new CanvasDocument(Area.fromJSON(before), host.originals);
     assert.deepEqual(reopened.area.groups, host.area.groups);
+    assert.deepEqual(reopened.area.objects, host.area.objects);
     const result = host.apply(move(host));
     guest.patch(result.patch);
     const after = snapshot(host);
@@ -118,6 +119,7 @@ test('rename and ungroup preserve objects and links and can be undone', () => {
     doc.apply({ type: 'group', action: 'ungroup', id: 'house', expectedMembers: ids });
     const after = snapshot(doc);
     assert.deepEqual(after.objects, before.objects);
+    assert.deepEqual(Area.fromJSON(after).objects, doc.area.objects);
     assert.deepEqual(after.things, before.things);
     assert.deepEqual(after.originals, before.originals);
     assert.equal(doc.area.groups.length, 0);

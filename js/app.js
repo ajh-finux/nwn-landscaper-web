@@ -13,7 +13,7 @@ import { bindings, textFocus } from './keybindings.js';
 import { initKeybindingSettings } from './keybindings-ui.js';
 import { initBrushSettings } from './brush-settings.js';
 import { initEditorSettings } from './editor-settings.js';
-import { initCanvas } from './canvas.js';
+import { initCanvas as initSharedCanvas } from './shared-canvas.js';
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
 import { TOOLS } from './tools.js';
@@ -21,6 +21,10 @@ import { createToolbox } from './toolbox.js';
 import { selectionPanel } from './selection-panel.js';
 import { ICONS } from './icons.js';
 import { TextureLibrary } from './textures.js';
+import { COLLAPSED_KEY, allCollapsed, categoriesOf, opened, readCollapsed, swatchHidden, toggled, writeCollapsed } from './palette.js';
+import { stillThere } from './packs.js';
+import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
+import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
 import './thingprops.js'; // (adds the properties panel to ThingsTool)
 import './newbp.js'; // (adds the builder's own blueprints to ThingsTool)
@@ -29,37 +33,57 @@ import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
 import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
 import { $, el, session, store, say } from './dom.js';
+import { showNoGame } from './nogame.js';
 import { initImport, reimport } from './import.js';
 import { initModuleOverview, navigationAllowed, unchangedForNavigation } from './module-overview.js';
-import { initSky, showAreaSky, refreshSky } from './sky.js';
+import { initSky, showAreaSky, refreshSky, skyShowsNight } from './sky.js';
+import { initLightTool, showLightTool, lightPair } from './lighttool.js';
 import { initMenus } from './menus.js';
+import { initDesktop } from './help.js';
+import { initWebDemo, linkedArea } from './webdemo.js';
+import { web } from './web.js';
+import { initUpdate } from './update.js';
+import { showVersion } from './version.js';
 import { initActivity } from './activity.js';
+import { initHaks } from './haks.js';
 import { initPublish } from './publish.js';
 import { initScripts } from './scripts.js';
 import { initReport, showError } from './report.js';
 import { initNewArea } from './newarea.js';
-import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables } from './place.js';
+import { initShowcase } from './showcase.js';
+import { unlistedOf, unlistedRows } from './unlisted.js';
+import { initHeightmap } from './heightmap.js';
+import { initUnderlay, underlayAreaChanged, underlayEscape, toggleUnderlay, showUnderlay, hideUnderlay } from './underlay.js';
+import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables, models } from './place.js';
 import { initScatter, showScatterables } from './scatter.js';
+import { initAmbienceTool, setAmbienceOpen, showAmbienceTool, loadParticles } from './ambiencetool.js';
 import { initWater } from './water.js';
+import { keyBelongsTo } from './keys.js';
 import { initEntranceTool, showEntrances } from './entrancetool.js';
-import { initStrokes, currentStroke, endStroke } from './strokes.js';
+import { initStrokes, currentStroke, endStroke, moving } from './strokes.js';
 import {
     initSave,
     saveSoon,
     flushSave,
     reloadEditor,
     moveBrowserAreas,
+    loadCopies,
     browserCopy,
     browserCopies,
     noteSaved,
     loadArea,
     openCopy,
+    openAtStart,
     noteOpen,
     lastOpen,
     unsaved,
 } from './save.js';
+import { canvasShown, initCanvas } from './canvasui.js';
+import { initPieces, piecesShown } from './piecesui.js';
 import { initLive, showLive, checkSoon } from './live.js';
+import { initMissing, showMissing } from './missing.js';
 import { initExport } from './export.js';
+import { initMissingModels, showMissingModels } from './missingmodels.js';
 
 /** An icon from icons.js: fixed SVG markup, written in this repository (no data reaches it). */
 function setIcon(e, name) {
@@ -69,6 +93,10 @@ function setIcon(e, name) {
 for (const e of document.querySelectorAll('[data-icon]')) setIcon(e, e.dataset.icon);
 // A dialog's Close button names its dialog (`data-close`): the page's Content-Security-Policy runs no inline `onclick`.
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => $(b.dataset.close).close();
+
+// The desktop app's items and words (help.js) and its updates (update.js), before anything below can stop the page.
+initDesktop();
+initUpdate();
 
 // No WebGL: say why instead of showing a blank page.
 const probe = document.createElement('canvas');
@@ -96,6 +124,15 @@ const toolbox = createToolbox({ root: $('toolButtons'), panels: $('toolPanels'),
 // Whether the next click on the ground in the Paint tool picks its texture up (see setPicking).
 let picking = false;
 
+/** The strength slider's name: Cover while painting a mix, as it is how much of the ground the mix covers (mix.js). */
+function showStrengthName() {
+    const cover = !shared.active && mixOn() && tool === 'paint';
+    $('strengthLabel').textContent = cover ? 'Cover' : 'Strength';
+    $('strengthLabel').title = cover ? 'How much of the ground under the brush the mix covers, in patches' : '';
+    // (a mix's soft edge is its panel's: the patches fade in by weight)
+    $('softnessGroup').hidden = tool !== 'paint' || (!shared.active && mixOn());
+}
+
 function selectTool(id) {
     if (tool !== id) {
         brushSettings?.remember(tool);
@@ -105,6 +142,9 @@ function selectTool(id) {
     const switched = tool !== id;
     tool = id;
     if (switched) brushSettings?.select();
+    // (Sky & fog lies over the tool's panel.)
+    skyOpen = false;
+    showStrengthName();
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
     if (id === 'select') view.setCursor(null);
     picking = false;
@@ -117,28 +157,54 @@ function selectTool(id) {
 // One panel over the left of the view: the sky's when open, else the
 // texture picker while painting, the placeables while placing.
 let skyOpen = false;
+// The underlay's panel lies there too, in place of the sky's.
+let underlayOpen = false;
 function updatePanels() {
+    if (underlayOpen && skyOpen) underlayOpen = false;
+    $('underlayPanel').hidden = !underlayOpen;
+    $('btnUnderlay').classList.toggle('active', underlayOpen);
+    if (underlayOpen) showUnderlay();
+    else hideUnderlay();
+    const opening = skyOpen && $('skyPanel').hidden;
     $('skyPanel').hidden = !skyOpen;
-    toolbox.sync(tool, skyOpen);
-    selectOptions.sync(!skyOpen && tool === 'select');
-    $('palette').hidden = skyOpen || !['paint', 'pullRoad'].includes(tool);
-    $('streamReshapePanel').hidden = skyOpen || !shared.active || !['water', 'pullStream'].includes(tool);
+    // (its Ground box's cost reads the paint as it is now)
+    if (opening) refreshSky();
+    // (either lies over the tools' panels)
+    const over = skyOpen || underlayOpen;
+    toolbox.sync(tool, over);
+    selectOptions.sync(!over && tool === 'select');
+    $('palette').hidden = over || !['paint', 'pullRoad'].includes(tool);
+    $('streamReshapePanel').hidden = over || !shared.active || !['water', 'pullStream'].includes(tool);
     $('roadReshapePanel').hidden = !shared.active;
     $('pullRoad').setAttribute('aria-pressed', String(tool === 'pullRoad'));
     $('pullStream').setAttribute('aria-pressed', String(tool === 'pullStream'));
-    $('placePanel').hidden = skyOpen || tool !== 'place';
-    $('rampPanel').hidden = skyOpen || tool !== 'ramp';
-    $('descentPanel').hidden = skyOpen || tool !== 'descent';
-    $('entrancePanel').hidden = skyOpen || tool !== 'entrance';
-    if (tool === 'entrance' && !skyOpen) showEntrances();
-    $('scatterPanel').hidden = skyOpen || tool !== 'scatter';
-    if (tool === 'scatter' && !skyOpen) showScatterables();
+
+    $('placePanel').hidden = over || tool !== 'place';
+    $('rampPanel').hidden = over || tool !== 'ramp';
+    $('chasmPanel').hidden = over || tool !== 'chasm';
+    $('lightPanel').hidden = over || tool !== 'light';
+    if (tool === 'light' && !over) showLightTool();
+    $('descentPanel').hidden = over || tool !== 'descent';
+    $('entrancePanel').hidden = over || tool !== 'entrance';
+    if (tool === 'entrance' && !over) showEntrances();
+    $('scatterPanel').hidden = over || tool !== 'scatter';
+    if (tool === 'scatter' && !over) showScatterables();
+    $('ambiencePanel').hidden = over || tool !== 'ambience';
+    setAmbienceOpen(tool === 'ambience' && !over);
     if (tool !== 'place' && view.selected) selectObject(null);
-    if (tool === 'place' && !skyOpen) showPlaceables();
-    $('thingsPanel').hidden = skyOpen || tool !== 'things';
-    if (tool === 'things' && !skyOpen) thingsTool.show();
+    if (tool === 'place' && !over) showPlaceables();
+    showScenery();
+    $('thingsPanel').hidden = over || tool !== 'things';
+    if (tool === 'things' && !over) thingsTool.show();
     else thingsTool.hide();
     $('btnSky').classList.toggle('active', skyOpen);
+}
+// The Show menu's Scenery: unticked, the view hides what Place and Scatter put down (to work on the ground under a forest),
+// but in the tools that place it or things among it. Remembered in this browser.
+const SCENERY_KEY = 'landscaper.showScenery';
+let sceneryTicked = store.get(SCENERY_KEY) !== 'off';
+function showScenery() {
+    view.setShowScenery(sceneryTicked || ['place', 'scatter', 'things'].includes(tool));
 }
 // Creatures, waypoints, triggers, sounds...: the Things tool.
 let showLabel = () => {}; // the Show button's text, set with the Show menu below
@@ -154,13 +220,15 @@ const thingsTool = new ThingsTool({
 selectTool('raise');
 
 const sizeIn = $('brushSize'),
-    strengthIn = $('brushStrength');
+    strengthIn = $('brushStrength'),
+    softnessIn = $('brushSoftness');
 const showSliders = () => {
     $('sizeOut').textContent = `${(+sizeIn.value).toFixed(1)} m`;
     $('strengthOut').textContent = `${Math.round(strengthIn.value * 100)}%`;
     brushSettings?.remember(tool);
+    $('softnessOut').textContent = `${Math.round(softnessIn.value * 100)}%`;
 };
-sizeIn.oninput = strengthIn.oninput = showSliders;
+sizeIn.oninput = strengthIn.oninput = softnessIn.oninput = showSliders;
 showSliders();
 brushSettings = initBrushSettings({
     tools: { ...TOOLS, pullRoad: { label: 'Pull road' }, pullStream: { label: 'Pull stream' } },
@@ -173,8 +241,8 @@ brushSettings = initBrushSettings({
 });
 
 $('btnWalk').onclick = () => {
-    const on = !$('btnWalk').classList.contains('on');
-    $('btnWalk').classList.toggle('on', on);
+    const on = !$('btnWalk').classList.contains('active');
+    $('btnWalk').classList.toggle('active', on);
     view.setShowWalkability(on);
 };
 
@@ -183,6 +251,8 @@ let paintTexture = DEFAULT_TEXTURE;
 let groundSwatches = '';
 
 const CATEGORY_ORDER = ['Original ground', 'Grass', 'Flowers & leaves', 'Earth', 'Rock', 'Sand', 'Snow', 'Floors', 'Walls', 'Special'];
+// The categories collapsed in the Paint panel (palette.js), as this browser last left them.
+let collapsed = readCollapsed(store.get(COLLAPSED_KEY));
 
 function buildPalette() {
     const sources = secondaryGrounds();
@@ -190,8 +260,10 @@ function buildPalette() {
     const body = $('paletteBody');
     body.textContent = '';
     if (!library.catalog.length) {
-        body.innerHTML =
-            '<p>No texture library. Run the page from <code>landscaper serve</code>: it builds a starter library from your game files the first time (or run <code>landscaper textures init</code>).</p>';
+        if (web.on) body.append(el('p', { textContent: "No texture library: the engine in this page didn't start." }));
+        else
+            body.innerHTML =
+                '<p>No texture library. Run the page from <code>landscaper serve</code>: it builds a starter library from your game files the first time (or run <code>landscaper textures init</code>).</p>';
         return;
     }
     const swatches = [
@@ -205,45 +277,120 @@ function buildPalette() {
         ...library.catalog,
     ];
     if (paintTexture.startsWith('@import:') && !sources.includes(paintTexture)) paintTexture = DEFAULT_TEXTURE;
-    const categories = [...new Set(swatches.map(t => t.category))].sort(
-        (a, b) => (CATEGORY_ORDER.indexOf(a) + 1 || 99) - (CATEGORY_ORDER.indexOf(b) + 1 || 99),
+    const categories = categoriesOf(swatches);
+    body.append(
+        el(
+            'div',
+            { className: 'palette-all' },
+            el('button', {
+                type: 'button',
+                id: 'paletteCollapse',
+                textContent: 'Collapse all',
+                onclick: () => setCollapsed(allCollapsed(collapsed, categories)),
+            }),
+            el('button', { type: 'button', id: 'paletteExpand', textContent: 'Expand all', onclick: () => setCollapsed(new Set()) }),
+        ),
     );
-    for (const category of categories) {
-        const h = document.createElement('h4');
-        h.textContent = category;
-        const grid = document.createElement('div');
-        grid.className = 'swatches';
-        for (const t of swatches.filter(t => t.category === category)) {
+    categories.forEach((category, k) => {
+        const textures = swatches.filter(t => t.category === category);
+        const grid = el('div', { className: 'swatches', id: `paletteCategory${k}` });
+        grid.dataset.category = category;
+        for (const t of textures) {
             const b = document.createElement('button');
             b.className = 'swatch';
             b.dataset.texture = t.id;
             b.title = `${t.name} (${t.source})`;
             b.append(el('img', { loading: 'lazy', alt: '', src: t.url ?? library.swatchUrl(t.id) }), el('span', { textContent: t.name }));
-            b.onclick = () => selectTexture(t.id);
+            // (With Mix on, or with Shift, a click puts it in the mix or takes it out: mixpanel.js.)
+            b.onclick = e => {
+                if (shared.active || !mixClick(t.id, e.shiftKey)) selectTexture(t.id, false);
+            };
             grid.appendChild(b);
         }
-        body.append(h, grid);
-    }
-    selectTexture(paintTexture);
+        const head = el(
+            'button',
+            { type: 'button', className: 'category', onclick: () => setCollapsed(toggled(collapsed, category)) },
+            el('span', { className: 'chevron', ariaHidden: 'true' }),
+            el('span', { className: 'name', textContent: category }),
+            el('span', { className: 'count', textContent: String(textures.length), title: `${textures.length} textures` }),
+        );
+        head.dataset.category = category;
+        head.setAttribute('aria-controls', grid.id);
+        body.append(el('h4', {}, head), grid);
+    });
+    selectTexture(paintTexture, false);
+    mixLibraryChanged();
 }
 
 function secondaryGrounds() {
     return (area?.palette ?? []).filter(id => id.startsWith('@import:')).slice(1);
 }
 
-function selectTexture(id) {
+/** Collapses the Paint panel's categories in `next` (a set of their names) and opens the others, and keeps that in this browser. */
+function setCollapsed(next) {
+    collapsed = next;
+    store.set(COLLAPSED_KEY, writeCollapsed(collapsed));
+    showCollapsed();
+}
+
+/** Shows each category of the Paint panel open or collapsed as `collapsed` says. A collapsed one keeps the texture painted with. */
+function showCollapsed() {
+    const categories = [];
+    for (const grid of document.querySelectorAll('#paletteBody .swatches')) {
+        const category = grid.dataset.category;
+        categories.push(category);
+        let shown = 0;
+        for (const b of grid.querySelectorAll('.swatch')) {
+            // (A mix's textures show in its strip, above the categories.)
+            b.hidden = swatchHidden(collapsed, category, b.dataset.texture, !shared.active && mixOn() ? null : paintTexture);
+            if (!b.hidden) shown++;
+        }
+        grid.hidden = shown === 0;
+        const head = document.querySelector(`#paletteBody .category[aria-controls="${grid.id}"]`);
+        head.setAttribute('aria-expanded', String(!collapsed.has(category)));
+    }
+    if (!$('paletteCollapse')) return;
+    $('paletteCollapse').disabled = categories.every(c => collapsed.has(c));
+    $('paletteExpand').disabled = !categories.some(c => collapsed.has(c));
+}
+
+/** Paints with texture `id`. `reveal` (any route but a click on its swatch) opens its category and scrolls its swatch into view. */
+function selectTexture(id, reveal = true) {
     if (tool === 'pullRoad') selectTool('paint');
     paintTexture = id;
     shared.paintTextureChanged?.(id);
-    for (const b of document.querySelectorAll('#paletteBody .swatch')) b.classList.toggle('active', b.dataset.texture === id);
+    const category = id.startsWith('@import:') ? 'Original ground' : library.byId.get(id)?.category;
+    if (reveal && collapsed.has(category)) setCollapsed(opened(collapsed, category));
+    else showCollapsed();
+    markSwatches();
+    if (reveal) document.querySelector(`#paletteBody .swatch[data-texture="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
     // Start loading it now so the first dab shows at once.
     if (!id.startsWith('@import:')) library.layerPixels(id).catch(() => {});
 }
+
+/** Marks the swatches the brush paints with: the mix's with Mix on, else the one texture. */
+function markSwatches() {
+    const mix = currentMix(),
+        on = !shared.active && mixOn();
+    const painted = new Set(on ? mix.textures.map(t => t.id) : [paintTexture]);
+    for (const b of document.querySelectorAll('#paletteBody .swatch')) b.classList.toggle('active', painted.has(b.dataset.texture));
+    showStrengthName();
+}
+
+initMixPanel({
+    library,
+    paintTexture: () => paintTexture,
+    changed: () => {
+        showCollapsed();
+        markSwatches();
+    },
+});
 
 // The library comes from the engine; it is loaded once /api/me has said whether there is one (see the start, at the end).
 async function loadLibrary() {
     if (engine.up && (await library.load())) view.setLibrary(library);
     buildPalette();
+    showMissing();
 }
 
 // The eyedropper: click the ground to paint with what is there. Ground you painted gives its library texture; the ground of an
@@ -257,16 +404,22 @@ function setPicking(on) {
 }
 $('btnPick').onclick = () => setPicking(!picking);
 
-async function pickTexture(p) {
+/** Picks the texture at area point `p` up: to paint with alone, or with `add` (Shift) into the mix. */
+async function pickTexture(p, add = false) {
     const ground = area.textureAt(p.x, p.y);
     if (!ground) return;
+    const picked = (id, name) => {
+        if (add && !shared.active) {
+            mixPicked(id);
+            say(`Added ${name} to the mix. Shift-click more ground to add another; Esc ends picking.`);
+            return;
+        }
+        if (!shared.active) setMixOn(false);
+        selectTexture(id);
+        say(`Picked ${name}.`);
+    };
     if (!ground.startsWith('@import:') || secondaryGrounds().includes(ground)) {
-        selectTexture(ground);
-        document.querySelector(`#paletteBody .swatch[data-texture="${CSS.escape(ground)}"]`)?.scrollIntoView({ block: 'nearest' });
-        const name = ground.startsWith('@import:')
-            ? `Original ground (${ground.slice('@import:'.length)})`
-            : library.byId.get(ground)?.name;
-        say(`Picked ${name ?? ground}.`);
+        picked(ground, ground.startsWith('@import:') ? `Original ground (${ground.slice('@import:'.length)})` : library.byId.get(ground)?.name ?? ground);
         return;
     }
     if (readOnly) {
@@ -294,12 +447,23 @@ async function pickTexture(p) {
         await library.load();
         buildPalette();
     }
-    selectTexture(r.id);
-    document.querySelector(`#paletteBody .swatch[data-texture="${CSS.escape(r.id)}"]`)?.scrollIntoView({ block: 'nearest' });
-    say(r.added ? `Picked ${r.name}: added to the Tileset textures.` : `Picked ${library.byId.get(r.id)?.name ?? r.name}.`);
+    picked(r.id, library.byId.get(r.id)?.name ?? r.name);
+    if (r.added) say(`${$('statusMsg').textContent} It is in the Tileset textures now.`);
 }
 
+// A texture pack installed or removed, or starter textures added (missing.js): the library again, the view's textures, and the
+// palette. A texture painted with that left gives way to the default; one the open area lacks shows as missing.
+async function libraryChanged() {
+    await library.load();
+    view.setLibrary(library);
+    if (!stillThere(library.catalog, paintTexture)) paintTexture = DEFAULT_TEXTURE;
+    buildPalette();
+    showMissing();
+}
+initPacks({ changed: libraryChanged });
+
 initPlace(editor);
+initMissingModels({ area: () => area, models });
 
 initImport({ ...editor, openArea });
 initModuleOverview({ openArea, area: () => area, me: () => me });
@@ -309,8 +473,11 @@ $('btnOpen').onclick = async () => {
     list.textContent = 'Loading…';
     $('openDialog').showModal();
     let areas = [];
+    let unlisted = [];
     try {
-        areas = (await (await api('/api/areas')).json()).areas ?? [];
+        const answer = await (await api('/api/areas')).json();
+        areas = answer.areas ?? [];
+        unlisted = unlistedOf(answer);
     } catch {
         /* none */
     }
@@ -387,6 +554,7 @@ $('btnOpen').onclick = async () => {
         list.appendChild(row);
     }
     if (!areas.length) list.textContent = engine.up ? 'No areas yet: export one first.' : NEEDS_ENGINE;
+    list.append(...unlistedRows(unlisted));
 };
 
 // How many times Open has been asked: each opening's answer counts only if no later one was asked meanwhile.
@@ -442,13 +610,24 @@ async function openArea(a, settle = true) {
     }
 }
 
-initScatter(editor);
+initScatter({ ...editor, busy: currentStroke });
+initAmbienceTool({ ...editor, models: () => models, library, saveSoon: () => saveSoon(), say });
 
 initSky({ ...editor, saveSoon });
+initUnderlay({ ...editor, saveSoon });
 initMenus();
 
 $('btnSky').onclick = () => {
     skyOpen = !skyOpen;
+    updatePanels();
+};
+$('btnUnderlay').onclick = () => {
+    underlayOpen = !underlayOpen;
+    skyOpen = false;
+    updatePanels();
+};
+$('underlayClose').onclick = () => {
+    underlayOpen = false;
     updatePanels();
 };
 $('skyClose').onclick = () => {
@@ -464,13 +643,18 @@ initStrokes({
     thingsTool,
     selectTool,
     paintTexture: () => paintTexture,
+    mixOn,
+    currentMix,
     picking: () => picking,
     setPicking,
     pickTexture,
     library,
     sizeIn,
     strengthIn,
+    softnessIn,
+    lightPair,
 });
+initLightTool({ ...editor, night: skyShowsNight, saveSoon: () => saveSoon(), say });
 
 // The Show menu: which kinds of thing are on the map out of the Things tool.
 {
@@ -478,9 +662,18 @@ initStrokes({
     // In the Things tool everything shows, whatever is ticked: the button says so.
     const label = () => {
         $('btnShow').textContent =
-            (thingsTool.active ? 'Show: all (Things tool)' : `Show (${thingsTool.shown.size})`) +
+            (thingsTool.active ? 'Show: all (Things tool)' : `Show (${thingsTool.shown.size + (sceneryTicked ? 1 : 0)})`) +
             ($('showOriginalGround').checked ? ' · Original ground' : '');
     };
+    const scenery = $('showScenery');
+    scenery.checked = sceneryTicked;
+    const setScenery = on => {
+        scenery.checked = sceneryTicked = on;
+        store.set(SCENERY_KEY, on ? 'on' : 'off');
+        showScenery();
+        label();
+    };
+    scenery.onchange = () => setScenery(scenery.checked);
     showLabel = label;
     for (const cb of boxes) {
         cb.checked = thingsTool.shown.has(cb.dataset.kind);
@@ -495,7 +688,7 @@ initStrokes({
             cb.checked = on;
             thingsTool.setShown(cb.dataset.kind, on);
         }
-        label();
+        setScenery(on);
     };
     // A view-only inspection aid: never changes the shared area or its export.
     $('showLegacyTiles').onchange = () => {
@@ -555,12 +748,20 @@ function setArea(a, blank = false) {
     thingsTool.selectedId = null;
     if (!blank) thingsTool.loadOriginals();
     thingsTool.refresh();
-    $('areaInfo').textContent = `${a.name} · ${a.tiles}×${a.tilesY} tiles (${a.sizeX}×${a.sizeY} m)`;
+    canvasShown(a);
+    $('areaInfo').textContent = `${a.canvas ? 'canvas ' : ''}${a.name} · ${a.tiles}×${a.tilesY} tiles (${a.sizeX}×${a.sizeY} m)`;
+    $('areaInfo').title = $('areaInfo').textContent;
+    piecesShown(a);
     $('report').hidden = true;
     showAreaSky(a);
     shared.refreshSelection?.();
+    showMissing();
     if (tool === 'entrance' && !skyOpen) showEntrances();
+    if (tool === 'ambience' && !skyOpen) showAmbienceTool();
+    if (tool === 'light' && !skyOpen) showLightTool();
     if (!blank) checkSoon();
+    showMissingModels();
+    underlayAreaChanged();
 }
 
 // Who is signed in (on a team server) and whose workspace is shown: your own,
@@ -585,6 +786,8 @@ async function loadMe() {
     viewing.user = me.viewing || null;
     showWho();
     showEngine();
+    showNoGame(engine.up && me.game === false, !!me.stock);
+    showVersion(engine.up ? me.version : null);
 }
 
 /** Without the engine the page sculpts; the banner says so once, and Live stays off. The texture library comes from the engine:
@@ -602,18 +805,20 @@ $('noEngineClose').onclick = () => {
 
 /** Which of the file menu's buttons show, and which are off while looking at someone else's workspace. */
 function showButtons() {
-    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete']) if ($(id)) $(id).disabled = readOnly;
+    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase']) if ($(id)) $(id).disabled = readOnly;
     $('btnActivity').hidden = !(me.team && me.admin);
     $('sepFile').hidden = $('btnActivity').hidden;
     $('btnVersion').hidden = !(me.team && me.versions);
     // Publish opens pull requests through a review service when there is one; without it, it makes a package to download.
-    $('btnPublish').hidden = !((me.team && me.publish) || me.package);
+    // (Not in the browser: a package is a module's source files for a team, and the page's export is its download.)
+    $('btnPublish').hidden = !((me.team && me.publish) || me.package) || web.on;
     $('btnPublish').querySelector('span').textContent = me.package ? 'Package for your module…' : 'Publish to the team…';
     // Its dialog says the same: a package to download, or pull requests for the team.
     $('pubTitle').textContent = me.package ? 'Package for your module' : 'Publish to the team';
     $('pubGo').textContent = me.package ? 'Download the package' : 'Open the pull requests';
     $('btnPublish').disabled = readOnly;
     $('btnVersion').disabled = readOnly;
+    if (area?.canvas) canvasShown(area);
 }
 
 function showWho() {
@@ -635,11 +840,13 @@ function showWho() {
 }
 
 initActivity();
-initPublish(editor);
+initPublish({ ...editor, flushSave });
 initScripts(editor);
 
 // Save a version, Delete area, and autosave (save.js).
 initSave({ ...editor, open: name => openArea({ name }, false), blank: showBlank });
+initCanvas({ ...editor, setArea, flushSave, saveSoon: () => saveSoon() });
+initPieces({ ...editor, flushSave, saveSoon: () => saveSoon() });
 
 /** An admin looks at `user`'s workspace ('' for their own), then the page reloads in it. */
 async function viewAs(user) {
@@ -657,6 +864,7 @@ function refreshAll() {
     area.lastChange = null;
     view.markDirty(change.rect, false);
     view.markDirty(change.heights);
+    if (area.band) view.markBand();
     for (const e of change.entrances) view.markEntrance(e);
     view.updateEntrances();
     view.syncObjects();
@@ -668,9 +876,15 @@ function refreshAll() {
     shared.refreshSelection?.();
     // (its rows hold the entrances they were drawn for, which undo and redo replace with copies)
     if (tool === 'entrance' && !skyOpen) showEntrances();
+    view.updateAmbience();
+    if (tool === 'ambience' && !skyOpen) showAmbienceTool();
+    view.updateLights();
+    if (tool === 'light' && !skyOpen) showLightTool();
     refreshSky();
+    showMissing();
     saveSoon();
 }
+initMissing({ ...editor, library, refresh: refreshAll, reload: libraryChanged });
 let areaLists = null;
 $('btnSettings').onclick = async () => {
     if (!area || readOnly) return;
@@ -688,6 +902,7 @@ $('menuArea')
     .querySelector('.menu-btn')
     .addEventListener('click', () => {
         $('btnCeiling').hidden = !area?.enclosed();
+        $('btnHeightmap').hidden = !area || area.enclosed();
     });
 $('btnCeiling').onclick = async () => {
     if (!area?.enclosed() || readOnly) return;
@@ -719,8 +934,22 @@ $('btnRedo').onclick = () => {
 
 // The New area dialog (newarea.js).
 initNewArea({ setArea, thingsTool, library });
+initShowcase({ setArea });
 
-initExport(editor);
+// The engine in this browser (webdemo.js): Download area, Open area from a file, Help's source link.
+initWebDemo({ area: () => area, setArea });
+
+// Import heightmap (heightmap.js): the whole ground changes, so all of it is redrawn and saved.
+initHeightmap({
+    area: () => area,
+    readOnly: () => readOnly,
+    changed: () => {
+        area.lastChange = null;
+        refreshAll();
+    },
+});
+
+initExport({ ...editor, flushSave });
 
 // The report box (report.js).
 initReport();
@@ -744,7 +973,13 @@ window.addEventListener(
 );
 
 window.addEventListener('keydown', e => {
-    if (textFocus(e)) return;
+    if (textFocus(e) || keyBelongsTo(e.target, e)) return;
+    if (bindings.is('cancel', e) && underlayEscape()) return;
+    if (bindings.is('cancel', e) && underlayOpen) {
+        underlayOpen = false;
+        updatePanels();
+        return;
+    }
     if (bindings.is('cancel', e) && skyOpen) {
         skyOpen = false;
         updatePanels();
@@ -771,7 +1006,7 @@ window.addEventListener('keydown', e => {
             if (selected.id === 'selection.delete') removeObject(view.selected);
             else
                 changeSelected(o => {
-                    o.bearing += selected.id === 'selection.left' ? Math.PI / 12 : -Math.PI / 12;
+                    o.bearing = (o.bearing ?? 0) + (selected.id === 'selection.left' ? Math.PI / 12 : -Math.PI / 12);
                 });
             return;
         }
@@ -802,7 +1037,7 @@ window.addEventListener('keydown', e => {
         sizeIn.value = +sizeIn.value + (action.id === 'brush.smaller' ? -1 : 1);
         showSliders();
     } else if (action.id === 'frame') view.frame();
-    else if (action.element) $(action.element).click();
+    else if (action.element) $(action.element)?.click();
 });
 keySettings = initKeybindingSettings();
 editorSettings = initEditorSettings({
@@ -810,12 +1045,15 @@ editorSettings = initEditorSettings({
     brush: brushSettings,
     keys: keySettings,
     store,
-    busy: () => !!currentStroke() || transformer.active || !!thingsTool.draft?.length,
+    busy: () => !!currentStroke() || moving() || !!thingsTool.draft?.length,
 });
 
 // The area last open: from landscaper, or this browser if it couldn't take it.
 // (loadMe loads the texture library when the engine answers: showEngine)
 await loadMe();
+initHaks(me, { flushSave });
+// (the particle pack's kinds draw the area's placements in their colours)
+if (engine.up) loadParticles();
 // A reviewer's link (?review=<builder>/<area>, in a pull request): an admin looks at that builder's area, read-only.
 let reviewArea = null;
 {
@@ -830,36 +1068,42 @@ let reviewArea = null;
         }
         session.remove('landscaper.review');
         if (me.viewing === who) reviewArea = name;
-        history.replaceState(null, '', location.pathname);
+        const rest = new URLSearchParams(location.search);
+        rest.delete('review');
+        history.replaceState(null, '', `${location.pathname}${rest.size ? `?${rest}` : ''}`);
     }
 }
+// (the copies kept in this browser, read before anything asks for one)
+await loadCopies();
 if (!readOnly) await moveBrowserAreas();
 {
+    // (the browser page's ?area= link, from the showcase: that area instead of the last one)
+    let linked = null;
+    let linkFailed = null;
+    try {
+        linked = await linkedArea();
+    } catch (err) {
+        linkFailed = err;
+    }
     const current = reviewArea ?? (readOnly ? null : lastOpen());
     const local = !reviewArea && current && browserCopy(current);
-    let opened = null;
-    // The engine's copy when it has one: a copy still in this browser is one the builder didn't decide on (moveBrowserAreas
-    // asks again at the next start), or the engine isn't there.
-    if (current) {
-        try {
-            const res = await api(`/api/area?name=${encodeURIComponent(current)}`);
-            if (res.ok) opened = Area.fromJSON(await res.json());
-        } catch {
-            /* not served */
-        }
-    }
-    try {
-        opened ??= local ? openCopy(current) : null;
-    } catch {
-        opened = null;
-    }
+    // The engine's copy when it has one, with its version: without it, Delete took the area for one saved from another tab
+    // since, and its next save went unchecked.
+    const opened = linked ?? (current ? await openAtStart(current, local) : null);
     if (opened) setArea(opened);
     else showBlank();
+    if (linked) noteOpen(linked.name);
+    if (linkFailed) showError(linkFailed.message, "Couldn't open the area");
 }
 
-await initCanvas({
+await initSharedCanvas({
+    refreshPaintMode: () => {
+        $('mixPanelWrap').hidden = shared.active;
+        markSwatches();
+    },
     ...editor,
     stroke: currentStroke,
+    softnessIn,
     canvasReadOnly: () => readOnly,
     editorSettings,
     thingsTool,

@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
+import { blendForSave, pinned } from './blend.js';
+import { validRunBlend } from './paint-ownership.js';
+
 // Plan the entire purge before touching the Area or its undo stack.
 const fail = message => {
     throw new Error(message);
@@ -36,15 +39,18 @@ function jsonBytes(value) {
     }
     return count;
 }
-function checkPayload(a, before, materials, palette, curves, objects, summary) {
+function checkPayload(a, before, materials, blend, palette, curves, objects, summary) {
     const after = { ...before, palette, paintCurves: curves, objects };
+    const packed = blendForSave(blend);
+    if (packed) after.blend = packed;
+    else delete after.blend;
     const metadata = doc => {
         const { heights, materials, ...rest } = doc;
         return jsonBytes(rest);
     };
     const rect = { i0: a.nx, i1: -1, j0: a.ny, j1: -1 };
     for (let k = 0; k < materials.length; k++) {
-        if (materials[k] === a.materials[k]) continue;
+        if (materials[k] === a.materials[k] && blend[k] === a.blend[k]) continue;
         const i = k % a.nx,
             j = (k - i) / a.nx;
         rect.i0 = Math.min(rect.i0, i);
@@ -56,7 +62,7 @@ function checkPayload(a, before, materials, palette, curves, objects, summary) {
     for (let j = rect.j0; j <= rect.j1; j++)
         for (let i = rect.i0; i <= rect.i1; i++) {
             const k = j * a.nx + i;
-            gridBytes += 2 + JSON.stringify(a.heights[k]).length + Math.max(String(a.materials[k]).length, String(materials[k]).length);
+            gridBytes += 2 + (blend !== a.blend ? 6 : 0) + JSON.stringify(a.heights[k]).length + Math.max(String(a.materials[k]).length, String(materials[k]).length);
         }
     // Base64 material buffers have identical lengths before and after.
     const size =
@@ -89,7 +95,7 @@ export function prepareLegacyPurge(a, c, source) {
     if (!source || source.area !== a.name) fail('Legacy provenance unavailable or stale');
     const known = source.available === true && source.tiles === a.tiles && source.tilesY === a.tilesY;
     const options = { ground: p.ground, scenery: p.scenery, grass: p.ground ? p.grass : null };
-    const before = a.toJSON();
+    const before = a.toJSON({ exactObjects: true });
     const base = fingerprint([before, options, source]);
     if (p.action === 'apply' && p.base !== base) fail('Legacy purge preview is stale; preview again');
     const summary = {
@@ -136,6 +142,7 @@ export function prepareLegacyPurge(a, c, source) {
             }
         }
     let materials = a.materials,
+        blend = a.blend,
         curves = a.paintCurves,
         palette = a.palette;
     if (p.ground && summary.primary) {
@@ -147,8 +154,8 @@ export function prepareLegacyPurge(a, c, source) {
                 total = 0,
                 changed = false;
             const runs = curve.runs.map(run => {
-                if (!Array.isArray(run) || ![3, 4].includes(run.length)) fail('Invalid saved curve run');
-                const [start, count, under, over = palette.indexOf(curve.texture)] = run;
+                if (!Array.isArray(run) || ![3, 4, 6].includes(run.length)) fail('Invalid saved curve run');
+                const [start, count, under, over = palette.indexOf(curve.texture), underBlend = 0, overBlend = 0] = run;
                 if (
                     ![start, count, under, over].every(int) ||
                     start < last ||
@@ -157,26 +164,34 @@ export function prepareLegacyPurge(a, c, source) {
                     under < -1 ||
                     under >= palette.length ||
                     over < 0 ||
-                    over >= palette.length
+                    over >= palette.length ||
+                    !validRunBlend(underBlend, palette.length) ||
+                    !validRunBlend(overBlend, palette.length)
                 )
                     fail('Invalid saved curve run');
                 last = start + count;
                 total += count;
                 if (total > 100000) fail('Invalid saved curve footprint size');
-                if (under >= 0 && over === 0) owned.fill(1, start, last);
+                if (under >= 0 && over === 0)
+                    for (let k = start; k < last; k++)
+                        if (materials[k] === over && blend[k] === overBlend) owned[k] = 1;
                 if (under !== 0) return run;
                 changed = true;
                 summary.underlaySamples += count;
-                return [start, count, target, ...run.slice(3)];
+                return run.length === 6
+                    ? [start, count, target, over, underBlend === pinned(0) ? pinned(target) : underBlend, overBlend]
+                    : [start, count, target, ...run.slice(3)];
             });
             return changed ? { ...curve, runs, version: 'legacy-' + base + '-' + index } : curve;
         });
         materials = materials.slice();
+        blend = blend.slice();
         for (let i = 0; i < materials.length; i++) {
             if (materials[i] !== 0) continue;
             if (owned[i]) summary.protectedRoadSamples++;
             else {
                 materials[i] = target;
+                if (blend[i] === pinned(0)) blend[i] = pinned(target);
                 summary.groundSamples++;
             }
         }
@@ -185,6 +200,7 @@ export function prepareLegacyPurge(a, c, source) {
             if (target === palette.length) palette = [...palette, p.grass];
         } else {
             materials = a.materials;
+            blend = a.blend;
             curves = a.paintCurves;
         }
     }
@@ -193,13 +209,14 @@ export function prepareLegacyPurge(a, c, source) {
     if (jsonBytes(summary) + 4096 >= ACK_LIMIT) fail('Legacy preview exceeds the shared relay limit');
     const changed = !!(remove.size || summary.groundSamples || summary.underlaySamples);
     const objects = remove.size ? a.objects.filter(o => !remove.has(o)) : a.objects;
-    const blocked = changed && checkPayload(a, before, materials, palette, curves, objects, summary);
+    const blocked = changed && checkPayload(a, before, materials, blend, palette, curves, objects, summary);
     if (blocked) {
         summary.blocked = blocked;
         if (p.action === 'apply') fail(blocked);
     }
     const edit = () => {
         if (materials !== a.materials) a.materials.set(materials);
+        if (blend !== a.blend) a.blend.set(blend);
         a.paintCurves = curves;
         a.palette = palette;
         if (remove.size) a.objects = objects;

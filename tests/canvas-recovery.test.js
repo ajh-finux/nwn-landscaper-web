@@ -6,7 +6,7 @@ import test from 'node:test';
 import { engine, status } from './browser.js';
 const { Area } = await import('../js/area.js');
 const { shared } = await import('../js/canvas-state.js');
-const { initCanvas } = await import('../js/canvas.js');
+const { initCanvas } = await import('../js/shared-canvas.js');
 const { initSave } = await import('../js/save.js');
 
 for (const [label, response, recovered] of [

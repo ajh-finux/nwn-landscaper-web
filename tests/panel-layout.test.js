@@ -33,7 +33,7 @@ test('road actions are first in their own panel and stay independent of Sharing 
     assert(panel('paintCurveCancel') < panel('paintCurveList'));
     assert.match(css, /#editorPanels #paintCurveTools \.curve-actions\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s);
     assert(panel('canvasPanelClose') > panel('canvasPanel'));
-    const canvas = source('js/canvas.js');
+    const canvas = source('js/shared-canvas.js');
     assert.match(canvas, /\$\('canvasPanelClose'\)\.onclick = \(\) => \{\s*\$\('canvasPanel'\)\.hidden = true;/);
     assert.match(canvas, /if \(shared\.active\) \$\('canvasPanel'\)\.hidden = !\$\('canvasPanel'\)\.hidden;/);
 });

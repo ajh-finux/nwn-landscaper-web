@@ -103,6 +103,38 @@ test('an area read back from its JSON is the same area', () => {
     assert.deepEqual(b.toJSON(), a.toJSON());
 });
 
+test("a save keeps anonymous scenery points to the millimetre and bearing and scale to a ten-thousandth, and leaves out defaults", () => {
+    const a = Area.create('ob', 3, 'flat', 5);
+    for (let k = 0; k < 200; k++)
+        a.objects.push({
+            model: 'plc_a01',
+            appearance: 7,
+            x: Math.random() * 30,
+            y: Math.random() * 30,
+            z: Math.random() * 10 - 2,
+            bearing: k % 3 ? Math.random() * 2 * Math.PI : 0,
+            scale: k % 4 ? 0.1 + Math.random() * 4.9 : 1,
+            solid: k % 2 === 0,
+            baked: k % 5 !== 0,
+        });
+    // Carry's objects have no id; an imported one may have fields of its own.
+    a.objects.push({ model: 'tnp_tree_t21', x: 1.23456, y: 2, z: -0.0001, bearing: 0, scale: 1, solid: true, baked: true, note: 'x' });
+    const saved = a.toJSON().objects;
+    assert.deepEqual(saved.at(-1), { model: 'tnp_tree_t21', x: 1.235, y: 2, z: 0, note: 'x' });
+    assert.ok(saved.every(o => o.bearing !== 0 && o.scale !== 1 && o.solid !== true && o.baked !== true));
+    const b = roundTrip(a);
+    const off = { x: 0.0005, y: 0.0005, z: 0.0005, bearing: 0.00005, scale: 0.00005 };
+    for (const [k, o] of a.objects.entries()) {
+        const back = b.objects[k];
+        assert.deepEqual(Object.keys(back).sort(), Object.keys(o).sort());
+        for (const f in o)
+            if (f in off) assert.ok(Math.abs(back[f] - o[f]) <= off[f] + 1e-12, `${f}: ${back[f]} for ${o[f]}`);
+            else assert.equal(back[f], o[f]);
+    }
+    // Saved again, the same: rounding twice changes nothing.
+    assert.equal(JSON.stringify(roundTrip(b).toJSON()), JSON.stringify(b.toJSON()));
+});
+
 test('a new area has its own `created` id, kept in its saves; an area from before ids has none', () => {
     const a = Area.create('aa', 3, 'flat');
     const b = Area.create('aa', 3, 'flat');
@@ -269,4 +301,70 @@ test('snapshot heights and materials preserve standard base64 bytes including ty
     const restored = Area.fromJSON(saved);
     assert.deepEqual(restored.heights, a.heights);
     assert.deepEqual(restored.materials, a.materials);
+});
+
+test("an interior's wall tops move onto their foot's line, as the game draws them upright", async () => {
+    const { uprightShift, SPACING } = await import('../js/area.js');
+    const { roomRect, cutRoom } = await import('../js/tools.js');
+    const a = Area.create('up', 4, 'interior');
+    cutRoom(a, roomRect({ x: 10, y: 10 }, { x: 30, y: 26.25 }, a.sizeX, a.sizeY), a.roof - 6);
+    const at = (x, y) => uprightShift(a.heights, a.nx, a.ny, Math.round(x / SPACING), Math.round(y / SPACING));
+    // The west wall's top (a sample out from the floor) goes east onto the room's edge, the east wall's west, the south's north.
+    assert.deepEqual(at(10 - SPACING, 18), [SPACING, 0]);
+    assert.deepEqual(at(30 + SPACING, 18), [-SPACING, 0]);
+    assert.deepEqual(at(20, 10 - SPACING), [0, SPACING]);
+    // The floor, the rock behind the top and the rock off a corner stay.
+    for (const [x, y] of [
+        [10, 18],
+        [20, 20],
+        [10 - 2 * SPACING, 18],
+        [10 - SPACING, 10 - SPACING],
+    ])
+        assert.deepEqual(at(x, y), [0, 0]);
+    // The floor's edge is each wall's foot (the view paints the wall in its top's paint down to it); the floor and rock aren't.
+    const { uprightFoot } = await import('../js/area.js');
+    const foot = (x, y) => uprightFoot(a.heights, a.nx, a.ny, Math.round(x / SPACING), Math.round(y / SPACING));
+    assert.deepEqual([foot(10, 18), foot(30, 18), foot(20, 10), foot(20, 26.25)], [true, true, true, true]);
+    assert.deepEqual(
+        [foot(10 + SPACING, 18), foot(20, 20), foot(10 - SPACING, 18), foot(10 - 2 * SPACING, 18)],
+        [false, false, false, false],
+    );
+    // A door pushed into a wall goes onto its foot, and anything there stands on the floor, as the game places them.
+    assert.deepEqual(a.wallFoot(9.8, 18), [10, 18]);
+    assert.equal(a.floorAt(9.8, 18), a.roof - 6);
+    assert.equal(a.floorAt(10 - 1.5 * SPACING, 18), a.roof);
+    // A wall one sample thick between two rooms: its top can't go to both feet.
+    cutRoom(a, { x0: 0, x1: 10 - 2 * SPACING, y0: 10, y1: 26.25 }, a.roof - 6);
+    assert.deepEqual(at(10 - SPACING, 18), [0, 0]);
+});
+
+
+test('grouped objects keep exact poses through compact area saves', () => {
+    const a = Area.create('group', 3, 'flat');
+    const object = { id: 7, model: 'house', x: 10.123456789, y: 12.345678901, z: 5, bearing: 0.123456789, scale: 1, solid: true, baked: true };
+    a.objects = [object];
+    a.things = [{ id: 9, kind: 'door', x: 11.123456789, y: 12.345678901 }];
+    a.groups = [{ id: 'g', name: 'House', members: ['object:7', 'thing:9'] }];
+    const b = roundTrip(a);
+    assert.deepEqual(b.objects, a.objects);
+    assert.deepEqual(b.things, a.things);
+    assert.deepEqual(b.groups, a.groups);
+});
+
+
+test('identified and retained import records preserve every value and explicit default independently of groups', () => {
+    const a = Area.create('exact', 3, 'flat');
+    a.objects = [
+        { id: 1, model: 'house', x: 10.123456789, y: 12.345678901, z: 5.123456789, bearing: 0, scale: 1, solid: true, baked: true, provenance: { resref: 'house' } },
+        { id: 2, model: 'tree', x: 11.123456789, y: 13.345678901, bearing: 0.123456789 },
+        { id: 3, model: 'rock', x: 20, y: 21 },
+        { model: '@import:exact:0001', x: 1.123456789, y: 2, bearing: 0, source: 'original' },
+    ];
+    const exact = structuredClone(a.objects);
+    assert.deepEqual(a.toJSON().objects, exact);
+    assert.deepEqual(roundTrip(a).objects, exact);
+    a.groups = [{ id: 'g', name: 'Group', members: ['object:1', 'object:2'] }];
+    assert.deepEqual(roundTrip(a).objects, exact);
+    a.groups = [];
+    assert.deepEqual(roundTrip(a).objects, exact);
 });

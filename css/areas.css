@@ -408,6 +408,9 @@ dialog button.busy:disabled {
     margin: 6px 0 4px;
     font-size: 14px;
 }
+#askLabel[hidden] {
+    display: none;
+}
 #askLabel input {
     padding: 8px 10px;
     font: inherit;
@@ -422,4 +425,79 @@ dialog button.busy:disabled {
 }
 #askOk.danger:hover {
     background: var(--bad-fill);
+}
+.open-unlisted-head {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 0.9em;
+}
+.open-unlisted {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 12px;
+    border: 1px dashed #000;
+    border-radius: 8px;
+    opacity: 0.6;
+    cursor: default;
+}
+.open-unlisted small {
+    margin-left: 0;
+}
+
+/* A canvas's Publish dialog (mock-up 4): the pieces, their ticks and why. */
+#canvasPubDialog {
+    width: min(820px, 94vw);
+}
+.cp-table-box {
+    max-height: min(46vh, 420px);
+    overflow: auto;
+    margin: 10px 0;
+}
+.cp-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.cp-table th {
+    text-align: left;
+    color: var(--muted);
+    font-weight: 400;
+    padding: 6px 8px;
+}
+.cp-table td {
+    border-top: 1px solid #333b45;
+    padding: 7px 8px;
+    vertical-align: top;
+}
+.cp-table td:first-child {
+    width: 28px;
+}
+.cp-table td code {
+    color: var(--muted);
+    font-size: 0.9em;
+}
+.cp-table td.bad {
+    color: var(--bad);
+}
+.cp-table td.warn {
+    color: var(--warn);
+}
+.cp-table tr.refused b {
+    color: var(--muted);
+}
+#cpText.err {
+    color: var(--bad);
+    font-weight: 600;
+}
+#cpText.ok {
+    color: #5cc46a;
+}
+#canvasPubDialog .dialog-buttons {
+    flex-wrap: wrap;
+}
+.cp-table input[type="checkbox"],
+#cpEvery {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
 }

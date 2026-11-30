@@ -21,6 +21,7 @@ let targetReads;
 beforeEach(async () => {
     engine.reset();
     clearStorage();
+    await save.loadCopies();
     Object.assign(shared, { active: false, host: false, connected: false, token: '' });
     current = Area.create('town', 3, 'flat');
     const mine = Area.create('mine', 3, 'flat');

@@ -39,13 +39,13 @@ test('defaults resolve Select V, modifier aliases and contextual actions without
 
 test('custom Select key dispatches its action in shared mode and restore defaults restores V', () => {
     const b = new Keybindings();
-    b.apply({ 'tool.select': ['b'] });
-    assert.equal(b.match(event('b'), 'editor', true).tool, 'select');
+    b.apply({ 'tool.select': ['j'] });
+    assert.equal(b.match(event('j'), 'editor', true).tool, 'select');
     assert.equal(b.match(event('v'), 'editor', true), null);
-    assert.equal(b.match(event('b', { ctrlKey: true }), 'editor', true), null);
+    assert.equal(b.match(event('j', { ctrlKey: true }), 'editor', true), null);
     b.reset();
     assert.equal(b.match(event('v'), 'editor', true).tool, 'select');
-    assert.equal(b.match(event('b'), 'editor', true), null);
+    assert.equal(b.match(event('j'), 'editor', true), null);
 });
 
 test('text fields, dialogs, contenteditable and IME bypass editor dispatch', () => {
@@ -76,6 +76,8 @@ test('conflicts and reserved browser, clipboard, help and reload shortcuts are r
     const b = new Keybindings(),
         before = b.serialize();
     assert.throws(() => b.apply({ 'tool.select': ['1'] }), /conflicts/);
+    assert.throws(() => b.apply({ 'tool.select': ['b'] }), /conflicts/);
+    assert.equal(b.match(event('b'), 'editor').tool, 'light');
     assert.throws(() => b.apply({ 'tool.select': ['Escape'] }), /conflicts/);
     for (const key of [
         'Ctrl+c',
@@ -103,10 +105,10 @@ test('conflicts and reserved browser, clipboard, help and reload shortcuts are r
 
 test('stored preferences validate all data and fall back to defaults without executing anything', () => {
     const b = new Keybindings();
-    b.apply({ 'tool.select': ['b'] });
+    b.apply({ 'tool.select': ['j'] });
     const copy = new Keybindings();
     assert.equal(copy.load(b.serialize()), true);
-    assert.equal(copy.match(event('b'), 'editor', true).tool, 'select');
+    assert.equal(copy.match(event('j'), 'editor', true).tool, 'select');
     for (const text of [
         '{',
         'null',
@@ -133,10 +135,10 @@ test('live hints and context bindings use the same registry values', t => {
         querySelectorAll: q => (q === '[data-tool="select"]:not([data-tool-group])' ? [tool] : []),
         getElementById: id => (id === 'paintCurveAddNode' ? node : null),
     };
-    bindings.apply({ 'tool.select': ['b'], 'curve.add': ['Ctrl+j'] });
+    bindings.apply({ 'tool.select': ['j'], 'curve.add': ['Ctrl+j'] });
     refreshBindingHints(root);
-    assert.match(tool.title, /B|b/);
-    assert.equal(hint.textContent, 'b');
+    assert.match(tool.title, /J|j/);
+    assert.equal(hint.textContent, 'j');
     assert.match(node.title, /Ctrl\/Cmd\+j/);
     assert.equal(bindings.is('curve.add', event('j', { ctrlKey: true })), true);
     assert.equal(bindings.is('curve.add', event('j')), false);
@@ -162,6 +164,7 @@ test('configured Ctrl selection commands work in Things while unrelated modifier
     let changes = 0,
         steps = 0;
     const tool = {
+        transformer: { active: false },
         selected: () => item,
         selectedKey: null,
         draft: null,

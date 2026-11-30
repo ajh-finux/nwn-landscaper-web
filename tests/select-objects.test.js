@@ -357,7 +357,7 @@ test('selection Apply uses the real atomic backend, supports repeat moves and on
 
 for (const host of [true, false]) {
     test(`initCanvas ${host ? 'host' : 'guest'} routes shape Apply and Delete through shared.run despite direct editor write lock`, async t => {
-        const { initCanvas } = await import('../js/canvas.js'),
+        const { initCanvas } = await import('../js/shared-canvas.js'),
             { initPlace } = await import('../js/place.js'),
             { shared } = await import('../js/canvas-state.js'),
             previous = { ...shared };

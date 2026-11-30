@@ -10,6 +10,7 @@ import { prepareCurve } from './paint-curve.js';
 import { prepareRoadConversion } from './road-conversion.js';
 import { TILE } from './area.js';
 import { preparePull } from './reshape.js';
+import { StrokePaint } from './blend.js';
 const clone = x => structuredClone(x);
 export function number(x, lo, hi, label) {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
@@ -169,9 +170,19 @@ export function prepareEdit(doc, c) {
         const level = ['flatten', 'dig'].includes(c.tool) ? number(c.level, -1000, 1000, 'floor level') : undefined;
         const tex = texture(a, c.texture);
         if (c.tool === 'paint' && !tex) throw new Error('Paint needs a texture');
+        const softness = c.tool === 'paint' ? number(c.softness ?? 0, 0, 1, 'softness') : 0;
         return () => {
             const index = paintIndex(tex);
-            for (const p of c.points) stamp(a, c.tool, p.x, p.y, c.radius, c.strength, p.dt, level, index);
+            const painter = softness > 0 ? new StrokePaint(a) : null;
+            const band = a.band, bandPainter = band && softness > 0 ? new StrokePaint(band) : null;
+            for (const p of c.points) {
+                stamp(a, c.tool, p.x, p.y, c.radius, c.strength, p.dt, level, index, softness, painter);
+                if (!band || c.tool === 'dig') continue;
+                if (p.x - c.radius > 0 && p.y - c.radius > 0 && p.x + c.radius < a.sizeX && p.y + c.radius < a.sizeY) continue;
+                band.sync(a);
+                stamp(band, c.tool, p.x + band.offset, p.y + band.offset, c.radius, c.strength, p.dt, level, index, softness, bandPainter);
+            }
+            band?.sync(a);
         };
     }
     if (['room', 'ramp', 'descent'].includes(c.type)) {
@@ -403,11 +414,42 @@ export function prepareEdit(doc, c) {
             props.settings = { ...(a.settings || {}), ...settings };
         }
         if ('atmosphere' in props) {
-            const at = { ...a.atmosphere, ...data(props.atmosphere, 'atmosphere') };
+            const patch = data(props.atmosphere, 'atmosphere');
+            const at = { ...a.atmosphere, ...patch };
             if (!['cycle', 'day', 'night'].includes(at.time)) throw new Error('invalid sky time');
             number(at.fogClip, 1, 9999, 'fog distance');
-            for (const key of Object.keys(at))
-                if (!['preset', 'time', 'fogClip', 'sun', 'moon'].includes(key)) throw new Error('invalid atmosphere field');
+            const optional = ['sky', 'skyRow', 'water', 'grass', 'ground', 'download'];
+            for (const key of Object.keys(patch))
+                if (!['preset', 'time', 'fogClip', 'sun', 'moon', ...optional].includes(key)) throw new Error('invalid atmosphere field');
+            if ('preset' in patch) text(patch.preset, 64, 'preset');
+            // The two sky selectors are alternatives. A null optional field
+            // explicitly clears it; omission retains an existing value.
+            if (patch.sky != null && 'sky' in patch) {
+                if (typeof patch.sky !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(patch.sky)) throw new Error('invalid sky id');
+                if (patch.skyRow != null && 'skyRow' in patch) throw new Error('choose one sky');
+                delete at.skyRow;
+            }
+            if (patch.skyRow != null && 'skyRow' in patch) {
+                if (!Number.isInteger(patch.skyRow)) throw new Error('invalid sky row');
+                number(patch.skyRow, 0, 65535, 'sky row');
+                delete at.sky;
+            }
+            if (patch.water != null && 'water' in patch) {
+                const water = data(patch.water, 'water look');
+                if (Object.keys(water).some(k => !['texture', 'tint'].includes(k)) ||
+                    typeof water.texture !== 'string' || !/^[a-zA-Z0-9_]{1,16}$/.test(water.texture) ||
+                    ('tint' in water && !/^#[0-9a-fA-F]{6}$/.test(water.tint))) throw new Error('invalid water look');
+            }
+            if (patch.grass != null && 'grass' in patch) {
+                const grass = data(patch.grass, 'grass');
+                if (Object.keys(grass).some(k => !['on', 'density', 'height'].includes(k))) throw new Error('invalid grass field');
+                bool(grass.on, 'grass on');
+                number(grass.density, 0, 100, 'grass density');
+                number(grass.height, 0, 10, 'grass height');
+            }
+            if (patch.ground != null && 'ground' in patch && patch.ground !== 'blended') throw new Error('invalid ground mode');
+            if (patch.download != null && 'download' in patch && patch.download !== 'smaller') throw new Error('invalid download mode');
+            for (const key of optional) if (patch[key] === null) delete at[key];
             for (const side of ['sun', 'moon']) {
                 at[side] = { ...a.atmosphere[side], ...data(at[side], side) };
                 for (const key of Object.keys(at[side]))

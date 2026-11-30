@@ -550,3 +550,61 @@ for (const order of [
         }
     });
 }
+
+
+test('soft paint is restored beneath a curve and shared through repaint, deletion and region undo', () => {
+    let host = new CanvasDocument(area());
+    const guest = new CanvasDocument(Area.fromJSON(host.area.toJSON()));
+    const apply = c => {
+        const result = host.apply(c);
+        assert.equal(result.changed, true);
+        guest.patch(result.patch);
+        assert.deepEqual(guest.area.toJSON(), host.area.toJSON());
+        return result.patch;
+    };
+    const soft = (x, y, texture) => ({
+        type: 'brush', tool: 'paint', texture, radius: 3, strength: 1, softness: 1, points: [{ x, y, dt: 0.1 }],
+    });
+    assert.ok(apply(soft(5, 5, 'moss')).blend.some(v => v > 0));
+    const before = host.area.blend.slice();
+    apply(brush);
+    assert.ok(host.area.paintCurves[0].runs.some(r => r[4] > 0));
+    assert.notDeepEqual(host.area.blend, before);
+    const road = host.area.toJSON();
+    apply({ type: 'undo' });
+    assert.deepEqual(host.area.blend, before);
+    apply({ type: 'redo' });
+    assert.deepEqual(host.area.toJSON(), road);
+    host = new CanvasDocument(Area.fromJSON(host.area.toJSON()));
+    apply(soft(5, 5, 'sand'));
+    const clipped = host.area.blend.slice();
+    const clippedPaint = host.area.materials.slice();
+    apply({ type: 'brush', tool: 'paint', curve: { id: 'road', action: 'repaint', base: 'original', version: 'repainted' } });
+    apply({ type: 'brush', tool: 'paint', curve: { id: 'road', action: 'delete', base: 'repainted', version: 'deleted' } });
+    const k = 8 * host.area.nx + 8;
+    assert.equal(host.area.blend[k], clipped[k]);
+    assert.equal(host.area.materials[k], clippedPaint[k]);
+    assert.equal(host.area.paintCurves.length, 0);
+});
+
+test('shared soft brush carries the halo through patch, undo, redo and reopen', () => {
+    const host = new CanvasDocument(area());
+    const guest = new CanvasDocument(Area.fromJSON(host.area.toJSON()));
+    const old = host.area.band.blend.slice();
+    const apply = cmd => {
+        const r = host.apply(cmd);
+        assert.ok(r.changed);
+        assert.ok(r.patch.bandRuns?.length);
+        guest.patch(r.patch);
+        assert.deepEqual(guest.area.band.blend, host.area.band.blend);
+        assert.deepEqual(guest.area.band.materials, host.area.band.materials);
+    };
+    apply({ type: 'brush', tool: 'paint', texture: 'moss', radius: 3, strength: 1, softness: 1, points: [{ x: 0, y: 10, dt: 0.1 }] });
+    const painted = host.area.band.blend.slice();
+    assert.notDeepEqual(painted, old);
+    apply({ type: 'undo' });
+    assert.deepEqual(host.area.band.blend, old);
+    apply({ type: 'redo' });
+    assert.deepEqual(host.area.band.blend, painted);
+    assert.deepEqual(Area.fromJSON(host.area.toJSON()).band.blend, painted);
+});

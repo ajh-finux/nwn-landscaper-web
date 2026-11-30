@@ -8,6 +8,9 @@
 
 import './importmap.js';
 import { registerHooks } from 'node:module';
+import { clearIdb, idb } from './idb.js';
+
+export { idb };
 
 const STUBS = ['live.js', 'ask.js'];
 
@@ -40,6 +43,12 @@ function element(id, tag = 'div') {
         disabled: false,
         onclick: null,
         addEventListener() {},
+        setAttribute(k, v) {
+            this[k] = String(v);
+        },
+        removeAttribute(k) {
+            delete this[k];
+        },
         appendChild(kid) {
             this.children.push(kid);
             return kid;
@@ -62,12 +71,25 @@ function element(id, tag = 'div') {
     };
 }
 const elements = new Map();
+// The document's event listeners (`visibilitychange`), for hide() to call.
+const listeners = [];
 globalThis.document = {
     getElementById: id => elements.get(id) ?? elements.set(id, element(id)).get(id),
     createElement: tag => element(null, tag),
-    addEventListener() {},
+    createTextNode: text => ({ textContent: text }),
+    addEventListener(type, f) {
+        listeners.push({ type, f });
+    },
     visibilityState: 'visible',
 };
+
+/** The tab goes to the background (another tab or window in front), as `visibilitychange` says, then comes back. */
+export function hide() {
+    document.visibilityState = 'hidden';
+    for (const l of listeners.filter(l => l.type === 'visibilitychange')) l.f({ type: 'visibilitychange' });
+    document.visibilityState = 'visible';
+    for (const l of listeners.filter(l => l.type === 'visibilitychange')) l.f({ type: 'visibilitychange' });
+}
 
 /** The controls under element `e` (inputs, text areas, selects and buttons) a builder could use: not disabled themselves,
  *  nor in a disabled `<fieldset>`. */
@@ -89,18 +111,49 @@ class Storage {
         return Object.hasOwn(this, k) ? this[k] : null;
     }
     setItem(k, v) {
+        const was = this[k];
         this[k] = String(v);
+        // (a browser's limit, about 5 MB: `storageQuota` characters here)
+        if (this === local && storageQuota !== null && Object.values(this).reduce((n, x) => n + x.length, 0) > storageQuota) {
+            if (was === undefined) delete this[k];
+            else this[k] = was;
+            throw Object.assign(new Error('over the quota'), { name: 'QuotaExceededError' });
+        }
     }
     removeItem(k) {
         delete this[k];
     }
 }
-globalThis.localStorage = new Storage();
+const local = new Storage();
+let blocked = false;
+let storageQuota = null;
+
+/** Limits localStorage to `chars` characters, as a browser limits it to 5 or 10 MB (null: no limit). */
+export function limitStorage(chars) {
+    storageQuota = chars;
+}
+Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+        if (blocked) throw Object.assign(new Error('the site may not keep data'), { name: 'SecurityError' });
+        return local;
+    },
+});
 globalThis.sessionStorage = new Storage();
 
-/** Empties this browser's storage. */
+/** Blocks this browser's storage (`on` true), as a browser does with the site's data blocked: reading `localStorage` or
+ *  `indexedDB` throws. */
+export function blockStorage(on = true) {
+    blocked = on;
+    idb.blocked = on;
+}
+
+/** Empties this browser's storage (localStorage and IndexedDB) and lets it work again. */
 export function clearStorage() {
-    for (const k of Object.keys(localStorage)) delete localStorage[k];
+    blocked = false;
+    storageQuota = null;
+    for (const k of Object.keys(local)) delete local[k];
+    clearIdb();
 }
 
 /** The status line's text. */
@@ -114,7 +167,7 @@ export const status = () => document.getElementById('statusMsg').textContent;
  * delete (`DELETE /api/area`) is refused the same way when its `base` isn't the version, and with `used_by` when an area's name
  * is in `usedBy` (other areas use its import). `exports`: each export or check sent (its query and body). `blueprints`: the
  * answers to `/api/new-blueprint` (a builder's blueprint), by resref. `routes`: more answers a test sets, by `METHOD /path`,
- * each a function of the URL and options giving `[body, status]`.
+ * each a function of the URL and options giving `[body, status]`, or a Response (a file's bytes).
  */
 export const engine = {
     areas: new Map(),
@@ -199,7 +252,10 @@ async function handle(url, opts = {}) {
         return answer({ saved: clock, version: engine.version(name) });
     }
     const route = engine.routes.get(`${method} ${u.pathname}`);
-    if (route) return answer(...(await route(u, opts)));
+    if (route) {
+        const r = await route(u, opts);
+        return r instanceof Response ? r : answer(...r);
+    }
     return answer({ error: `no ${u.pathname} in the test engine` }, 404);
 }
 // biome-ignore lint/plugin: the tests stand in for the browser's fetch(), which api() calls

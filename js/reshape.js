@@ -121,11 +121,11 @@ export function preparePull(a, c) {
                 sy = Math.min(a.sizeY, Math.max(0, y - lo * dy));
             const old = index(sx, sy);
             if (road) {
-                if (a.materials[k] === a.materials[old]) continue;
+                if (a.materials[k] === a.materials[old] && a.blend[k] === a.blend[old]) continue;
                 if (!strip.has(k) && !strip.has(old)) continue;
-                if (a.materials[k] !== ground && a.materials[old] !== ground)
+                if (a.materials[k] !== a.materials[old] && a.materials[k] !== ground && a.materials[old] !== ground)
                     throw new Error('This pull crosses another painted texture; use a smaller brush');
-                edits.set(k, a.materials[old]);
+                edits.set(k, [a.materials[old], a.blend[old]]);
             } else if (wet[k] || wet[old]) {
                 if (foreignWet.has(k) || foreignWet.has(old)) throw new Error('Another water body overlaps this pull');
                 const height = Math.fround(a.heightAt(sx, sy));
@@ -166,8 +166,12 @@ export function preparePull(a, c) {
         }
     }
     return () => {
-        const samples = road ? a.materials : a.heights;
-        for (const [k, v] of edits) samples[k] = v;
+        for (const [k, v] of edits) {
+            if (road) {
+                a.materials[k] = v[0];
+                a.blend[k] = v[1];
+            } else a.heights[k] = v;
+        }
         if (body) Object.assign(body, seed);
     };
 }

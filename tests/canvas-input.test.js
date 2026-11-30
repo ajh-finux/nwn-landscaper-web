@@ -104,8 +104,9 @@ test('Shift-click connects successive endpoints and clearing the anchor starts a
 
 test('the brush ring tracks shared paint while independent views ignore peers and delayed own camera echoes', async t => {
     const { engine } = await import('./browser.js');
-    const { initCanvas } = await import('../js/canvas.js');
+    const { initCanvas } = await import('../js/shared-canvas.js');
     const { initStrokes } = await import('../js/strokes.js');
+    const { initPieces } = await import('../js/piecesui.js');
     const { ctx } = paintSetup();
     ctx.sizeIn.addEventListener = ctx.strengthIn.addEventListener = () => {};
     const capture = new Map();
@@ -127,7 +128,20 @@ test('the brush ring tracks shared paint while independent views ignore peers an
         pick: (x, y) => ({ x, y, z: 5 }),
         setCursor: p => rings.push(p ? [p.x, p.y] : null),
     };
-    ctx.thingsTool = {};
+    ctx.thingsTool = { frame() {} };
+    const observer = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { observe() {} };
+    t.after(() => {
+        if (observer === undefined) delete globalThis.ResizeObserver;
+        else globalThis.ResizeObserver = observer;
+    });
+    const queryAll = document.querySelectorAll;
+    document.querySelectorAll = () => [];
+    t.after(() => {
+        if (queryAll === undefined) delete document.querySelectorAll;
+        else document.querySelectorAll = queryAll;
+    });
+    initPieces(ctx);
     t.mock.method(globalThis, 'setInterval', () => 0);
     initStrokes(ctx);
     const shared = await initCanvas(ctx);

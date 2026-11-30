@@ -37,12 +37,16 @@ test('an export sends its lists in the body, and only its name and simple settin
     assert.equal(asked, 1, 'the area is read once');
     const [sent] = engine.exports;
     assert.equal(sent.path, '/api/export');
-    assert.deepEqual([...sent.query.keys()].sort(), ['module', 'name', 'shadow', 'tiles', 'tilesY']);
+    assert.deepEqual([...sent.query.keys()].sort(), ['halo', 'module', 'name', 'shadow', 'tiles', 'tilesY']);
     assert.equal(sent.query.get('name'), 'ex');
-    // Heights, then paint, then the JSON.
-    const at = a.heights.byteLength + a.materials.byteLength;
-    assert.deepEqual(new Float32Array(sent.body.slice(0, a.heights.byteLength).buffer), a.heights);
-    assert.deepEqual(sent.body.slice(a.heights.byteLength, at), a.materials);
+    // The band's heights (the area's in their middle), then its paint, then the JSON.
+    const b = a.band;
+    assert.equal(sent.query.get('halo'), String(b.n));
+    const at = b.heights.byteLength + b.materials.byteLength;
+    const heights = new Float32Array(sent.body.slice(0, b.heights.byteLength).buffer);
+    assert.deepEqual(heights, b.heights);
+    assert.equal(heights[b.n * b.nx + b.n], a.heights[0]);
+    assert.deepEqual(sent.body.slice(b.heights.byteLength, at), b.materials);
     const json = JSON.parse(new TextDecoder().decode(sent.body.slice(at)));
     assert.deepEqual(json.palette, a.palette);
     assert.deepEqual(json.water, a.water);
@@ -92,11 +96,19 @@ test('an exported editor header carries explicit group membership, without rewri
     a.nextObjectId = 12;
     a.nextThingId = 20;
     a.things[0].label = 'Exterior door';
+    a.palette.push('cobble');
+    a.blend[0] = (100 << 8) | 1;
     open = a;
     await sendArea('export');
     const [sent] = engine.exports;
-    const at = a.heights.byteLength + a.materials.byteLength;
+    const band = a.band;
+    assert.equal(sent.query.get('halo'), String(band.n));
+    const at = band.heights.byteLength + band.materials.byteLength;
+    assert.deepEqual(new Float32Array(sent.body.slice(0, band.heights.byteLength).buffer), band.heights);
+    assert.deepEqual(sent.body.slice(band.heights.byteLength, at), band.materials);
     const extra = JSON.parse(new TextDecoder().decode(sent.body.slice(at)));
+    // The blend bytes are encoded within JSON, not inserted before it.
+    assert.deepEqual(new Uint16Array(Uint8Array.from(Buffer.from(extra.blend, 'base64')).buffer), band.blend);
     assert.deepEqual(extra.groups, a.groups);
     assert.deepEqual(extra.paintCurves, a.paintCurves);
     assert.deepEqual(extra.editorThings, a.things);
@@ -107,4 +119,50 @@ test('an exported editor header carries explicit group membership, without rewri
     const reopened = Area.fromJSON({ ...a.toJSON(), groups: extra.groups, paintCurves: extra.paintCurves });
     assert.deepEqual(reopened.groups, a.groups);
     assert.deepEqual(reopened.paintCurves, a.paintCurves);
+});
+
+/** Clicks Export and waits for it to finish (the button is enabled again). */
+async function clickExport() {
+    const btn = document.getElementById('btnExport');
+    btn.disabled = false;
+    await btn.onclick();
+}
+
+test('Export runs as a job and follows its progress until the report comes', async () => {
+    open = Area.create('ex', 3, 'flat');
+    const result = { name: 'ex', routes: { ok: 3, total: 3, long: 0 }, warnings: [] };
+    let polls = 0;
+    engine.routes.set('POST /api/export/job', () => [{ job: 1, running: true, progress: { step: 'preparing', done: 0, total: 0 } }, 202]);
+    engine.routes.set('GET /api/export/job', () => {
+        polls++;
+        return polls < 2
+            ? [{ job: 1, running: true, progress: { step: 'tiles', done: 4, total: 9, cached: 2, elapsed: 3, estimate: 10, left: 7 } }]
+            : [{ job: 1, running: false, progress: { step: 'done', done: 9, total: 9, left: 0 }, result }];
+    });
+    await clickExport();
+    assert.equal(polls, 2, 'asked until it ended');
+    assert.equal(engine.exports.length, 0, 'not the blocking route');
+    assert.ok(
+        engine.log.some(l => l.startsWith('POST /api/export/job?name=ex&')),
+        engine.log.join('\n'),
+    );
+    assert.equal(document.getElementById('report').hidden, false);
+});
+
+test('Export falls back to the blocking route on an engine without jobs', async () => {
+    open = Area.create('ex', 3, 'flat');
+    await clickExport();
+    assert.equal(engine.exports.length, 1);
+    assert.equal(engine.exports[0].path, '/api/export');
+});
+
+test('a cancelled export says so, not that it failed', async () => {
+    open = Area.create('ex', 3, 'flat');
+    engine.routes.set('POST /api/export/job', () => [{ job: 2, running: true, progress: { step: 'tiles', done: 1, total: 9 } }, 202]);
+    engine.routes.set('GET /api/export/job', () => [
+        { job: 2, running: false, cancelled: true, error: 'the export was cancelled', progress: { step: 'failed' } },
+    ]);
+    await clickExport();
+    const body = document.getElementById('reportBody');
+    assert.match(JSON.stringify(body.children.map(c => c.textContent)), /Export cancelled/);
 });

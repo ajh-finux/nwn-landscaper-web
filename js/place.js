@@ -7,11 +7,12 @@
 import { bindings } from './keybindings.js';
 import { shared } from './canvas-state.js';
 import { groupFor } from './persistent-groups.js';
-import { ModelLibrary } from './models.js';
+import { ModelLibrary, PAGE, GROUPS } from './models.js';
 import { Transformer } from './transform.js';
 import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
+import { groundUnder as groundUnderBase, keepPlaced } from './footing.js';
 
 /** What app.js gives this file (initPlace): `area()`, `tool()` and `view`. */
 let ctx = null;
@@ -33,34 +34,86 @@ export let models = null;
 export let transformer = null;
 let placeModel = null;
 /** Searches offered as buttons over the Place and Scatter panels' results. */
-export const QUICK = ['rock', 'boulder', 'tree', 'bush', 'ruin', 'pillar', 'statue', 'fence'];
+export const QUICK = ['rock', 'boulder', 'tree', 'bush', 'cactus', ...Object.keys(GROUPS), 'ruin', 'pillar', 'statue', 'fence'];
 
-/** Search results as big swatches in `box`, each calling `pick(model)`. */
-export async function modelResults(box, query, pick) {
+/** A source as the panels name it: the game's own files, or the hak's name. */
+export const sourceName = source => (source === 'game' ? 'Game' : source);
+
+/** Search results as big swatches in `box`, a page at a time ("Show more" adds the next), each calling `pick(model)`; from
+ *  `source` alone when one is given, the models in `first` first. `count` (an element) says how many match; `shown()` runs
+ *  after each later page is in. */
+export async function modelResults(box, query, pick, { source = '', count = null, shown = () => {}, first = null } = {}) {
     await models.load();
     box.textContent = '';
-    if (!models.list.length) box.textContent = engine.up ? 'No placeables: the engine found none in the game.' : NEEDS_ENGINE;
-    for (const p of models.search(query)) {
-        const b = document.createElement('button');
-        b.className = 'swatch';
-        b.dataset.model = p.model;
-        b.title = `${p.name} (${p.model})`;
-        b.append(el('img', { className: 'thumb', alt: '' }), el('span', { textContent: p.name }));
-        b.onclick = () => pick(p.model);
-        box.appendChild(b);
-        models.thumbnail(p.model).then(url => {
-            if (url) b.querySelector('img').src = url;
-        });
+    if (count) count.textContent = '';
+    if (!models.list.length) {
+        box.textContent = engine.up ? 'No placeables: the engine found none in the game.' : NEEDS_ENGINE;
+        return;
     }
+    // A group's chip: the plants measured first (once).
+    if (GROUPS[query.trim().toLowerCase()]) await models.loadGroups();
+    const several = models.sources().length > 1;
+    const page = offset => {
+        const { results, total } = models.search(query, { offset, source, first });
+        if (count)
+            count.textContent = total ? `${total} found${total > PAGE ? `, ${Math.min(offset + results.length, total)} shown` : ''}` : '';
+        if (!total) box.textContent = `Nothing matches “${query}”${source ? ` in ${sourceName(source)}` : ''}.`;
+        for (const p of results) {
+            const b = document.createElement('button');
+            b.className = 'swatch';
+            b.dataset.model = p.model;
+            b.title = `${p.name} (${p.model}, ${sourceName(p.source ?? 'game')})`;
+            b.append(el('img', { className: 'thumb', alt: '' }), el('span', { textContent: p.name }));
+            // Where it comes from, when there is more than the game.
+            if (several) b.append(el('small', { className: 'source', textContent: sourceName(p.source ?? 'game') }));
+            b.onclick = () => pick(p.model);
+            box.appendChild(b);
+            models
+                .thumbnail(p.model, () => b.isConnected)
+                .then(url => {
+                    if (url) b.querySelector('img').src = url;
+                });
+        }
+        if (offset + results.length < total) {
+            const more = el('button', {
+                type: 'button',
+                className: 'more',
+                textContent: `Show more (${total - offset - results.length} left)`,
+            });
+            more.onclick = () => {
+                more.remove();
+                page(offset + results.length);
+                shown();
+            };
+            box.appendChild(more);
+        }
+    };
+    page(0);
+}
+
+/** Fills `select` with where the models come from (Anywhere, the game, each hak with its count), hidden when it is the game
+ *  alone; keeps what was chosen. */
+export function fillSources(select) {
+    const list = models.sources();
+    const was = select.value;
+    select.replaceChildren(new Option('From anywhere', ''), ...list.map(s => new Option(`${sourceName(s.source)} (${s.count})`, s.source)));
+    select.value = list.some(s => s.source === was) ? was : '';
+    select.hidden = list.length < 2;
 }
 
 let placeShown = null;
 /** Fills the Place panel with the placeables matching its search box (rocks when empty), unless they already show. */
 export async function showPlaceables() {
     const query = $('placeSearch').value.trim() || 'rock';
-    if (query === placeShown) return;
-    placeShown = query;
-    await modelResults($('placeResults'), query, selectPlaceable);
+    const source = $('placeFrom').value;
+    if (placeShown?.query === query && placeShown.source === source) return;
+    placeShown = { query, source };
+    await modelResults($('placeResults'), query, selectPlaceable, {
+        source,
+        count: $('placeCount'),
+        shown: () => selectPlaceable(placeModel),
+    });
+    fillSources($('placeFrom'));
     selectPlaceable(placeModel);
 }
 function selectPlaceable(model) {
@@ -83,21 +136,25 @@ const showScale = () => {
  *  imported tile's cliffs and blocked ground (heights built in) where it is. */
 function settle(o, flat) {
     if (flat.fixed) return o.z;
-    return o.model.startsWith('@import:') ? ctx.area().heightAt(o.x, o.y) : groundUnder(o, flat);
+    return o.model.startsWith('@import:') ? ctx.area().groundAt(o.x, o.y) : groundUnder(o, flat);
 }
 
-/** Ground under an object: the lowest point under its outline, so it doesn't float on a slope. */
+/** Ground under object `o`: the lowest point under its base (footing.js), so it doesn't float on a slope or sink to its crown.
+ *  Past the area's edge, the band's ground. */
 export function groundUnder(o, flat) {
-    const c = Math.cos(o.bearing),
-        s = Math.sin(o.bearing);
-    const corners = [
-        [flat.min[0], flat.min[1]],
-        [flat.max[0], flat.min[1]],
-        [flat.min[0], flat.max[1]],
-        [flat.max[0], flat.max[1]],
-        [0, 0],
-    ];
-    return Math.min(...corners.map(([x, y]) => ctx.area().heightAt(o.x + (c * x - s * y) * o.scale, o.y + (s * x + c * y) * o.scale)));
+    return groundUnderBase(o, flat, (x, y) => ctx.area().groundAt(x, y));
+}
+
+/** What the editor says when a placeable is kept from the band. */
+export const NO_PLACEABLE_PAST_EDGE =
+    'A placeable stays inside the area: the game has no objects past its edge. Scenery can stand on the band there: choose Bake into terrain.';
+
+/** Where object `o` may stand when asked for (x, y): baked scenery anywhere on the area or its band (keepPlaced), a placeable
+ *  inside the area, saying so when it is held back. */
+function keepIn(o, x, y) {
+    const [kx, ky] = keepPlaced(ctx.area(), o, x, y);
+    if ((kx !== x || ky !== y) && o.baked === false && ctx.area().beyond(x, y)) say(NO_PLACEABLE_PAST_EDGE);
+    return [kx, ky];
 }
 
 /** Removes placed object `o` from the area (undoable), and deselects it. */
@@ -128,7 +185,7 @@ export function selectObject(o) {
     transformer.show(o);
     showObjectPanel(o);
     if (o) {
-        $('placeScale').value = o.scale;
+        $('placeScale').value = o.scale ?? 1;
         showScale();
         showPlaceMode(o.baked !== false);
         $('placeSolid').checked = o.solid !== false;
@@ -156,7 +213,7 @@ export async function placeDown(e, p) {
             say('Use Select → Saved groups to move or rotate this building together with its attachments.');
             return null;
         }
-        return { object: hit, flat: await models.flat(hit.model), from: p, move: { dx: hit.x - p.x, dy: hit.y - p.y } };
+        return { object: hit, flat: await models.shape(hit.model), from: p, move: { dx: hit.x - p.x, dy: hit.y - p.y } };
     }
     if (e.shiftKey) {
         let best = null,
@@ -175,9 +232,13 @@ export async function placeDown(e, p) {
         say('Pick a placeable in the panel first.');
         return null;
     }
+    if (!placeBaked() && ctx.area().beyond(p.x, p.y)) {
+        say(NO_PLACEABLE_PAST_EDGE);
+        return null;
+    }
     let flat;
     try {
-        flat = await models.flat(placeModel);
+        flat = await models.shape(placeModel);
     } catch {
         say(`${placeModel} can't be read.`);
         return null;
@@ -216,8 +277,7 @@ export function placeDrag(e, s) {
             ctx.area().beginStroke();
             s.stepped = true;
         }
-        s.object.x = Math.min(ctx.area().sizeX, Math.max(0, p.x + s.move.dx));
-        s.object.y = Math.min(ctx.area().sizeY, Math.max(0, p.y + s.move.dy));
+        [s.object.x, s.object.y] = keepIn(s.object, p.x + s.move.dx, p.y + s.move.dy);
     } else {
         if (Math.hypot(p.x - s.from.x, p.y - s.from.y) < 0.3) return;
         s.object.bearing = Math.atan2(p.y - s.from.y, p.x - s.from.x);
@@ -250,7 +310,7 @@ export async function changeSelected(change, step = true) {
     }
     if (step) ctx.area().beginStroke();
     change(o);
-    o.z = settle(o, await models.flat(o.model));
+    o.z = settle(o, await models.shape(o.model));
     ctx.view.moveObject(o);
     saveSoon();
     return true;
@@ -264,8 +324,8 @@ function showObjectPanel(o) {
     if (!o) return;
     $('objX').value = o.x.toFixed(2);
     $('objY').value = o.y.toFixed(2);
-    $('objAngle').value = (((((o.bearing * 180) / Math.PI) % 360) + 360) % 360).toFixed(1);
-    $('objScale').value = o.scale.toFixed(2);
+    $('objAngle').value = ((((((o.bearing ?? 0) * 180) / Math.PI) % 360) + 360) % 360).toFixed(1);
+    $('objScale').value = (o.scale ?? 1).toFixed(2);
 }
 
 /** Sets up the Place panel. */
@@ -275,8 +335,9 @@ export function initPlace(c) {
     transformer = new Transformer({
         view: ctx.view,
         area: () => ctx.area(),
-        flat: o => models.flat(o.model),
+        flat: o => models.shape(o.model),
         settle: (o, flat) => settle(o, flat),
+        keep: keepIn,
         say,
         changed: (o, final) => {
             showObjectPanel(o);
@@ -297,6 +358,7 @@ export function initPlace(c) {
         $('placeChips').appendChild(b);
     }
     $('placeSearch').oninput = () => searchSoon(showPlaceables);
+    $('placeFrom').onchange = showPlaceables;
     // The selected object takes the size too: one undo step for a drag of the slider (each input event took one, and 40 of
     // them pushed every earlier step out of the history). `change` ends the drag (or one key press).
     let sizing = false;
@@ -315,9 +377,14 @@ export function initPlace(c) {
     showScale();
     for (const b of $('placeMode').children) {
         b.onclick = () => {
+            const sel = ctx.view.selected;
+            if (sel && b.dataset.baked !== '1' && ctx.area().beyond(sel.x, sel.y)) {
+                say(NO_PLACEABLE_PAST_EDGE);
+                return;
+            }
             showPlaceMode(b.dataset.baked === '1');
             // The selected object takes the mode too.
-            if (ctx.view.selected)
+            if (sel)
                 changeSelected(o => {
                     o.baked = b.dataset.baked === '1';
                 }).then(() => ctx.view.select(ctx.view.selected));
@@ -332,11 +399,11 @@ export function initPlace(c) {
     };
     $('objX').onchange = () =>
         changeSelected(o => {
-            o.x = Math.min(ctx.area().sizeX, Math.max(0, +$('objX').value));
+            [o.x] = keepIn(o, +$('objX').value, o.y);
         }).then(() => showObjectPanel(ctx.view.selected));
     $('objY').onchange = () =>
         changeSelected(o => {
-            o.y = Math.min(ctx.area().sizeY, Math.max(0, +$('objY').value));
+            [, o.y] = keepIn(o, o.x, +$('objY').value);
         }).then(() => showObjectPanel(ctx.view.selected));
     $('objAngle').onchange = () =>
         changeSelected(o => {
@@ -348,7 +415,7 @@ export function initPlace(c) {
         }).then(() => {
             showObjectPanel(ctx.view.selected);
             if (ctx.view.selected) {
-                $('placeScale').value = ctx.view.selected.scale;
+                $('placeScale').value = ctx.view.selected.scale ?? 1;
                 showScale();
             }
         });

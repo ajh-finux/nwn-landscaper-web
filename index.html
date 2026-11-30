@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="css/things.css">
     <link rel="stylesheet" href="css/menus.css">
     <link rel="stylesheet" href="css/editors.css">
+    <link rel="stylesheet" href="css/pieces.css">
     <link rel="stylesheet" href="css/notice.css">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M4 40 L18 18 L26 28 L32 20 L44 40 Z' fill='%23d8a24a'/%3E%3C/svg%3E">
     <script type="importmap">
@@ -34,7 +35,18 @@
 </head>
 <body>
     <header id="topbar">
-        <div class="brand">NWN <b>Landscaper</b></div>
+        <div class="brand">
+            <span>NWN</span> <b>Landscaper</b>
+            <div class="menu" id="menuAbout" hidden>
+                <button class="menu-btn version-btn" type="button" id="versionBtn" aria-haspopup="true" aria-expanded="false"></button>
+                <div class="menu-list" hidden>
+                    <div class="menu-note version-lines" id="versionLines" data-stay></div>
+                    <div id="versionLinks"></div>
+                    <!-- In the app: "Update to X.Y.Z", from the app's updater (js/update.js; DESIGN-desktop-app.md, question 6) -->
+                    <div id="appUpdate" hidden></div>
+                </div>
+            </div>
+        </div>
         <div class="menu" id="menuFile">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">File</button>
             <div class="menu-list" hidden>
@@ -42,8 +54,16 @@
                 <button type="button" class="menu-item" id="btnOpen" title="Open another area (O)"><span class="icon" data-icon="open"></span><span>Open…</span><kbd>O</kbd></button>
                 <button type="button" class="menu-item" id="btnModuleOverview"><span>Module overview…</span></button>
                 <button type="button" class="menu-item" id="btnCanvasCopy" hidden><span>Save as…</span></button>
+                <button type="button" class="menu-item" id="btnShowcase" title="A copy of one of the showcase's finished areas, to look round and change"><span>Open a showcase…</span></button>
+                <button type="button" class="menu-item" id="btnNewCanvas" title="A landscape larger than one area, to cut into areas later"><span>New canvas…</span></button>
+                <button type="button" class="menu-item" id="btnOpenCanvas" title="Open one of your canvases"><span>Open canvas…</span></button>
+                <button type="button" class="menu-item" id="btnCanvasFromArea" title="A canvas round the area open, which becomes its first piece: the area itself is left as it is"><span>Make a canvas from this area…</span></button>
                 <button type="button" class="menu-item" id="btnVersion" hidden title="Keep this version of the area in the team's history (autosave doesn't)"><span>Save version</span></button>
                 <button type="button" class="menu-item" id="btnDelete" title="Delete the area open: it leaves your areas, and its last copy is kept to bring back"><span>Delete area…</span></button>
+                <hr class="menu-sep" id="sepAreaFile" hidden>
+                <button type="button" class="menu-item" id="btnDownloadArea" hidden title="Save the area open as a file on your computer: the browser's storage is no backup"><span>Download area</span></button>
+                <button type="button" class="menu-item" id="btnOpenFile" hidden title="Open an area from a file you downloaded"><span>Open area from a file…</span></button>
+                <input type="file" id="areaFile" accept=".json,application/json" hidden>
                 <hr class="menu-sep" id="sepFile" hidden>
                 <button type="button" class="menu-item" id="btnActivity" hidden title="Who searched, imported and exported what (admins)"><span>Activity (admins)</span></button>
             </div>
@@ -58,18 +78,31 @@
                 <button type="button" class="menu-item" id="btnSky" title="Light and fog of the area (L)"><span class="icon" data-icon="sky"></span><span>Sky &amp; fog</span><kbd>L</kbd></button>
                 <button type="button" class="menu-item" id="btnCeiling" hidden title="How high the ceiling stays over the floor in a cave or interior"><span>Ceiling height…</span></button>
                 <button type="button" class="menu-item" id="btnSettings" title="Name, tag, scripts, weather, music... of this area"><span>Area settings…</span></button>
+                <button type="button" class="menu-item" id="btnFolders" hidden title="Where the game and its user folder are: the app asks again"><span>Game folders…</span></button>
+                <button type="button" class="menu-item" id="btnHaks" hidden title="Your module's haks: Place and Scatter offer their placeables, and exports bake them"><span>Module haks…</span></button>
+                <button type="button" class="menu-item" id="btnHeightmap" title="Replace this area's ground with a greyscale heightmap image"><span>Import heightmap…</span></button>
+                <button type="button" class="menu-item" id="btnUnderlay" title="A picture under the ground to trace over: a battlemat or a map"><span>Underlay…</span></button>
             </div>
         </div>
+        <div class="mode-switch" id="modeSwitch" hidden role="group" aria-label="Canvas mode">
+            <button type="button" class="top-btn active" id="btnModeSculpt" aria-pressed="true" title="Sculpt and paint the whole canvas">Sculpt</button>
+            <button type="button" class="top-btn" id="btnModePieces" aria-pressed="false" title="Cut the canvas into pieces: each becomes one area">Pieces</button>
+        </div>
+        <button type="button" class="top-btn" id="btnBackCanvas" hidden title="Back to the whole canvas, in Pieces mode">← Back to the canvas</button>
         <div class="spacer"></div>
         <button type="button" class="top-btn icon-only" id="btnUndo" title="Undo (Ctrl+Z)"><span class="icon" data-icon="undo"></span><span class="lbl">Undo</span></button>
         <button type="button" class="top-btn icon-only" id="btnRedo" title="Redo (Ctrl+Y)"><span class="icon" data-icon="redo"></span><span class="lbl">Redo</span></button>
         <span class="group-sep"></span>
-        <button type="button" class="top-btn" id="btnCheck" title="Check how NWN will path this area (nothing is exported)"><span class="icon" data-icon="check"></span>Check paths</button>
+        <button type="button" class="top-btn" id="btnDetail" hidden aria-pressed="true" title="A canvas is drawn at full detail round what the camera looks at, the rest at a quarter: off draws all of it at a quarter, for broad shaping"><span class="lbl">Full detail near</span></button>
+        <button type="button" class="top-btn" id="btnCheck" title="Check how NWN will path this area (nothing is exported)"><span class="icon" data-icon="check"></span><span class="lbl">Check paths</span></button>
         <button type="button" class="top-btn live" id="btnLive" title="Check paths after each edit (click to turn off or on)"><span class="dot"></span><span id="liveText">Live</span></button>
-        <button type="button" class="top-btn active" id="btnMarkers" title="Show or hide the path check's markers on the map (M); the checks go on">Markers</button>
+        <button type="button" class="top-btn active" id="btnWalk" title="Show where NWN won't let creatures walk (W)"><span class="icon" data-icon="walk"></span><span class="lbl">Walkable</span></button>
+        <button type="button" class="top-btn" id="btnMarkers" title="Show or hide the path check's markers on the map (M); the checks go on"><span class="icon" data-icon="markers"></span><span class="lbl">Markers hidden</span></button>
         <div class="menu" id="menuShow">
             <button class="top-btn menu-btn" type="button" id="btnShow" aria-haspopup="true" aria-expanded="false" title="Which things show on the map when the Things tool isn't selected">Show</button>
             <div class="menu-list" hidden>
+                <label class="menu-item" data-stay title="The trees, rocks and bushes placed with Place and Scatter. Unticked, the view hides them, to sculpt or paint the ground under them; Place, Scatter and Things still show them. The area and its export keep them."><input type="checkbox" id="showScenery"><span>Scenery (Place and Scatter)</span></label>
+                <hr class="menu-sep">
                 <p class="menu-note" data-stay>On the map out of the Things tool (in it, everything shows). The area's own objects as well as yours.</p>
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="creature"><span class="dot"></span><span>Creatures</span></label>
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="waypoint"><span class="dot"></span><span>Waypoints</span></label>
@@ -92,11 +125,21 @@
             </div>
         </div>
         <span class="group-sep"></span>
-        <button type="button" class="top-btn primary" id="btnExport" title="Export to Neverwinter Nights"><span class="icon" data-icon="exportNwn"></span>Export to NWN</button>
+        <button type="button" class="top-btn primary" id="btnExport" title="Export to Neverwinter Nights"><span class="icon" data-icon="exportNwn"></span><span class="lbl">Export to NWN</span></button>
         <div class="menu menu-right" id="menuShare">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Share</button>
             <div class="menu-list" hidden>
                 <button type="button" class="menu-item" id="btnPublish" hidden title="Send your last export to the team for review as pull requests (or, where there is no review service, build a package of its files to download)"><span>Publish to the team…</span></button>
+            </div>
+        </div>
+        <div class="menu menu-right" id="menuHelp" hidden>
+            <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Help</button>
+            <div class="menu-list" hidden>
+                <a class="menu-item" href="https://landscaper.layonara.com/" target="_blank" rel="noopener">Handbook</a>
+                <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
+                <hr class="menu-sep" id="sepHelp">
+                <button type="button" class="menu-item" id="helpData" title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
+                <button type="button" class="menu-item" id="helpLog" title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
             </div>
         </div>
     </header>
@@ -106,7 +149,7 @@
         <div class="slider-group">
             <div class="slider-head"><label for="brushSize">Brush size</label><output id="sizeOut" for="brushSize"></output></div>
             <input type="range" id="brushSize" min="0.5" max="50" step="0.5" value="6">
-            <div class="slider-head"><label for="brushStrength">Strength</label><output id="strengthOut" for="brushStrength"></output></div>
+            <div class="slider-head"><label for="brushStrength" id="strengthLabel">Strength</label><output id="strengthOut" for="brushStrength"></output></div>
             <input type="range" id="brushStrength" min="0.05" max="1" step="0.05" value="0.5">
             <div class="brush-presets">
                 <label for="brushPreset">Brush preset</label>
@@ -114,126 +157,253 @@
                 <div class="brush-preset-actions"><button type="button" id="brushPresetSave">Save…</button><button type="button" id="brushPresetDelete" disabled>Delete</button></div>
                 <p id="brushPresetStatus" role="status" aria-live="polite"></p>
             </div>
+            <div id="softnessGroup" hidden>
+                <div class="slider-head"><label for="brushSoftness" title="How far the texture fades out towards the brush's rim: 0 paints hard, one texture a point">Softness</label><output id="softnessOut" for="brushSoftness"></output></div>
+                <input type="range" id="brushSoftness" min="0" max="1" step="0.05" value="0.5">
+            </div>
         </div>
-        <button type="button" class="tool toggle on" id="btnWalk" title="Show where NWN won't let creatures walk (W)"><span class="icon" data-icon="walk"></span><span>Walkable</span></button>
     </nav>
 
     <main id="viewport">
         <div id="editorPanels">
             <div id="toolPanels">
-                <section id="streamReshapePanel" class="side-panel" hidden>
+<section id="streamReshapePanel" class="side-panel" hidden>
                     <h3>Water</h3>
                     <button type="button" id="pullStream" aria-pressed="false">Pull existing channel</button>
                     <p class="note">Drag a handle on flooded ground to bend its channel. Brush size sets the fixed outer boundary, up to 25 m. On imported water the ring fits inside its bounds and holds the seams fixed.</p>
                 </section>
-                <section id="skyPanel" class="side-panel" hidden>
-                    <button type="button" class="panel-close" id="skyClose" title="Close">×</button>
-                    <h3>Sky &amp; fog</h3>
-                    <div class="segmented" id="dayNight">
-                        <button type="button" data-night="0" class="active">☀ Day</button>
-                        <button type="button" data-night="1">☾ Night</button>
+        <section id="underlayPanel" class="side-panel" hidden>
+            <button type="button" class="panel-close" id="underlayClose" title="Close">×</button>
+            <h3>Underlay</h3>
+            <p class="note">A picture under the ground to trace over: a battlemat, a map from a book. Only you see it here; it isn't exported.</p>
+            <div class="underlay-row">
+                <button type="button" id="underlayPick">Choose picture…</button>
+                <button type="button" id="underlayRemove">Remove</button>
+            </div>
+            <input type="file" id="underlayFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+            <div id="underlayControls">
+                <label class="check"><input type="checkbox" id="underlayShown" checked> Show <small>(U)</small></label>
+                <div class="slider"><label for="underlayOpacity">See-through</label> <output id="underlayOpacityOut"></output>
+                    <input type="range" id="underlayOpacity" min="0.1" max="1" step="0.05"></div>
+                <h4>Place</h4>
+                <div class="underlay-row">
+                    <button type="button" id="underlayMove" title="Drag the picture over the ground (Esc stops)">Move</button>
+                    <button type="button" id="underlayMeasure" title="Click two points of the picture a known distance apart, then say how far">Scale by 2 points</button>
+                    <button type="button" id="underlayFit" title="Lay the whole picture over the area, as large as fits">Fit to area</button>
+                </div>
+                <div class="underlay-fields">
+                    <label>Width <input type="number" id="underlayWidth" min="1" max="2000" step="0.5"> <small>m</small></label>
+                    <label>Turn <input type="number" id="underlayAngle" min="-360" max="360" step="1"> <small>°</small></label>
+                </div>
+                <p class="note" id="underlayNote"></p>
+            </div>
+        </section>
+        <section id="skyPanel" class="side-panel" hidden>
+            <button type="button" class="panel-close" id="skyClose" title="Close">×</button>
+            <h3>Sky &amp; fog</h3>
+            <div class="segmented" id="dayNight">
+                <button type="button" data-night="0" class="active">☀ Day</button>
+                <button type="button" data-night="1">☾ Night</button>
+            </div>
+            <label class="check"><input type="checkbox" id="skyPreview"> Show in the view</label>
+            <h4>Looks</h4>
+            <div class="presets" id="skyPresets"></div>
+            <div id="skySky">
+                <h4>Sky</h4>
+                <img id="skyStrip" class="sky-strip" src="data:," alt="" hidden>
+                <select id="skyPick" class="from" aria-label="Sky"></select>
+                <p class="note" id="skyNote"></p>
+            </div>
+            <h4>Time</h4>
+            <div class="radios" id="skyTime">
+                <label><input type="radio" name="skyTime" value="cycle"> Day and night</label>
+                <label><input type="radio" name="skyTime" value="day"> Always day</label>
+                <label><input type="radio" name="skyTime" value="night"> Always night</label>
+            </div>
+            <h4 id="skyWhich">Sun</h4>
+            <div class="colours">
+                <label><input type="color" id="skyAmbient"> Shade <small>(ambient)</small></label>
+                <label><input type="color" id="skyDiffuse"> Light <small>(diffuse)</small></label>
+                <label><input type="color" id="skyFog"> Fog colour</label>
+            </div>
+            <div class="slider"><label for="skyFogAmount">Fog</label> <output id="skyFogOut"></output>
+                <input type="range" id="skyFogAmount" min="0" max="40" step="1"></div>
+            <label class="check"><input type="checkbox" id="skyShadows"> Shadows</label>
+            <h4>Water</h4>
+            <select id="skyWater" class="from" aria-label="Water"></select>
+            <h4>Shadows</h4>
+            <div class="slider"><label for="shadowStrength">Baked shadows</label> <output id="shadowOut"></output>
+                <input type="range" id="shadowStrength" min="0" max="1" step="0.05"></div>
+            <div id="grassBox">
+                <h4>Grass</h4>
+                <label class="check"><input type="checkbox" id="grassOn"> The game's grass <small>(on Grass textures)</small></label>
+                <div class="slider"><label for="grassDensity">Density</label> <output id="grassDensityOut"></output>
+                    <input type="range" id="grassDensity" min="1" max="10" step="0.5"></div>
+                <div class="slider"><label for="grassHeight">Height</label> <output id="grassHeightOut"></output>
+                    <input type="range" id="grassHeight" min="0.3" max="2" step="0.1"></div>
+            </div>
+            <h4>Ground</h4>
+            <div class="radios" id="groundWay" title="How the game draws ground where textures meet">
+                <label><input type="radio" name="groundWay" value="baked"> Baked <small>(a picture a tile)</small></label>
+                <label><input type="radio" name="groundWay" value="blended"> Blended <small>(by the game as it draws)</small></label>
+            </div>
+            <p class="note" id="groundNote"></p>
+            <h4>Download</h4>
+            <label class="check" title="Encode the baked ground pictures so they compress better"><input type="checkbox" id="smallerDownload"> Smaller download</label>
+            <p class="note" id="downloadNote"></p>
+            <h4>View</h4>
+            <div class="slider"><label for="skyClip">View distance</label> <output id="skyClipOut"></output>
+                <input type="range" id="skyClip" min="20" max="200" step="5"></div>
+        </section>
+        <section id="placePanel" class="side-panel" hidden>
+            <h3>Place</h3>
+            <div id="objPanel" hidden>
+                <h4>Selected</h4>
+                <div class="numgrid">
+                    <label>East <small>m</small><input type="number" id="objX" step="0.1"></label>
+                    <label>North <small>m</small><input type="number" id="objY" step="0.1"></label>
+                    <label>Turn <small>°</small><input type="number" id="objAngle" step="5"></label>
+                    <label>Size <small>×</small><input type="number" id="objScale" step="0.05" min="0.1" max="5"></label>
+                </div>
+                <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes.</p>
+            </div>
+            <input id="placeSearch" type="search" placeholder="Search placeables…" autocomplete="off">
+            <select id="placeFrom" class="from" aria-label="Where the placeables come from" hidden></select>
+            <div class="chips" id="placeChips"></div>
+            <div class="slider"><label for="placeScale">Size</label> <output id="placeScaleOut"></output>
+                <input type="range" id="placeScale" min="0.5" max="2" step="0.05" value="1"></div>
+            <label class="check"><input type="checkbox" id="placeRandom" checked> Random turn</label>
+            <label class="check"><input type="checkbox" id="placeSolid" checked> Blocks walking</label>
+            <div class="segmented" id="placeMode">
+                <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
+                <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
+            </div>
+            <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows.</p>
+            <p class="note">Place puts scenery down from a model. For a placeable with settings (a chest that holds items, a lever with a script), use Things, which places one from its blueprint.</p>
+            <p class="note count" id="placeCount"></p>
+            <div class="swatches" id="placeResults"></div>
+        </section>
+        <section id="scatterPanel" class="side-panel" hidden>
+            <h3>Scatter</h3>
+            <input id="scatterSearch" type="search" placeholder="Search placeables…" autocomplete="off">
+            <select id="scatterFrom" class="from" aria-label="Where the placeables come from" hidden></select>
+            <div class="chips" id="scatterChips"></div>
+            <p class="note">Click models to add them to the mix (click again to take one out). Drag to scatter; Shift-drag to erase.</p>
+            <div class="slider"><label for="scatterDensity">Density</label> <output id="scatterDensityOut"></output>
+                <input type="range" id="scatterDensity" min="1" max="60" step="1" value="12"></div>
+            <div class="slider"><label for="scatterMin">Smallest</label> <output id="scatterMinOut"></output>
+                <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
+            <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>
+                <input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25"></div>
+            <label class="check"><input type="checkbox" id="scatterSolid" checked> Blocks walking</label>
+            <label class="check"><input type="checkbox" id="scatterSteep" checked> Not on steep ground or water</label>
+            <p class="note">Drag past the area's edge to scatter on the band: scenery the game shows beyond the edge, never in the way.</p>
+            <button type="button" id="scatterCarry" title="Fill the band past the edge with scenery like what stands near the area's edge (one undo step)">Carry the scenery outward</button>
+            <p class="note count" id="scatterCount"></p>
+            <div class="swatches" id="scatterResults"></div>
+        </section>
+        <section id="ambiencePanel" class="side-panel" hidden>
+            <h3>Ambience</h3>
+            <p class="note">Particles the export bakes into the tiles: mist, spray, fireflies, leaves, motes, light shafts, blowing sand and snow, embers, ground fog. Click a kind for the brush: drag to add it, Shift-drag to clear it. Fill puts the ticked kinds where the area calls for them, in place of the ones they had.</p>
+            <div id="ambienceKinds" class="amb-kinds"></div>
+            <div class="slider"><label for="ambienceDensity">Density</label> <output id="ambienceDensityOut"></output>
+                <input type="range" id="ambienceDensity" min="0.25" max="2" step="0.05" value="1"></div>
+            <label class="amb-wind">Wind blows towards <select id="ambienceWind"></select></label>
+            <div class="underlay-row">
+                <button type="button" id="ambienceFill" title="The ticked kinds where the area calls for them: mist on water, spray where it drops, leaves under trees, fireflies on grass near water, motes and light shafts in gaps in the trees and at cave mouths, sand on dunes, snow on ridges, ground fog in hollows">Fill</button>
+                <button type="button" id="ambienceClear" title="Takes the ticked kinds' placements away">Clear</button>
+            </div>
+            <p class="note" id="ambienceLive"></p>
+            <p class="note" id="ambienceNote"></p>
+            <p class="note">Night-only kinds (fireflies) show when the view shows the area by night (Sky &amp; fog); while this panel is open, those out of their hours show as grey dots. The view sketches where particles go; the game draws the pack's own.</p>
+        </section>
+        <section id="thingsPanel" class="side-panel" hidden>
+            <h3>Things</h3>
+            <div class="chips" id="thingKinds"></div>
+            <p class="note" id="thingHint"></p>
+            <div id="thingPick" hidden>
+                <input id="thingSearch" type="search" placeholder="Search by name or resref…" autocomplete="off">
+                <div id="thingResults" class="bplist"></div>
+                <div id="thingMake" class="thingmake" hidden></div>
+            </div>
+            <button type="button" id="thingFinish" hidden>Finish the outline (Enter)</button>
+            <div id="thingOrigs" class="thingprops" hidden></div>
+        </section>
+        <!-- The selected thing's properties, on the right so the list on the left and the form don't share one scroll. -->
+        
+        <section id="chasmPanel" class="side-panel" hidden>
+            <h3>Chasm</h3>
+            <p class="note">Drag to open a bottomless chasm: the ground drops away into the dark, and nobody can walk into it or across it, as with a cliff or deep water. Shift-drag fills it in again, the ground as it was. In a cave or an interior it opens only in dug floor, so it stops at the walls.</p>
+            <p class="note">A chasm on the area's edge carries on beyond it, so a plateau or an island seems to stand over nothing. To cross one, leave a strip of ground across it (Shift-drag one back): a land bridge at least 6 m wide, over the middle of a tile's edge, where NWN's pathfinding crosses from tile to tile.</p>
+            <button type="button" id="chasmEdge" title="A chasm as wide as the brush size all round the area">Along the whole edge</button>
+        </section>
+        <section id="lightPanel" class="side-panel" hidden>
+            <h3>Light</h3>
+            <p class="note">Drag to give the tiles under the brush these two lights; Shift-drag turns them off. Each tile has two, over its middle, reaching 14 m: a broad wash of colour (warm pools in a village at night, a cold glow in a cave), not a lamp. For a lamp or a torch, place a placeable that gives light.</p>
+            <h4>Looks <small>(outlined: for this kind of area)</small></h4>
+            <div class="presets" id="lightPresets"></div>
+            <h4>Colours</h4>
+            <label>First light <span class="light-swatch" id="light1Swatch"></span><select id="light1"></select></label>
+            <label>Second light <span class="light-swatch" id="light2Swatch"></span><select id="light2"></select></label>
+            <div class="underlay-row">
+                <button type="button" id="lightFill" title="Every tile of the area gets these two lights">Whole area</button>
+                <button type="button" id="lightClear" title="Every tile's lights off">All off</button>
+            </div>
+            <p class="note" id="lightCount"></p>
+            <p class="note">The game lights with them by day too: outdoors by day, leave them off. The view shows them under the area's light (Sky &amp; fog, Show in the view).</p>
+        </section>
+        <section id="rampPanel" class="side-panel" hidden>
+            <h3>Ramp</h3>
+            <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
+            <label>Rise <small>metres; blank: to where you let go. Negative goes down</small><input id="rampRise" type="number" step="0.25" placeholder="to where I let go"></label>
+            <label class="check"><input type="checkbox" id="rampStairs"> Stairs</label>
+            <label>Step height <small>metres</small><input id="rampStep" type="number" min="0.1" max="0.7" step="0.05" value="0.25"></label>
+            <label class="check"><input type="checkbox" id="rampCarve"> Cut through rock <small>(in a cave or interior: also dig where there is no floor. Better to dig or make a room first)</small></label>
+            <label class="check"><input type="checkbox" id="rampWalkable" checked> Keep it walkable <small>(eases a slope that is too steep)</small></label>
+        </section>
+        <section id="descentPanel" class="side-panel" hidden>
+            <h3>Descent</h3>
+            <p class="note">In a cave or interior, drag a box over whole tiles. It is filled with halls side by side, each lower than the last, joined by a ramp at alternating ends. Each floor takes two tiles across the box; the halls run along its longer side.</p>
+            <label>Floors<input id="descentFloors" type="number" min="2" max="12" step="1" value="6"></label>
+            <label>Drop per floor <small>metres</small><input id="descentDrop" type="number" min="1" max="20" step="0.5" value="5"></label>
+            <label>Ceiling over the floor <small>metres, kept all the way down</small><input id="descentCeiling" type="number" min="2" max="20" step="0.5" value="4"></label>
+            <label class="check"><input type="checkbox" id="descentFlip"> Start from the other side</label>
+        </section>
+        <section id="entrancePanel" class="side-panel" hidden>
+            <h3>Entrances</h3>
+            <p class="note">Click a slope (or a cave wall) to carve one; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
+            <div id="entranceList"></div>
+        </section>
+        <section id="palette" class="side-panel" hidden>
+            <h3>Textures</h3>
+            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
+            <div id="mixPanelWrap" class="mix">
+                <div class="chips" role="group" aria-label="What the brush paints"><button id="paintOne" type="button" title="The brush paints the texture you click">One texture</button><button id="paintMix" type="button" title="The brush paints a blend of several textures in patches (Shift-click a texture to start one)">Mix</button></div>
+                <div id="mixPanel" hidden>
+                    <p class="note">Click textures to put them in or take them out (Shift-pick adds one from the ground). Cover: how much ground it paints.</p>
+                    <div id="mixStrip" class="mix-strip"></div>
+                    <div class="slider"><label for="mixPatch">Patch size</label> <output id="mixPatchOut"></output>
+                        <input type="range" id="mixPatch" min="1" max="20" step="0.5" value="4"></div>
+                    <div class="mix-options">
+                        <label class="check" title="The mix thins out toward the brush's rim, so a stroke has no hard edge"><input type="checkbox" id="mixSoft" checked> Soft edge</label>
+                        <span><button type="button" id="mixShuffle" title="Lay the patches out anew for the next strokes">Reshuffle</button>
+                        <button type="button" id="mixClear" title="Take every texture out of the mix">Clear</button></span>
                     </div>
-                    <label class="check"><input type="checkbox" id="skyPreview" checked> Show in the view</label>
-                    <h4>Looks</h4>
-                    <div class="presets" id="skyPresets"></div>
-                    <h4>Time</h4>
-                    <div class="radios" id="skyTime">
-                        <label><input type="radio" name="skyTime" value="cycle"> Day and night</label>
-                        <label><input type="radio" name="skyTime" value="day"> Always day</label>
-                        <label><input type="radio" name="skyTime" value="night"> Always night</label>
+                </div>
+            </div>
+            <div id="sharedCurvePanel" hidden>
+                        <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road / filled shape</button>
                     </div>
-                    <h4 id="skyWhich">Sun</h4>
-                    <div class="colours">
-                        <label><input type="color" id="skyAmbient"> Shade <small>(ambient)</small></label>
-                        <label><input type="color" id="skyDiffuse"> Light <small>(diffuse)</small></label>
-                        <label><input type="color" id="skyFog"> Fog colour</label>
+                    <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
+                    <div id="roadReshapePanel" hidden>
+                        <button type="button" id="pullRoad" aria-pressed="false">Pull painted strip</button>
+                        <p class="note">Click-drag a painted strip to show its pull handle. Vacated samples take nearby ground. For persistent nodes, open Road options and choose a saved road. Imported paving needs conversion first.</p>
                     </div>
-                    <div class="slider"><label for="skyFogAmount">Fog</label> <output id="skyFogOut"></output>
-                        <input type="range" id="skyFogAmount" min="0" max="40" step="1"></div>
-                    <label class="check"><input type="checkbox" id="skyShadows"> Shadows</label>
-                    <h4>Shadows</h4>
-                    <div class="slider"><label for="shadowStrength">Baked shadows</label> <output id="shadowOut"></output>
-                        <input type="range" id="shadowStrength" min="0" max="1" step="0.05"></div>
-                    <h4>View</h4>
-                    <div class="slider"><label for="skyClip">View distance</label> <output id="skyClipOut"></output>
-                        <input type="range" id="skyClip" min="20" max="200" step="5"></div>
-                </section>
-                <section id="placePanel" class="side-panel" hidden>
-                    <h3>Place</h3>
-                    <div id="objPanel" hidden>
-                        <h4>Selected</h4>
-                        <div class="numgrid">
-                            <label>East <small>m</small><input type="number" id="objX" step="0.1"></label>
-                            <label>North <small>m</small><input type="number" id="objY" step="0.1"></label>
-                            <label>Turn <small>°</small><input type="number" id="objAngle" step="5"></label>
-                            <label>Size <small>×</small><input type="number" id="objScale" step="0.05" min="0.1" max="5"></label>
-                        </div>
-                        <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes.</p>
-                    </div>
-                    <input id="placeSearch" type="search" placeholder="Search placeables…" autocomplete="off">
-                    <div class="chips" id="placeChips"></div>
-                    <div class="slider"><label for="placeScale">Size</label> <output id="placeScaleOut"></output>
-                        <input type="range" id="placeScale" min="0.5" max="2" step="0.05" value="1"></div>
-                    <label class="check"><input type="checkbox" id="placeRandom" checked> Random turn</label>
-                    <label class="check"><input type="checkbox" id="placeSolid" checked> Blocks walking</label>
-                    <div class="segmented" id="placeMode">
-                        <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
-                        <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
-                    </div>
-                    <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows.</p>
-                    <p class="note">Place puts scenery down from a model. For a placeable with settings (a chest that holds items, a lever with a script), use Things, which places one from its blueprint.</p>
-                    <div class="swatches" id="placeResults"></div>
-                </section>
-                <section id="scatterPanel" class="side-panel" hidden>
-                    <h3>Scatter</h3>
-                    <input id="scatterSearch" type="search" placeholder="Search placeables…" autocomplete="off">
-                    <div class="chips" id="scatterChips"></div>
-                    <p class="note">Click models to add them to the mix (click again to take one out). Drag to scatter; Shift-drag to erase.</p>
-                    <div class="slider"><label for="scatterDensity">Density</label> <output id="scatterDensityOut"></output>
-                        <input type="range" id="scatterDensity" min="1" max="60" step="1" value="12"></div>
-                    <div class="slider"><label for="scatterMin">Smallest</label> <output id="scatterMinOut"></output>
-                        <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
-                    <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>
-                        <input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25"></div>
-                    <label class="check"><input type="checkbox" id="scatterSolid" checked> Blocks walking</label>
-                    <label class="check"><input type="checkbox" id="scatterSteep" checked> Not on steep ground or water</label>
-                    <div class="swatches" id="scatterResults"></div>
-                </section>
-                <section id="thingsPanel" class="side-panel" hidden>
-                    <h3>Things</h3>
-                    <div class="chips" id="thingKinds"></div>
-                    <p class="note" id="thingHint"></p>
-                    <div id="thingPick" hidden>
-                        <input id="thingSearch" type="search" placeholder="Search by name or resref…" autocomplete="off">
-                        <div id="thingResults" class="bplist"></div>
-                        <div id="thingMake" class="thingmake" hidden></div>
-                    </div>
-                    <button type="button" id="thingFinish" hidden>Finish the outline (Enter)</button>
-                    <div id="thingOrigs" class="thingprops" hidden></div>
-                </section>
-                <section id="rampPanel" class="side-panel" hidden>
-                    <h3>Ramp</h3>
-                    <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
-                    <label>Rise <small>metres; blank: to where you let go. Negative goes down</small><input id="rampRise" type="number" step="0.25" placeholder="to where I let go"></label>
-                    <label class="check"><input type="checkbox" id="rampStairs"> Stairs</label>
-                    <label>Step height <small>metres</small><input id="rampStep" type="number" min="0.1" max="0.7" step="0.05" value="0.25"></label>
-                    <label class="check"><input type="checkbox" id="rampCarve"> Cut through rock <small>(in a cave or interior: also dig where there is no floor. Better to dig or make a room first)</small></label>
-                    <label class="check"><input type="checkbox" id="rampWalkable" checked> Keep it walkable <small>(eases a slope that is too steep)</small></label>
-                </section>
-                <section id="descentPanel" class="side-panel" hidden>
-                    <h3>Descent</h3>
-                    <p class="note">In a cave or interior, drag a box over whole tiles. It is filled with halls side by side, each lower than the last, joined by a ramp at alternating ends. Each floor takes two tiles across the box; the halls run along its longer side.</p>
-                    <label>Floors<input id="descentFloors" type="number" min="2" max="12" step="1" value="6"></label>
-                    <label>Drop per floor <small>metres</small><input id="descentDrop" type="number" min="1" max="20" step="0.5" value="5"></label>
-                    <label>Ceiling over the floor <small>metres, kept all the way down</small><input id="descentCeiling" type="number" min="2" max="20" step="0.5" value="4"></label>
-                    <label class="check"><input type="checkbox" id="descentFlip"> Start from the other side</label>
-                </section>
-                <section id="entrancePanel" class="side-panel" hidden>
-                    <h3>Entrances</h3>
-                    <p class="note">Click a slope (or a cave wall) to carve one; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
-                    <div id="entranceList"></div>
-                </section>
-                <button id="selectionReopen" type="button" aria-controls="selectionPanel" hidden>Select options</button>
+                    <div id="paletteBody"></div>
+        </section>
+        
+
+<button id="selectionReopen" type="button" aria-controls="selectionPanel" hidden>Select options</button>
                 <section id="selectionPanel" class="side-panel" aria-labelledby="selectionHeading" hidden>
                     <div class="selection-panel-heading"><h3 id="selectionHeading">Select</h3><button id="selectionClose" type="button" aria-label="Close Select options">Close</button></div>
                     <label>Selection shape <select id="selectionShape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
@@ -277,29 +447,16 @@
                         <p class="note">Water has flood seeds and bounds, without a saved centreline. Open the Water tool to change its level.</p>
                     </div>
                 </section>
-                <section id="palette" class="side-panel" hidden>
-                    <h3>Textures</h3>
-                    <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button></div>
-                    <div id="sharedCurvePanel" hidden>
-                        <button id="btnPaintCurve" type="button" aria-pressed="false" aria-controls="paintCurveTools">Road / filled shape</button>
-                    </div>
-                    <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
-                    <div id="roadReshapePanel" hidden>
-                        <button type="button" id="pullRoad" aria-pressed="false">Pull painted strip</button>
-                        <p class="note">Click-drag a painted strip to show its pull handle. Vacated samples take nearby ground. For persistent nodes, open Road options and choose a saved road. Imported paving needs conversion first.</p>
-                    </div>
-                    <div id="paletteBody"></div>
-                </section>
+                
             </div>
             <div id="itemPanels">
-                <!-- Selected-item options have their own scroll region, independent of tool options. -->
-                <section id="inspector" class="side-panel right" hidden>
-                    <button type="button" class="panel-close" id="inspectorClose" title="Close (Esc)">×</button>
-                    <h3>Properties</h3>
-                    <div id="thingProps" class="thingprops" hidden></div>
-                    <button type="button" id="thingDelete" class="danger" hidden>Delete it</button>
-                </section>
-                <section id="paintCurveTools" class="side-panel right" hidden>
+<section id="inspector" class="side-panel right" hidden>
+            <button type="button" class="panel-close" id="inspectorClose" title="Close (Esc)">×</button>
+            <h3>Properties</h3>
+            <div id="thingProps" class="thingprops" hidden></div>
+            <button type="button" id="thingDelete" class="danger" hidden>Delete it</button>
+        </section>
+<section id="paintCurveTools" class="side-panel right" hidden>
                     <h3>Road / filled shape</h3>
                     <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply</button><button id="paintCurveCancel" type="button">Cancel</button><button id="paintCurveRepaint" type="button" disabled>Repaint</button><button id="paintCurveDelete" type="button" class="danger" disabled>Delete</button><button id="paintCurveClose" type="button">Close</button></div>
                     <label>Saved curve <select id="paintCurveList"></select></label>
@@ -313,6 +470,16 @@
                     <div id="paintCurveShapeActions" class="chips" hidden><button id="paintCurveMove" type="button" aria-pressed="false">Move whole shape</button><button id="paintCurveCorner" type="button">Corner</button><button id="paintCurveSmooth" type="button">Smooth</button></div>
                     <p class="note">Filled freeform: click 3–128 outline nodes; rectangle or ellipse: click opposite bounding corners. The chosen texture previews on the actual ground, with a cyan outline; buildings do not clip the fill. If the image is unavailable, the preview uses a muted tint. Move whole shape: toggle then drag its outline. Corner makes a sharp node; Smooth restores automatic handles. Choose Add node, then click a boundary, or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node (Shift+Delete) takes out the selected anchor. Enter applies; Escape discards the draft. Delete (Delete or Backspace) removes the saved curve and restores its owned paint. Repaint restores the saved footprint without changing its shape or crossing order. It replaces manual paint within the footprint and keeps that paint underneath for later move or deletion. Apply or cancel draft changes first. In Paint, click ground to extend a new road or freeform outline. Filled shapes ignore road width and strength. Invalid outlines turn red.</p>
                 </section>
+<section id="openPanel" class="open-panel" hidden aria-label="The open piece on the canvas">
+            <h3>On the canvas</h3>
+            <canvas id="smallMap" width="1" height="1" title="Click a piece to open it"></canvas>
+            <p class="note">Dimmed ground is the neighbours'. It is drawn as this area's edge scenery on export; sculpt it here or in their pieces.</p>
+            <h3>Crossings <span class="muted" id="openCrossingsCount"></span></h3>
+            <div id="openCrossings" class="open-crossings"></div>
+            <p class="note" id="openCrossingsNote"></p>
+            <div class="row-buttons"><button type="button" id="openCheck">Check paths</button></div>
+            <p class="note" id="openCheckOut"></p>
+        </section>
             </div>
             <aside id="canvasPanel" hidden>
                 <div class="shared-panel-heading"><strong id="canvasStatus" role="status"></strong><button type="button" id="canvasPanelClose" aria-label="Close Shared options">Close</button></div>
@@ -335,6 +502,61 @@
         </div>
     </main>
 
+    <section id="piecesMode" hidden aria-label="Pieces">
+        <div id="piecesMapBox"><canvas id="piecesMap" width="1" height="1"></canvas></div>
+        <div id="piecesPanel">
+            <div id="piecesNormal">
+                <h2><span id="piecesTitle">Pieces</span> <small class="muted" id="piecesSummary"></small></h2>
+                <div class="pieces-tools" id="piecesTools">
+                    <button type="button" data-ptool="cut" title="Drag across the ground to cut out a piece on tile lines; drag a cut to move it">✂ Cut</button>
+                    <button type="button" data-ptool="move" title="Drag a cut line to move it: the pieces on both sides follow">⇔ Move a cut</button>
+                    <button type="button" data-ptool="join" title="Click two pieces side by side to join them into one">⊞ Join</button>
+                    <button type="button" data-ptool="grid" title="Fill the canvas with an even grid of pieces">Grid…</button>
+                </div>
+                <div id="gridForm" class="pieces-form" hidden>
+                    <h3>Grid</h3>
+                    <div class="kv"><span>Pieces across × up</span><span><input type="number" id="gridAcross" min="1" max="43" value="2"> × <input type="number" id="gridUp" min="1" max="43" value="2"></span>
+                        <span>Each piece</span><span id="gridSize"></span>
+                        <span>Replaces</span><span id="gridReplaces"></span></div>
+                    <p class="note bad" id="gridMsg"></p>
+                    <button type="button" id="gridGo">Make the grid</button>
+                </div>
+                <div id="piecesList" class="pieces-list"></div>
+                <div id="pieceDetails" class="piece-details">
+                    <h3 id="pieceTitle">Piece</h3>
+                    <div class="kv">
+                        <span>Name in game</span><span id="pieceGame"></span>
+                        <span>Tag · resref</span><code id="pieceTag"></code>
+                        <span>Tiles</span><span id="pieceTiles"></span>
+                        <span>Joins</span><div id="pieceJoins"></div>
+                    </div>
+                    <div id="renameForm" class="pieces-form" hidden>
+                        <div class="kv"><label for="renameName">Name (resref)</label><input type="text" id="renameName" maxlength="9" autocomplete="off" pattern="[a-z0-9_]{1,9}">
+                            <label for="renameGame">Name in game</label><input type="text" id="renameGame" maxlength="60" autocomplete="off" placeholder="as the name"></div>
+                        <p class="note">Renaming a piece after it was published makes it a new area to the module.</p>
+                        <p class="note bad" id="renameMsg"></p>
+                        <button type="button" id="pieceRenameGo">Rename</button>
+                    </div>
+                    <div class="row-buttons">
+                        <button type="button" class="primary" id="pieceOpen" title="Edit this piece at full detail, its neighbours' ground round it (Enter)">Open this piece</button>
+                        <button type="button" id="pieceRename">Rename</button>
+                        <button type="button" id="pieceCheck" title="Check paths in this piece and across its crossings">Check paths</button>
+                        <button type="button" id="pieceRemove" title="Make this piece a gap: its ground stays, not exported (Delete)">Make a gap</button>
+                    </div>
+                    <p class="note" id="pieceCheckOut"></p>
+                </div>
+                <div class="row-buttons"><button type="button" id="piecesCheckAll" title="Check paths in every piece and across the canvas, from the start piece">Check paths (all pieces)</button></div>
+                <p class="note" id="piecesCheckOut"></p>
+            </div>
+            <div id="piecesDrag" hidden>
+                <h2 id="dragTitle">Moving a cut</h2>
+                <p id="dragStrip"></p>
+                <ul id="dragMoves" class="drag-moves"></ul>
+                <p class="drag-error" id="dragError" hidden></p>
+            </div>
+        </div>
+    </section>
+
     <aside id="report" hidden>
         <button type="button" id="reportClose" title="Close">×</button>
         <div id="reportBody"></div>
@@ -342,9 +564,21 @@
 
     <div id="noEngine" role="status" hidden>
         <b>No engine: sculpting only.</b>
-        <span>The Landscaper engine (<code>landscaper serve</code>) isn't running, so importing, exporting, the path check, the texture library and the game's models and blueprints are off. Sculpting works, and the browser keeps your area.</span>
-        <a href="https://github.com/plenarius/nwn-landscaper-web#run" target="_blank" rel="noopener">How to start the engine</a>
+        <span id="noEngineWhy">The Landscaper engine (<code>landscaper serve</code>) isn't running, so importing, exporting, the path check, the texture library and the game's models and blueprints are off. Sculpting works, and the browser keeps your area.</span>
+        <a id="noEngineHow" href="https://github.com/plenarius/nwn-landscaper-web#run" target="_blank" rel="noopener">How to start the engine</a>
         <button type="button" id="noEngineClose" title="Hide this" aria-label="Hide this">×</button>
+    </div>
+
+    <div id="missingTex" role="alert" hidden>
+        <b>Textures missing from the library.</b>
+        <span id="missingTexWhy"></span>
+        <button type="button" id="missingTexFix">Add or swap them…</button>
+        <button type="button" id="missingTexClose" title="Hide this" aria-label="Hide this">×</button>
+    </div>
+
+    <div id="missingModels" role="status" hidden>
+        <span id="missingModelsText"></span>
+        <button type="button" id="missingModelsClose" title="Hide this for this area" aria-label="Hide this">×</button>
     </div>
 
     <footer id="status">
@@ -387,31 +621,35 @@
     <dialog id="newDialog" aria-labelledby="newTitle">
         <form method="dialog">
             <h2 id="newTitle">New area</h2>
-            <label>Name <small>1–9 letters, digits or _ (prefixes every resref)</small>
-                <input type="text" id="newName" required pattern="[a-z0-9_]{1,9}" maxlength="9" placeholder="a new name"></label>
-            <label>Module <small>its NWN module; another area's to link to it (a cave beside its surface). Empty: its own</small>
-                <input type="text" id="newModule" pattern="[a-z0-9_]{0,16}" maxlength="16" placeholder="same as the name"></label>
+            <div class="name-row">
+                <label>Name <small>1–9 letters, digits or _ (prefixes every resref)</small>
+                    <input type="text" id="newName" required pattern="[a-z0-9_]{1,9}" maxlength="9" placeholder="a new name"></label>
+                <label>Module <small>its NWN module; another area's to link to it (a cave beside its surface). Empty: its own</small>
+                    <input type="text" id="newModule" pattern="[a-z0-9_]{0,16}" maxlength="16" placeholder="same as the name"></label>
+            </div>
             <label>Size <small>NWN tiles of 10 m</small></label>
             <div class="size-choices" id="sizeChoices"></div>
             <div class="size-free"><label>Across <input id="newW" type="number" min="3" max="32" step="1" value="8"></label>
                 <label>Up <input id="newH" type="number" min="3" max="32" step="1" value="8"></label><small>tiles, west to east and south to north</small></div>
             <label>Start from</label>
-            <div class="start-choices">
-                <label><input type="radio" name="start" value="flat" checked> Flat</label>
-                <label><input type="radio" name="start" value="hills"> Gentle hills</label>
-                <label><input type="radio" name="start" value="rough"> Rough hills</label>
-                <label><input type="radio" name="start" value="cave"> Cave (dig it out of rock)</label>
-                <label><input type="radio" name="start" value="interior"> Interior (rooms)</label>
-                <label><input type="radio" name="start" value="crypt"> Descending crypt <small>(six floors down, stone halls: a sample to change)</small></label>
-                <label><input type="radio" name="start" value="dungeon"> Descending dungeon <small>(four floors, cobbles)</small></label>
-                <label><input type="radio" name="start" value="descending-cave"> Descending cave <small>(five floors in rock)</small></label>
-            </div>
-            <label>Start height <small>metres; start high (a plateau) to dig valleys and canyons down into it</small>
-                <input id="newBase" type="number" min="0" max="100" step="1" value="5"></label>
+            <div id="startChoices" class="start-groups"></div>
+            <p class="note" id="startNote"></p>
+            <label id="newBaseRow" class="base-row">Start height <input id="newBase" type="number" min="0" max="100" step="1" value="5">
+                <small>metres: start high to dig valleys and canyons down into it</small></label>
             <div class="dialog-buttons">
                 <button type="submit" value="cancel" formnovalidate>Cancel</button>
                 <button type="submit" value="ok" class="primary" id="newCreate">Create</button>
             </div>
+        </form>
+    </dialog>
+
+    <dialog id="showcaseDialog" aria-labelledby="showcaseTitle">
+        <form method="dialog">
+            <h2 id="showcaseTitle">Open a showcase</h2>
+            <p class="note">Finished areas made in the Landscaper. The one you pick opens as a new area of yours, a copy to look round and change; nothing you have is replaced.</p>
+            <div id="showcaseList" class="showcase-list"></div>
+            <p class="note" id="showcaseStatus"></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Cancel</button></div>
         </form>
     </dialog>
 
@@ -431,6 +669,37 @@
             <label>Module <select id="moduleOverviewModule"></select></label>
             <div id="moduleOverviewList" class="open-list"></div>
             <div class="dialog-buttons"><button type="button" id="moduleOverviewRefresh">Refresh</button><button type="submit">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="canvasDialog" aria-labelledby="canvasTitle">
+        <form method="dialog">
+            <h2 id="canvasTitle">New canvas</h2>
+            <p class="note" id="canvasNote">A landscape larger than one area, up to 128 by 128 tiles, sculpted and painted as one, then cut into areas in its Pieces mode.</p>
+            <div id="canvasNew">
+                <label>Name <small>1–7 letters, digits or _ (an area cut from it adds two digits)</small>
+                    <input type="text" id="canvasName" maxlength="7" autocomplete="off" pattern="[a-z0-9_]{1,7}" placeholder="a new name"></label>
+                <div id="canvasShape">
+                    <label>Size <small>NWN tiles of 10 m</small></label>
+                    <div class="size-free"><label>Across <input id="canvasW" type="number" min="3" max="128" step="1" value="64"></label>
+                        <label>Up <input id="canvasH" type="number" min="3" max="128" step="1" value="64"></label><small>tiles, up to 128 each way</small></div>
+                    <label>Start from</label>
+                    <div class="start-choices">
+                        <label><input type="radio" name="canvasStart" value="hills" checked> Gentle hills</label>
+                        <label><input type="radio" name="canvasStart" value="rough"> Rough hills</label>
+                        <label><input type="radio" name="canvasStart" value="flat"> Flat</label>
+                    </div>
+                </div>
+                <div id="canvasFrom" hidden>
+                    <label>Room round it <small>to grow into</small></label>
+                    <div class="size-free"><label>Each side <input id="canvasRoom" type="number" min="5" max="62" step="1" value="8"></label>
+                        <small>tiles, 5 at least: the area's band is 5</small></div>
+                    <p class="note" id="canvasFromSize"></p>
+                </div>
+            </div>
+            <div id="canvasList" class="open-list" hidden></div>
+            <p class="note" id="canvasMsg"></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="button" class="primary" id="canvasGo">Create</button></div>
         </form>
     </dialog>
 
@@ -459,6 +728,22 @@
         </form>
     </dialog>
 
+    <dialog id="canvasPubDialog" aria-labelledby="cpTitle">
+        <form method="dialog">
+            <h2 id="cpTitle">Send the canvas for review</h2>
+            <p class="note" id="cpIntro">Pieces go out together, as one module, so their crossings and edges match. Ticked: the ones that changed since the last publish, and the ones whose edge scenery or crossings show a neighbour's change.</p>
+            <div class="cp-table-box"><table class="cp-table"><thead><tr><th></th><th>Piece</th><th>Since the last publish</th></tr></thead><tbody id="cpRows"></tbody></table></div>
+            <label class="check"><input type="checkbox" id="cpEvery"> Send every piece <small id="cpEveryCount"></small></label>
+            <ul class="findings" id="cpNotes" hidden></ul>
+            <p class="note" id="cpText"></p>
+            <div class="progress" id="cpBar" hidden><span></span></div>
+            <label id="cpNoteRow">Note to the reviewer <small>(optional)</small>
+                <input type="text" id="cpNote" maxlength="300" autocomplete="off"></label>
+            <div id="cpLinks"></div>
+            <div class="dialog-buttons"><button type="submit" value="cancel" id="cpClose">Close</button><button type="button" id="cpExport" hidden title="Export every piece again, then come back">Export again</button><button type="button" id="cpTry" hidden title="Put the ticked pieces on the dev server together, to walk them in the game first">Try on dev</button><button type="button" id="cpPackage" title="A zip of the ticked pieces' module and haks to add by hand: it doesn't count as a publish">Download a package</button><button type="button" class="primary" id="cpGo">Check</button></div>
+        </form>
+    </dialog>
+
     <dialog id="activityDialog" aria-labelledby="activityTitle">
         <form method="dialog">
             <h2 id="activityTitle">Activity</h2>
@@ -483,6 +768,24 @@
         </form>
     </dialog>
 
+    <dialog id="haksDialog" aria-labelledby="haksTitle">
+        <form method="dialog">
+            <h2 id="haksTitle">Module haks</h2>
+            <p class="note">Place and Scatter offer the placeables of these haks as well as the game's own, and an export bakes them and lists the haks in its module. Your module's haks, as the toolset's hak list has them.</p>
+            <p class="note" id="haksFixed" hidden></p>
+            <label for="haksList">Haks <small>one a line, the highest first</small></label>
+            <textarea id="haksList" rows="8" spellcheck="false" autocomplete="off" placeholder="my_placeables&#10;my_textures"></textarea>
+            <p class="note err" id="haksMissing" hidden></p>
+            <button type="button" id="haksFromModule">Use a module's haks…</button>
+            <div id="haksModules" class="open-list haks-modules" hidden></div>
+            <p id="haksStatus" class="note" role="status" aria-live="polite"></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" id="haksCancel" formnovalidate>Cancel</button>
+                <button type="button" id="haksSave" class="primary">Save</button>
+            </div>
+        </form>
+    </dialog>
+
     <dialog id="askDialog" aria-labelledby="askTitle">
         <form method="dialog">
             <h2 id="askTitle">Question</h2>
@@ -490,6 +793,30 @@
             <label id="askLabel" hidden><span id="askLabelText"></span><input type="text" id="askInput" maxlength="200" autocomplete="off"></label>
             <p id="askError" class="note err" hidden></p>
             <div class="dialog-buttons"><button type="submit" value="ok" id="askOk">OK</button><button type="submit" value="cancel" id="askCancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="heightmapDialog" aria-labelledby="heightmapTitle">
+        <form method="dialog">
+            <h2 id="heightmapTitle">Import a heightmap</h2>
+            <p class="note">A greyscale image becomes this area's ground; its top is north. The paint, water and things stay where they are. Undo puts the old ground back.</p>
+            <label>Image <small>PNG (16-bit read at full precision), JPEG, WebP, GIF or BMP</small>
+                <input type="file" id="heightmapFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"></label>
+            <canvas id="heightmapPreview" class="heightmap-preview" width="1" height="1" hidden></canvas>
+            <p id="heightmapInfo" class="note"></p>
+            <div class="size-free"><label>Black <input id="heightmapLow" type="number" min="0" max="200" step="0.5" value="0"></label>
+                <label>White <input id="heightmapHigh" type="number" min="0" max="200" step="0.5" value="20"></label><small>metres</small></div>
+            <label>Fit</label>
+            <div class="start-choices">
+                <label><input type="radio" name="heightmapFit" value="stretch" checked> Stretch over the area <small>(the whole image; a different shape is squeezed)</small></label>
+                <label><input type="radio" name="heightmapFit" value="crop"> Keep its shape <small>(the middle of the image, cut to the area's shape)</small></label>
+            </div>
+            <label class="check"><input type="checkbox" id="heightmapSmooth"> Smooth out steps <small>(an 8-bit image has 256 levels: over 20 m, steps of 8 cm)</small></label>
+            <p id="heightmapError" class="note err" hidden></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" formnovalidate>Cancel</button>
+                <button type="submit" value="ok" id="heightmapOk" class="primary" disabled>Import</button>
+            </div>
         </form>
     </dialog>
 
@@ -571,14 +898,47 @@
         <div class="dialog-buttons"><button type="button" id="keybindingsDefaults">Restore defaults</button><button type="button" id="keybindingsApply" class="primary">Apply</button><button type="button" data-close="keybindingsDialog">Close</button></div>
     </dialog>
 
+    <dialog id="packsDialog" aria-labelledby="packsTitle">
+        <form method="dialog">
+            <h2 id="packsTitle">Get more textures</h2>
+            <p class="note">A texture pack adds ready-made textures to the library, in their own categories. Like the rest of the library, they go into every export's texture hak.</p>
+            <p class="note" id="packsManage" hidden>Only an admin installs or removes packs here: the library is the whole team's.</p>
+            <p class="note err" id="packsIndexError" hidden></p>
+            <div id="packsList" class="packs-list"></div>
+            <progress id="packsBar" max="1" aria-label="Install progress" hidden></progress>
+            <p id="packsStatus" class="note" role="status" aria-live="polite"></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="missingDialog" aria-labelledby="missingTitle">
+        <form method="dialog">
+            <h2 id="missingTitle">Textures missing from the library</h2>
+            <p class="note" id="missingDialogWhy"></p>
+            <div id="missingAdd"></div>
+            <p class="note">Or swap each for a texture the library has: its ground keeps its shape, painted with that one. Undo takes a swap back.</p>
+            <div id="missingList"></div>
+            <p id="missingStatus" class="note" role="status" aria-live="polite"></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Close</button></div>
+        </form>
+    </dialog>
+
     <div id="ctxMenu" class="menu-list ctx" hidden></div>
 
     <div id="nowebgl" hidden>
-        <h2>This browser isn't giving the page 3D graphics (WebGL)</h2>
-        <p>Common on remote desktops without a GPU. Either turn on hardware acceleration
-        (<code>chrome://settings/system</code>, or <code>brave://settings/system</code> in Brave, then relaunch),
-        or start a separate window with software rendering:</p>
-        <pre>google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshader --ignore-gpu-blocklist URL</pre>
+        <div id="nowebglBrowser">
+            <h2>This browser isn't giving the page 3D graphics (WebGL)</h2>
+            <p>Common on remote desktops without a GPU. Either turn on hardware acceleration
+            (<code>chrome://settings/system</code>, or <code>brave://settings/system</code> in Brave, then relaunch),
+            or start a separate window with software rendering:</p>
+            <pre>google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshader --ignore-gpu-blocklist URL</pre>
+        </div>
+        <div id="nowebglApp" hidden>
+            <h2>The app's window isn't getting 3D graphics (WebGL)</h2>
+            <p>On Linux, start the app with <code>LANDSCAPER_WEBVIEW_SAFE=1</code> set, which turns off the parts of the window's
+            drawing that fail with some graphics drivers. If it still shows nothing, start the program alone (the release's
+            archive for your system) and open the editor in a browser.</p>
+        </div>
     </div>
 
     <dialog id="legacyPurgeDialog" aria-labelledby="legacyPurgeTitle">
@@ -597,7 +957,7 @@
 <dialog id="canvasJoin">
     <h2>Shared canvas</h2>
     <p>One shared map. Your camera, tools, brush settings and selection stay yours. Follow a participant only when you choose.</p>
-    <label>Contributor name <input id="canvasName" maxlength="80" value="Builder"></label>
+    <label>Contributor name <input id="sharedCanvasName" maxlength="80" value="Builder"></label>
     <p><button type="button" id="canvasStart">Host this map</button> <button type="button" id="canvasFind">Find sessions</button> <button type="button" id="canvasClose">Close</button></p>
     <div id="canvasSessions"></div>
 </dialog>
@@ -615,5 +975,7 @@
         <div id="canvasChatStatus" role="status"></div>
     </div>
 </section>
+
+    <script type="module" src="js/start.js"></script>
 </body>
 </html>

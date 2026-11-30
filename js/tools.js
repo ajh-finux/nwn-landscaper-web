@@ -7,6 +7,7 @@
 
 import { protectPaintCurves } from './paint-ownership.js';
 import { SPACING, TILE, MAX_RISE, CAVE_ROCK } from './area.js';
+import { StrokePaint } from './blend.js';
 
 export const TOOLS = {
     select: { label: 'Select', key: 'v', hint: 'Show editable lines and handles; click one to open its options' },
@@ -20,13 +21,28 @@ export const TOOLS = {
         key: '6',
         hint: 'Click in a hollow and drag up to fill it; drag on water to change its level; Shift-click water to drain it',
     },
+    chasm: {
+        label: 'Chasm',
+        key: 'c',
+        hint: 'Open a bottomless chasm under the brush: nobody can walk into it or across it. Shift-drag fills it in again',
+    },
     entrance: {
         label: 'Entrance',
         key: '7',
         hint: 'Click a slope to carve a cave entrance (a door to link in the toolset); brush size is its width; Shift-click one to remove it',
     },
+    light: {
+        label: 'Light',
+        key: 'b',
+        hint: "Paint each tile's two lights (a broad wash: a tile is 10 m); Shift-drag turns them off",
+    },
     place: { label: 'Place', key: '8', hint: 'Place rocks, trees and other placeables, baked into the terrain' },
     scatter: { label: 'Scatter', key: '9', hint: 'Paint rocks, trees and bushes; Shift-drag to erase' },
+    ambience: {
+        label: 'Ambience',
+        key: 'a',
+        hint: 'Particles baked into the tiles (mist, spray, fireflies, leaves...): Fill proposes them, drag adds the chosen kind, Shift-drag clears it',
+    },
     things: {
         label: 'Things',
         key: 't',
@@ -59,6 +75,24 @@ export const TOOLS = {
 // cave dug at 2.2 m; none at 3.5 m).
 export const DIG_MIN = 3;
 
+/** Where a soft paint brush's weight fades (metres from its middle): from 1 at `inner` to 0 at `outer`, over at least two
+ *  samples (narrower, samples would be all or nothing: the grid's steps again), and up to the whole brush at softness 1. The
+ *  fade is centred on the hard brush's edge (`core`) where the brush has room. */
+export function paintRim(radius, core, softness) {
+    const width = Math.max(2 * SPACING, softness * radius),
+        outer = Math.min(radius, core + width / 2);
+    return { outer, inner: Math.max(0, outer - width) };
+}
+
+/** A soft brush's weight `d` metres from its middle (paintRim's `inner` and `outer`): smoothstep, half way at the middle of
+ *  the fade, so the edge is drawn there. */
+export function rimWeight(d, inner, outer) {
+    if (d <= inner) return 1;
+    if (d >= outer) return 0;
+    const t = (outer - d) / (outer - inner);
+    return t * t * (3 - 2 * t);
+}
+
 // Metres a second at full strength, for raise/lower.
 const RATE = 4;
 
@@ -82,9 +116,11 @@ export function visitPaintSamples(area, x, y, core, visit) {
 
 /**
  * Applies `tool` at area point (x, y). `flattenTo` is the height captured
- * at the start of a flatten stroke. Returns the changed sample rectangle.
+ * at the start of a flatten stroke. Paint: `softness` (0..1) and the stroke's
+ * `painter` (blend.js's StrokePaint over `area`, needed when softness > 0).
+ * Returns the changed sample rectangle.
  */
-export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIndex) {
+export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIndex, softness = 0, painter = null) {
     if (!Number.isFinite(radius) || radius > 50) throw new Error('Brush radius must not exceed 50 m');
     if (tool === 'dig') return dig(area, x, y, Math.max(radius, DIG_MIN), flattenTo, paintIndex);
     const n = area.nx,
@@ -97,14 +133,29 @@ export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIn
     const amount = strength * Math.min(dt, 0.1);
 
     if (tool === 'paint') {
-        // Hard-edged inside the brush (the view blends neighbouring textures);
-        // a lower strength paints a smaller core of the brush.
+        // A lower strength paints a smaller core of the brush. Hard (softness 0): one texture a sample, the smoothing draws the
+        // edge. Soft: its weight fades over the rim (soft paint's falloff), so the edge lies where the brush put it.
         const core = paintRadius(radius, strength);
         const touched = area.paintCurves?.length ? new Set() : null;
-        visitPaintSamples(area, x, y, core, k => {
-            area.materials[k] = paintIndex;
-            touched?.add(k);
-        });
+        const { outer, inner } = paintRim(radius, core, softness);
+        const m = area.materials;
+        painter ??= new StrokePaint(area);
+        for (let j = j0; j <= j1; j++) {
+            for (let i = i0; i <= i1; i++) {
+                const d = Math.hypot(i * SPACING - x, j * SPACING - y),
+                    k = j * n + i;
+                if (softness <= 0) {
+                    if (d <= core) {
+                        m[k] = paintIndex;
+                        area.blend[k] = 0;
+                        touched?.add(k);
+                    }
+                } else if (d < outer) {
+                    painter.put(k, paintIndex, rimWeight(d, inner, outer), true);
+                    touched?.add(k);
+                }
+            }
+        }
         if (touched) protectPaintCurves(area, touched);
     } else if (tool === 'smooth') {
         // Blend toward the local average (computed from the current heights).
@@ -150,36 +201,156 @@ export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIn
     return { i0, i1, j0, j1 };
 }
 
+// Outdoors a dug edge is a bank this steep (rise over run, about 63 degrees: a cliff nobody walks), not a drop straight down
+// from one 0.625 m sample to the next, which follows the grid's steps as a saw-tooth. A cave keeps its walls straight down.
+const DIG_BANK = 2;
+
 /**
  * Digs a cave out: ground within the brush (its edge a little ragged, so
- * walls aren't smooth arcs) down to `floor`, painted `paintIndex`.
+ * walls aren't smooth arcs) down to `floor`, painted `paintIndex`. Outdoors
+ * the ground beyond the edge slopes up from the floor at DIG_BANK.
  */
 function dig(area, x, y, radius, floor, paintIndex) {
     const n = area.nx,
         h = area.heights,
+        edge = radius * 1.2;
+    const box = r => ({
+        i0: Math.max(0, Math.floor((x - r) / SPACING)),
+        i1: Math.min(n - 1, Math.ceil((x + r) / SPACING)),
+        j0: Math.max(0, Math.floor((y - r) / SPACING)),
+        j1: Math.min(area.ny - 1, Math.ceil((y + r) / SPACING)),
+    });
+    let b = box(edge);
+    if (b.i0 > b.i1 || b.j0 > b.j1) return null;
+    const bank = !area.enclosed();
+    if (bank) {
+        // The bank reaches out as far as the ground stands over the floor (again for ground that rises beyond the first box).
+        for (let pass = 0; pass < 2; pass++) {
+            let top = floor;
+            for (let j = b.j0; j <= b.j1; j++) for (let i = b.i0; i <= b.i1; i++) top = Math.max(top, h[j * n + i]);
+            b = box(edge + (top - floor) / DIG_BANK + SPACING);
+        }
+    }
+    const w = b.i1 - b.i0 + 1,
+        rows = b.j1 - b.j0 + 1;
+    // Samples from the brush's edge, for the bank: 0 inside it, and within 1.5 samples outside it, how far out the edge is, so
+    // the foot of the bank runs between samples and not along the grid's steps.
+    const far = bank ? new Float32Array(w * rows).fill(Infinity) : null;
+    for (let j = b.j0; j <= b.j1; j++) {
+        for (let i = b.i0; i <= b.i1; i++) {
+            const px = i * SPACING,
+                py = j * SPACING;
+            const d = Math.hypot(px - x, py - y);
+            if (d > edge + 2 * SPACING) continue;
+            const out = d - radius * rough(Math.atan2(py - y, px - x), px, py);
+            if (out > 0) {
+                if (far && out < 1.5 * SPACING) far[(j - b.j0) * w + (i - b.i0)] = out / SPACING;
+                continue;
+            }
+            const k = j * n + i;
+            if (h[k] > floor) {
+                h[k] = floor;
+                if (paintIndex !== undefined) {
+                    area.materials[k] = paintIndex;
+                    area.blend[k] = 0;
+                }
+            }
+            if (far) far[(j - b.j0) * w + (i - b.i0)] = 0;
+        }
+    }
+    if (!far) return b;
+    chamfer(far, w, rows);
+    // (only ever lowered, so strokes and passes in any order cut the same bank)
+    const rise = SPACING * DIG_BANK;
+    for (let j = b.j0; j <= b.j1; j++) {
+        for (let i = b.i0; i <= b.i1; i++) {
+            const k = j * n + i;
+            h[k] = Math.min(h[k], floor + far[(j - b.j0) * w + (i - b.i0)] * rise);
+        }
+    }
+    return b;
+}
+
+/** Turns `d` (a `w` by `rows` grid: 0 at the sources, Infinity elsewhere) into each cell's distance in cells to the nearest
+ *  source, near enough (a two-pass chamfer: a step costs 1, a diagonal step the square root of 2). */
+function chamfer(d, w, rows) {
+    const D = Math.SQRT2;
+    for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < w; i++) {
+            const k = j * w + i;
+            let v = d[k];
+            if (i > 0) v = Math.min(v, d[k - 1] + 1);
+            if (j > 0) {
+                v = Math.min(v, d[k - w] + 1);
+                if (i > 0) v = Math.min(v, d[k - w - 1] + D);
+                if (i < w - 1) v = Math.min(v, d[k - w + 1] + D);
+            }
+            d[k] = v;
+        }
+    }
+    for (let j = rows - 1; j >= 0; j--) {
+        for (let i = w - 1; i >= 0; i--) {
+            const k = j * w + i;
+            let v = d[k];
+            if (i < w - 1) v = Math.min(v, d[k + 1] + 1);
+            if (j < rows - 1) {
+                v = Math.min(v, d[k + w] + 1);
+                if (i < w - 1) v = Math.min(v, d[k + w + 1] + D);
+                if (i > 0) v = Math.min(v, d[k + w - 1] + D);
+            }
+            d[k] = v;
+        }
+    }
+}
+
+/** The rough edge a brush cuts at sample (px, py), `a` radians round from its middle: the same wherever the brush passes (noise
+ *  by place), so a chasm's rim or a cave's wall isn't a row of smooth arcs. */
+function rough(a, px, py) {
+    return 1 + 0.12 * Math.sin(3 * a + px * 0.7) + 0.08 * Math.sin(5 * a + py * 1.1);
+}
+
+/** Opens a chasm under the brush at (x, y) (its edge a little ragged), or with `fill` fills it in: the ground comes back as it
+ *  was. In a cave or an interior it opens only in dug floor: rock stays, so the chasm stops at the wall. Returns the changed
+ *  sample rectangle. */
+export function chasmStamp(area, x, y, radius, fill) {
+    const n = area.nx,
         reach = radius * 1.2;
     const i0 = Math.max(0, Math.floor((x - reach) / SPACING)),
         i1 = Math.min(n - 1, Math.ceil((x + reach) / SPACING));
     const j0 = Math.max(0, Math.floor((y - reach) / SPACING)),
         j1 = Math.min(area.ny - 1, Math.ceil((y + reach) / SPACING));
     if (i0 > i1 || j0 > j1) return null;
+    if (!area.chasm) {
+        if (fill) return null;
+        area.chasm = new Uint8Array(n * area.ny);
+    }
     for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
             const px = i * SPACING,
                 py = j * SPACING;
-            const a = Math.atan2(py - y, px - x);
-            // The same rough edge wherever the brush passes: noise by place.
-            const rough = 1 + 0.12 * Math.sin(3 * a + px * 0.7) + 0.08 * Math.sin(5 * a + py * 1.1);
-            if (Math.hypot(px - x, py - y) <= radius * rough) {
-                const k = j * n + i;
-                if (h[k] > floor) {
-                    h[k] = floor;
-                    if (paintIndex !== undefined) area.materials[k] = paintIndex;
-                }
-            }
+            if (Math.hypot(px - x, py - y) > radius * rough(Math.atan2(py - y, px - x), px, py)) continue;
+            if (fill) area.chasm[j * n + i] = 0;
+            else if (!area.void(i, j)) area.chasm[j * n + i] = 1;
         }
     }
     return { i0, i1, j0, j1 };
+}
+
+/** Opens a chasm along the whole edge of the area, `width` metres in (its inner edge a little ragged): a plateau or an island
+ *  that drops away into nothing; in a cave, only in dug floor. Returns the changed sample rectangle (the whole area). */
+export function chasmEdge(area, width) {
+    const { nx, ny, sizeX, sizeY } = area;
+    area.chasm ??= new Uint8Array(nx * ny);
+    for (let j = 0; j < ny; j++) {
+        for (let i = 0; i < nx; i++) {
+            const px = i * SPACING,
+                py = j * SPACING;
+            // (the roughness along the edge, by place as the brush's)
+            const d = Math.min(px, py, sizeX - px, sizeY - py);
+            if (d <= width * rough(px * 0.05 + py * 0.05, px, py) && !area.void(i, j)) area.chasm[j * nx + i] = 1;
+        }
+    }
+    return { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
 }
 
 // Rooms snap to this grid and are at least this wide: narrower ones were
@@ -237,7 +408,10 @@ export function cutRoom(area, r, floor, paintIndex) {
         for (let i = Math.max(0, i0); i <= Math.min(n - 1, i1); i++) {
             const k = j * n + i;
             h[k] = floor;
-            if (paintIndex !== undefined) area.materials[k] = paintIndex;
+            if (paintIndex !== undefined) {
+                area.materials[k] = paintIndex;
+                area.blend[k] = 0;
+            }
         }
     }
     return { i0: Math.max(0, i0 - 1), i1: Math.min(n - 1, i1 + 1), j0: Math.max(0, j0 - 1), j1: Math.min(rows - 1, j1 + 1) };

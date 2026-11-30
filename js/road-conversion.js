@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { validateAnchors } from './paint-curve.js';
+import { appendPaintRun } from './paint-ownership.js';
 
 // Adoption does not repaint the imported road. Its exact, possibly mixed-material
 // footprint becomes the first editable version. The fourth run value is the
@@ -17,7 +18,7 @@ export function prepareRoadConversion(area, conversion) {
     if (!Array.isArray(textures) || textures.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_:@.-]{1,64}$/.test(id)))
         throw new Error('Invalid conversion textures');
     const nextPalette = [...new Set([...palette, ...textures])];
-    if (nextPalette.length > 256) throw new Error('Conversion palette full');
+    if (nextPalette.length > 255) throw new Error('Conversion palette full');
     const ids = new Set(existing.map(c => c.id));
     const checkRuns = (runs, adoption) => {
         if (!Array.isArray(runs)) throw new Error('Invalid conversion footprint');
@@ -42,7 +43,8 @@ export function prepareRoadConversion(area, conversion) {
             if (adoption) {
                 if (!Number.isInteger(owned) || owned < 0 || owned >= palette.length) throw new Error('Invalid conversion owned material');
                 for (let k = start; k < end; k++)
-                    if (area.materials[k] !== owned) throw new Error('Road ground changed. Regenerate the conversion.');
+                    if (area.materials[k] !== owned || area.blend[k] !== 0)
+                        throw new Error('Road ground changed or contains soft paint. Regenerate a hard-paint conversion.');
             }
         }
         if (count > area.materials.length || (adoption && count > 100000)) throw new Error('Conversion footprint too large');
@@ -102,12 +104,12 @@ export function prepareRoadConversion(area, conversion) {
     // Rebase only that saved underlay; never repaint their current owned samples.
     const rebased = existing.map(curve => {
         const runs = [];
-        for (const [start, count, under, ...owned] of curve.runs) {
+        for (const run of curve.runs) {
+            const [start, count, under, owned = palette.indexOf(curve.texture), underBlend = 0, ownedBlend = 0] = run;
             for (let k = start; k < start + count; k++) {
-                const value = under < 0 ? under : (ground.get(k) ?? under);
-                const tail = runs.at(-1);
-                if (tail && tail[0] + tail[1] === k && tail[2] === value && tail[3] === owned[0]) tail[1]++;
-                else runs.push([k, 1, value, ...owned]);
+                const replaced = under >= 0 && ground.has(k);
+                const value = replaced ? ground.get(k) : under;
+                appendPaintRun(runs, k, value, owned, replaced ? 0 : underBlend, ownedBlend, run.length >= 4);
             }
         }
         return { ...curve, runs };

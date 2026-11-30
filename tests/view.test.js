@@ -6,6 +6,7 @@ import './importmap.js';
 const THREE = await import('three');
 const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
 const { View } = await import('../js/view.js');
+const { seed } = await import('../js/softpaint.js');
 
 test('the moved ring stays in the camera frustum on both sides of the zoom cutoff', () => {
     const view = {
@@ -36,6 +37,20 @@ test('the moved ring stays in the camera frustum on both sides of the zoom cutof
 
 test('named ground pictures keep their palette index, world UVs and lifetime across palette changes', async t => {
     const pending = new Map();
+    const previousDocument = globalThis.document;
+    globalThis.document = {
+        createElement(tag) {
+            assert.equal(tag, 'canvas');
+            return { getContext: () => ({
+                drawImage() {},
+                getImageData: () => ({ data: new Uint8ClampedArray(64 * 64 * 4).fill(128) }),
+            }) };
+        },
+    };
+    t.after(() => {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    });
     t.mock.method(THREE.TextureLoader.prototype, 'loadAsync', url => {
         const { promise, resolve, reject } = Promise.withResolvers();
         pending.set(url, { resolve, reject });
@@ -62,9 +77,11 @@ test('named ground pictures keep their palette index, world UVs and lifetime acr
     assert.deepEqual(view.uniforms.uGround.value, [current, original]);
     assert.deepEqual(view.uniforms.uGroundSize.value[1].toArray(), [20, 10]);
     assert.equal(original.colorSpace, THREE.SRGBColorSpace);
+    assert.ok(Math.abs(view.importLumas.get(3) - 128 / 255) < 1e-10);
     const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <common>\n#include <color_fragment>' };
     view.mesh.material.onBeforeCompile(shader);
     assert.match(shader.fragmentShader, /if \(layer == 3\.0\) return ground1/);
+    assert.match(shader.fragmentShader, /#define FINUX_SPLAT\(l\).*\(l\) == 3\.0 \? ground1.*TRIPLANAR\(l\)/);
     assert.match(shader.fragmentShader, /folded \/ uGroundSize\[1\]/);
     assert.match(shader.fragmentShader, /return texture\(uTex, vec3\(uv, layer\)\)/);
     pending.clear();
@@ -82,13 +99,75 @@ test('named ground pictures keep their palette index, world UVs and lifetime acr
     assert.deepEqual(view.importLayers, []);
 });
 
+test('setLayers writes the GPU layer table for ordinary, loaded and missing imported textures', () => {
+    const view = Object.create(View.prototype);
+    const table = new THREE.DataTexture(new Float32Array(256 * 2 * 4), 256, 2, THREE.RGBAFormat, THREE.FloatType);
+    view.uniforms = { uLayers: { value: table } };
+    view.library = {
+        byId: new Map([
+            ['grass', { edge: 'broken', metres: 8, repeats: 2 }],
+            ['sand', { edge: 'soft', metres: 6, vary: true }],
+            ['stone', { edge: 'crisp', metres: 3 }],
+        ]),
+    };
+    const row = (r, k) => Array.from(table.image.data.subarray((r * 256 + k) * 4, (r * 256 + k + 1) * 4));
+    function check(k, edge, luma, metres, vary) {
+        const s = seed(view.area.palette[k]);
+        assert.deepEqual(row(0, k), [edge, luma, s & 0xffff, s >>> 16]);
+        assert.deepEqual(row(1, k), [metres, vary, 0, 0]);
+    }
+
+    // Ordinary startup: no import images at all.
+    view.area = { palette: ['grass', 'sand', 'stone'] };
+    view.importLayers = [];
+    view.importLumas = new Map();
+    let version = table.version;
+    view.setLayers([0.25, 0.5, 0.75]);
+    assert.equal(table.version, version + 1);
+    check(0, 1, 0.25, 8, 3);
+    check(1, 2, 0.5, 6, 1.5);
+    check(2, 0, 0.75, 3, 0);
+
+    // The successful imports need not be contiguous or at layer zero.
+    // The failed picture uses the regular texture array's fallback.
+    view.area.palette = ['grass', '@import:current', '@import:missing', 'sand', '@import:original', 'stone'];
+    view.importLayers = [1, 4];
+    view.importLumas = new Map([[1, 0.125], [4, 0.875]]);
+    version = table.version;
+    view.setLayers([0.25, 0.5, 0.375, 0.5, 0.5, 0.75]);
+    assert.equal(table.version, version + 1);
+    assert.equal(view.uniforms.uLayers.value, table);
+    check(0, 1, 0.25, 8, 3);
+    check(1, 0, 0.125, 4, 0);
+    check(2, 1, 0.375, 4, 1.5);
+    check(3, 2, 0.5, 6, 1.5);
+    check(4, 0, 0.875, 4, 0);
+    check(5, 0, 0.75, 3, 0);
+
+    // A new palette reuses the uniform but clears every obsolete texel.
+    view.area.palette = ['stone'];
+    view.importLayers = [];
+    view.importLumas = new Map();
+    version = table.version;
+    view.setLayers();
+    assert.equal(table.version, version + 1);
+    check(0, 0, 0.5, 3, 0);
+    for (let k = 1; k < 256; k++) {
+        assert.deepEqual(row(0, k), [0, 0, 0, 0]);
+        assert.deepEqual(row(1, k), [0, 0, 0, 0]);
+    }
+    table.dispose();
+});
+
 test('legacy tile preview hides meshes and patches without changing objects or original placeables', async () => {
     const legacy = { id: 1, model: '@import:current:1816', x: 5, y: 5, z: 0, bearing: 0, scale: 1 };
     const added = { id: 2, model: 'new_rock', x: 8, y: 5, z: 0, bearing: 0, scale: 1 };
     const view = Object.create(View.prototype);
     view.scene = new THREE.Scene();
     view.originalPreviewGroup = new THREE.Group();
-    view.area = { sizeY: 20, sizeX: 20, heightAt: () => 0, objects: [legacy, added] };
+    view.area = { sizeY: 20, sizeX: 20, heightAt: () => 0, objects: [legacy, added], shadow: 0 };
+    view.uniforms = { uShadowStrength: { value: 0 }, uObjectShadows: { value: false } };
+    view.shadowSun = { castShadow: false };
     const before = JSON.stringify(view.area.objects);
     const model = new THREE.Group();
     model.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
@@ -103,6 +182,8 @@ test('legacy tile preview hides meshes and patches without changing objects or o
     assert.equal(children.length, 4);
     for (const c of children) assert.equal(c.visible, c.userData.object === added);
     assert.equal(view.originalPreviewGroup.visible, true);
+    assert.equal(view.uniforms.uObjectShadows.value, false);
+    assert.equal(view.shadowSun.castShadow, false);
     view.aim = () => {};
     view.raycaster = {
         intersectObjects: candidates => {

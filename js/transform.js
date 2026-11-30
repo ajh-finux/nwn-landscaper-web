@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Moving, turning and sizing the selected placeable, the way Blender does it.
+// Moving, turning and sizing the selected placeable, the way Blender does it. The Place tool has one for its objects; the Things
+// tool another for its doors and placeables, which have no size in the game (`sizes: false`: no S, no corner box).
 //
 // Keyboard (selected object, Place tool): G grab, R rotate, S scale, then move the mouse with no
 // button held; click or Enter confirms, Esc or right click cancels. X or Y locks a move to that
@@ -33,8 +34,15 @@ export class Transformer {
      * @param {(o, flat) => number} d.settle  an object's height on the ground
      * @param {(msg: string) => void} d.say  the status line
      * @param {(o) => void} d.changed  called after a change (panel, autosave)
+     * @param {() => object} [d.selected]  the object to move: the view's selected one unless given
+     * @param {(o) => void} [d.moved]  draws the object where it now is: the view's moveObject unless given
+     * @param {boolean} [d.sizes]  false: it moves and turns, but has no size (no S, no corner box)
+     * @param {(o, x: number, y: number) => number[]} [d.keep]  where it may stand when moved to (x, y): inside the area unless given
      */
     constructor(d) {
+        this.selected = () => d.view.selected;
+        this.moved = o => d.view.moveObject(o);
+        this.sizes = true;
         Object.assign(this, d);
         this.mode = null;
         this.axis = null;
@@ -104,8 +112,10 @@ export class Transformer {
             null,
         );
         ringHit.rotation.x = -Math.PI / 2;
-        const box = add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), mat(0xe8e8e8)), 'scale', null);
-        box.position.set(0.95, 0, -0.95); // outside the ring, which would take the clicks
+        if (this.sizes) {
+            const box = add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), mat(0xe8e8e8)), 'scale', null);
+            box.position.set(0.95, 0, -0.95); // outside the ring, which would take the clicks
+        }
         view.scene.add(g);
         this.place(o);
     }
@@ -133,9 +143,9 @@ export class Transformer {
 
     /** Starts a transform of the selected object. `held`: from a handle, so releasing confirms. */
     begin(mode, axis = null, held = false, at = null) {
-        const o = this.view.selected;
-        if (!o || this.mode) return false;
-        if (groupFor(this.area(), `object:${o.id}`)) {
+        const o = this.selected();
+        if (!o || this.mode || (mode === 'scale' && !this.sizes)) return false;
+        if (groupFor(this.area(), this.sizes ? `object:${o.id}` : o.key ? `original:${o.key}` : `thing:${o.id}`)) {
             this.say('Use Select → Saved groups to transform the whole group.');
             return false;
         }
@@ -144,7 +154,7 @@ export class Transformer {
         this.typed = '';
         this.held = held;
         this.o = o;
-        this.orig = { x: o.x, y: o.y, bearing: o.bearing, scale: o.scale };
+        this.orig = Object.fromEntries(['x', 'y', 'bearing', 'scale'].filter(k => Object.hasOwn(o, k)).map(k => [k, o[k]]));
         // One undo step for the whole transform, kept when it is confirmed: a cancelled one leaves the undo and redo
         // history as it was.
         this.before = this.area().snapshot();
@@ -191,10 +201,10 @@ export class Transformer {
             let da = Math.atan2(p.y - o.y, p.x - o.x) - this.startAngle;
             da = Math.atan2(Math.sin(da), Math.cos(da)) * k; // the short way round
             if (this.mods.ctrl) da = Math.round(da / SNAP_TURN) * SNAP_TURN;
-            o.bearing = this.orig.bearing + da;
+            o.bearing = (this.orig.bearing ?? 0) + da;
         } else {
             const f = 1 + (Math.hypot(p.x - o.x, p.y - o.y) / this.startDist - 1) * k;
-            let s = this.orig.scale * f;
+            let s = (this.orig.scale ?? 1) * f;
             if (this.mods.ctrl) s = Math.round(s / SNAP_SCALE) * SNAP_SCALE;
             o.scale = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], s));
         }
@@ -209,14 +219,13 @@ export class Transformer {
 
     setPosition(x, y) {
         const a = this.area();
-        this.o.x = Math.min(a.sizeX, Math.max(0, x));
-        this.o.y = Math.min(a.sizeY, Math.max(0, y));
+        [this.o.x, this.o.y] = this.keep ? this.keep(this.o, x, y) : [Math.min(a.sizeX, Math.max(0, x)), Math.min(a.sizeY, Math.max(0, y))];
     }
 
     async refresh() {
         const o = this.o;
         o.z = this.settle(o, await this.flat(o));
-        this.view.moveObject(o);
+        this.moved(o);
         this.place(o);
         this.say(this.text());
         this.changed(o, false);
@@ -262,14 +271,14 @@ export class Transformer {
                 if (this.axis === 'y') this.setPosition(this.orig.x, this.orig.y + v);
                 else this.setPosition(this.orig.x + v, this.orig.y);
             } else if (this.mode === 'rotate') {
-                o.bearing = this.orig.bearing + (v * Math.PI) / 180;
+                o.bearing = (this.orig.bearing ?? 0) + (v * Math.PI) / 180;
             } else {
                 o.scale = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], v));
             }
         } else if (this.typed === '' || this.typed === '-') {
             // Back to where the mouse says.
             if (this.typed === '') {
-                Object.assign(o, { x: this.orig.x, y: this.orig.y, bearing: this.orig.bearing, scale: this.orig.scale });
+                this.restorePose(o);
                 if (this.last) this.move({ ...this.last, shiftKey: this.mods.shift, ctrlKey: this.mods.ctrl });
             }
         }
@@ -282,8 +291,8 @@ export class Transformer {
         let now;
         if (this.mode === 'move')
             now = `${(o.x - this.orig.x).toFixed(2)} m east, ${(o.y - this.orig.y).toFixed(2)} m north${this.axis ? `, locked to ${this.axis.toUpperCase()}` : ''}`;
-        else if (this.mode === 'rotate') now = `${(((((o.bearing - this.orig.bearing) * 180) / Math.PI + 540) % 360) - 180).toFixed(1)}°`;
-        else now = `${o.scale.toFixed(2)}×`;
+        else if (this.mode === 'rotate') now = `${((((((o.bearing ?? 0) - (this.orig.bearing ?? 0)) * 180) / Math.PI + 540) % 360) - 180).toFixed(1)}°`;
+        else now = `${(o.scale ?? 1).toFixed(2)}×`;
         const hints = this.mode === 'move' ? 'X/Y lock an axis · ' : '';
         return `${LABEL[this.mode]}: ${now}${typed} — ${hints}type a number · Shift fine · Ctrl snap · click or Enter to keep · Esc to cancel`;
     }
@@ -296,14 +305,21 @@ export class Transformer {
         this.changed(this.o, true);
     }
 
+    restorePose(o) {
+        for (const key of ['x', 'y', 'bearing', 'scale']) {
+            if (Object.hasOwn(this.orig, key)) o[key] = this.orig[key];
+            else delete o[key];
+        }
+    }
+
     cancel() {
         if (!this.mode) return;
         const o = this.o;
-        Object.assign(o, this.orig);
+        this.restorePose(o);
         this.finish();
         this.flat(o).then(f => {
             o.z = this.settle(o, f);
-            this.view.moveObject(o);
+            this.moved(o);
             this.place(o);
             this.changed(o, false);
         });

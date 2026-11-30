@@ -75,9 +75,9 @@ test('Elevation keeps actual tools, configurable shortcuts and last-used mode wh
     elevation.onclick();
     assert.equal(selected, 'lower');
     assert.equal(panel.hidden, false);
-    bindings.apply({ 'tool.lower': ['b'] });
-    assert.match(hint.textContent, /Lower · b/);
-    assert.match(elevation.title, /Lower \(b\)/);
+    bindings.apply({ 'tool.lower': ['j'] });
+    assert.match(hint.textContent, /Lower · j/);
+    assert.match(elevation.title, /Lower \(j\)/);
     const action = bindings.match({ key: '3', target: { closest: () => null } }, 'editor', true);
     select(action.tool);
     assert.equal(selected, 'smooth');

@@ -4,6 +4,7 @@
 import { Vector2, CubicBezierCurve } from 'three';
 import { SPACING } from './area.js';
 import { paintRadius, visitPaintSamples } from './tools.js';
+import { appendPaintRun, validRunBlend } from './paint-ownership.js';
 
 export const MAX_ANCHORS = 48;
 export const MAX_FILL_ANCHORS = 128;
@@ -328,7 +329,7 @@ export function prepareCurve(a, c, textureIndex) {
         oldIndex = a.palette.indexOf(old?.texture);
     let end = 0,
         length = 0;
-    for (const [start, count, under, owned = oldIndex] of old?.runs ?? []) {
+    for (const [start, count, under, owned = oldIndex, underBlend = 0, ownedBlend = 0] of old?.runs ?? []) {
         length += count;
         if (
             !Number.isInteger(start) ||
@@ -339,6 +340,8 @@ export function prepareCurve(a, c, textureIndex) {
             !Number.isInteger(owned) ||
             owned < 0 ||
             owned >= a.palette.length ||
+            !validRunBlend(underBlend, a.palette.length) ||
+            !validRunBlend(ownedBlend, a.palette.length) ||
             start < end ||
             count < 1 ||
             start + count > a.materials.length ||
@@ -348,7 +351,7 @@ export function prepareCurve(a, c, textureIndex) {
         end = start + count;
         for (let k = start; k < start + count; k++) {
             affected.add(k);
-            previous.set(k, { under, owned });
+            previous.set(k, { under, owned, underBlend, ownedBlend });
         }
     }
     // Curve layers retain independent ownership at crossings. Ordinary brushes
@@ -366,7 +369,7 @@ export function prepareCurve(a, c, textureIndex) {
         if (!Array.isArray(curve.runs)) throw new Error('Invalid saved curve footprint');
         let last = 0,
             total = 0;
-        for (const [start, count, under, owned = a.palette.indexOf(curve.texture)] of curve.runs) {
+        for (const [start, count, under, owned = a.palette.indexOf(curve.texture), underBlend = 0, ownedBlend = 0] of curve.runs) {
             total += count;
             if (
                 !Number.isInteger(start) ||
@@ -380,18 +383,26 @@ export function prepareCurve(a, c, textureIndex) {
                 under >= a.palette.length ||
                 !Number.isInteger(owned) ||
                 owned < 0 ||
-                owned >= a.palette.length
+                owned >= a.palette.length ||
+                !validRunBlend(underBlend, a.palette.length) ||
+                !validRunBlend(ownedBlend, a.palette.length)
             )
                 throw new Error('Invalid saved curve footprint');
             last = start + count;
             if (under < 0) continue;
             for (let k = start; k < last; k++) {
                 if (!affected.has(k)) continue;
-                layers.set(k, { under, owned });
-                if (repainting && afterSelected) above.set(k, owned);
+                const layer = { under, owned, underBlend, ownedBlend };
+                layers.set(k, layer);
+                if (repainting && afterSelected) above.set(k, layer);
             }
         }
     }
+    const matchesPaint = (k, layer) => !!layer && a.materials[k] === layer.owned && a.blend[k] === layer.ownedBlend;
+    const writePaint = (k, material, blend) => {
+        a.materials[k] = material;
+        a.blend[k] = blend;
+    };
     if (repainting) {
         // The saved runs are the exact footprint, including adopted roads with
         // mixed materials and manual-paint holes. Do not sample a new footprint
@@ -399,46 +410,50 @@ export function prepareCurve(a, c, textureIndex) {
         if (!previous.size) throw new Error('This curve has no saved paint footprint');
         const runs = [],
             materials = [];
-        for (const [k, { under, owned }] of previous) {
+        for (const [k, layer] of previous) {
+            const { under, owned, underBlend, ownedBlend } = layer;
             const current = a.materials[k],
                 other = layers.get(k);
             if (!Number.isInteger(current) || current < 0 || current >= a.palette.length) throw new Error('Invalid current road material');
             // Preserve a clean underlay that is still owned. A relinquished
             // sample takes its current manual paint as the new underlay, unless
             // it is already covered by a surviving curve (use its clean ground).
-            const clean =
-                under >= 0 && (current === owned || current === other?.owned) ? under : current === other?.owned ? other.under : current;
-            const tail = runs.at(-1);
-            if (tail && tail[0] + tail[1] === k && tail[2] === clean && tail[3] === owned) tail[1]++;
-            else runs.push([k, 1, clean, owned]);
-            materials.push([k, above.get(k) ?? owned]);
+            const clean = under >= 0 && (matchesPaint(k, layer) || matchesPaint(k, other))
+                ? { under, underBlend }
+                : matchesPaint(k, other) ? other : { under: current, underBlend: a.blend[k] };
+            appendPaintRun(runs, k, clean.under, owned, clean.underBlend, ownedBlend, true);
+            const top = above.get(k) ?? layer;
+            materials.push([k, top.owned, top.ownedBlend]);
         }
         return () => {
-            for (const [k, owned] of materials) a.materials[k] = owned;
+            for (const [k, owned, blend] of materials) writePaint(k, owned, blend);
             a.paintCurves = a.paintCurves.map(curve => (curve === old ? { ...old, version, runs } : curve));
         };
     }
-    for (const [k, { under, owned }] of previous)
-        previous.set(k, a.materials[k] === owned || a.materials[k] === layers.get(k)?.owned ? under : -1);
+    for (const [k, layer] of previous)
+        previous.set(k, matchesPaint(k, layer) || matchesPaint(k, layers.get(k)) ? layer : { under: -1, underBlend: 0 });
     const runs = [],
-        writable = new Set();
+        writable = new Set(),
+        newIndex = a.palette.includes(c.texture) ? a.palette.indexOf(c.texture) : a.palette.length;
     for (const k of Array.from(covered).sort((x, y) => x - y)) {
         const other = layers.get(k);
-        const under = previous.get(k) ?? (other?.owned === a.materials[k] ? other.under : a.materials[k]);
-        const tail = runs.at(-1);
-        if (tail && k === tail[0] + tail[1] && tail[2] === under) tail[1]++;
-        else runs.push([k, 1, under]);
-        if (under >= 0) writable.add(k);
+        const clean = previous.get(k) ?? (matchesPaint(k, other) ? other : { under: a.materials[k], underBlend: a.blend[k] });
+        appendPaintRun(runs, k, clean.under, newIndex, clean.underBlend);
+        if (clean.under >= 0) writable.add(k);
     }
     return () => {
         // Deletion is a move to an empty footprint, with no new palette entry.
         const index = deleting ? null : textureIndex();
-        for (const [k, under] of previous) if (!covered.has(k) && under >= 0) a.materials[k] = layers.get(k)?.owned ?? under;
+        for (const [k, { under, underBlend }] of previous) {
+            if (covered.has(k) || under < 0) continue;
+            const other = layers.get(k);
+            writePaint(k, other?.owned ?? under, other?.ownedBlend ?? underBlend);
+        }
         if (deleting) {
             a.paintCurves = a.paintCurves.filter(s => s.id !== id);
             return;
         }
-        for (const k of writable) a.materials[k] = index;
+        for (const k of writable) writePaint(k, index, 0);
         const updated = {
             id,
             version,

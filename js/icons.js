@@ -26,6 +26,14 @@ export const ICONS = {
     sky: svg(
         '<circle cx="18" cy="16" r="7"/><path d="M18 3 V5 M5 16 H7 M8.8 6.8 L10.2 8.2 M27.2 6.8 L25.8 8.2"/><path d="M14 38 H38 A7 7 0 0 0 36 24.4 A9 9 0 0 0 19 26 A6 6 0 0 0 14 38 Z" fill="currentColor" fill-opacity="0.25"/>',
     ),
+    // A lamp's bulb and its rays.
+    light: svg(
+        '<path d="M24 8 A10 10 0 0 0 17 26 C19 28 19 30 19 32 H29 C29 30 29 28 31 26 A10 10 0 0 0 24 8 Z" fill="currentColor" fill-opacity="0.25"/><path d="M19 37 H29 M21 42 H27 M6 18 H10 M38 18 H42 M10 6 L13 9 M38 6 L35 9"/>',
+    ),
+    // Two ledges and the drop between them, dark to its bottom.
+    chasm: svg(
+        '<path d="M4 16 H18 L20 44 H4 Z M44 16 H30 L28 44 H44 Z" fill="currentColor" fill-opacity="0.25"/><path d="M20 22 L28 22 L28 44 L20 44 Z" fill="currentColor" fill-opacity="0.9"/><path d="M4 16 H18 L20 44 M44 16 H30 L28 44"/>',
+    ),
     water: svg(
         '<path d="M24 6 C30 15 35 21 35 28 A11 11 0 0 1 13 28 C13 21 18 15 24 6 Z" fill="currentColor" fill-opacity="0.25"/><path d="M4 42 C9 38 13 38 18 42 C23 46 27 46 32 42 C37 38 41 38 46 42"/>',
     ),
@@ -34,6 +42,10 @@ export const ICONS = {
     ),
     place: svg(
         '<path d="M6 40 C8 30 14 26 20 28 C24 22 34 22 36 30 C42 30 44 36 42 40 Z" fill="currentColor" fill-opacity="0.25"/><path d="M34 6 V18 M28 12 H40"/>',
+    ),
+    // A drift of particles over a wave of mist.
+    ambience: svg(
+        '<path d="M4 34 C10 28 16 28 22 34 C28 40 34 40 44 32" /><path d="M4 42 C12 37 18 38 24 41 C30 44 38 43 44 40" stroke-opacity="0.6"/><circle cx="14" cy="16" r="2.5" fill="currentColor"/><circle cx="26" cy="9" r="2" fill="currentColor"/><circle cx="34" cy="20" r="3" fill="currentColor" fill-opacity="0.5"/><circle cx="22" cy="23" r="1.6" fill="currentColor"/><circle cx="40" cy="10" r="1.6" fill="currentColor"/>',
     ),
     scatter: svg(
         '<circle cx="12" cy="30" r="5" fill="currentColor" fill-opacity="0.3"/><circle cx="26" cy="22" r="4" fill="currentColor" fill-opacity="0.3"/><circle cx="36" cy="34" r="6" fill="currentColor" fill-opacity="0.3"/><circle cx="22" cy="38" r="3" fill="currentColor" fill-opacity="0.3"/><path d="M38 6 L42 10 M40 6 V14 M36 10 H44" stroke-width="2"/>',
@@ -63,6 +75,10 @@ export const ICONS = {
     undo: svg('<path d="M14 16 H30 A10 10 0 0 1 30 36 H18"/><path d="M20 10 L14 16 L20 22"/>'),
     redo: svg('<path d="M34 16 H18 A10 10 0 0 0 18 36 H30"/><path d="M28 10 L34 16 L28 22"/>'),
     exportNwn: svg('<path d="M8 30 V40 H40 V30"/><path d="M24 6 V30 M16 22 L24 30 L32 22"/>'),
+    // A path check's marker: a pin on the ground.
+    markers: svg(
+        '<path d="M24 40 C18 30 12 25 12 17 A12 12 0 0 1 36 17 C36 25 30 30 24 40 Z" fill="#e0a040" fill-opacity="0.45"/><circle cx="24" cy="17" r="4"/><path d="M10 44 H38"/>',
+    ),
     walk: svg(
         '<path d="M4 40 L16 22 L24 32 L32 18 L44 40 Z" fill="currentColor" fill-opacity="0.25"/><path d="M26 30 L32 18 L38 28" stroke="#e0402a" stroke-width="4"/>',
     ),

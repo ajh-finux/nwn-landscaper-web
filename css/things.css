@@ -82,9 +82,12 @@
     font: inherit;
     font-size: 13px;
     color: var(--text);
-    background: var(--panel-2);
+    background-color: var(--panel-2);
     border: 1px solid #000;
     border-radius: 6px;
+}
+#settingsBody select {
+    padding-right: 28px;
 }
 .thingprops label:has(input[type="checkbox"]) {
     flex-direction: row;
@@ -148,4 +151,7 @@ dialog label.check {
 }
 dialog label.check input {
     width: auto;
+}
+dialog label.check[hidden] {
+    display: none; /* (display: flex above would show it: "Publish the whole module" showed for a lone area) */
 }

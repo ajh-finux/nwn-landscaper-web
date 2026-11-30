@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
-// Runs contain a grid start, length, and the material beneath an authored
-// curve. A later brush owns the samples it touches, even with the same texture.
+// Runs contain a grid start, length, underlay material, optional owned material,
+// and optional underlay and owned blend values. Old runs imply hard paint. A later brush owns the samples it touches, even with the same texture.
 // Copy only changed records so undo snapshots can share immutable curve data.
 export function protectPaintCurves(area, samples, except) {
     if (!samples.size || !area.paintCurves.length) return;
@@ -40,4 +40,18 @@ export function protectPaintCurves(area, samples, except) {
         return { ...curve, runs };
     });
     if (changed) area.paintCurves = curves;
+}
+
+/** Whether a packed blend value names a valid secondary texture. Zero means hard paint. */
+export function validRunBlend(v, paletteLength) {
+    return Number.isInteger(v) && v >= 0 && v <= 65535 && (v === 0 || (v >= 256 && (v & 255) < paletteLength));
+}
+
+/** Adds sample k to compact, backward-compatible paint runs. Explicit ownership is needed for mixed adopted roads. */
+export function appendPaintRun(runs, k, under, owned, underBlend = 0, ownedBlend = 0, explicit = false) {
+    const data = underBlend || ownedBlend ? [under, owned, underBlend, ownedBlend] : explicit ? [under, owned] : [under];
+    const tail = runs.at(-1);
+    if (tail && tail[0] + tail[1] === k && tail.length === data.length + 2 && data.every((v, i) => v === tail[i + 2]))
+        tail[1]++;
+    else runs.push([k, 1, ...data]);
 }

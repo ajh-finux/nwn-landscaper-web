@@ -8,6 +8,7 @@ import { api, engine, NEEDS_ENGINE } from './api.js';
 import { $, store } from './dom.js';
 import { showError } from './report.js';
 import { sendArea } from './export.js';
+import { liveState } from './routes.js';
 
 /** What app.js gives this file (initLive): `area()`, `readOnly()`, `view`, `stroke()` (the stroke under way, if any) and
  *  `showEngine()` (the banner when the engine is not running). */
@@ -40,7 +41,8 @@ export function checkSoon() {
     if (shared.active || ctx.readOnly()) return;
     live.edits++;
     clearTimeout(live.timer);
-    if (shared.active || !live.on || !ctx.area() || !engine.up) return;
+    // (a canvas is checked by its pieces, which come with cutting)
+    if (shared.active || !live.on || !ctx.area() || ctx.area().canvas || !engine.up) return;
     showLive('busy', 'Live …', 'Waiting for you to stop editing.');
     live.timer = setTimeout(liveCheck, LIVE_DELAY);
 }
@@ -75,32 +77,31 @@ async function liveCheck() {
         return;
     }
     ctx.view.setMarkers(report.warnings || []);
-    const { ok, total } = report.routes;
-    const failed = total - ok,
-        others = report.warnings.length - report.warnings.filter(w => w.kind === 'failed_route').length;
-    if (failed) showLive('bad', `${failed} blocked`, `${ok} of ${total} test routes reach their goal; red pillars mark where they stop.`);
-    else if (others)
-        showLive(
-            'warn',
-            `${others} spot${others > 1 ? 's' : ''}`,
-            `All ${total} test routes work; orange pillars mark ${others} spot(s) to look at (Check paths explains).`,
-        );
-    else showLive('ok', 'Paths OK', `All ${total} test routes work.`);
+    const [state, text, title] = liveState(report);
+    showLive(state, text, report.warnings?.length ? `${title}\nMarkers (M) shows or hides them on the map.` : title);
 }
 
-// The markers on the map: shown or hidden (M), remembered; the checks go on.
+// The markers on the map: shown or hidden (M); the checks go on. Hidden until the builder shows them, and then remembered.
+// (A new key: the old one was written on every start, so it can't tell a choice from the old default.)
+const MARKERS_KEY = 'landscaper.markersShown';
 function showMarkers(on) {
-    store.set('landscaper.markers', on ? 'on' : 'off');
     ctx.view.setShowMarkers(on);
     $('btnMarkers').classList.toggle('active', on);
-    $('btnMarkers').textContent = on ? 'Markers' : 'Markers hidden';
+    $('btnMarkers').querySelector('.lbl').textContent = on ? 'Markers' : 'Markers hidden';
+    $('btnMarkers').title = on
+        ? "The path check's markers show on the map (M): click to hide them; the checks go on"
+        : "The path check's markers are hidden (M): click to show them on the map";
 }
 
 /** Sets up the Live and Markers buttons. */
 export function initLive(c) {
     ctx = c;
-    $('btnMarkers').onclick = () => showMarkers(!$('btnMarkers').classList.contains('active'));
-    showMarkers(store.get('landscaper.markers') !== 'off');
+    $('btnMarkers').onclick = () => {
+        const on = !$('btnMarkers').classList.contains('active');
+        store.set(MARKERS_KEY, on ? 'on' : 'off');
+        showMarkers(on);
+    };
+    showMarkers(store.get(MARKERS_KEY) === 'on');
 
     $('btnLive').onclick = async () => {
         // Off for want of the engine: started since? (Asking again sets engine.up when it answers.) Then the click turns it on.

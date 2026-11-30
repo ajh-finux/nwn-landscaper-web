@@ -255,7 +255,7 @@ test('real Vector2 road handles follow terrain height instead of the Vector2 hei
 
 for (const host of [true, false]) {
     test(`registered Select pointer/key routes saved road Delete and Repaint through ${host ? 'host' : 'guest'} authority`, async t => {
-        const { initCanvas } = await import('../js/canvas.js');
+        const { initCanvas } = await import('../js/shared-canvas.js');
         const { initPlace } = await import('../js/place.js');
         const { shared } = await import('../js/canvas-state.js');
         const previous = { ...shared };

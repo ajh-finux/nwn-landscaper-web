@@ -251,3 +251,39 @@ test('local stamp at 50 m has the same edge result as shared terrain and rejects
         assert.throws(() => stamp(local.area, tool, 0, 0, 50.5, 1, 0.1), /50 m/);
     }
 });
+
+
+test('shared atmosphere edits preserve upstream sky and ground fields and clear only explicit options', () => {
+    const host = setup(), guest = setup();
+    const before = structuredClone(host.area.toJSON());
+    const originalRow = host.area.atmosphere.skyRow;
+    assert.ok(Number.isInteger(originalRow));
+    synced(host, guest, { type: 'properties', properties: { atmosphere: { sun: { ambient: '#112233' } } } });
+    assert.equal(host.area.atmosphere.skyRow, originalRow);
+    synced(host, guest, { type: 'properties', properties: { atmosphere: {
+        sky: 'dusk', water: { texture: 'trm02_water01', tint: '#a09880' },
+        grass: { on: true, density: 6, height: 0.7 }, ground: 'blended', download: 'smaller',
+    } } });
+    assert.equal(host.area.atmosphere.sky, 'dusk');
+    assert.equal(host.area.atmosphere.skyRow, undefined);
+    const full = structuredClone(host.area.toJSON());
+    synced(host, guest, { type: 'properties', properties: { atmosphere: { sky: null, skyRow: 2, water: null } } });
+    assert.equal(host.area.atmosphere.sky, undefined);
+    assert.equal(host.area.atmosphere.skyRow, 2);
+    assert.equal(host.area.atmosphere.water, undefined);
+    assert.deepEqual(host.area.atmosphere.grass, { on: true, density: 6, height: 0.7 });
+    assert.equal(host.area.atmosphere.ground, 'blended');
+    assert.equal(host.area.atmosphere.download, 'smaller');
+    const after = structuredClone(host.area.toJSON());
+    const steps = host.area.undoStack.length;
+    for (const atmosphere of [{ water: { texture: '../bad' } }, { sky: 'dusk', skyRow: 2 }, { unknown: true }])
+        assert.throws(() => host.apply({ type: 'properties', properties: { atmosphere } }));
+    assert.equal(host.area.undoStack.length, steps);
+    assert.deepEqual(host.area.toJSON(), after);
+    synced(host, guest, { type: 'undo' });
+    assert.deepEqual(host.area.toJSON(), full);
+    synced(host, guest, { type: 'redo' });
+    assert.deepEqual(host.area.toJSON(), after);
+    for (let i = 0; i < 3; i++) synced(host, guest, { type: 'undo' });
+    assert.deepEqual(host.area.toJSON(), before);
+});

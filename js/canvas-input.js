@@ -163,7 +163,7 @@ export function canvasInput(ctx, send, sendTimed = send) {
                     radius: tool === 'dig' ? Math.max(3, radius) : radius,
                     strength,
                     level,
-                    ...(tool === 'paint' ? { texture: ctx.paintTexture() } : tool === 'dig' ? { texture: floorTexture() } : {}),
+                    ...(tool === 'paint' ? { texture: ctx.paintTexture(), ...(Number(ctx.softnessIn?.value) > 0 ? { softness: Number(ctx.softnessIn.value) } : {}) } : tool === 'dig' ? { texture: floorTexture() } : {}),
                 };
                 if (tool === 'paint') {
                     paint = { points: [], extent: 0, last: null };

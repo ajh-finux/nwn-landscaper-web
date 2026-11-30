@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import './browser.js';
 const { Area } = await import('../js/area.js');
+const { Band } = await import('../js/band.js');
 const { CanvasDocument } = await import('../js/canvas-document.js');
 const { initLegacyPurge } = await import('../js/legacy-purge-ui.js');
 const { assertLegacyPurgeAccess } = await import('../js/legacy-purge.js');
@@ -58,6 +59,11 @@ function fixture() {
     a.floodWater();
     a.entrances = [{ id: 1, x: 4, y: 4, target: 'inside', dir: 0, width: 4, depth: 3, floor: 0 }];
     a.entranceNextId = 2;
+    // A reopened surface always has a band. Give the fixture a retained,
+    // explicitly shaped exterior so its before/after JSON is comparable.
+    a.band = Band.fill(a);
+    a.band.heights[0] = 4;
+    a.floodWater();
     return a;
 }
 
@@ -83,6 +89,12 @@ for (const [ground, scenery] of [
             before = snapshot(a);
         const wet = a.waterLevel.slice(),
             materialBuffer = a.materials;
+        const bandExterior = () => {
+            const b = a.band;
+            return [...b.heights.keys()].filter(k => !b.inArea(k % b.nx, Math.floor(k / b.nx), a))
+                .map(k => [b.heights[k], b.materials[k], b.blend[k]]);
+        };
+        const exterior = bandExterior();
         const guest = new CanvasDocument(Area.fromJSON(structuredClone(before)));
         const command = preview(ground, scenery);
         const plan = doc.apply(command, source);
@@ -99,6 +111,7 @@ for (const [ground, scenery] of [
             if (!['materials', 'palette', 'paintCurves', 'objects'].includes(k)) assert.deepEqual(after[k], before[k], k);
         }
         assert.deepEqual(a.waterLevel, wet);
+        assert.deepEqual(bandExterior(), exterior);
         assert.equal(a.materials, materialBuffer, 'preserve the renderer-owned DataTexture buffer');
         assert.deepEqual([...a.materials.slice(0, 6)], ground ? [1, 2, 0, 3, 2, 1] : [0, 2, 0, 3, 2, 1]);
         assert.deepEqual(
@@ -120,6 +133,7 @@ for (const [ground, scenery] of [
         assert.deepEqual(snapshot(guest.area), after);
         guest.patch(doc.apply({ type: 'undo' }).patch);
         assert.deepEqual(snapshot(a), before);
+        assert.deepEqual(bandExterior(), exterior);
         assert.deepEqual(snapshot(guest.area), before);
         guest.patch(doc.apply({ type: 'redo' }).patch);
         assert.deepEqual(snapshot(a), after);

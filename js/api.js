@@ -6,8 +6,15 @@
 // and the engine answers none), so the engine can refuse requests that don't carry it. Pictures the page loads with
 // `<img>` or a texture loader are plain GETs and can't carry it.
 
-/** What api() answers when the engine can't be reached (stopped, or the network dropped). */
-const NO_ANSWER = 'The Landscaper engine did not answer: is `landscaper serve` still running?';
+import { IN_APP } from './desktop.js';
+import { web } from './web.js';
+
+/** What api() answers when the engine can't be reached (stopped, or the network dropped); the app starts its own engine. */
+const NO_ANSWER = IN_APP
+    ? 'The engine inside the app did not answer: restart the app. Its log, landscaper.log in the data folder, says what went wrong.'
+    : web.on
+      ? 'The engine in this page did not answer: reload the page.'
+      : 'The Landscaper engine did not answer: is `landscaper serve` still running?';
 
 /**
  * Whether the engine is there: `up` is false once a request got no answer, or /api/me (asked at start) found the page served by
@@ -25,10 +32,14 @@ export const engine = { up: true };
 export const viewing = { user: null };
 
 /** The requests other than GETs that change nothing in a workspace: going back to one's own, and checking paths. */
-const CHANGE_NOTHING = new Set(['/api/view-as', '/api/check']);
+const CHANGE_NOTHING = new Set(['/api/view-as', '/api/check', '/api/canvas-check']);
 
 /** What a tool that needs the engine says when it isn't there. */
-export const NEEDS_ENGINE = 'This needs the Landscaper engine (landscaper serve), which is not running: sculpting works without it.';
+export const NEEDS_ENGINE = IN_APP
+    ? 'This needs the engine inside the app, which stopped answering: restart the app. Sculpting works without it.'
+    : web.on
+      ? "This needs the engine, which couldn't start in this browser: sculpting works without it."
+      : 'This needs the Landscaper engine (landscaper serve), which is not running: sculpting works without it.';
 
 /** A JSON answer's body, or `{}` when it has none (an error page, an empty answer). `res` is a fetch() Response. */
 export const json = res => res.json().catch(() => ({}));
@@ -63,8 +74,13 @@ export async function api(url, opts = {}) {
     const headers = new Headers(opts.headers);
     headers.set('X-Landscaper', '1');
     try {
-        // biome-ignore lint/plugin: the one fetch() the page has; everything else calls api()
-        const res = await fetch(url, { ...opts, headers, credentials: 'same-origin' });
+        // (In the browser page, straight to its engine: through the Service Worker, Chrome cuts a request off after 5 minutes,
+        // and a 16 by 16 area's export takes longer.)
+        const res =
+            web.request && engineRoute
+                ? await web.request(opts.method ?? 'GET', where.pathname + where.search, headers, opts.body)
+                : // biome-ignore lint/plugin: the one fetch() the page has; everything else calls api()
+                  await fetch(url, { ...opts, headers, credentials: 'same-origin' });
         // Only a JSON answer is the engine's: a file server that answers every path with the page (a common single-page
         // setting) also answers 200, and isn't an engine coming back. (The engine's files, a package or a picture, leave
         // engine.up as it is.)
