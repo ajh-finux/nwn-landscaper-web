@@ -37,7 +37,7 @@ test('an area that never chose exports with the defaults, and saves no settings'
         edge: 'build',
         tiles: 'keep',
         picture: 512,
-        trees: 'baked',
+        trees: 'placeables',
     });
     assert.equal('export' in a.toJSON(), false);
     assert.equal('lastExport' in a.toJSON(), false);
@@ -203,10 +203,10 @@ test('an import keeps its original border unless its edge scenery is rebuilt, wh
     assert.equal(S.settingsOf(plain).edge, 'build');
 });
 
-test('trees as placeables is off unless chosen, and its note gives the measured cost', () => {
+test('trees are placeables unless the area chose baked, and the note gives the measured cost', () => {
     const a = Area.create('aa', 3, 'flat', 5);
-    assert.equal(S.settingsOf(a).trees, 'baked');
-    a.export = { trees: 'placeables' };
     assert.equal(S.settingsOf(a).trees, 'placeables');
-    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).trees, /over 4 m tall.*from 53 to 29 MB/);
+    a.export = { trees: 'baked' };
+    assert.equal(S.settingsOf(a).trees, 'baked');
+    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).trees, /over 4 m tall.*from 53 to 29 MB.*16% slower/);
 });
