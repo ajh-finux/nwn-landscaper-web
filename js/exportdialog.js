@@ -7,13 +7,21 @@
 import { $ } from './dom.js';
 import { costs, factsOf, keptOf, lastLine, settingsOf, size } from './exportsettings.js';
 
-const GROUPS = { ground: 'exportGround', download: 'exportDownload', edge: 'exportEdge', tiles: 'exportTiles', picture: 'exportPicture' };
+const GROUPS = {
+    ground: 'exportGround',
+    download: 'exportDownload',
+    edge: 'exportEdge',
+    tiles: 'exportTiles',
+    picture: 'exportPicture',
+    trees: 'exportTrees',
+};
 const NOTES = {
     ground: 'exportGroundNote',
     download: 'exportDownloadNote',
     edge: 'exportEdgeNote',
     tiles: 'exportTilesNote',
     picture: 'exportPictureNote',
+    trees: 'exportTreesNote',
 };
 
 /** The settings the dialog shows. */

@@ -9,7 +9,14 @@
 import { mixedTiles, BAKED_BYTES, MAP_BYTES } from './ground.js';
 
 /** Each setting's default: what an area exports with when it never chose (an import's edge: `original`, IMPORT_EDGE). */
-export const DEFAULTS = Object.freeze({ ground: 'blended', download: 'standard', edge: 'build', tiles: 'keep', picture: 512 });
+export const DEFAULTS = Object.freeze({
+    ground: 'blended',
+    download: 'standard',
+    edge: 'build',
+    tiles: 'keep',
+    picture: 512,
+    trees: 'baked',
+});
 /** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
 export const IMPORT_EDGE = 'original';
 /** The ground picture sizes the dialog offers (pixels a side of a tile's picture). */
@@ -48,6 +55,7 @@ export function settingsOf(area) {
         edge: edge ?? (imported ? IMPORT_EDGE : DEFAULTS.edge),
         tiles: pick('tiles', ['keep', 'rebuild'], false),
         picture: PICTURES.includes(e.picture) ? e.picture : DEFAULTS.picture,
+        trees: pick('trees', ['baked', 'placeables'], false),
     };
 }
 
@@ -236,6 +244,12 @@ export function costs(f, s, last = null) {
             : `Pictures here: about ${size(at(256))} at 256 px, ${size(at(512))} at 512 px, ${size(at(1024))} at 1024 px. ` +
               '256 is softer up close; 1024 is sharper. On the grassland showcase the export took about two thirds as long at 256 px ' +
               'and about twice as long at 1024 px.';
+    // Trees as placeables (the engine's rule: an object over 4 m tall inside the area; measured 2026-11-30 on the showcases).
+    out.trees =
+        'On: each tree (an object over 4 m tall) is a static placeable the game draws from its own model, about 2 KB of module, ' +
+        "instead of a copy in every tile it stands over. Its shadow and footprint stay. With blended ground the vale showcase's hak went " +
+        "from 53 to 29 MB and the forest's from 268 to 188 MB. A placeable tree can look a little lighter than a baked one, and a dense forest " +
+        'may draw slower. Trees past the edge stay baked.';
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {

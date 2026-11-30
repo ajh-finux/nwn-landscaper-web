@@ -31,21 +31,28 @@ const roundTrip = a => Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
 
 test('an area that never chose exports with the defaults, and saves no settings', () => {
     const a = Area.create('aa', 3, 'flat', 5);
-    assert.deepEqual(S.settingsOf(a), { ground: 'blended', download: 'standard', edge: 'build', tiles: 'keep', picture: 512 });
+    assert.deepEqual(S.settingsOf(a), {
+        ground: 'blended',
+        download: 'standard',
+        edge: 'build',
+        tiles: 'keep',
+        picture: 512,
+        trees: 'baked',
+    });
     assert.equal('export' in a.toJSON(), false);
     assert.equal('lastExport' in a.toJSON(), false);
 });
 
 test('the settings are saved with the area and read back', () => {
     const a = Area.create('aa', 3, 'flat', 5);
-    const s = { ground: 'blended', download: 'smaller', edge: 'none', tiles: 'rebuild', picture: 1024 };
+    const s = { ground: 'blended', download: 'smaller', edge: 'none', tiles: 'rebuild', picture: 1024, trees: 'placeables' };
     S.saveSettings(a, s);
     a.lastExport = { hakBytes: 1234, seconds: 9.5, settings: { ...s } };
     const back = roundTrip(a);
     assert.deepEqual(S.settingsOf(back), s);
     assert.deepEqual(back.lastExport, a.lastExport);
     // Only the values the dialog offers count; anything else is the default.
-    back.export = { ground: 'shiny', download: true, edge: 0, tiles: 'all', picture: 700 };
+    back.export = { ground: 'shiny', download: true, edge: 0, tiles: 'all', picture: 700, trees: true };
     assert.deepEqual(S.settingsOf(back), S.DEFAULTS);
 });
 
@@ -194,4 +201,12 @@ test('an import keeps its original border unless its edge scenery is rebuilt, wh
     const plain = painted();
     plain.export = { edge: 'original' };
     assert.equal(S.settingsOf(plain).edge, 'build');
+});
+
+test('trees as placeables is off unless chosen, and its note gives the measured cost', () => {
+    const a = Area.create('aa', 3, 'flat', 5);
+    assert.equal(S.settingsOf(a).trees, 'baked');
+    a.export = { trees: 'placeables' };
+    assert.equal(S.settingsOf(a).trees, 'placeables');
+    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).trees, /over 4 m tall.*from 53 to 29 MB/);
 });
