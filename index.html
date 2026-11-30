@@ -243,11 +243,17 @@
                 <input type="range" id="placeScale" min="0.5" max="2" step="0.05" value="1"></div>
             <label class="check"><input type="checkbox" id="placeRandom" checked> Random turn</label>
             <label class="check"><input type="checkbox" id="placeSolid" checked> Blocks walking</label>
+            <label class="check" title="Baked only: creatures walk on its top (stairs, ramps, bridges, flat rocks), not just round it"><input type="checkbox" id="placeWalkTop"> Walkable top</label>
+            <select id="placeWalkSurface" aria-label="What its top sounds like underfoot" hidden>
+                <option value="stone">Stone</option><option value="wood">Wood</option><option value="dirt">Dirt</option>
+                <option value="grass">Grass</option><option value="carpet">Carpet</option><option value="metal">Metal</option>
+                <option value="sand">Sand</option><option value="snow">Snow</option>
+            </select>
             <div class="segmented" id="placeMode">
                 <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
                 <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
             </div>
-            <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows.</p>
+            <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows; with Walkable top, creatures walk on top of it.</p>
             <p class="note">Place puts scenery down from a model. For a placeable with settings (a chest that holds items, a lever with a script), use Things, which places one from its blueprint.</p>
             <p class="note count" id="placeCount"></p>
             <div class="swatches" id="placeResults"></div>

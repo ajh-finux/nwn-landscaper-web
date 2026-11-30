@@ -322,3 +322,18 @@ test("an interior's wall tops move onto their foot's line, as the game draws the
     cutRoom(a, { x0: 0, x1: 10 - 2 * SPACING, y0: 10, y1: 26.25 }, a.roof - 6);
     assert.deepEqual(at(10 - SPACING, 18), [0, 0]);
 });
+
+test('a walkable top is saved with its surface, and an object without one saves as before', async () => {
+    const { setWalkTop } = await import('../js/area.js');
+    const a = Area.create('wt', 4, 'flat', 5);
+    const o = { id: 1, model: 'plc_rock01', x: 5, y: 5, z: 0, bearing: 0, scale: 1, solid: true, baked: true };
+    a.objects.push(o, { ...o, id: 2 });
+    setWalkTop(o, true, 'wood');
+    setWalkTop(a.objects[1], true, 'stone');
+    const saved = a.toJSON().objects;
+    assert.deepEqual(saved[0], { id: 1, model: 'plc_rock01', x: 5, y: 5, z: 0, walkTop: true, walkSurface: 'wood' });
+    // Stone is the engine's default: left out.
+    assert.deepEqual(saved[1], { id: 2, model: 'plc_rock01', x: 5, y: 5, z: 0, walkTop: true });
+    setWalkTop(o, false);
+    assert.deepEqual(a.toJSON().objects[0], { id: 1, model: 'plc_rock01', x: 5, y: 5, z: 0 });
+});
