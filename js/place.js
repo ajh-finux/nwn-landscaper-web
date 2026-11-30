@@ -10,6 +10,7 @@ import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
 import { groundUnder as groundUnderBase, keepPlaced } from './footing.js';
+import { setWalkTop } from './area.js';
 
 /** What app.js gives this file (initPlace): `area()`, `tool()` and `view`. */
 let ctx = null;
@@ -158,6 +159,14 @@ function showPlaceMode(baked) {
     for (const b of $('placeMode').children) b.classList.toggle('active', (b.dataset.baked === '1') === baked);
 }
 
+/** Shows the walkable top's settings: the surface only with the switch on, and both only for a baked object. */
+function showWalkTop(on, surface, baked) {
+    $('placeWalkTop').checked = on;
+    $('placeWalkSurface').value = surface || 'stone';
+    $('placeWalkTop').disabled = !baked;
+    $('placeWalkSurface').hidden = !on || !baked;
+}
+
 /** placeables.2da's row of a model (placeable mode's appearance). */
 export const appearanceOf = model => models.list?.find(p => p.model === model)?.row;
 
@@ -171,6 +180,7 @@ export function selectObject(o) {
         showScale();
         showPlaceMode(o.baked !== false);
         $('placeSolid').checked = o.solid !== false;
+        showWalkTop(!!o.walkTop, o.walkSurface, o.baked !== false);
         say(
             `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · G move · R turn · S size (or the handles) · Q/E turn 15° · Delete removes · Esc deselects`,
         );
@@ -233,6 +243,7 @@ export async function placeDown(e, p) {
         solid: $('placeSolid').checked,
         baked: placeBaked(),
     };
+    if (o.baked) setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value);
     o.z = groundUnder(o, flat);
     ctx.area().beginStroke();
     ctx.area().objects.push(o);
@@ -344,10 +355,12 @@ export function initPlace(c) {
                 return;
             }
             showPlaceMode(b.dataset.baked === '1');
-            // The selected object takes the mode too.
+            showWalkTop($('placeWalkTop').checked, $('placeWalkSurface').value, b.dataset.baked === '1');
+            // The selected object takes the mode too (a placeable has no walkable top: its own walkmesh blocks).
             if (sel)
                 changeSelected(o => {
                     o.baked = b.dataset.baked === '1';
+                    if (!o.baked) setWalkTop(o, false);
                 }).then(() => ctx.view.select(ctx.view.selected));
         };
     }
@@ -358,6 +371,13 @@ export function initPlace(c) {
                 o.solid = $('placeSolid').checked;
             });
     };
+    const walkTopChanged = () => {
+        showWalkTop($('placeWalkTop').checked, $('placeWalkSurface').value, placeBaked());
+        if (ctx.view.selected && ctx.tool() === 'place')
+            changeSelected(o => setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value));
+    };
+    $('placeWalkTop').onchange = walkTopChanged;
+    $('placeWalkSurface').onchange = walkTopChanged;
     $('objX').onchange = () =>
         changeSelected(o => {
             [o.x] = keepIn(o, +$('objX').value, o.y);

@@ -143,7 +143,7 @@ export class Area {
         this.entrances = [];
         this.entranceNextId = 1;
         // Placeables: { id, model, appearance, x, y, z, bearing, scale,
-        // solid, baked }; baked: false is a real placeable (object mode).
+        // solid, baked, walkTop, walkSurface }; baked: false is a real placeable (object mode); walkTop: walked on (setWalkTop).
         this.objects = [];
         this.nextObjectId = 1;
         // Particles baked into the tiles on export (the Ambience tool, ambience.js): { kind, x, y, z, scale, seed, bearing }.
@@ -1003,6 +1003,19 @@ export class Area {
 
 /** An object's fields a save leaves out when they hold these: the engine reads a missing one the same (heightmap.rs). */
 const OBJECT_DEFAULTS = { bearing: 0, scale: 1, solid: true, baked: true };
+/** Gives object `o` a walkable top with walk surface `surface` (stone when not given), or takes it away: the engine walks on its
+ *  top (heightmap.rs `walkTop`, `walkSurface`). Left out of `o` when off, so a save without one is as before. */
+export function setWalkTop(o, on, surface) {
+    if (on) {
+        o.walkTop = true;
+        if (surface && surface !== 'stone') o.walkSurface = surface;
+        else delete o.walkSurface;
+    } else {
+        delete o.walkTop;
+        delete o.walkSurface;
+    }
+}
+
 /** How finely a save keeps an object's numbers (one over the step): its point to the millimetre; its bearing and scale to a
  *  ten-thousandth, which moves the tip of a 20 m tree 1 mm at most. */
 const OBJECT_STEPS = { x: 1000, y: 1000, z: 1000, bearing: 10000, scale: 10000 };
