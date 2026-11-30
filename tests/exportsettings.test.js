@@ -208,5 +208,5 @@ test('trees as placeables is off unless chosen, and its note gives the measured 
     assert.equal(S.settingsOf(a).trees, 'baked');
     a.export = { trees: 'placeables' };
     assert.equal(S.settingsOf(a).trees, 'placeables');
-    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).trees, /over 4 m tall.*from 82 to 58 MB/);
+    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).trees, /over 4 m tall.*from 53 to 29 MB/);
 });
