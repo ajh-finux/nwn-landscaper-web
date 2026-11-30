@@ -165,3 +165,34 @@ test('the settings chosen are saved with the area and sent, and the export measu
     await clickExport();
     assert.equal(saves, 1, 'only the new measure');
 });
+
+test("an import's band goes only once someone shaped it or placed something on it, and stays unsent through a save", async () => {
+    const a = Area.create('imp', 3, 'flat');
+    a.palette[0] = '@import:imp';
+    a.shadow = null;
+    open = a;
+    // As it came: the area alone, as the import recorded its edge tiles (the engine's keep.rs), and no shadow strength.
+    const { query, body } = areaRequest();
+    let q = new URLSearchParams(query);
+    assert.equal(q.get('halo'), null);
+    assert.equal(q.get('shadow'), null);
+    assert.equal(new Float32Array(body.slice(0, a.heights.byteLength).buffer)[0], a.heights[0]);
+    // An edge sample changed since the fill: still unsent; saved and opened again, still its fill, still unsent.
+    a.heights[0] += 1;
+    open = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+    assert.ok(open.band.first?.from === null, 'read back as its fill');
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), null);
+    // Something standing on the band: it goes.
+    open.objects.push({ id: 1, model: 'tree', x: -5, y: 10, z: 0, baked: true });
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), String(open.band.n));
+    open.objects.pop();
+    // Its ground shaped: it goes, and so through a save.
+    open.band.heights[0] += 2;
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), String(open.band.n));
+    open = Area.fromJSON(JSON.parse(JSON.stringify(open.toJSON())));
+    q = new URLSearchParams(areaRequest().query);
+    assert.equal(q.get('halo'), String(open.band.n));
+    // Not an import: its untouched band goes, as before.
+    open = Area.create('own', 3, 'flat');
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), String(open.band.n));
+});

@@ -57,6 +57,14 @@ export function saveSettings(area, s) {
 export const isImport = area =>
     area.palette.some(id => id.startsWith('@import:')) || area.objects.some(o => String(o.model).startsWith('@import:'));
 
+/** The band an export of `area` sends, the engine's halo (null: none). An import's band nobody shaped, with nothing standing on it,
+ *  stays out: the import recorded its edge tiles without one, and the scenery past the edge would rebuild every one of them. */
+export function bandSent(area) {
+    const b = area.band;
+    if (!b || !isImport(area) || b.shaped(area)) return b;
+    return area.objects.some(o => area.beyond(o.x, o.y)) ? b : null;
+}
+
 /** `bytes` as a size to read: "380 KB", "4.2 MB", "56 MB". */
 export function size(bytes) {
     if (bytes < MB) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -95,11 +103,15 @@ export function factsOf(area, kept = null) {
         // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
         edgeArea: area.enclosed()
             ? 0
-            : area.canvas?.pieces?.length
-              ? area.canvas.pieces.reduce((n, p) => n + bandOf(10 * p.w, 10 * p.h), 0)
-              : bandOf(area.sizeX, area.sizeY),
+            : !area.canvas && !bandSent(area)
+              ? 0
+              : area.canvas?.pieces?.length
+                ? area.canvas.pieces.reduce((n, p) => n + bandOf(10 * p.w, 10 * p.h), 0)
+                : bandOf(area.sizeX, area.sizeY),
         canvas: !!area.canvas,
         import: isImport(area),
+        // (an import whose band nobody shaped: no scenery past its edge, which keeps its edge tiles)
+        bandLeft: !area.enclosed() && !area.canvas && !bandSent(area),
         kept,
     };
 }
@@ -166,7 +178,12 @@ export function costs(f, s, last = null) {
             : `Players download about 7 to 10 % less of the hak; the hak stays the same size. The export takes about 13 to 16 % longer, ` +
               'and the ground is a little softer up close (measured on the grassland and canyon showcases).';
     // Scenery past the edge.
-    if (!f.edgeArea) out.edge = 'A cave or an interior has no scenery past its edge, so both ways export the same.';
+    if (f.bandLeft)
+        out.edge =
+            "The band past this import's edge is as it came, so nothing is built there either way: its edge tiles stay the original " +
+            "tileset's. Sculpt or paint the band, or place something on it, to build scenery past the edge (the tiles along the edge " +
+            'are then rebuilt to draw it).';
+    else if (!f.edgeArea) out.edge = 'A cave or an interior has no scenery past its edge, so both ways export the same.';
     else {
         const edge = parts(f, { ...s, edge: 'build' }).edge;
         const objects = f.near + f.far ? ` with ${plural(f.near + f.far, 'object')} on the band (${f.near} within 25 m)` : '';
