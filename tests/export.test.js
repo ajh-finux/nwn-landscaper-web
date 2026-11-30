@@ -6,13 +6,16 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { engine } from './browser.js';
+import { engine, stub } from './browser.js';
 
+stub('exportdialog.js');
 const { Area } = await import('../js/area.js');
-const { initExport, sendArea } = await import('../js/export.js');
+const { areaRequest, initExport, sendArea } = await import('../js/export.js');
+const { dialog } = await import('./stubs/exportdialog.js');
 
 let open = null;
 let asked = 0;
+let saves = 0;
 initExport({
     area: () => {
         asked++;
@@ -20,11 +23,15 @@ initExport({
     },
     readOnly: () => false,
     view: { setMarkers() {} },
+    saveSoon: () => saves++,
 });
 
 beforeEach(() => {
     engine.reset();
     asked = 0;
+    saves = 0;
+    dialog.opened.length = 0;
+    dialog.answers.length = 0;
 });
 
 test('an export sends its lists in the body, and only its name and simple settings in the query string', async () => {
@@ -52,6 +59,7 @@ test('an export sends its lists in the body, and only its name and simple settin
     assert.deepEqual(json.water, a.water);
     assert.deepEqual(json.entrances, a.entrances);
     assert.equal(json.atmosphere.preset, 'golden');
+    assert.equal('export' in json, false, 'never chosen: none sent, and the engine takes the defaults');
     for (const key of ['objects', 'things', 'settings']) assert.ok(key in json, key);
 });
 
@@ -112,4 +120,48 @@ test('a cancelled export says so, not that it failed', async () => {
     await clickExport();
     const body = document.getElementById('reportBody');
     assert.match(JSON.stringify(body.children.map(c => c.textContent)), /Export cancelled/);
+});
+
+test('Export asks for the settings first: closing the dialog exports nothing', async () => {
+    open = Area.create('ex', 3, 'flat');
+    dialog.answers.push(null);
+    await clickExport();
+    assert.deepEqual(dialog.opened, [open]);
+    assert.equal(engine.exports.length, 0);
+    assert.equal(engine.log.length, 0, engine.log.join('\n'));
+    assert.equal(open.export, null, 'nothing saved');
+});
+
+test('the settings chosen are saved with the area and sent, and the export measured for next time', async () => {
+    open = Area.create('ex', 3, 'flat');
+    open.atmosphere.ground = 'blended';
+    const s = { ground: 'baked', download: 'smaller', edge: 'none', tiles: 'keep', picture: 1024 };
+    dialog.answers.push(s);
+    engine.routes.set('POST /api/export/job', () => [
+        {
+            job: 3,
+            running: false,
+            progress: { step: 'done' },
+            result: { name: 'ex', routes: { ok: 1, total: 1 }, warnings: [], ground: { hak_bytes: 4321 }, seconds: 7.5 },
+        },
+        202,
+    ]);
+    await clickExport();
+    assert.deepEqual(open.export, s);
+    assert.equal(open.atmosphere.ground, undefined, "the old field gives way to the dialog's");
+    const sent = engine.log.find(l => l.startsWith('POST /api/export/job'));
+    assert.ok(sent, engine.log.join('\n'));
+    const { body } = areaRequest();
+    // (the JSON after the grids: read as bytes, the grids can't hold this text)
+    assert.match(
+        new TextDecoder('latin1').decode(body),
+        /"export":\{"ground":"baked","download":"smaller","edge":"none","tiles":"keep","picture":1024\}/,
+    );
+    assert.deepEqual(open.lastExport, { hakBytes: 4321, seconds: 7.5, settings: s });
+    assert.ok(saves >= 2, 'saved when chosen and when measured');
+    // Exporting again the same way changes nothing to save before it starts.
+    dialog.answers.push({ ...s });
+    saves = 0;
+    await clickExport();
+    assert.equal(saves, 1, 'only the new measure');
 });

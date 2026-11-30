@@ -819,7 +819,7 @@ initHeightmap({
     },
 });
 
-initExport({ ...editor, flushSave });
+initExport({ ...editor, flushSave, saveSoon });
 
 // The report box (report.js).
 initReport();

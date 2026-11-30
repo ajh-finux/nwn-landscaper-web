@@ -219,15 +219,7 @@
                 <div class="slider"><label for="grassHeight">Height</label> <output id="grassHeightOut"></output>
                     <input type="range" id="grassHeight" min="0.3" max="2" step="0.1"></div>
             </div>
-            <h4>Ground</h4>
-            <div class="radios" id="groundWay" title="How the game draws ground where textures meet">
-                <label><input type="radio" name="groundWay" value="baked"> Baked <small>(a picture a tile)</small></label>
-                <label><input type="radio" name="groundWay" value="blended"> Blended <small>(by the game as it draws)</small></label>
-            </div>
-            <p class="note" id="groundNote"></p>
-            <h4>Download</h4>
-            <label class="check" title="Encode the baked ground pictures so they compress better"><input type="checkbox" id="smallerDownload"> Smaller download</label>
-            <p class="note" id="downloadNote"></p>
+            <p class="note">How the ground where textures meet is drawn, and a smaller download, are in the Export settings (Export to NWN).</p>
             <h4>View</h4>
             <div class="slider"><label for="skyClip">View distance</label> <output id="skyClipOut"></output>
                 <input type="range" id="skyClip" min="20" max="200" step="5"></div>
@@ -640,6 +632,62 @@
             <h2 id="settingsTitle">Area settings</h2>
             <div id="settingsBody" class="settingsbody"></div>
             <div class="dialog-buttons"><button type="submit" value="ok" id="settingsOk">OK</button><button type="submit" value="cancel" formnovalidate>Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="exportDialog" aria-labelledby="exportTitle">
+        <form method="dialog">
+            <h2 id="exportTitle">Export settings</h2>
+            <p class="note" id="exportFor"></p>
+            <div class="export-options">
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName1">
+                    <span class="export-name" id="exportName1">Ground where textures meet</span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportGround" value="baked"> Baked</label>
+                        <label><input type="radio" name="exportGround" value="blended"> Blended</label>
+                    </div>
+                    <p class="note" id="exportGroundNote"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName2">
+                    <span class="export-name" id="exportName2">Smaller download</span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportDownload" value="standard"> Off</label>
+                        <label><input type="radio" name="exportDownload" value="smaller"> On</label>
+                    </div>
+                    <p class="note" id="exportDownloadNote"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName3">
+                    <span class="export-name" id="exportName3">Scenery past the edge</span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportEdge" value="build"> Build it</label>
+                        <label><input type="radio" name="exportEdge" value="none"> None</label>
+                    </div>
+                    <p class="note" id="exportEdgeNote"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName4" id="exportTilesRow">
+                    <span class="export-name" id="exportName4">Imported tiles</span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportTiles" value="keep"> Keep untouched</label>
+                        <label><input type="radio" name="exportTiles" value="rebuild"> Rebuild all</label>
+                    </div>
+                    <p class="note" id="exportTilesNote"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName5">
+                    <span class="export-name" id="exportName5">Ground picture size</span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportPicture" value="256"> 256 px</label>
+                        <label><input type="radio" name="exportPicture" value="512"> 512 px</label>
+                        <label><input type="radio" name="exportPicture" value="1024"> 1024 px</label>
+                    </div>
+                    <p class="note" id="exportPictureNote"></p>
+                </div>
+            </div>
+            <p class="export-total" id="exportTotal" role="status" aria-live="polite"></p>
+            <p class="note" id="exportLast"></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" formnovalidate>Cancel</button>
+                <button type="submit" value="export" id="exportGo" class="primary">Export</button>
+            </div>
         </form>
     </dialog>
 

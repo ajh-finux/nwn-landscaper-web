@@ -120,6 +120,10 @@ export class Area {
         this.blend = new Uint16Array(this.nx * this.ny);
         // Light and fog (see atmosphere.js).
         this.atmosphere = defaultAtmosphere();
+        // What the export builds (exportsettings.js; null: the defaults, or an older save's ground and download in atmosphere),
+        // and what the last export measured (its hak's bytes, seconds and the settings it was made with).
+        this.export = null;
+        this.lastExport = null;
         // Bodies of water, each filled from sample (i, j) to `level`; and
         // each sample's water level from them (NaN: dry), as landscaper
         // floods them.
@@ -127,7 +131,7 @@ export class Area {
         // The samples that drop away into a chasm (1), as a mask in the heights' order; null: none. Their heights stay as they
         // were (filling a chasm in brings the ground back); what is drawn and exported is chasmFit's.
         this.chasm = null;
-        // Baked shadows' strength, 0 (none) to 1.
+        // Baked shadows' strength, 0 (none) to 1; null: the engine's default (an import's file sets none).
         this.shadow = 0.6;
         // Each tile's two main lights (the Light tool, lights.js): [light1, light2], rows of lightcolor.2da, tiles in rows from
         // the south, each west to east; null: all off (black).
@@ -919,6 +923,8 @@ export class Area {
             chasm: this.hasChasm() ? toBase64(this.chasm) : null,
             palette: this.palette,
             atmosphere: this.atmosphere,
+            ...(this.export && { export: this.export }),
+            ...(this.lastExport && { lastExport: this.lastExport }),
             water: this.water,
             shadow: this.shadow,
             lights: this.lightsForExport(),
@@ -952,7 +958,12 @@ export class Area {
             if (chasm.length === area.nx * area.ny) area.chasm = chasm;
         }
         if (o.atmosphere) area.atmosphere = o.atmosphere;
+        if (o.export && typeof o.export === 'object') area.export = o.export;
+        if (o.lastExport && typeof o.lastExport === 'object') area.lastExport = o.lastExport;
+        // (An import's file sets none: left unset, the engine bakes none on its rebuilt tiles, as the original tiles have none; a
+        // strength saved for it would rebuild every tile.)
         if (typeof o.shadow === 'number') area.shadow = o.shadow;
+        else if (area.palette.some(id => id.startsWith('@import:'))) area.shadow = null;
         if (validLights(o.lights, area.tiles * area.tilesY)) area.lights = o.lights;
         if (o.entrances) area.entrances = o.entrances;
         area.giveEntranceIds(o.entranceNextId);

@@ -45,6 +45,7 @@ const HEADER_FIELDS = [
     'tilesY',
     'palette',
     'atmosphere',
+    'export',
     'water',
     'shadow',
     'entrances',
@@ -186,6 +187,8 @@ export class CanvasArea extends Area {
      *  blocks. (Not Area.toJSON: it encodes the whole grid, 30 ms at 64 by 64, only to drop it.) */
     header() {
         const o = Object.fromEntries(HEADER_FIELDS.map(f => [f, this[f]]));
+        // (none set: no key, so a canvas saved before the Export dialog reads the same to publish)
+        if (o.export == null) delete o.export;
         o.lights = this.lightsForExport();
         const prefix = this.canvas.tagPrefix ? { tagPrefix: this.canvas.tagPrefix } : {};
         return {
