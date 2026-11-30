@@ -76,10 +76,10 @@ const clamp = (v, max) => Math.max(0, Math.min(max, v));
 
 // Automatic handles follow the centripetal Catmull–Rom tangent at each anchor.
 // Manually positioned handles are offsets, so moving an anchor carries its handles.
-export function handles(anchors, i, fill = false) {
+export function handles(anchors, i, closed = false) {
     const p = vec(anchors[i]),
-        prev = vec(anchors[fill ? (i + anchors.length - 1) % anchors.length : Math.max(0, i - 1)]),
-        next = vec(anchors[fill ? (i + 1) % anchors.length : Math.min(i + 1, anchors.length - 1)]);
+        prev = vec(anchors[closed ? (i + anchors.length - 1) % anchors.length : Math.max(0, i - 1)]),
+        next = vec(anchors[closed ? (i + 1) % anchors.length : Math.min(i + 1, anchors.length - 1)]);
     const a = Math.sqrt(prev.distanceTo(p)),
         b = Math.sqrt(next.distanceTo(p));
     const tangent = new Vector2();
@@ -89,33 +89,33 @@ export function handles(anchors, i, fill = false) {
     return { incoming: offset('incoming', -a / 3), outgoing: offset('outgoing', b / 3) };
 }
 
-function segment(anchors, i, fill = false) {
+function segment(anchors, i, closed = false) {
     const next = (i + 1) % anchors.length;
     return new CubicBezierCurve(
         vec(anchors[i]),
-        handles(anchors, i, fill).outgoing,
-        handles(anchors, next, fill).incoming,
+        handles(anchors, i, closed).outgoing,
+        handles(anchors, next, closed).incoming,
         vec(anchors[next]),
     );
 }
 
 /** Evaluate a cubic segment at its exact parameter, including the closing edge. */
-export function curvePoint(anchors, i, t, fill = false) {
-    return segment(anchors, i, fill).getPoint(t);
+export function curvePoint(anchors, i, t, closed = false) {
+    return segment(anchors, i, closed).getPoint(t);
 }
 
-export function sampleCurve(anchors, spacing, area, fill = false) {
+export function sampleCurve(anchors, spacing, area, closed = false) {
     if (!anchors.length) return [];
     const points = [{ x: anchors[0].x, y: anchors[0].y, segment: 0, t: 0 }];
-    for (let i = 0; i < anchors.length - (fill ? 0 : 1); i++) {
-        const c = segment(anchors, i, fill);
+    for (let i = 0; i < anchors.length - (closed ? 0 : 1); i++) {
+        const c = segment(anchors, i, closed);
         // A cubic's derivative is a blend of three times its control-polygon edges.
         const longest = Math.max(c.v0.distanceTo(c.v1), c.v1.distanceTo(c.v2), c.v2.distanceTo(c.v3));
         const steps = Math.max(1, Math.ceil((3 * longest) / spacing));
         if (points.length + steps > 16384) throw new Error('Curve too long. Use a shorter section.');
         for (let j = 1; j <= steps; j++) {
             const p = c.getPoint(j / steps);
-            points.push({ x: fill ? p.x : clamp(p.x, area.sizeX), y: fill ? p.y : clamp(p.y, area.sizeY), segment: i, t: j / steps });
+            points.push({ x: closed ? p.x : clamp(p.x, area.sizeX), y: closed ? p.y : clamp(p.y, area.sizeY), segment: i, t: j / steps });
         }
     }
     return points;
@@ -124,10 +124,10 @@ export function sampleCurve(anchors, spacing, area, fill = false) {
 const offset = (p, origin) => ({ x: p.x - origin.x, y: p.y - origin.y });
 
 // de Casteljau subdivision inserts an anchor without moving the existing path.
-export function insertAnchor(anchors, i, t, fill = false) {
-    const c = segment(anchors, i, fill);
+export function insertAnchor(anchors, i, t, closed = false) {
+    const c = segment(anchors, i, closed);
     const fixed = anchors.map((p, k) => {
-        const h = handles(anchors, k, fill);
+        const h = handles(anchors, k, closed);
         return { x: p.x, y: p.y, incoming: offset(h.incoming, p), outgoing: offset(h.outgoing, p) };
     });
     const a = c.v0.clone().lerp(c.v1, t),
@@ -144,11 +144,11 @@ export function insertAnchor(anchors, i, t, fill = false) {
 
 const identifier = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id);
 const between = (n, low, high) => Number.isFinite(n) && n >= low && n <= high;
-export function validateAnchors(a, anchors, fill = false) {
-    const min = fill ? 3 : 2,
-        max = fill ? MAX_FILL_ANCHORS : MAX_ANCHORS;
+export function validateAnchors(a, anchors, closed = false) {
+    const min = closed ? 3 : 2,
+        max = closed ? MAX_FILL_ANCHORS : MAX_ANCHORS;
     if (!Array.isArray(anchors) || anchors.length < min || anchors.length > max)
-        throw new Error(`A ${fill ? 'filled shape' : 'curve'} needs ${min}–${max} anchors`);
+        throw new Error(`A ${closed ? 'closed shape' : 'curve'} needs ${min}–${max} anchors`);
     return anchors.map(p => {
         if (!between(p?.x, 0, a.sizeX) || !between(p?.y, 0, a.sizeY)) throw new Error('Curve anchor outside the area');
         const out = { x: p.x, y: p.y };
@@ -280,6 +280,19 @@ export function filledSamples(a, anchors, outline = filledOutline(a, anchors)) {
     return covered;
 }
 
+/** The exact road footprint used by both the local preview and the host. */
+export function roadSamples(a, anchors, radius, strength, closed = false) {
+    if (closed) filledOutline(a, anchors);
+    const covered = new Set();
+    const core = paintRadius(radius, strength);
+    const points = sampleCurve(anchors, Math.min(2.5, core), a, closed);
+    if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000)
+        throw new Error('Curve too large. Use a shorter or narrower section.');
+    for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
+    if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
+    return covered;
+}
+
 // One compact shared brush command produces one global undo step. All work and
 // validation finish before touching the host's palette, material grid or records.
 export function prepareCurve(a, c, textureIndex) {
@@ -296,12 +309,15 @@ export function prepareCurve(a, c, textureIndex) {
     if (!old && a.paintCurves.length >= 128) throw new Error('This area already has 128 editable curves');
     if (c.curve.fill !== undefined && c.curve.fill !== true) throw new Error('Invalid curve fill mode');
     if ((deleting || repainting) && c.curve.fill !== undefined) throw new Error('Unexpected fill mode for saved footprint action');
-    const fill = c.curve.fill === true;
+    if (c.curve.closed !== undefined && c.curve.closed !== true) throw new Error('Invalid curve closure');
+    if ((deleting || repainting) && c.curve.closed !== undefined) throw new Error('Unexpected closure for saved footprint action');
+    const fill = c.curve.fill === true,
+        closed = fill || c.curve.closed === true;
     const radius = fill ? 1 : c.radius,
         strength = fill ? 1 : c.strength;
-    if (old && !deleting && !repainting && !!old.fill !== fill)
-        throw new Error('Cannot change a saved curve between road and filled shape');
-    const anchors = deleting || repainting ? [] : validateAnchors(a, c.curve.anchors, fill);
+    if (old && !deleting && !repainting && (!!old.fill !== fill || !!(old.fill || old.closed) !== closed))
+        throw new Error('Cannot change a saved curve between open road, closed outline and filled shape');
+    const anchors = deleting || repainting ? [] : validateAnchors(a, c.curve.anchors, closed);
     if (
         !deleting &&
         !repainting &&
@@ -312,17 +328,8 @@ export function prepareCurve(a, c, textureIndex) {
         JSON.stringify(old.anchors) === JSON.stringify(anchors)
     )
         return Object.assign(() => {}, { noop: true });
-    const covered = new Set();
-    if (!deleting && !repainting && fill) {
-        for (const k of filledSamples(a, anchors)) covered.add(k);
-    } else if (!deleting && !repainting) {
-        const core = paintRadius(radius, strength);
-        const points = sampleCurve(anchors, Math.min(2.5, core), a);
-        if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000)
-            throw new Error('Curve too large. Use a shorter or narrower section.');
-        for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
-        if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
-    }
+    const covered =
+        deleting || repainting ? new Set() : fill ? filledSamples(a, anchors) : roadSamples(a, anchors, radius, strength, closed);
     if (old && !Array.isArray(old.runs)) throw new Error('Invalid saved curve footprint');
     const affected = new Set(covered),
         previous = new Map(),
@@ -459,7 +466,7 @@ export function prepareCurve(a, c, textureIndex) {
             version,
             ...(old?.name ? { name: old.name } : {}),
             anchors,
-            ...(fill ? { fill: true } : {}),
+            ...(fill ? { fill: true } : closed ? { closed: true } : {}),
             radius,
             strength,
             texture: c.texture,
