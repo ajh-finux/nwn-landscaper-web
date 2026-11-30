@@ -17,7 +17,7 @@ import { exportBlocked } from './missing.js';
 import { blendForSave } from './blend.js';
 import { pieceOf } from './canvaspub.js';
 import { askExportSettings } from './exportdialog.js';
-import { lastFrom, rememberKept, saveSettings, settingsOf } from './exportsettings.js';
+import { bandSent, lastFrom, rememberKept, saveSettings, settingsOf } from './exportsettings.js';
 
 /** What app.js gives this file (initExport): `area()`, `readOnly()`, `view`, `saveSoon()` and `flushSave()`. */
 let ctx = null;
@@ -31,7 +31,8 @@ export function areaRequest() {
     if (a.canvas) throw new Error('A canvas is exported and checked by its pieces, once it is cut into areas.');
     // With a band, its grids (the area's in their middle): the engine's halo, drawn past the edge in the game. The chasm and the
     // water stay in the area's own samples; the engine moves them into the larger grid.
-    const band = a.band;
+    // (An import's band left as it came stays out: bandSent.)
+    const band = bandSent(a);
     band?.sync(a);
     const extra = new TextEncoder().encode(
         JSON.stringify({

@@ -71,7 +71,7 @@ export class Band {
      *  third of a second, too long for every autosave. */
     untouched(area) {
         const f = this.first;
-        if (!f || !this.same(f.made, area)) return false;
+        if (!f?.from || !this.same(f.made, area)) return false;
         const now = Band.seed(area),
             was = f.from;
         for (let j = 0, k = 0; j < this.ny; j++)
@@ -85,6 +85,12 @@ export class Band {
                 )
                     return false;
         return true;
+    }
+
+    /** Whether anyone shaped the band: its samples are no longer what its first fill made (the area's edge may have changed
+     *  since). A band read from a save is shaped unless the save says it was still its fill. */
+    shaped(area) {
+        return !this.first || !this.same(this.first.made, area);
     }
 
     /** Eases the band's heights along the edge: each ring of samples round the area (those as far out as each other) averaged
@@ -297,19 +303,43 @@ export class Band {
             high = Math.max(high, this.heights[k]);
         }
         const base = Math.round((low + high) / 2);
+        // (Still the first fill, of an edge changed since: an import's export goes on leaving it out, as Band.shaped says.)
+        const filled = this.shaped(area) ? {} : { filled: true };
         // (Ground more than 320 m from the middle of its range, or not a number, keeps every bit, as before: centimetres are
         // 16 bits.)
         if (!(Math.max(high - base, base - low) < 320)) {
-            const o = { n: this.n, heights: toBase64(new Uint8Array(this.heights.buffer.slice(0))), materials: toBase64(this.materials) };
+            const o = {
+                n: this.n,
+                heights: toBase64(new Uint8Array(this.heights.buffer.slice(0))),
+                materials: toBase64(this.materials),
+                ...filled,
+            };
             const blend = blendForSave(this.blend);
             if (blend) o.blend = blend;
             return o;
         }
         const cm = Int16Array.from(own, k => Math.round((this.heights[k] - base) * CM));
-        const o = { n: this.n, base, cm: toBase64(new Uint8Array(cm.buffer)), own: toBase64(materials) };
+        const o = { n: this.n, base, cm: toBase64(new Uint8Array(cm.buffer)), own: toBase64(materials), ...filled };
         const blend = blendForSave(Uint16Array.from(own, k => this.blend[k]));
         if (blend) o.blend = blend;
         return o;
+    }
+
+    /** Read from save `o`: remembers its samples as its first fill's when the save says they were (toJSON's `filled`). */
+    filledIf(o) {
+        if (o.filled === true) {
+            this.first = {
+                made: {
+                    nx: this.nx,
+                    ny: this.ny,
+                    heights: this.heights.slice(),
+                    materials: this.materials.slice(),
+                    blend: this.blend.slice(),
+                },
+                from: null,
+            };
+        }
+        return this;
     }
 
     /** The band saved as `o` round `area`; null when it doesn't fit the area (another size). */
@@ -330,7 +360,7 @@ export class Band {
                         if (blend) b.blend[k] = blend[x];
                         b.materials[k] = materials[x++];
                     }
-            return b;
+            return b.filledIf(o);
         }
         if (typeof o.heights !== 'string') return null;
         const heights = new Float32Array(fromBase64(o.heights).buffer);
@@ -341,6 +371,6 @@ export class Band {
         const blend = blendFromSave(o.blend, b.nx * b.ny, area.palette.length);
         if (blend) b.blend = blend;
         b.legacy = true;
-        return b;
+        return b.filledIf(o);
     }
 }
