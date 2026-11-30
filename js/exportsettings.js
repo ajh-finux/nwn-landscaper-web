@@ -247,10 +247,10 @@ export function costs(f, s, last = null) {
               'and about twice as long at 1024 px.';
     // Trees as placeables (the engine's rule: an object over 4 m tall inside the area; measured 2026-11-30 on the showcases).
     out.trees =
-        'On: each tree (an object over 4 m tall) is a static placeable the game draws from its own model, about 2 KB of module, ' +
-        "instead of a copy in every tile it stands over. Its shadow and footprint stay. With blended ground the vale showcase's hak went " +
-        "from 53 to 29 MB and the forest's from 268 to 188 MB. A placeable tree can look a little lighter than a baked one, and a dense forest " +
-        'may draw slower. Trees past the edge stay baked.';
+        'On: each tree (an object over 4 m tall) is a placeable the game draws from its own model, about 2.4 KB of module, ' +
+        'instead of a copy in every tile it stands over. Its shadow, footprint and shade under other crowns stay. With blended ground the ' +
+        "vale showcase's hak went from 53 to 29 MB and the forest's from 268 to 188 MB. Unlike a baked crown, a placeable tree isn't cut " +
+        'away between the camera and the player, and a dense forest may draw slower. Trees past the edge stay baked.';
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {
