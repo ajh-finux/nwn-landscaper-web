@@ -14,12 +14,17 @@ export const DEFAULTS = Object.freeze({ ground: 'baked', download: 'standard', e
 export const PICTURES = [256, 512, 1024];
 
 const MB = 1024 * 1024;
-/** A forest's objects within 25 m past its edge, drawn there as their own models: 72 MB of lsforest's 329 MB hak for its 1681. */
-export const EDGE_OBJECT_BYTES = Math.round((72 * MB) / 1681);
-/** The band's ground past the edge, a metre of the area's edge, baked and blended: the grassland showcase's (lsplains, 640 m of
- *  edge, nothing standing on its band) was 7.9 MB of its 52.6 MB hak baked, and about 3.9 MB blended. */
-export const EDGE_GROUND_BYTES_PER_M = 12_900;
-export const EDGE_BLENDED_BYTES_PER_M = 6_100;
+/** A forest's objects within 25 m past its edge, drawn there as their own models: lsforest's edge was 75 MB of its 287 MB hak
+ *  (measured 2026-11-29), 67 MB of it beside its ground, for its 1671. */
+export const EDGE_OBJECT_BYTES = Math.round((67.2 * MB) / 1671);
+/** The band's ground past the edge, a square metre of it, baked and blended: the grassland showcase's (lsplains, 640 m of edge,
+ *  its band 42,000 m², nothing standing on it) was 7.9 MB of its 52.6 MB hak baked, and 3.3 MB blended (measured 2026-11-29). */
+export const EDGE_GROUND_BYTES_PER_M2 = 197;
+export const EDGE_BLENDED_BYTES_PER_M2 = 83;
+/** How far the band reaches past the edge (the editor's 80 samples of 0.625 m), in metres. */
+const BAND = 50;
+/** The band's square metres round an area or piece `w` by `h` metres: its sides and its corners. */
+const bandOf = (w, h) => 2 * (w + h) * BAND + 4 * BAND * BAND;
 /** An imported tile rebuilt as the Landscaper's own rather than kept: Lake Dantuc's 140 tiles took 56.8 MB rebuilt, 2.3 kept. */
 export const REBUILT_TILE_BYTES = Math.round(((56.8 - 2.3) * MB) / 140);
 /** How far past the edge an object is drawn as its own model; farther, as a card. */
@@ -87,31 +92,39 @@ export function factsOf(area, kept = null) {
         imported,
         near,
         far,
-        // (a canvas's pieces each have an edge: its outer one and the cuts between them)
-        edgeMetres: area.enclosed()
+        // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
+        edgeArea: area.enclosed()
             ? 0
             : area.canvas?.pieces?.length
-              ? area.canvas.pieces.reduce((n, p) => n + 20 * (p.w + p.h), 0)
-              : 2 * (area.sizeX + area.sizeY),
+              ? area.canvas.pieces.reduce((n, p) => n + bandOf(10 * p.w, 10 * p.h), 0)
+              : bandOf(area.sizeX, area.sizeY),
         canvas: !!area.canvas,
         import: isImport(area),
         kept,
     };
 }
 
+/** An import's tiles with imported ground that settings `s` bake: the rebuilt ones. Kept tiles stay the original tileset's,
+ *  with nothing in the hak; before a path check has counted them, every one is taken as kept, as a fresh import's are. */
+export function bakedImported(f, s) {
+    return s.tiles === 'rebuild' ? f.imported : Math.max(0, f.imported - untouched(f));
+}
+// (a kept tile is one with imported ground)
+const untouched = f => Math.min(f.kept ?? f.imported, f.imported);
+
 /** The hak's parts settings `s` change, in bytes, for an area of facts `f`: its baked pictures, blend maps, edge and rebuilt
- *  imported tiles. */
+ *  imported tiles (their models and walkmeshes; their pictures are in `pictures`). */
 export function parts(f, s) {
     const scale = (s.picture / 512) ** 2;
-    const bakedTiles = (s.ground === 'blended' ? 0 : f.mixed) + f.imported;
+    const bakedTiles = (s.ground === 'blended' ? 0 : f.mixed) + bakedImported(f, s);
     return {
         pictures: bakedTiles * BAKED_BYTES * scale,
         maps: s.ground === 'blended' ? (f.mixed + f.many) * MAP_BYTES : 0,
         edge:
-            s.edge === 'none' || !f.edgeMetres
+            s.edge === 'none' || !f.edgeArea
                 ? 0
-                : f.edgeMetres * (s.ground === 'blended' ? EDGE_BLENDED_BYTES_PER_M : EDGE_GROUND_BYTES_PER_M) + f.near * EDGE_OBJECT_BYTES,
-        rebuilt: f.import && s.tiles === 'rebuild' ? (f.kept ?? 0) * REBUILT_TILE_BYTES : 0,
+                : f.edgeArea * (s.ground === 'blended' ? EDGE_BLENDED_BYTES_PER_M2 : EDGE_GROUND_BYTES_PER_M2) + f.near * EDGE_OBJECT_BYTES,
+        rebuilt: f.import && s.tiles === 'rebuild' ? untouched(f) * (REBUILT_TILE_BYTES - BAKED_BYTES) : 0,
     };
 }
 
@@ -127,15 +140,16 @@ export function costs(f, s, last = null) {
     const p = parts(f, s);
     const out = {};
     // Ground where textures meet.
-    const keptBaked = f.imported
-        ? ` ${plural(f.imported, 'tile')} with imported ground stay${f.imported === 1 ? 's' : ''} baked either way.`
+    const baking = bakedImported(f, s);
+    const keptBaked = baking
+        ? ` ${plural(baking, 'rebuilt tile')} with imported ground stay${baking === 1 ? 's' : ''} baked either way.`
         : '';
     if (f.mixed === 0) out.ground = `No tile here mixes textures, so both ways export the same.${keptBaked}`;
     else {
         const baked = parts(f, { ...s, ground: 'baked' }),
             blend = parts(f, { ...s, ground: 'blended' });
         // (the edge's ground pictures too, when it is built: blended, they shrink as well)
-        const edged = s.edge === 'build' && f.edgeMetres > 0;
+        const edged = s.edge === 'build' && f.edgeArea > 0;
         const where = edged ? ' here and past the edge' : '';
         out.ground =
             `${plural(f.mixed, 'tile')} here mix${f.mixed === 1 ? 'es' : ''} textures. Baked: about ` +
@@ -146,18 +160,19 @@ export function costs(f, s, last = null) {
     }
     // Smaller download.
     out.download =
-        p.pictures === 0
+        // (baked ground past the edge is pictures too: a kept import's only ones)
+        p.pictures === 0 && (s.ground === 'blended' || p.edge === 0)
             ? 'Nothing here is baked into a picture, so there is nothing to make smaller.'
             : `Players download about 7 to 10 % less of the hak; the hak stays the same size. The export takes about 13 to 16 % longer, ` +
               'and the ground is a little softer up close (measured on the grassland and canyon showcases).';
     // Scenery past the edge.
-    if (!f.edgeMetres) out.edge = 'A cave or an interior has no scenery past its edge, so both ways export the same.';
+    if (!f.edgeArea) out.edge = 'A cave or an interior has no scenery past its edge, so both ways export the same.';
     else {
         const edge = parts(f, { ...s, edge: 'build' }).edge;
         const objects = f.near + f.far ? ` with ${plural(f.near + f.far, 'object')} on the band (${f.near} within 25 m)` : '';
         out.edge =
             `Built: about ${size(edge)} of the hak${objects}. None: the game shows nothing past the edge but the fog colour. ` +
-            `In a forest it was about a fifth of the hak (72 of 329 MB).${f.canvas ? ' None also leaves out the neighbouring pieces past each cut.' : ''}`;
+            `In a forest it was about a quarter of the hak (75 of 287 MB).${f.canvas ? ' None also leaves out the neighbouring pieces past each cut.' : ''}`;
     }
     // Imported tiles.
     if (!f.import) out.tiles = null;

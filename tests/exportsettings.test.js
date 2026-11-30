@@ -79,7 +79,10 @@ test("the ground's and the picture size's costs follow the tiles that mix textur
     // Without the edge: the tiles' pictures and maps alone; with it, its ground pictures too, which blending shrinks as well.
     const alone = S.costs(f, { ...S.DEFAULTS, edge: 'none' });
     assert.match(alone.ground, /^2 tiles here mix textures\. Baked: about 341 KB of pictures\. Blended: about 32 KB,/);
-    assert.match(c.ground, /^2 tiles here mix textures\. Baked: about 2\.1 MB of pictures here and past the edge\. Blended: about 866 KB,/);
+    assert.match(
+        c.ground,
+        /^2 tiles here mix textures\. Baked: about 3\.5 MB of pictures here and past the edge\. Blended: about 1\.4 MB,/,
+    );
     assert.match(c.ground, /a tenth to a third fewer frames where textures meet \(measured on a GTX 1050 and an Intel Iris Plus/);
     // The pictures scale with their pixels.
     assert.match(c.picture, /^Pictures here: about 85 KB at 256 px, 341 KB at 512 px, 1\.3 MB at 1024 px\./);
@@ -93,24 +96,29 @@ test("the ground's and the picture size's costs follow the tiles that mix textur
     assert.match(S.costs(f, S.DEFAULTS).download, /about 7 to 10 % less .+ about 13 to 16 % longer/);
     // No mixed tile: both ways the same.
     assert.match(S.costs(S.factsOf(painted()), S.DEFAULTS).ground, /^No tile here mixes textures/);
-    // Imported ground stays baked either way.
+    // Imported ground rebuilt stays baked either way; kept, it is the original tileset's, nothing baked (a fresh import's
+    // every tile until a path check counts them).
     const imp = S.factsOf(painted(['@import:bay1', 54, 60, 21, 27]));
-    assert.match(S.costs(imp, blended).ground, /1 tile with imported ground stays baked either way/);
+    assert.match(S.costs(imp, { ...blended, tiles: 'rebuild' }).ground, /1 rebuilt tile with imported ground stays baked either way/);
+    assert.doesNotMatch(S.costs(imp, blended).ground, /imported ground/);
+    assert.equal(S.parts(imp, S.DEFAULTS).pictures, 0);
+    assert.match(S.costs(imp, S.DEFAULTS).picture, /Nothing here is baked/);
+    assert.equal(S.parts({ ...imp, kept: 0 }, S.DEFAULTS).pictures, BAKED_BYTES, 'changed: rebuilt, so baked');
 });
 
 test('the edge costs its band and the objects on it; a cave has none', () => {
     const a = Area.create('ee', 4, 'flat', 5, 3);
     a.objects.push({ id: 1, model: 'tree', x: -10, y: 5 }, { id: 2, model: 'tree', x: 70, y: 15 }, { id: 3, model: 'tree', x: 5, y: 5 });
     const f = S.factsOf(a);
-    assert.deepEqual([f.near, f.far, f.edgeMetres], [1, 1, 140]);
-    assert.equal(S.parts(f, S.DEFAULTS).edge, 140 * S.EDGE_GROUND_BYTES_PER_M + S.EDGE_OBJECT_BYTES);
+    assert.deepEqual([f.near, f.far, f.edgeArea], [1, 1, 140 * 50 + 4 * 50 * 50]);
+    assert.equal(S.parts(f, S.DEFAULTS).edge, f.edgeArea * S.EDGE_GROUND_BYTES_PER_M2 + S.EDGE_OBJECT_BYTES);
     assert.equal(S.parts(f, { ...S.DEFAULTS, edge: 'none' }).edge, 0);
     assert.match(S.costs(f, S.DEFAULTS).edge, /^Built: about .+ with 2 objects on the band \(1 within 25 m\)\. None:/);
-    assert.match(S.costs(f, S.DEFAULTS).edge, /72 of 329 MB/);
+    assert.match(S.costs(f, S.DEFAULTS).edge, /75 of 287 MB/);
     const cave = Area.create('cv', 4, 'flat', 5, 3);
     cave.kind = 'underground';
     cave.roof = 6;
-    assert.equal(S.factsOf(cave).edgeMetres, 0);
+    assert.equal(S.factsOf(cave).edgeArea, 0);
     assert.match(S.costs(S.factsOf(cave), S.DEFAULTS).edge, /has no scenery past its edge/);
 });
 
@@ -127,7 +135,10 @@ test("an import's untouched tiles: kept add nothing, rebuilt about Lake Dantuc's
     S.rememberKept(a, { original: { tileset: 'wsf10', kept: 10, rebuilt: 2 } });
     const f = S.factsOf(a, S.keptOf(a));
     assert.equal(f.kept, 10);
-    assert.equal(S.parts(f, { ...S.DEFAULTS, tiles: 'rebuild' }).rebuilt, 10 * S.REBUILT_TILE_BYTES);
+    // Rebuilt, a kept tile (one with imported ground) costs Lake Dantuc's measure, its picture included.
+    const rebuild = S.parts(f, { ...S.DEFAULTS, tiles: 'rebuild' }),
+        keep = S.parts(f, S.DEFAULTS);
+    assert.equal(rebuild.pictures + rebuild.rebuilt - keep.pictures - keep.rebuilt, f.imported * S.REBUILT_TILE_BYTES);
     assert.match(S.costs(f, S.DEFAULTS).tiles, /^10 untouched tiles: kept, nothing in the hak; rebuilt, about 3\.9 MB more/);
 });
 
@@ -137,7 +148,7 @@ test("the whole hak's estimate starts from the last export's, and the last expor
     const last = { hakBytes: 10_000_000, seconds: 75, settings: { ...S.DEFAULTS } };
     assert.equal(S.costs(f, S.DEFAULTS, last).hak, 10_000_000);
     const blended = S.costs(f, { ...S.DEFAULTS, ground: 'blended' }, last).hak;
-    const edge = 140 * (S.EDGE_GROUND_BYTES_PER_M - S.EDGE_BLENDED_BYTES_PER_M);
+    const edge = f.edgeArea * (S.EDGE_GROUND_BYTES_PER_M2 - S.EDGE_BLENDED_BYTES_PER_M2);
     assert.equal(blended, 10_000_000 - 2 * BAKED_BYTES + 2 * MAP_BYTES - edge);
     assert.equal(S.lastLine(null), '');
     assert.equal(S.lastLine(last), 'Last export: hak 9.5 MB, took 1 min 15 s.');

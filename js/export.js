@@ -19,7 +19,7 @@ import { pieceOf } from './canvaspub.js';
 import { askExportSettings } from './exportdialog.js';
 import { lastFrom, rememberKept, saveSettings, settingsOf } from './exportsettings.js';
 
-/** What app.js gives this file (initExport): `area()`, `readOnly()`, `view` and `saveSoon()`. */
+/** What app.js gives this file (initExport): `area()`, `readOnly()`, `view`, `saveSoon()` and `flushSave()`. */
 let ctx = null;
 
 /** The area open, as landscaper serve takes it: the query string has its name and simple settings (tiles, shadow, kind, roof,
@@ -59,7 +59,8 @@ export function areaRequest() {
     body.set(heights);
     body.set(paint, heights.byteLength);
     body.set(extra, heights.byteLength + paint.byteLength);
-    const query = new URLSearchParams({ name: a.name, tiles: a.tiles, tilesY: a.tilesY, shadow: a.shadow });
+    const query = new URLSearchParams({ name: a.name, tiles: a.tiles, tilesY: a.tilesY });
+    if (a.shadow != null) query.set('shadow', a.shadow);
     if (band) query.set('halo', band.n);
     if (a.enclosed()) {
         query.set('kind', a.kind);
