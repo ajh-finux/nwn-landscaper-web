@@ -164,3 +164,31 @@ test("the whole hak's estimate starts from the last export's, and the last expor
     assert.equal(S.duration(42.4), '42 s');
     assert.equal(S.duration(180), '3 min');
 });
+
+test('an import keeps its original border unless its edge scenery is rebuilt, which sends its band and rebuilds its edge tiles', () => {
+    const a = painted(['@import:bay1', 0, 64, 0, 48]);
+    assert.ok(a.band, 'a surface area has a band');
+    assert.equal(S.settingsOf(a).edge, 'original', "an import's default");
+    assert.equal(S.bandSent(a), null, 'its band as it came stays out');
+    const f = S.factsOf(a);
+    assert.equal(f.bandLeft, true);
+    assert.equal(f.edgeTiles, 4 + 4 + 3 + 3 - 4);
+    const s = S.settingsOf(a);
+    assert.equal(S.parts(f, s).edge, S.BORDER_BYTES, 'the original edge table alone');
+    assert.equal(S.parts(f, { ...s, edge: 'none' }).edge, 0);
+    const rebuilt = S.parts(f, { ...s, edge: 'build' }).edge;
+    assert.equal(rebuilt, f.edgeArea * S.EDGE_GROUND_BYTES_PER_M2 + f.edgeTiles * S.REBUILT_TILE_BYTES, 'its band and its edge tiles');
+    assert.match(S.costs(f, s).edge, /^Original border: .+ about 12 KB.+ Rebuilt: about .+ MB, the 10 tiles along the edge .+ None:/);
+    // Rebuilt: the band goes.
+    S.saveSettings(a, { ...s, edge: 'build' });
+    assert.equal(S.bandSent(a), a.band);
+    // A shaped band goes either way, and the note says the border can't be kept.
+    S.saveSettings(a, s);
+    a.objects.push({ id: 9, model: 'tree', x: -5, y: 5 });
+    assert.equal(S.bandSent(a), a.band);
+    assert.match(S.costs(S.factsOf(a), s).edge, /^Built: .+the original border can't be kept/);
+    // Not an import: no original border to keep.
+    const plain = painted();
+    plain.export = { edge: 'original' };
+    assert.equal(S.settingsOf(plain).edge, 'build');
+});
