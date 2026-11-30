@@ -31,7 +31,7 @@ const bandOf = (w, h) => 2 * (w + h) * BAND + 4 * BAND * BAND;
  *  232 about 12 KB: Lake Dantuc's hak 2.0 MB with it, 25.9 MB with the edge scenery rebuilt; measured 2026-11-30). */
 export const BORDER_BYTES = 12 * 1024;
 /** An imported tile rebuilt as the Landscaper's own rather than kept: Lake Dantuc's 140 tiles took 56.8 MB rebuilt, 2.3 kept;
- *  about 53.3 with the engine's thinner walkmesh and ground (its rebuilt export 55.4 to 51.9 MB, measured 2026-11-30). */
+ *  about 53.3 with the engine's thinner walkmesh and ground (nwn-landscaper #190) (its rebuilt export 55.4 to 51.9 MB, measured 2026-11-30). */
 export const REBUILT_TILE_BYTES = Math.round(((53.3 - 2.3) * MB) / 140);
 /** How far past the edge an object is drawn as its own model; farther, as a card. */
 const NEAR = 25;
