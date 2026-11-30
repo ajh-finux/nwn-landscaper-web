@@ -15,7 +15,7 @@ export const DEFAULTS = Object.freeze({
     edge: 'build',
     tiles: 'keep',
     picture: 512,
-    trees: 'baked',
+    trees: 'placeables',
 });
 /** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
 export const IMPORT_EDGE = 'original';
@@ -251,7 +251,8 @@ export function costs(f, s, last = null) {
         'On: each tree (an object over 4 m tall) is a placeable the game draws from its own model, about 2.4 KB of module, ' +
         'instead of a copy in every tile it stands over. Its shadow, footprint and shade under other crowns stay. With blended ground the ' +
         "vale showcase's hak went from 53 to 29 MB and the forest's from 268 to 188 MB. Unlike a baked crown, a placeable tree isn't cut " +
-        'away between the camera and the player, and a dense forest may draw slower. Trees past the edge stay baked.';
+        'away between the camera and the player. On a GTX 1050 the vale and grassland drew as fast as baked, the dense forest about ' +
+        '16% slower (80 to 67 frames a second). Trees past the edge stay baked.';
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {
