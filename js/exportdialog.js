@@ -46,7 +46,7 @@ export function askExportSettings(area) {
         for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === String(s[key]);
     $('exportTilesRow').hidden = !f.import;
     $('exportFor').textContent = area.canvas
-        ? `For ${area.name}'s every piece. The canvas keeps these choices.`
+        ? `For every piece of ${area.name}. The canvas keeps these choices.`
         : `For ${area.name}. The area keeps these choices, so Enter exports the same way next time.`;
     const last = area.lastExport ?? null;
     $('exportLast').textContent = lastLine(last);
