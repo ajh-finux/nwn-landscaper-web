@@ -10,6 +10,7 @@
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
 import { $ } from './dom.js';
+import { edit } from './edits.js';
 
 const PVP = [
     [0, 'No PvP'],
@@ -155,8 +156,7 @@ export function openSettings(area, template, lists, onSave) {
         // An empty name keeps the original's (and a new area's own).
         if (!out.name) delete out.name;
         if (varsChanged || area.settings) out.vars = vars.filter(v => v.name?.trim());
-        area.beginStroke();
-        area.settings = out;
+        edit(area, { type: 'set', changes: [{ path: ['settings'], value: out }] });
         onSave?.();
     };
     dlg.showModal();

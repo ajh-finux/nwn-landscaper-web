@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 // The Scatter tool: a mix of placeables, picked in its panel, strewn under the brush at a density and a range of sizes (Shift
-// clears them). The stroke itself is strokes.js's; this file stamps it.
+// clears them). The stroke itself is strokes.js's; this file makes its edit, which commands.js applies.
 
 import { $, say } from './dom.js';
-import { QUICK, models, modelResults, fillSources, searchSoon, appearanceOf, groundUnder } from './place.js';
+import { QUICK, models, modelResults, fillSources, searchSoon, appearanceOf } from './place.js';
 import { GROUPS } from './models.js';
-import { basePoints } from './footing.js';
+import { baseOf, firmUnder } from './footing.js';
+import { edit } from './edits.js';
 import { carryOutward, REACH } from './carry.js';
 import { saveSoon } from './save.js';
 
@@ -37,58 +38,37 @@ function markMix() {
     for (const b of $('scatterResults').children) b.classList.toggle('active', scatterMix.has(b.dataset.model));
 }
 
-/** Whether the ground under object `o`'s base suits it: walkable and dry at every corner and the middle, not only under its
- *  origin (a bush at a lake's edge stood in the water). On the band, its own slopes and water. */
+/** Whether the ground under object `o`'s base suits it (footing.js firmUnder), from its model's `flat`. */
 export function groundSuits(area, o, flat) {
-    return basePoints(o, flat).every(([x, y]) => area.firmAt(x, y));
+    return firmUnder(area, o, baseOf(flat));
 }
 
-/** A few tries a frame at a random point in the brush; a try is kept when
- *  no object is nearer than the density's spacing and the ground suits.
- *  (Synchronous, with the mix's models loaded when the stroke began: each
- *  object is in before the next try checks the spacing.) */
-export function scatterStamp(p, radius, s) {
-    if (s.erase) {
-        const gone = new Set(ctx.area().objects.filter(o => Math.hypot(o.x - p.x, o.y - p.y) <= radius));
-        if (gone.size) {
-            ctx.area().objects = ctx.area().objects.filter(o => !gone.has(o));
-            ctx.view.removeObjects(gone);
-        }
-        return;
-    }
-    const mix = s.flats;
-    if (!mix?.length) return;
-    const spacing = Math.sqrt(100 / +$('scatterDensity').value);
-    const lo = Math.min(+$('scatterMin').value, +$('scatterMax').value),
-        hi = Math.max(+$('scatterMin').value, +$('scatterMax').value);
-    for (let k = 0; k < 4; k++) {
-        const a = Math.random() * Math.PI * 2,
-            d = radius * Math.sqrt(Math.random());
-        const x = p.x + Math.cos(a) * d,
-            y = p.y + Math.sin(a) * d;
-        // (On the band too, where it has one: scenery past the edge.)
-        if (!ctx.area().onGround(x, y, 0.5)) continue;
-        if (ctx.area().objects.some(o => Math.hypot(o.x - x, o.y - y) < spacing)) continue;
-        const [model, flat] = mix[Math.floor(Math.random() * mix.length)];
-        const bearing = Math.random() * Math.PI * 2,
-            scale = lo + Math.random() * (hi - lo);
-        if ($('scatterSteep').checked && !groundSuits(ctx.area(), { x, y, bearing, scale }, flat)) continue;
-        const o = {
-            id: ctx.area().nextObjectId++,
-            model,
-            appearance: appearanceOf(model),
-            x,
-            y,
-            z: 0,
-            bearing,
-            scale,
-            solid: $('scatterSolid').checked,
-            baked: true,
-        };
-        o.z = groundUnder(o, flat);
-        ctx.area().objects.push(o);
-        ctx.view.addObject(o);
-    }
+/** The edit a scatter stroke makes (commands.js), from the panel: Shift's `erase`, or the mix's models (`flats`: [model, flat]
+ *  read when the stroke began, each object in before the next try checks the spacing), at the panel's density and sizes. */
+export function scatterCommand(erase, flats, radius) {
+    return {
+        type: 'stroke',
+        tool: 'scatter',
+        radius,
+        erase,
+        seed: newSeed(),
+        density: +$('scatterDensity').value,
+        min: +$('scatterMin').value,
+        max: +$('scatterMax').value,
+        steep: $('scatterSteep').checked,
+        solid: $('scatterSolid').checked,
+        models: flats.map(([model, flat]) => ({ model, appearance: appearanceOf(model), base: baseOf(flat) })),
+        points: [],
+    };
+}
+
+/** A new command's seed for what it does at random. */
+export const newSeed = () => Math.floor(Math.random() * 2 ** 31);
+
+/** Draws what a scatter stroke's points changed (commands.js applyStrokePoints). */
+export function showScatter(r) {
+    for (const o of r?.added ?? []) ctx.view.addObject(o);
+    if (r?.removed.length) ctx.view.removeObjects(new Set(r.removed));
 }
 
 /** A group's chip makes the mix: a few of each kind of the group's plants (models.js groupMix), in place of the mix there was; they
@@ -130,10 +110,9 @@ async function carryScenery() {
         say(`Nothing to carry: nothing stands within ${REACH} m of the area's edge, or the band there is steep or under water.`);
         return;
     }
-    area.beginStroke();
-    for (const o of added) o.id = area.nextObjectId++;
-    area.objects.push(...added);
-    ctx.view.addObjects(added);
+    let id = area.nextObjectId;
+    for (const o of added) o.id = id++;
+    ctx.view.addObjects(edit(area, { type: 'add', list: 'objects', values: added }).added);
     saveSoon();
     say(
         `${added.length} objects on the band, like those within ${REACH} m of the edge: the game shows them past the edge, never in the way. Undo takes them all back.`,

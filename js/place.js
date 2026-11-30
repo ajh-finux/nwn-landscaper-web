@@ -11,6 +11,8 @@ import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
 import { groundUnder as groundUnderBase, keepPlaced } from './footing.js';
 import { setWalkTop } from './area.js';
+import { edit, editLive } from './edits.js';
+import { recordChanges } from './commands.js';
 
 /** What app.js gives this file (initPlace): `area()`, `tool()` and `view`. */
 let ctx = null;
@@ -146,8 +148,7 @@ function keepIn(o, x, y) {
 
 /** Removes placed object `o` from the area (undoable), and deselects it. */
 export function removeObject(o) {
-    ctx.area().beginStroke();
-    ctx.area().objects = ctx.area().objects.filter(x => x !== o);
+    edit(ctx.area(), { type: 'remove', list: 'objects', ids: [o.id] });
     if (ctx.view.selected === o) selectObject(null);
     ctx.view.removeObjects(new Set([o]));
     saveSoon();
@@ -232,7 +233,7 @@ export async function placeDown(e, p) {
         return null;
     }
     const o = {
-        id: ctx.area().nextObjectId++,
+        id: ctx.area().nextObjectId,
         model: placeModel,
         appearance: appearanceOf(placeModel),
         x: p.x,
@@ -245,14 +246,15 @@ export async function placeDown(e, p) {
     };
     if (o.baked) setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value);
     o.z = groundUnder(o, flat);
-    ctx.area().beginStroke();
-    ctx.area().objects.push(o);
+    // (a drag that turns it is part of the same edit)
+    const live = editLive(ctx.area(), { type: 'add', list: 'objects', values: [o] }),
+        object = live.result.added[0];
     // Not selected: the panel's settings are for the next one (selecting it
     // made changing them change this one instead). Click it to edit it.
     selectObject(null);
-    ctx.view.addObject(o);
+    ctx.view.addObject(object);
     saveSoon();
-    return { object: o, flat, from: p };
+    return { object, flat, from: p, live };
 }
 
 /** Dragging a new object turns it (towards the pointer); dragging a selected one moves it, kept on the ground. `s` is what
@@ -260,29 +262,46 @@ export async function placeDown(e, p) {
 export function placeDrag(e, s) {
     const p = ctx.view.pick(e.clientX, e.clientY);
     if (!p) return;
+    const o = { ...s.object };
     if (s.move) {
-        if (!s.stepped) {
-            if (Math.hypot(p.x - s.from.x, p.y - s.from.y) < 0.05) return;
-            ctx.area().beginStroke();
-            s.stepped = true;
-        }
-        [s.object.x, s.object.y] = keepIn(s.object, p.x + s.move.dx, p.y + s.move.dy);
+        if (!s.live && Math.hypot(p.x - s.from.x, p.y - s.from.y) < 0.05) return;
+        [o.x, o.y] = keepIn(o, p.x + s.move.dx, p.y + s.move.dy);
     } else {
         if (Math.hypot(p.x - s.from.x, p.y - s.from.y) < 0.3) return;
-        s.object.bearing = Math.atan2(p.y - s.from.y, p.x - s.from.x);
+        o.bearing = Math.atan2(p.y - s.from.y, p.x - s.from.x);
     }
-    s.object.z = settle(s.object, s.flat);
+    o.z = settle(o, s.flat);
+    const cmd = s.move ? placing(o, ['x', 'y', 'z']) : { type: 'add', list: 'objects', values: [o] };
+    // A move's edit (and undo step) is taken when the drag first moves it: a click that only selects it makes none.
+    if (s.live?.open) s.live.update(cmd);
+    else if (s.move) s.live = editLive(ctx.area(), cmd);
     ctx.view.moveObject(s.object);
 }
 
-/** Changes the selected object with `change(o)` (undoable), then settles it on the ground and saves. False when nothing is
- *  selected. `step`: false to add to the undo step taken before (a slider being dragged takes one step for the drag). */
-export async function changeSelected(change, step = true) {
+/** The edit that gives placed object `o`'s record (of the same id) `o`'s `fields`. */
+export const placing = (o, fields) => ({ type: 'set', changes: fields.map(f => ({ path: ['objects', { id: o.id }, f], value: o[f] })) });
+
+/** The size slider's edit while it is dragged: one undo step for the drag. */
+let sizing = null;
+
+/** Changes the selected object with `change(o)` (on a copy: undoable), then settles it on the ground and saves. False when
+ *  nothing is selected. `drag`: part of the slider's drag (one edit, until the slider's `change` ends it). */
+export async function changeSelected(change, drag = false) {
     const o = ctx.view.selected;
     if (!o) return false;
-    if (step) ctx.area().beginStroke();
-    change(o);
-    o.z = settle(o, await models.shape(o.model));
+    const next = structuredClone(o);
+    change(next);
+    next.z = settle(next, await models.shape(next.model));
+    // (another area, or the object gone, while its model was read)
+    if (!ctx.area().objects.includes(o)) return false;
+    const path = ['objects', { id: o.id }];
+    // (a drag's edit is from the object as the drag found it: each step of the drag makes it again)
+    if (drag && sizing?.open && sizing.from.id === o.id) sizing.update({ type: 'set', changes: recordChanges(path, sizing.from, next) });
+    else if (drag) {
+        const from = structuredClone(o);
+        sizing = editLive(ctx.area(), { type: 'set', changes: recordChanges(path, o, next) });
+        sizing.from = from;
+    } else edit(ctx.area(), { type: 'set', changes: recordChanges(path, o, next) });
     ctx.view.moveObject(o);
     saveSoon();
     return true;
@@ -310,6 +329,7 @@ export function initPlace(c) {
         flat: o => models.shape(o.model),
         settle: (o, flat) => settle(o, flat),
         keep: keepIn,
+        command: o => placing(o, ['x', 'y', 'z', 'bearing', 'scale']),
         say,
         changed: (o, final) => {
             showObjectPanel(o);
@@ -333,19 +353,15 @@ export function initPlace(c) {
     $('placeFrom').onchange = showPlaceables;
     // The selected object takes the size too: one undo step for a drag of the slider (each input event took one, and 40 of
     // them pushed every earlier step out of the history). `change` ends the drag (or one key press).
-    let sizing = false;
     $('placeScale').oninput = () => {
         showScale();
         if (ctx.view.selected && ctx.tool() === 'place') {
             changeSelected(o => {
                 o.scale = +$('placeScale').value;
-            }, !sizing);
-            sizing = true;
+            }, true);
         }
     };
-    $('placeScale').onchange = () => {
-        sizing = false;
-    };
+    $('placeScale').onchange = () => sizing?.end();
     showScale();
     for (const b of $('placeMode').children) {
         b.onclick = () => {

@@ -11,6 +11,7 @@ import { engine } from './browser.js';
 const THREE = await import('three');
 const { blueprintModel } = await import('../js/preview.js');
 const { Transformer } = await import('../js/transform.js');
+const { Area } = await import('../js/area.js');
 
 test("a blueprint's model is asked for once, however many doors have it, and one it can't name is none", async () => {
     engine.reset();
@@ -36,7 +37,8 @@ test('a model the engine could not be asked for is asked for again', async () =>
     assert.equal(await blueprintModel('door', 'busy_door'), 'tn_gdoor_04');
 });
 
-/** A Transformer as the Things tool makes it, over a stand-in view, moving `door` (a thing) and saying what it moved. */
+/** A Transformer as the Things tool makes it, over a stand-in view, moving `door` (a thing of an area) through its edits and
+ *  saying what it moved. */
 function doorHandles(door) {
     const view = {
         scene: new THREE.Scene(),
@@ -45,9 +47,9 @@ function doorHandles(door) {
         controls: { enabled: true },
         pick: () => null,
     };
-    const undo = [];
-    const area = { sizeX: 32, sizeY: 32, snapshot: () => ({ ...door }), beginStroke: s => undo.push(s) };
-    const handle = { x: door.x, y: door.y, z: 0, bearing: door.bearing, scale: 1 };
+    const area = Area.create('dd', 4, 'flat', 0);
+    area.things = [door];
+    const handle = { x: door.x, y: door.y, z: 0, bearing: door.bearing, scale: 1, id: door.id };
     const moved = [];
     const t = new Transformer({
         view,
@@ -55,15 +57,16 @@ function doorHandles(door) {
         selected: () => handle,
         flat: async () => null,
         settle: () => 1.5,
-        moved: o => {
-            Object.assign(door, { x: o.x, y: o.y, bearing: o.bearing });
+        command: o => ({ type: 'set', changes: ['x', 'y', 'bearing'].map(f => ({ path: ['things', { id: door.id }, f], value: o[f] })) }),
+        moved: (h, o) => {
+            Object.assign(h, { x: o.x, y: o.y, bearing: o.bearing });
             moved.push(o.z);
         },
         say: () => {},
         changed: () => {},
         sizes: false,
     });
-    return { t, view, undo, moved };
+    return { t, view, area, moved };
 }
 const tick = () => new Promise(r => setTimeout(r));
 const press = (t, ...keys) => {
@@ -72,7 +75,7 @@ const press = (t, ...keys) => {
 
 test('a door is moved and turned by the handles and keys, has no size, and a cancelled turn puts it back', async () => {
     const door = { id: 4, kind: 'door', x: 10, y: 12, bearing: 0 };
-    const { t, view, undo, moved } = doorHandles(door);
+    const { t, view, area, moved } = doorHandles(door);
     t.show({ x: 10, y: 12, z: 0 });
     const kinds = [];
     t.group.traverse(m => m.userData.handle && kinds.push(m.userData.handle.kind));
@@ -88,10 +91,12 @@ test('a door is moved and turned by the handles and keys, has no size, and a can
     press(t, 'Escape');
     await tick();
     assert.equal(door.bearing, 0);
-    assert.equal(undo.length, 0, 'a cancelled turn takes no undo step');
+    assert.equal(area.undoStack.length, 0, 'a cancelled turn takes no undo step');
     assert.ok(t.begin('move'));
     press(t, '2', 'Enter');
     await tick();
     assert.equal(door.x, 12);
-    assert.deepEqual(undo, [{ id: 4, kind: 'door', x: 10, y: 12, bearing: 0 }], 'one undo step, back to where it was');
+    assert.equal(area.undoStack.length, 1, 'one undo step');
+    area.undo();
+    assert.deepEqual(area.things, [{ id: 4, kind: 'door', x: 10, y: 12, bearing: 0 }], 'back to where it was');
 });

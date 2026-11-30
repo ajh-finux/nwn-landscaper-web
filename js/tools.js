@@ -373,6 +373,22 @@ export function roomRect(a, b, sizeX, sizeY = sizeX) {
     return { x0: cx(x0), x1: cx(x1), y0: cy(y0), y1: cy(y1) };
 }
 
+/** The floor of a room started at area point `p`: started in a room, its floor (the lowest ground within 2 m, not a point up its
+ *  wall), else in the rock: the area's floor. */
+export function roomFloor(area, p) {
+    let start = Infinity;
+    for (let dy = -2; dy <= 2; dy += 0.5) {
+        for (let dx = -2; dx <= 2; dx += 0.5) {
+            if (dx * dx + dy * dy <= 4)
+                start = Math.min(
+                    start,
+                    area.heightAt(Math.min(area.sizeX, Math.max(0, p.x + dx)), Math.min(area.sizeY, Math.max(0, p.y + dy))),
+                );
+        }
+    }
+    return area.enclosed() && start >= area.roof - 0.5 ? area.roof - CAVE_ROCK : start;
+}
+
 /** Cuts room `r` out down to `floor`, its floor painted `paintIndex`. */
 export function cutRoom(area, r, floor, paintIndex) {
     const n = area.nx,
