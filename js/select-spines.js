@@ -12,12 +12,13 @@ import { $, say } from './dom.js';
 export function roadSpines(ctx, editor) {
     return () =>
         ctx.area().paintCurves.map((curve, index) => {
-            const lines = [curve.fill ? filledOutline(ctx.area(), curve.anchors) : sampleCurve(curve.anchors, 0.625, ctx.area())],
+            const closed = !!(curve.fill || curve.closed);
+            const lines = [closed ? filledOutline(ctx.area(), curve.anchors) : sampleCurve(curve.anchors, 0.625, ctx.area())],
                 markers = [...curve.anchors];
             for (let i = 0; i < curve.anchors.length; i++) {
-                const h = handles(curve.anchors, i, !!curve.fill);
+                const h = handles(curve.anchors, i, closed);
                 for (const part of ['incoming', 'outgoing']) {
-                    if (!curve.fill && (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1)) continue;
+                    if (!closed && (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1)) continue;
                     // Vector2.height aliases its y coordinate; overlay points use
                     // height only for an explicit elevation, as water seeds do.
                     const point = { x: h[part].x, y: h[part].y };
@@ -27,7 +28,7 @@ export function roadSpines(ctx, editor) {
             }
             return {
                 id: `road:${curve.id}`,
-                label: curve.name || `${curve.fill ? 'Shape' : 'Road'} ${index + 1}`,
+                label: curve.name || `${curve.fill ? 'Shape' : curve.closed ? 'Outline' : 'Road'} ${index + 1}`,
                 lines,
                 markers,
                 editable: true,

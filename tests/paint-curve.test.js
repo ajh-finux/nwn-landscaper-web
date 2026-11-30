@@ -6,7 +6,7 @@ import test from 'node:test';
 import './browser.js';
 const { Area } = await import('../js/area.js');
 const { CanvasDocument } = await import('../js/canvas-document.js');
-const { sampleCurve, handles, insertAnchor } = await import('../js/paint-curve.js');
+const { sampleCurve, handles, insertAnchor, generateShape, curvePoint, roadSamples } = await import('../js/paint-curve.js');
 const { paintCurveEditor } = await import('../js/paint-curve-editor.js');
 const THREE = await import('three');
 
@@ -550,3 +550,237 @@ for (const order of [
         }
     });
 }
+
+test('closed outlines preserve their closing edge, road width, ownership and exact host/guest round trips', () => {
+    const host = new CanvasDocument(area()),
+        a = host.area,
+        guest = new CanvasDocument(Area.fromJSON(structuredClone(a.toJSON())));
+    const initial = structuredClone(a.toJSON());
+    const rectangle = generateShape('rectangle', { x: 5, y: 5 }, { x: 25, y: 25 }, 4);
+    const outline = { ...brush, radius: 1, curve: { ...brush.curve, anchors: rectangle, closed: true } };
+    function apply(c) {
+        const result = host.apply(c);
+        assert.equal(result.changed, true);
+        guest.patch(result.patch);
+        assert.deepEqual(guest.area.toJSON(), a.toJSON());
+    }
+    apply(outline);
+    const painted = structuredClone(a.toJSON());
+    assert.equal(a.paintCurves[0].closed, true);
+    assert.equal(Object.hasOwn(a.paintCurves[0], 'fill'), false);
+    assert.equal(materialAt(a, 5, 15), 'cobble'); // last-to-first edge
+    assert.equal(materialAt(a, 5.625, 15), 'cobble'); // road width
+    assert.equal(materialAt(a, 15, 15), a.palette[0]); // no interior fill
+    assert.deepEqual(
+        new Set(Array.from(a.materials).flatMap((v, k) => (v === a.palette.indexOf('cobble') ? [k] : []))),
+        roadSamples(a, rectangle, 1, 1, true),
+    );
+    assert.equal(host.apply({ ...outline, curve: { ...outline.curve, base: 'original', version: 'unchanged' } }).changed, false);
+    for (const mode of [{ fill: true }, {}]) {
+        assert.throws(
+            () => host.apply({ ...outline, curve: { id: 'road', base: 'original', version: 'convert', anchors: rectangle, ...mode } }),
+            /Cannot change a saved curve/,
+        );
+        assert.deepEqual(a.toJSON(), painted);
+        assert.equal(a.undoStack.length, 1);
+    }
+    apply(manual(5, 15, 'moss'));
+    const clipped = structuredClone(a.toJSON());
+    apply(repaint());
+    const repaired = structuredClone(a.toJSON());
+    assert.equal(materialAt(a, 5, 15), 'cobble');
+    apply({ type: 'undo' });
+    assert.deepEqual(a.toJSON(), clipped);
+    apply({ type: 'redo' });
+    assert.deepEqual(a.toJSON(), repaired);
+    const reopened = new CanvasDocument(Area.fromJSON(JSON.parse(JSON.stringify(a))));
+    assert.deepEqual(reopened.area.toJSON(), repaired);
+    const moved = {
+        ...outline,
+        curve: { ...outline.curve, base: 'repainted', version: 'moved', anchors: rectangle.map(p => ({ ...p, x: p.x + 5 })) },
+    };
+    reopened.apply(moved);
+    assert.equal(materialAt(reopened.area, 5, 15), 'moss');
+    assert.equal(materialAt(reopened.area, 10, 15), 'cobble');
+    reopened.apply(removeRoad('road', 'moved'));
+    assert.equal(materialAt(reopened.area, 10, 15), initial.palette[0]);
+    apply(removeRoad('road', 'repainted'));
+    assert.equal(materialAt(a, 5, 15), 'moss');
+    assert.equal(materialAt(a, 25, 15), initial.palette[0]);
+    assert.equal(a.paintCurves.length, 0);
+    apply({ type: 'undo' });
+    assert.deepEqual(a.toJSON(), repaired);
+});
+
+test('generated ellipse closing segment can be subdivided exactly with fill off, including more than 48 anchors', () => {
+    const a = area();
+    const ellipse = generateShape('ellipse', { x: 5, y: 5 }, { x: 25, y: 25 }, 64);
+    const closing = ellipse.length - 1;
+    const split = insertAnchor(ellipse, closing, 0.4, true);
+    assert.equal(split.length, 65);
+    for (let i = 0; i <= 100; i++) {
+        const t = i / 100;
+        const expected = curvePoint(ellipse, closing, t, true);
+        const actual = t < 0.4 ? curvePoint(split, closing, t / 0.4, true) : curvePoint(split, closing + 1, (t - 0.4) / 0.6, true);
+        assert(dist(expected, actual) < 1e-9);
+    }
+    const host = new CanvasDocument(a);
+    host.apply({ ...brush, curve: { ...brush.curve, closed: true, anchors: split } });
+    assert.equal(a.paintCurves[0].anchors.length, 65);
+    assert.equal(materialAt(a, 15, 15), a.palette[0]);
+});
+
+test('closed outline and old filled shape preserve crossing order and restore their own paint on deletion', () => {
+    for (const first of ['road', 'lot']) {
+        const host = new CanvasDocument(area()),
+            a = host.area;
+        const outline = {
+            ...brush,
+            curve: { ...brush.curve, closed: true, anchors: generateShape('rectangle', { x: 5, y: 5 }, { x: 25, y: 25 }, 4) },
+        };
+        const filled = {
+            ...brush,
+            texture: 'brick',
+            curve: {
+                ...brush.curve,
+                id: 'lot',
+                fill: true,
+                anchors: generateShape('rectangle', { x: 15, y: 10 }, { x: 30, y: 20 }, 4),
+            },
+        };
+        for (const c of first === 'road' ? [outline, filled] : [filled, outline]) host.apply(c);
+        assert.equal(materialAt(a, 25, 15), first === 'road' ? 'brick' : 'cobble');
+        const guest = new CanvasDocument(Area.fromJSON(JSON.parse(JSON.stringify(a))));
+        assert.deepEqual(guest.area.toJSON(), a.toJSON());
+        assert.equal(guest.area.paintCurves.find(c => c.id === 'lot').fill, true);
+        assert.equal(Object.hasOwn(guest.area.paintCurves.find(c => c.id === 'lot'), 'closed'), false);
+        const receipt = host.apply(removeRoad(first));
+        guest.patch(receipt.patch);
+        assert.deepEqual(guest.area.toJSON(), a.toJSON());
+        assert.equal(materialAt(a, 25, 15), first === 'road' ? 'brick' : 'cobble');
+        host.apply(removeRoad(first === 'road' ? 'lot' : 'road'));
+        assert.equal(materialAt(a, 25, 15), a.palette[0]);
+    }
+});
+
+test('Fill checkbox previews a closed road exactly, keeps shape controls and locks saved paint mode', async () => {
+    const host = new CanvasDocument(area()),
+        guest = new CanvasDocument(Area.fromJSON(structuredClone(host.area.toJSON()))),
+        scene = new THREE.Scene(),
+        camera = new THREE.OrthographicCamera(-20, 20, 20, -20, 0.1, 120);
+    camera.position.set(20, 50, 20);
+    camera.up.set(0, 0, -1);
+    camera.lookAt(20, 0, 20);
+    camera.updateMatrixWorld();
+    const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }), focus() {} };
+    const slider = value => ({ value, addEventListener() {}, oninput() {} });
+    const $ = id => document.getElementById(id);
+    $('btnPaintCurve').setAttribute = () => {};
+    const sent = [];
+    let preview = new Set();
+    const editor = paintCurveEditor(
+        {
+            view: {
+                scene,
+                camera,
+                renderer: { domElement: canvas },
+                setCurveFillPreview(samples) {
+                    preview = new Set(samples);
+                },
+                clearCurveFillPreview() {
+                    preview.clear();
+                },
+            },
+            area: () => guest.area,
+            picking: () => false,
+            tool: () => 'paint',
+            library: { catalog: [{ id: 'cobble', name: 'Cobble' }] },
+            sizeIn: slider(1),
+            strengthIn: slider(1),
+            paintTexture: () => 'cobble',
+            selectTexture() {},
+        },
+        async c => {
+            sent.push(c);
+            const receipt = host.apply(c);
+            if (receipt.changed) guest.patch(receipt.patch);
+            return receipt;
+        },
+    );
+    $('btnPaintCurve').onclick();
+    $('paintCurveKind').value = 'rectangle';
+    $('paintCurveKind').onchange();
+    const fill = $('paintCurveFill');
+    assert.equal(fill.checked, true);
+    assert.equal($('paintCurveWidthLabel').hidden, true);
+    function click(x, y) {
+        editor.down({ clientX: x * 10, clientY: (40 - y) * 10, pointerId: 1 }, { x, y });
+        editor.release();
+    }
+    click(5, 5);
+    click(25, 25);
+    const middle = at(guest.area, 15, 15);
+    assert(preview.has(middle));
+    fill.checked = false;
+    fill.onchange();
+    assert.equal($('paintCurveWidthLabel').hidden, false);
+    assert.equal($('paintCurveShapeActions').hidden, false);
+    assert.equal($('paintCurveMove').disabled, false);
+    assert.equal(preview.has(middle), false);
+    assert(preview.has(at(guest.area, 5, 15)));
+    const wider = at(guest.area, 6.875, 15);
+    assert.equal(preview.has(wider), false);
+    $('paintCurveWidth').value = 4;
+    $('paintCurveWidth').onchange();
+    assert(preview.has(wider));
+    assert.equal(preview.has(middle), false);
+    assert(editor.doubleClick({ clientX: 50, clientY: 250 }));
+    const exact = new Set(preview);
+    assert.equal(sent.length, 0);
+    await $('paintCurveApply').onclick();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].curve.closed, true);
+    assert.equal(Object.hasOwn(sent[0].curve, 'fill'), false);
+    assert.equal(sent[0].curve.anchors.length, 5);
+    assert.equal(sent[0].radius, 2);
+    assert.deepEqual(
+        exact,
+        new Set(Array.from(host.area.materials).flatMap((v, k) => (v === host.area.palette.indexOf('cobble') ? [k] : []))),
+    );
+    assert.deepEqual(guest.area.toJSON(), host.area.toJSON());
+    assert.equal(fill.disabled, true);
+    assert.equal(fill.checked, false);
+    fill.checked = true;
+    fill.onchange();
+    assert.equal(fill.checked, false);
+    assert.equal(editor.hasPreview, false);
+    await $('paintCurveApply').onclick();
+    assert.equal(host.area.undoStack.length, 1);
+    assert(editor.open(sent[0].curve.id));
+    assert.equal(fill.checked, false);
+    assert.equal(fill.disabled, true);
+    assert.equal($('paintCurveWidthLabel').hidden, false);
+    const legacy = {
+        ...brush,
+        curve: {
+            ...brush.curve,
+            id: 'old-lot',
+            fill: true,
+            anchors: generateShape('rectangle', { x: 10, y: 10 }, { x: 20, y: 20 }, 4),
+        },
+    };
+    guest.patch(host.apply(legacy).patch);
+    const saved = structuredClone(guest.area.toJSON());
+    assert(editor.open('old-lot'));
+    assert.equal(fill.checked, true);
+    assert.equal(fill.disabled, true);
+    assert.equal($('paintCurveWidthLabel').hidden, true);
+    fill.checked = false;
+    fill.onchange();
+    assert.equal(fill.checked, true);
+    assert.equal(editor.hasPreview, false);
+    await $('paintCurveApply').onclick();
+    assert.deepEqual(guest.area.toJSON(), saved);
+    assert.deepEqual(host.area.toJSON(), saved);
+    editor.reset();
+});

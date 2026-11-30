@@ -13,6 +13,7 @@ import {
     sampleCurve,
     filledOutline,
     filledSamples,
+    roadSamples,
     generateShape,
     startingNodeCount,
     curvePoint,
@@ -40,15 +41,19 @@ export function paintCurveEditor(ctx, submit) {
     const countInput = $('paintCurveStartingNodes'),
         countLabel = $('paintCurveStartingNodesLabel'),
         countHint = $('paintCurveStartingNodesHint');
+    const fillInput = $('paintCurveFill'),
+        fillLabel = $('paintCurveFillLabel');
     const counts = { rectangle: '4', ellipse: '4' };
     let shapeKind = 'road',
+        filledShape = true,
         moving = false,
         inserting = false,
         ghost = null;
     const generated = () => shapeKind === 'rectangle' || shapeKind === 'ellipse';
-    const fill = () => shapeKind !== 'road';
-    const limit = () => (fill() ? MAX_FILL_ANCHORS : MAX_ANCHORS);
-    const minimum = () => (fill() ? 3 : 2);
+    const closed = () => shapeKind !== 'road';
+    const fill = () => closed() && filledShape;
+    const limit = () => (closed() ? MAX_FILL_ANCHORS : MAX_ANCHORS);
+    const minimum = () => (closed() ? 3 : 2);
     const cornerPoint = (x, y) => ({ x, y, incoming: { x: 0, y: 0 }, outgoing: { x: 0, y: 0 } });
     let path = [],
         targets = [],
@@ -65,8 +70,8 @@ export function paintCurveEditor(ctx, submit) {
         deleteRoad = $('paintCurveDelete'),
         repaintRoadButton = $('paintCurveRepaint');
     const draftSignature = () =>
-        JSON.stringify([anchors, fill(), fill() ? 1 : radius, fill() ? 1 : +ctx.strengthIn.value, ctx.paintTexture()]);
-    const curveLabel = () => (fill() ? 'shape' : 'road');
+        JSON.stringify([anchors, closed(), fill(), fill() ? 1 : radius, fill() ? 1 : +ctx.strengthIn.value, ctx.paintTexture()]);
+    const curveLabel = () => (closed() ? 'shape' : 'road');
     function operation(c) {
         const signature = JSON.stringify(c);
         if (retry?.signature === signature) return retry.command;
@@ -145,7 +150,12 @@ export function paintCurveEditor(ctx, submit) {
         list.disabled = material.disabled = width.disabled = !!pending;
         for (const name of ['Apply', 'Cancel', 'Close']) $('paintCurve' + name).disabled = !!pending;
         $('paintCurveWidthLabel').hidden = fill();
-        $('paintCurveShapeActions').hidden = !fill();
+        $('paintCurveShapeActions').hidden = !closed();
+        fillLabel.hidden = !closed();
+        fillInput.checked = fill();
+        fillInput.disabled =
+            !closed() || !!id || !!pending || !!drag || inserting || !!ctx.readOnly?.() || (ctx.connected && !ctx.connected());
+        fillInput.title = id ? 'Saved paint mode cannot be changed; delete the saved shape before creating a different mode.' : '';
         moveShape.disabled = !!pending || inserting || anchors.length < minimum();
         moveShape.classList.toggle('active', moving);
         moveShape.setAttribute?.('aria-pressed', String(moving));
@@ -165,7 +175,7 @@ export function paintCurveEditor(ctx, submit) {
         }
         const a = sheet(),
             saved = id,
-            label = fill() ? 'Shape' : 'Road';
+            label = closed() ? 'Shape' : 'Road';
         const command = operation({ type: 'brush', tool: 'paint', curve: { action: 'delete', id: saved, base } });
         const { version } = command.curve;
         pending = version;
@@ -199,7 +209,7 @@ export function paintCurveEditor(ctx, submit) {
         }
         const a = sheet(),
             saved = id,
-            label = fill() ? 'Shape' : 'Road';
+            label = closed() ? 'Shape' : 'Road';
         const command = operation({ type: 'brush', tool: 'paint', curve: { action: 'repaint', id: saved, base } });
         const { version } = command.curve;
         pending = version;
@@ -259,10 +269,10 @@ export function paintCurveEditor(ctx, submit) {
         const a = sheet();
         const spacing = Math.max(0.625, (anchors.length * Math.hypot(a.sizeX, a.sizeY) * 9) / 16000);
         let valid = true;
-        if (fill() && anchors.length >= 3) {
+        if (closed() && anchors.length >= 3) {
             try {
                 path = filledOutline(a, anchors);
-                const samples = filledSamples(a, anchors, path);
+                const samples = fill() ? filledSamples(a, anchors, path) : roadSamples(a, anchors, radius, +ctx.strengthIn.value, true);
                 if (!id || draftSignature() !== loadedDraft) {
                     // Existing manual clips remain protected during ordinary Apply.
                     const old = a.paintCurves.find(c => c.id === id);
@@ -276,10 +286,10 @@ export function paintCurveEditor(ctx, submit) {
                 say(err.message);
             }
         }
-        if (!fill() || anchors.length < 3) view.clearCurveFillPreview?.();
+        if (!closed() || anchors.length < 3) view.clearCurveFillPreview?.();
         if (!path.length) {
             try {
-                path = sampleCurve(anchors, spacing, a, fill() && anchors.length >= 3);
+                path = sampleCurve(anchors, spacing, a, closed() && anchors.length >= 3);
             } catch (err) {
                 valid = false;
                 say(err.message);
@@ -291,9 +301,9 @@ export function paintCurveEditor(ctx, submit) {
         draw(anchors, 0xfdf7de, 9);
         if (anchors.length > 1 && selected >= 0) {
             const p = anchors[selected],
-                h = handles(anchors, selected, fill() && anchors.length >= 3);
+                h = handles(anchors, selected, closed() && anchors.length >= 3);
             for (const part of ['incoming', 'outgoing']) {
-                if (!fill() && (part === 'incoming' ? !selected : selected === anchors.length - 1)) continue;
+                if (!closed() && (part === 'incoming' ? !selected : selected === anchors.length - 1)) continue;
                 const end = h[part];
                 draw([p, end], 0xffb74a);
                 draw([end], 0xffb74a, 8);
@@ -307,8 +317,10 @@ export function paintCurveEditor(ctx, submit) {
         if (listed === sheet().paintCurves) return;
         listed = sheet().paintCurves;
         list.replaceChildren(el('option', { value: '', textContent: ctx.tool() === 'select' ? 'Choose a curve' : 'New curve' }));
-        for (const [i, c] of listed.entries())
-            list.append(el('option', { value: c.id, textContent: `${c.name || `${c.fill ? 'Shape' : 'Road'} ${i + 1}`} · ${c.texture}` }));
+        for (const [i, c] of listed.entries()) {
+            const label = c.name || `${c.fill ? 'Shape' : c.closed ? 'Outline' : 'Road'} ${i + 1}`;
+            list.append(el('option', { value: c.id, textContent: `${label} · ${c.texture}` }));
+        }
         list.value = id || '';
     }
     function clear() {
@@ -317,6 +329,7 @@ export function paintCurveEditor(ctx, submit) {
         anchors = [];
         selected = -1;
         shapeKind = 'road';
+        filledShape = true;
         moving = false;
         id = base = drag = pending = loadedDraft = draftId = retry = null;
         list.value = '';
@@ -350,12 +363,12 @@ export function paintCurveEditor(ctx, submit) {
         if (!enabled) return;
         if (!Array.from(material.children).some(o => o.value === tex)) material.append(el('option', { value: tex, textContent: tex }));
         material.value = tex;
-        if (fill() && anchors.length >= 3) redraw();
+        if (closed() && anchors.length >= 3) redraw();
         else refreshDelete();
     }
     material.onchange = () => {
         ctx.selectTexture(material.value);
-        if (fill() && anchors.length >= 3) redraw();
+        if (closed() && anchors.length >= 3) redraw();
         else refreshDelete();
     };
     width.onchange = () => {
@@ -364,12 +377,17 @@ export function paintCurveEditor(ctx, submit) {
         ctx.sizeIn.value = radius;
         ctx.sizeIn.oninput();
         showWidth();
+        if (closed() && !fill() && anchors.length >= 3) redraw();
     };
     ctx.sizeIn.addEventListener('input', () => {
         radius = Math.min(50, +ctx.sizeIn.value);
         showWidth();
+        if (closed() && !fill() && anchors.length >= 3) redraw();
     });
-    ctx.strengthIn.addEventListener('input', showWidth);
+    ctx.strengthIn.addEventListener('input', () => {
+        showWidth();
+        if (closed() && !fill() && anchors.length >= 3) redraw();
+    });
     $('paintCurveApply').onclick = commit;
     $('paintCurveCancel').onclick = () => {
         if (!pending) clear();
@@ -397,6 +415,14 @@ export function paintCurveEditor(ctx, submit) {
         clear();
         shapeKind = next;
         refreshDelete();
+    };
+    fillInput.onchange = () => {
+        if (!closed() || id || pending || drag || inserting || ctx.readOnly?.() || (ctx.connected && !ctx.connected())) {
+            refreshDelete();
+            return;
+        }
+        filledShape = fillInput.checked;
+        redraw();
     };
     moveShape.onclick = () => {
         if (!moveShape.disabled) {
@@ -430,7 +456,8 @@ export function paintCurveEditor(ctx, submit) {
         base = c.version;
         list.value = id;
         anchors = structuredClone(c.anchors);
-        shapeKind = c.fill ? 'freeform' : 'road';
+        shapeKind = c.fill || c.closed ? 'freeform' : 'road';
+        filledShape = !!c.fill;
         selected = 0;
         ctx.selectTexture(c.texture);
         radius = c.radius;
@@ -507,7 +534,7 @@ export function paintCurveEditor(ctx, submit) {
         if (!hit) return null;
         const rect = canvas.getBoundingClientRect(),
             mouse = new THREE.Vector2(e.clientX, e.clientY);
-        const point = t => curvePoint(anchors, hit.index, t, fill());
+        const point = t => curvePoint(anchors, hit.index, t, closed());
         const distance = t => screen(point(t), rect).distanceToSquared(mouse);
         let lo = hit.lo,
             hi = hit.hi;
@@ -524,7 +551,7 @@ export function paintCurveEditor(ctx, submit) {
         return { index: hit.index, t, point: p };
     }
     function insertAt(hit) {
-        anchors = insertAnchor(anchors, hit.index, hit.t, fill());
+        anchors = insertAnchor(anchors, hit.index, hit.t, closed());
         selected = hit.index + 1;
         endInsertion();
         redraw();
@@ -568,7 +595,7 @@ export function paintCurveEditor(ctx, submit) {
         canvas.tabIndex = -1;
         canvas.focus({ preventScroll: true });
         const hit = nearest(e);
-        if (moving && hit && fill()) {
+        if (moving && hit && closed()) {
             const points = path.length ? path : anchors;
             const bounds = {
                 x0: Math.min(...points.map(q => q.x)),
@@ -599,8 +626,8 @@ export function paintCurveEditor(ctx, submit) {
                 }
             }
             if (anchors.length >= limit()) throw new Error(`Maximum ${limit()} anchors`);
-            if (fill() && (id || (shapeKind !== 'freeform' && anchors.length >= 3))) return true;
-            if (fill() && shapeKind !== 'freeform' && anchors.length === 1) {
+            if (closed() && (id || (shapeKind !== 'freeform' && anchors.length >= 3))) return true;
+            if (closed() && shapeKind !== 'freeform' && anchors.length === 1) {
                 try {
                     anchors = generateShape(shapeKind, anchors[0], p, counts[shapeKind]);
                 } catch (err) {
@@ -612,7 +639,7 @@ export function paintCurveEditor(ctx, submit) {
                 return true;
             }
             selected = anchors.length;
-            anchors.push(fill() ? cornerPoint(p.x, p.y) : { x: p.x, y: p.y });
+            anchors.push(closed() ? cornerPoint(p.x, p.y) : { x: p.x, y: p.y });
         } else selected = hit.index;
         drag = { pointerId: e.pointerId, part: hit?.part ?? 'anchor', x: e.clientX, y: e.clientY };
         if (hit?.part === 'line') {
@@ -623,8 +650,8 @@ export function paintCurveEditor(ctx, submit) {
             if (norm > 0.000001) {
                 drag.bend = {
                     start: p,
-                    outgoing: handles(anchors, selected, fill() && anchors.length >= 3).outgoing,
-                    incoming: handles(anchors, (selected + 1) % anchors.length, fill() && anchors.length >= 3).incoming,
+                    outgoing: handles(anchors, selected, closed() && anchors.length >= 3).outgoing,
+                    incoming: handles(anchors, (selected + 1) % anchors.length, closed() && anchors.length >= 3).incoming,
                     left: left / norm,
                     right: right / norm,
                 };
@@ -690,17 +717,19 @@ export function paintCurveEditor(ctx, submit) {
             return;
         }
         if (anchors.length < minimum()) {
-            say(fill() ? 'A filled shape needs at least three anchors.' : 'Click at least two anchors to apply the curve.');
+            say(closed() ? 'A closed shape needs at least three anchors.' : 'Click at least two anchors to apply the curve.');
             return;
         }
         try {
             if (fill()) filledSamples(sheet(), anchors);
+            else if (closed()) roadSamples(sheet(), anchors, radius, +ctx.strengthIn.value, true);
         } catch (err) {
             say(err.message);
             return;
         }
         const a = sheet(),
             filled = fill(),
+            isClosed = closed(),
             signature = draftSignature();
         if (!id && !draftId) draftId = crypto.randomUUID();
         const saved = id ?? draftId;
@@ -710,7 +739,12 @@ export function paintCurveEditor(ctx, submit) {
             radius: filled ? 1 : radius,
             strength: filled ? 1 : +ctx.strengthIn.value,
             texture: ctx.paintTexture(),
-            curve: { id: saved, base, anchors: structuredClone(anchors), ...(filled ? { fill: true } : {}) },
+            curve: {
+                id: saved,
+                base,
+                anchors: structuredClone(anchors),
+                ...(filled ? { fill: true } : isClosed ? { closed: true } : {}),
+            },
         });
         const { version } = command.curve;
         pending = version;
@@ -719,7 +753,7 @@ export function paintCurveEditor(ctx, submit) {
             const receipt = await submit(command, version);
             if (sheet() === a && pending === version) {
                 const unchanged = receipt?.result?.changed === false || receipt?.changed === false;
-                if (filled || (ctx.tool() === 'select' && id)) {
+                if (isClosed || (ctx.tool() === 'select' && id)) {
                     // A guest receipt can precede its authoritative patch.
                     const record = a.paintCurves.find(c => c.id === saved);
                     if (record && (record.version === version || unchanged)) load(record);
@@ -729,7 +763,7 @@ export function paintCurveEditor(ctx, submit) {
                         loadedDraft = signature;
                         moving = false;
                         retry = null;
-                        if (filled) shapeKind = 'freeform';
+                        if (isClosed) shapeKind = 'freeform';
                         redraw();
                     }
                 } else clear();
@@ -737,7 +771,7 @@ export function paintCurveEditor(ctx, submit) {
                 say(
                     unchanged
                         ? 'Curve unchanged.'
-                        : filled
+                        : isClosed
                           ? 'Shape applied. Edit the selected outline or choose New curve.'
                           : 'Curve applied. Choose it from the list to edit it again.',
                 );
@@ -825,7 +859,7 @@ export function paintCurveEditor(ctx, submit) {
             }
             if (bindings.is('confirm', e)) {
                 if (anchors.length < minimum())
-                    say(fill() ? 'A filled shape needs at least three anchors.' : 'Click a second anchor to apply the curve.');
+                    say(closed() ? 'A closed shape needs at least three anchors.' : 'Click a second anchor to apply the curve.');
                 else commit();
                 return true;
             }
