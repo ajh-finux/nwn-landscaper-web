@@ -212,7 +212,7 @@ export function costs(f, s, last = null) {
         const objects = f.near + f.far ? ` with ${plural(f.near + f.far, 'object')} on the band (${f.near} within 25 m)` : '';
         out.edge =
             `Built: about ${size(edge)} of the hak${objects}. None: the game shows nothing past the edge but the fog colour. ` +
-            `In a forest it was about a quarter of the hak (75 of 287 MB).${f.canvas ? ' None also leaves out the neighbouring pieces past each cut.' : ''}` +
+            `In the forest showcase it is about a quarter of the hak.${f.canvas ? ' None also leaves out the neighbouring pieces past each cut.' : ''}` +
             (f.import ? " The band was shaped, so the original border can't be kept: the tiles along the edge draw it." : '');
     }
     // Imported tiles.
