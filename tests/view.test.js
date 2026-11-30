@@ -41,10 +41,12 @@ test('named ground pictures keep their palette index, world UVs and lifetime acr
     globalThis.document = {
         createElement(tag) {
             assert.equal(tag, 'canvas');
-            return { getContext: () => ({
-                drawImage() {},
-                getImageData: () => ({ data: new Uint8ClampedArray(64 * 64 * 4).fill(128) }),
-            }) };
+            return {
+                getContext: () => ({
+                    drawImage() {},
+                    getImageData: () => ({ data: new Uint8ClampedArray(64 * 64 * 4).fill(128) }),
+                }),
+            };
         },
     };
     t.after(() => {
@@ -132,7 +134,10 @@ test('setLayers writes the GPU layer table for ordinary, loaded and missing impo
     // The failed picture uses the regular texture array's fallback.
     view.area.palette = ['grass', '@import:current', '@import:missing', 'sand', '@import:original', 'stone'];
     view.importLayers = [1, 4];
-    view.importLumas = new Map([[1, 0.125], [4, 0.875]]);
+    view.importLumas = new Map([
+        [1, 0.125],
+        [4, 0.875],
+    ]);
     version = table.version;
     view.setLayers([0.25, 0.5, 0.375, 0.5, 0.5, 0.75]);
     assert.equal(table.version, version + 1);
@@ -157,6 +162,90 @@ test('setLayers writes the GPU layer table for ordinary, loaded and missing impo
         assert.deepEqual(row(1, k), [0, 0, 0, 0]);
     }
     table.dispose();
+});
+
+test('original thing models keep their material shader contract and night-visible wash', () => {
+    const map = new THREE.Texture();
+    const alphaMap = new THREE.Texture();
+    const basic = new THREE.MeshBasicMaterial({
+        color: 0x986432,
+        map,
+        alphaMap,
+        transparent: true,
+        opacity: 0.35,
+        alphaTest: 0.3,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+    });
+    const lambert = new THREE.MeshLambertMaterial({
+        color: 0x648932,
+        emissive: 0x010203,
+        emissiveIntensity: 0.8,
+        map,
+        alphaTest: 0.3,
+        side: THREE.DoubleSide,
+    });
+    const geometry = new THREE.BoxGeometry();
+    const model = new THREE.Group();
+    model.add(new THREE.Mesh(geometry, basic), new THREE.Mesh(geometry, lambert));
+
+    const view = Object.assign(Object.create(View.prototype), {
+        scene: new THREE.Scene(),
+        area: {},
+        models: {},
+        thingModel: () => 'fixture',
+        thingModelAt: () => model,
+    });
+    const p = new THREE.Vector3(2, 3, 4);
+    const draw = () => {
+        const { put, end } = view.beginThingModels();
+        assert.equal(put({ bearing: 0.5 }, 'original', p, false, true), true);
+        assert.equal(put({}, 'added', p, false, false), true);
+        end();
+    };
+    draw();
+    const ghost = view.thingCopies.get('o:original');
+    const [washedBasic, washedLit] = ghost.children.map(m => m.material);
+    assert.notEqual(washedBasic, basic);
+    assert.notEqual(washedLit, lambert);
+    assert.equal(washedBasic.isMeshBasicMaterial, true);
+    assert.equal(washedLit.isMeshLambertMaterial, true);
+
+    // Three's refreshUniformsCommon dereferences uniforms.emissive whenever
+    // material.emissive is truthy. Basic has no such uniform, Lambert does.
+    assert.equal(THREE.ShaderLib.basic.uniforms.emissive, undefined);
+    assert.equal(washedBasic.emissive, undefined);
+    assert.ok(THREE.ShaderLib.lambert.uniforms.emissive.value.isColor);
+    assert.equal(washedLit.emissive.getHex(), 0x30353b);
+    assert.equal(washedLit.emissiveIntensity, lambert.emissiveIntensity);
+    for (const [washed, source] of [
+        [washedBasic, basic],
+        [washedLit, lambert],
+    ]) {
+        assert.equal(washed.color.getHex(), 0xb4bac2);
+        for (const property of ['map', 'alphaMap', 'transparent', 'opacity', 'alphaTest', 'depthWrite', 'side', 'fog', 'toneMapped'])
+            assert.equal(washed[property], source[property], property);
+    }
+    assert.equal(ghost.children[0].geometry, geometry);
+    assert.deepEqual(ghost.position.toArray(), p.toArray());
+    assert.equal(ghost.rotation.y, 0.5);
+    assert.equal(basic.color.getHex(), 0x986432);
+    assert.equal(basic.emissive, undefined);
+    assert.equal(lambert.color.getHex(), 0x648932);
+    assert.equal(lambert.emissive.getHex(), 0x010203);
+    const added = view.thingCopies.get('t:added');
+    assert.equal(added.children[0].material, basic);
+    assert.equal(added.children[1].material, lambert);
+
+    // Repeated draws reuse the washed materials without mutating the library.
+    draw();
+    assert.equal(view.thingCopies.get('o:original'), ghost);
+    assert.equal(ghost.children[0].material, washedBasic);
+    assert.equal(ghost.children[1].material, washedLit);
+    for (const m of [basic, lambert, washedBasic, washedLit]) m.dispose();
+    geometry.dispose();
+    map.dispose();
+    alphaMap.dispose();
 });
 
 test('legacy tile preview hides meshes and patches without changing objects or original placeables', async () => {

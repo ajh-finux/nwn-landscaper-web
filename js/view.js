@@ -652,7 +652,10 @@ export class View {
                     '#include <common>',
                     `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uUnder;\nuniform mat3 uUnderM;\nuniform float uUnderOpacity;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${terrainSampler(this.importLayers)}`,
                 )
-                .replace('#include <color_fragment>', `#include <color_fragment>${splatFragment(this.importLayers)}${UNDERLAY_FRAGMENT}${SHADE_FRAGMENT}`)
+                .replace(
+                    '#include <color_fragment>',
+                    `#include <color_fragment>${splatFragment(this.importLayers)}${UNDERLAY_FRAGMENT}${SHADE_FRAGMENT}`,
+                )
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
         };
         material.customProgramCacheKey = () => `landscaper-splat:${this.importLayers.join(',')}`;
@@ -2149,7 +2152,9 @@ export class View {
                     model.children.map(m => {
                         const w = m.material.clone();
                         w.color.set(0xb4bac2);
-                        w.emissive = new THREE.Color(0x30353b);
+                        // Basic materials are already unlit and have no emissive uniform.
+                        // Keep the night-visible wash on lit materials without changing the shader type.
+                        if (w.emissive?.isColor) w.emissive.set(0x30353b);
                         return w;
                     }),
                 );
