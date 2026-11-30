@@ -114,7 +114,7 @@ test('the edge costs its band and the objects on it; a cave has none', () => {
     assert.equal(S.parts(f, S.DEFAULTS).edge, f.edgeArea * S.EDGE_GROUND_BYTES_PER_M2 + S.EDGE_OBJECT_BYTES);
     assert.equal(S.parts(f, { ...S.DEFAULTS, edge: 'none' }).edge, 0);
     assert.match(S.costs(f, S.DEFAULTS).edge, /^Built: about .+ with 2 objects on the band \(1 within 25 m\)\. None:/);
-    assert.match(S.costs(f, S.DEFAULTS).edge, /75 of 287 MB/);
+    assert.match(S.costs(f, S.DEFAULTS).edge, /about a quarter of the hak/);
     const cave = Area.create('cv', 4, 'flat', 5, 3);
     cave.kind = 'underground';
     cave.roof = 6;
