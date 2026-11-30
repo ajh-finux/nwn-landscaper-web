@@ -9,7 +9,7 @@
 import { mixedTiles, BAKED_BYTES, MAP_BYTES } from './ground.js';
 
 /** Each setting's default: what an area exports with when it never chose (an import's edge: `original`, IMPORT_EDGE). */
-export const DEFAULTS = Object.freeze({ ground: 'baked', download: 'standard', edge: 'build', tiles: 'keep', picture: 512 });
+export const DEFAULTS = Object.freeze({ ground: 'blended', download: 'standard', edge: 'build', tiles: 'keep', picture: 512 });
 /** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
 export const IMPORT_EDGE = 'original';
 /** The ground picture sizes the dialog offers (pixels a side of a tile's picture). */
