@@ -131,7 +131,7 @@ export class Area {
         // The samples that drop away into a chasm (1), as a mask in the heights' order; null: none. Their heights stay as they
         // were (filling a chasm in brings the ground back); what is drawn and exported is chasmFit's.
         this.chasm = null;
-        // Baked shadows' strength, 0 (none) to 1.
+        // Baked shadows' strength, 0 (none) to 1; null: the engine's default (an import's file sets none).
         this.shadow = 0.6;
         // Each tile's two main lights (the Light tool, lights.js): [light1, light2], rows of lightcolor.2da, tiles in rows from
         // the south, each west to east; null: all off (black).
@@ -960,7 +960,10 @@ export class Area {
         if (o.atmosphere) area.atmosphere = o.atmosphere;
         if (o.export && typeof o.export === 'object') area.export = o.export;
         if (o.lastExport && typeof o.lastExport === 'object') area.lastExport = o.lastExport;
+        // (An import's file sets none: left unset, the engine bakes none on its rebuilt tiles, as the original tiles have none; a
+        // strength saved for it would rebuild every tile.)
         if (typeof o.shadow === 'number') area.shadow = o.shadow;
+        else if (area.palette.some(id => id.startsWith('@import:'))) area.shadow = null;
         if (validLights(o.lights, area.tiles * area.tilesY)) area.lights = o.lights;
         if (o.entrances) area.entrances = o.entrances;
         area.giveEntranceIds(o.entranceNextId);

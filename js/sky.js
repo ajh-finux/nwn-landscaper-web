@@ -128,7 +128,7 @@ function showSky() {
                 ? `${s.fogAmount} · heavy`
                 : `${s.fogAmount} · thick`;
     $('skyShadows').checked = s.shadows;
-    $('shadowStrength').value = ctx.area().shadow;
+    $('shadowStrength').value = ctx.area().shadow ?? 0;
     $('shadowOut').textContent = ctx.area().shadow > 0 ? `${Math.round(ctx.area().shadow * 100)}%` : 'off';
     const look = waterLook(a);
     if (!look && !$('skyWater').querySelector('option[value=""]')) $('skyWater').append(new Option('Set by hand', ''));
