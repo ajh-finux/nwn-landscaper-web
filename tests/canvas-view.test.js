@@ -164,4 +164,47 @@ test('guest join and same-map reconnect preserve local UI; explicit follow and s
         engine.log.some(path => path.includes('/api/save')),
         false,
     );
+
+    // Same-document resync keeps the local choice only if its exact pose
+    // still agrees with the host. Replacement and removed IDs are not choices
+    // that can be carried forward, even when the name/ID are reused.
+    async function resync(snapshot, events = []) {
+        state = { ...state, snapshot, originals: [], events, cursor: (state.cursor ?? 7) + 1 };
+        await $('canvasReconnect').onclick();
+        assert.equal(shared.connected, true);
+    }
+    const current = () => structuredClone(area.toJSON({ exactObjects: true }));
+    await resync(current());
+    assert.equal(ctx.thingsTool.selectedId, 5);
+    const peerMoved = current();
+    peerMoved.things[0].x += 1;
+    await resync(peerMoved);
+    assert.equal(ctx.thingsTool.selectedId, null);
+    assert.equal($('canvasSelection').textContent, 'No selection');
+
+    ctx.thingsTool.selectedId = 5; // explicit new selection
+    await resync(current());
+    assert.equal(ctx.thingsTool.selectedId, 5);
+    const reopened = current();
+    await resync(reopened, [
+        {
+            seq: state.cursor + 1,
+            command: { type: 'file', action: 'open', name: area.name },
+            patch: { replacement: reopened },
+            receipt: { contributor: 'host', result: { changed: true } },
+        },
+    ]);
+    assert.equal(ctx.thingsTool.selectedId, null);
+
+    ctx.thingsTool.selectedId = 5;
+    const replacement = current();
+    replacement.created = 'replacement-id';
+    await resync(replacement);
+    assert.equal(ctx.thingsTool.selectedId, null);
+
+    ctx.thingsTool.selectedId = 5;
+    const removed = current();
+    removed.things = [];
+    await resync(removed);
+    assert.equal(ctx.thingsTool.selectedId, null);
 });

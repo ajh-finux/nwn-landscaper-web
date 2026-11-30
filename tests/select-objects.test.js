@@ -106,7 +106,7 @@ function fixture(applyCommands = false) {
         ctx,
         async c => {
             sent.push(c);
-            return applyCommands ? doc.apply(c) : {};
+            return typeof applyCommands === 'function' ? applyCommands(c, doc) : applyCommands ? doc.apply(c) : {};
         },
         on => modes.push(on),
     );
@@ -362,6 +362,10 @@ for (const host of [true, false]) {
             { shared } = await import('../js/canvas-state.js'),
             previous = { ...shared };
         t.mock.method(globalThis, 'setInterval', () => 0);
+        const keyListeners = [];
+        t.mock.method(document, 'addEventListener', (type, fn, capture) => {
+            if (type === 'keydown' && capture === true) keyListeners.push(fn);
+        });
         Object.assign(shared, { active: false, host: false, connected: false });
         sessionStorage.removeItem('landscaper.canvas');
         t.after(() => Object.assign(shared, previous));
@@ -463,6 +467,65 @@ for (const host of [true, false]) {
         assert.deepEqual(f.area.originals.removed, ['door:7']);
         f.doc.apply({ type: 'undo' });
         assert.deepEqual(f.area.toJSON(), moved);
+
+        // Exercise the registered line pointer and key paths, not only a
+        // direct call to the shape controller. Use a fresh imported override
+        // with a non-rounded original elevation and the real context router.
+        selectionSettings.apply({ ...EDITOR_DEFAULTS, shape: 'lines' });
+        const original = f.ctx.thingsTool.originals[0];
+        original.z = -0.47449183464050293;
+        f.area.originals.moved[original.key] = { x: 31.36969929299653, y: 30.40512438118472, bearing: 0 };
+        const lineBefore = structuredClone(f.area.toJSON({ exactObjects: true }));
+        f.view.pickThing = () => original.key;
+        f.view.pickObject = () => null;
+        const selected = [];
+        const { engine } = await import('./browser.js');
+        engine.routes.set('POST /api/canvas/command', (_url, opts) => {
+            const { op, command } = JSON.parse(opts.body);
+            selected.push(command);
+            return [{ status: 'queued', op }, 200];
+        });
+        t.after(() => engine.routes.delete('POST /api/canvas/command'));
+        const lineKey = keyListeners.at(-1);
+        assert.ok(lineKey);
+        for (const key of ['Delete', 'Backspace']) {
+            const previousCommands = commands.length;
+            assert.equal(selectionSettings.busy(), false, 'previous removal receipt must have settled');
+            listeners.get('pointerdown')(e(31, 30, 'pointerdown'));
+            listeners.get('pointerup')(e(31, 30, 'pointerup'));
+            let consumed = false;
+            lineKey({
+                key,
+                target: { closest: () => null },
+                preventDefault() {
+                    consumed = true;
+                },
+                stopImmediatePropagation() {},
+            });
+            // The shared.run adapter adds another asynchronous receipt turn.
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(consumed, true);
+            assert.equal(selectionSettings.busy(), false, `${key} receipt settled`);
+            assert.equal(commands.length, previousCommands + 1, `${key} submitted a fresh removal`);
+            assert.deepEqual(f.area.originals.removed, [original.key]);
+            assert.equal(commands.at(-1).type, 'remove');
+            assert.deepEqual(commands.at(-1).members[0].expected, {
+                x: 31.36969929299653,
+                y: 30.40512438118472,
+                z: -0.47449183464050293,
+                bearing: 0,
+            });
+            f.doc.apply({ type: 'undo' });
+            assert.deepEqual(f.area.toJSON({ exactObjects: true }), lineBefore);
+        }
+        assert.equal(selected.filter(c => c.type === 'select').length, 2);
+        const { selectContextItems } = await import('../js/select-context.js');
+        const lineMenu = selectContextItems(f.ctx, shared, 0, 0);
+        assert.equal(lineMenu[0].label, 'Delete');
+        await lineMenu[0].run();
+        assert.deepEqual(f.area.originals.removed, [original.key]);
+        f.doc.apply({ type: 'undo' });
+        assert.deepEqual(f.area.toJSON({ exactObjects: true }), lineBefore);
     });
 }
 
@@ -748,4 +811,171 @@ test('Lines and handles permits single-object deletion but does not delete a roa
     assert.equal(f.area.objects.length, 2);
     assert.equal(f.ctx.tool(), 'select');
     assert.equal($('selectionShape').value, 'lines');
+});
+
+test('fresh line deletion uses the authoritative imported pose through a preview metadata reload', async () => {
+    const f = fixture(true),
+        key = 'Placeable List:80:fixture_wall',
+        identity = `original:${key}`,
+        original = { key, kind: 'placeable', model: 'fixture_wall', x: 304, y: 181, z: -0.47449183464050293, bearing: 0 };
+    f.ctx.thingsTool.originals.push(original);
+    // The shared session document and the asynchronously loaded preview list
+    // are distinct sources. No z override: the original GFF pose is inherited.
+    f.doc.originals = structuredClone(f.ctx.thingsTool.originals);
+    f.ctx.selectionObjects = () => f.doc.objects();
+    f.area.originals.moved[key] = { x: 281.36969929299653, y: 180.40512438118472, bearing: 0 };
+    const before = structuredClone(f.area.toJSON({ exactObjects: true }));
+    for (const keypress of ['Delete', 'Backspace']) {
+        original.z = -0.47449183464050293;
+        f.controller.pickLine(identity);
+        // Reproduce the reported neighbouring double on an independent
+        // catalogue reload; the authoritative document has not changed.
+        original.z = -0.474491834640503;
+        assert.notEqual(original.z, f.doc.find(identity).z);
+        assert.equal(Math.fround(original.z), f.doc.find(identity).z);
+        f.controller.refresh();
+        assert.equal(f.controller.key({ key: keypress }), true);
+        await Promise.resolve();
+        assert.equal(f.sent.at(-1).type, 'remove');
+        assert.deepEqual(f.sent.at(-1).members, [
+            {
+                identity,
+                expected: { x: 281.36969929299653, y: 180.40512438118472, z: -0.47449183464050293, bearing: 0 },
+            },
+        ]);
+        assert.deepEqual(f.area.originals.removed, [key]);
+        assert.equal(f.area.undoStack.length, 1);
+        f.doc.apply({ type: 'undo' });
+        assert.deepEqual(f.area.toJSON({ exactObjects: true }), before);
+    }
+    f.controller.pickLine(identity);
+    await f.controller.menuFor(identity)[0].run();
+    assert.deepEqual(f.area.originals.removed, [key]);
+    f.doc.apply({ type: 'undo' });
+    assert.deepEqual(f.area.toJSON({ exactObjects: true }), before);
+});
+
+for (const host of [true, false]) {
+    test(`Lines own move receipt advances only its current selection (${host ? 'host' : 'guest patch'})`, async () => {
+        let hostDoc;
+        const f = fixture(c => {
+            const result = hostDoc.apply(c);
+            if (!host && result.patch) f.doc.patch(JSON.parse(JSON.stringify(result.patch)));
+            return { result };
+        });
+        const identity = 'original:door:7';
+        f.ctx.thingsTool.originals[0].z = -0.47449183464050293;
+        f.area.originals.moved['door:7'] = { x: 29.36969929299653, y: 30.40512438118472, bearing: 0 };
+        hostDoc = host
+            ? f.doc
+            : new CanvasDocument(
+                  Area.fromJSON(structuredClone(f.area.toJSON({ exactObjects: true }))),
+                  structuredClone(f.ctx.thingsTool.originals),
+              );
+        f.ctx.selectionObjects = () => f.doc.objects();
+        f.controller.pickLine(identity);
+        const select = { type: 'select', identity };
+        const pick = f.controller.beginLineCommand(select);
+        assert.ok(pick);
+        assert.equal(f.controller.finishLineCommand(pick, hostDoc.apply(select)), true);
+        const move = { type: 'move', identity, x: 31.36969929299653, y: 31.40512438118472 };
+        const token = f.controller.beginLineCommand(move);
+        assert.ok(token);
+        const result = hostDoc.apply(move);
+        if (!host) f.doc.patch(JSON.parse(JSON.stringify(result.patch)));
+        f.controller.refresh(); // redraw/patch occurs before the receipt
+        await assert.rejects(f.controller.removeSelection(), /move to finish/);
+        assert.equal(f.sent.length, 0);
+        assert.equal(f.controller.finishLineCommand(token, JSON.parse(JSON.stringify(result))), true);
+        const moved = structuredClone(hostDoc.area.toJSON({ exactObjects: true }));
+        await f.controller.removeSelection();
+        assert.deepEqual(f.sent[0].members[0].expected, {
+            x: move.x,
+            y: move.y,
+            z: -0.47449183464050293,
+            bearing: 0,
+        });
+        assert.deepEqual(hostDoc.area.originals.removed, ['door:7']);
+        assert.equal(hostDoc.area.undoStack.length, 2);
+        const undo = hostDoc.apply({ type: 'undo' });
+        if (!host) f.doc.patch(JSON.parse(JSON.stringify(undo.patch)));
+        assert.deepEqual(hostDoc.area.toJSON({ exactObjects: true }), moved);
+        assert.deepEqual(f.doc.area.toJSON({ exactObjects: true }), moved);
+    });
+}
+
+test('peer movement or removal does not rebase an existing line selection or an open menu', async () => {
+    const f = fixture(true),
+        identity = 'original:door:7';
+    f.controller.pickLine(identity);
+    const token = f.controller.beginLineCommand({ type: 'select', identity });
+    const menu = f.controller.menuFor(identity)[0];
+    // Even a delayed response to our select must not bless a peer's move.
+    f.doc.apply({ type: 'move', identity, x: 29, y: 29 });
+    f.controller.refresh();
+    assert.equal(f.controller.finishLineCommand(token, f.doc.apply({ type: 'select', identity })), false);
+    await assert.rejects(f.controller.removeSelection(), /Selection changed or was removed/);
+    await menu.run();
+    assert.match($('statusMsg').textContent, /Selection changed or was removed/);
+    assert.equal(f.sent.length, 0);
+    // A new right click is a new explicit hit, not the old left-click snapshot.
+    const fresh = f.controller.menuFor(identity)[0];
+    await fresh.run();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0].members[0].expected.x, 29);
+    f.doc.apply({ type: 'undo' });
+    f.controller.pickLine(identity);
+    const oldMenu = f.controller.menuFor(identity)[0];
+    f.doc.apply({ type: 'remove', identity });
+    f.controller.refresh();
+    await assert.rejects(f.controller.removeSelection(), /Selection changed or was removed/);
+    await oldMenu.run();
+    assert.equal(f.sent.length, 1);
+});
+
+test('a receipt from an earlier hit cannot override a newer line selection', async () => {
+    const f = fixture(true);
+    f.controller.pickLine('object:1');
+    const token = f.controller.beginLineCommand({ type: 'select', identity: 'object:1' });
+    f.controller.pickLine('original:door:7');
+    assert.equal(f.controller.finishLineCommand(token, f.doc.apply({ type: 'select', identity: 'object:1' })), false);
+    await f.controller.removeSelection();
+    assert.equal(f.sent[0].members[0].identity, 'original:door:7');
+    assert.equal(f.area.objects.length, 3);
+});
+
+test('same-name replacement invalidates an open menu and old line receipt; host checks map identity too', async () => {
+    const f = fixture(true),
+        identity = 'original:door:7';
+    f.controller.pickLine(identity);
+    const token = f.controller.beginLineCommand({ type: 'select', identity });
+    const oldResult = f.doc.apply({ type: 'select', identity });
+    const oldMenu = f.controller.menuFor(identity)[0],
+        before = structuredClone(f.area.toJSON({ exactObjects: true })),
+        replacement = Area.fromJSON(structuredClone(before));
+    assert.equal(replacement.name, f.area.name);
+    assert.equal(replacement.created, f.area.created);
+    f.ctx.area = () => replacement;
+    f.doc.area = replacement;
+    await oldMenu.run();
+    assert.match($('statusMsg').textContent, /Map changed/);
+    assert.equal(f.controller.finishLineCommand(token, oldResult), false);
+    assert.equal(f.controller.key({ key: 'Delete' }), false);
+    assert.equal(f.sent.length, 0);
+    assert.deepEqual(f.area.toJSON({ exactObjects: true }), before);
+    assert.deepEqual(replacement.toJSON({ exactObjects: true }), before);
+    f.controller.pickLine(identity);
+    const expected = { x: 30, y: 30, z: 0, bearing: 0.4 };
+    assert.deepEqual(f.controller.lineSelection, { identity, expected, busy: false });
+    // Reconstructing an unchanged line selection cannot revive its old
+    // context menu or selection receipt from the replaced Area instance.
+    await oldMenu.run();
+    assert.match($('statusMsg').textContent, /Map changed/);
+    assert.equal(f.controller.finishLineCommand(token, oldResult), false);
+    assert.equal(f.sent.length, 0);
+    assert.throws(() => f.doc.apply({ type: 'remove', mapCreated: 'other-map', members: [{ identity, expected }] }), /Map changed/);
+    assert.equal(replacement.undoStack.length, 0);
+    await f.controller.removeSelection();
+    assert.deepEqual(replacement.originals.removed, ['door:7']);
+    assert.deepEqual(f.area.toJSON({ exactObjects: true }), before);
 });

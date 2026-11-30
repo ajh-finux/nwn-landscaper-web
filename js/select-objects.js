@@ -191,7 +191,7 @@ export function selectObjects(ctx, submit, changeMode) {
         renameGroup = $('savedGroupRename'),
         ungroup = $('savedGroupUngroup');
     let svg = null,
-        areaName = ctx.area().name,
+        selectionArea = ctx.area(),
         members = new Map(),
         lineMember = null,
         gesture = null,
@@ -203,30 +203,80 @@ export function selectObjects(ctx, submit, changeMode) {
     mode.value = 'select';
     east.value = north.value = angle.value = '0';
     const active = () => ctx.tool() === 'select' && shape.value !== 'lines';
-    const objects = () => new CanvasDocument(ctx.area(), ctx.thingsTool.originals).objects();
+    const objects = () => ctx.selectionObjects?.() ?? new CanvasDocument(ctx.area(), ctx.thingsTool.originals).objects();
     const groups = () => ctx.area().groups ?? [];
     const selectedGroup = () => groups().find(g => g.members.length === members.size && g.members.every(id => members.has(id)));
     const payload = () => [...members].map(([identity, expected]) => ({ identity, expected }));
     const savedPayload = g => g.members.map(identity => ({ identity, expected: members.get(identity) }));
     const degrees = () => Number(angle.value);
     const editable = () => !ctx.readOnly() && (!ctx.connected || ctx.connected());
-    const selectedMembers = () => (active() ? payload() : lineMember ? [lineMember] : []);
+    // A rebuild keeps the Area instance; replacement (even with the same name
+    // and created id) invalidates selection and any open context menu.
+    function syncArea() {
+        if (selectionArea === ctx.area()) return;
+        selectionArea = ctx.area();
+        members.clear();
+        lineMember = null;
+        gesture = null;
+        resetDelta();
+    }
+    const selectedMembers = () => {
+        syncArea();
+        return active() ? payload() : lineMember ? [{ identity: lineMember.identity, expected: lineMember.expected }] : [];
+    };
     function pickLine(identity) {
+        syncArea();
         const o = identity && objects().find(x => x.identity === identity);
         if (lineMember && !o) ctx.clearLineSelection?.(lineMember.identity);
-        lineMember = o ? { identity: o.identity, expected: pose(o) } : null;
+        lineMember = o ? { identity: o.identity, expected: pose(o), moving: 0 } : null;
         refresh();
     }
-    async function removeSelection(targets = selectedMembers(), name = ctx.area().name, created = ctx.area().created) {
+    // Track only the current explicit local selection/operation. A receipt for
+    // a different click, an old map or another contributor must not rebase it.
+    function beginLineCommand(c) {
+        syncArea();
+        if (ctx.tool() !== 'select' || active() || !lineMember) return null;
+        const selecting = c.type === 'select' || c.type === 'focus',
+            moving = c.type === 'move' || c.type === 'group-transform';
+        if (
+            (!selecting && !moving) ||
+            (c.identity !== lineMember.identity && !(Array.isArray(c.members) && c.members.some(m => m?.identity === lineMember.identity)))
+        )
+            return null;
+        if (moving) {
+            if (staleMembers(new Map([[lineMember.identity, lineMember.expected]]), objects()).length && !lineMember.moving) return null;
+            lineMember.moving++;
+        }
+        return { member: lineMember, area: selectionArea, selecting, moving };
+    }
+    function finishLineCommand(token, result) {
+        if (token.moving) token.member.moving--;
+        syncArea();
+        if (token.area !== selectionArea || token.member !== lineMember || ctx.tool() !== 'select' || active()) return false;
+        const o = token.selecting ? result?.selection : result?.object || result?.objects?.find(o => o.identity === lineMember.identity);
+        if (o?.identity === lineMember.identity) {
+            // Selecting is not an edit: a peer may have moved the object
+            // between the visible hit and the host's selection receipt.
+            // Do not silently bless that race. Only our own move may advance
+            // the captured pose; subsequent peer patches remain stale.
+            if (token.selecting && staleMembers(new Map([[lineMember.identity, lineMember.expected]]), [o]).length) return false;
+            lineMember.expected = pose(o);
+        }
+        refresh();
+        return true;
+    }
+    async function removeSelection(targets = selectedMembers(), area = ctx.area()) {
         if (pending || gesture || !targets.length || ctx.tool() !== 'select' || !editable()) return;
-        if (ctx.area().name !== name || ctx.area().created !== created) throw new Error('Map changed; reselect before removing');
+        if (ctx.area() !== area) throw new Error('Map changed; reselect before removing');
+        if (!active() && lineMember?.moving && targets.some(m => m.identity === lineMember.identity))
+            throw new Error('Wait for the selected object move to finish before removing.');
         const current = new Map(targets.map(m => [m.identity, m.expected]));
         if (staleMembers(current, objects()).length) throw new Error('Selection changed or was removed. Reselect before removing.');
         pending = true;
         refresh();
         try {
-            await submit({ type: 'remove', members: targets });
-            if (ctx.area().name === name && ctx.area().created === created) {
+            await submit({ type: 'remove', members: targets, mapCreated: area.created });
+            if (ctx.area() === area) {
                 let selectionChanged = false;
                 for (const id of current.keys()) if (members.delete(id)) selectionChanged = true;
                 if (lineMember && current.has(lineMember.identity)) {
@@ -244,17 +294,19 @@ export function selectObjects(ctx, submit, changeMode) {
     }
     function menuFor(identity) {
         if (ctx.tool() !== 'select') return [];
+        syncArea();
         const o = objects().find(x => x.identity === identity);
         if (!o) return [];
-        const name = ctx.area().name,
-            created = ctx.area().created,
+        const area = ctx.area(),
             selection = selectedMembers(),
-            targets = selection.some(m => m.identity === identity) ? selection : [{ identity, expected: pose(o) }];
+            // Right-click is a fresh hit in Lines mode. Never inherit an old
+            // left-click pose. Multi-selection retains its explicit snapshot.
+            targets = active() && selection.some(m => m.identity === identity) ? selection : [{ identity, expected: pose(o) }];
         return [
             {
                 label: targets.length > 1 ? `Delete ${targets.length} selected objects` : 'Delete',
-                disabled: pending || !!gesture || !editable(),
-                run: () => removeSelection(targets, name, created).catch(err => say(err.message)),
+                disabled: pending || !!gesture || !editable() || (!active() && !!lineMember?.moving && lineMember.identity === identity),
+                run: () => removeSelection(targets, area).catch(err => say(err.message)),
             },
         ];
     }
@@ -343,13 +395,7 @@ export function selectObjects(ctx, submit, changeMode) {
         svg.append(p);
     }
     function refresh() {
-        if (areaName !== ctx.area().name) {
-            areaName = ctx.area().name;
-            members.clear();
-            lineMember = null;
-            gesture = null;
-            resetDelta();
-        }
+        syncArea();
         if (!active() && wasActive) {
             gesture = null;
             resetDelta();
@@ -504,7 +550,7 @@ export function selectObjects(ctx, submit, changeMode) {
         };
 
     function focus() {
-        if (!active() || pending || gesture || areaName !== ctx.area().name) return;
+        if (!active() || pending || gesture || selectionArea !== ctx.area()) return;
         const all = objects(),
             stale = new Set(staleMembers(members, all)),
             ids = new Set([...members.keys()].filter(id => !stale.has(id)));
@@ -612,6 +658,19 @@ export function selectObjects(ctx, submit, changeMode) {
             else refresh();
         },
         pickLine,
+        // Reconnect may reconstruct an unchanged selection, never reuse the
+        // old member/token or rebase a pending edit onto the new document.
+        get lineSelection() {
+            syncArea();
+            if (ctx.tool() !== 'select' || active() || !lineMember) return null;
+            return {
+                identity: lineMember.identity,
+                expected: { ...lineMember.expected },
+                busy: pending || !!gesture || !!lineMember.moving,
+            };
+        },
+        beginLineCommand,
+        finishLineCommand,
         menuFor,
         removeSelection,
         cancelGesture,

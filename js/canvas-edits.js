@@ -174,7 +174,8 @@ export function prepareEdit(doc, c) {
         return () => {
             const index = paintIndex(tex);
             const painter = softness > 0 ? new StrokePaint(a) : null;
-            const band = a.band, bandPainter = band && softness > 0 ? new StrokePaint(band) : null;
+            const band = a.band,
+                bandPainter = band && softness > 0 ? new StrokePaint(band) : null;
             for (const p of c.points) {
                 stamp(a, c.tool, p.x, p.y, c.radius, c.strength, p.dt, level, index, softness, painter);
                 if (!band || c.tool === 'dig') continue;
@@ -294,6 +295,7 @@ export function prepareEdit(doc, c) {
         };
     }
     if (c.type === 'remove') {
+        if (Object.hasOwn(c, 'mapCreated') && c.mapCreated !== a.created) throw new Error('Map changed; reselect before removing');
         let targets;
         if (Object.hasOwn(c, 'members')) {
             if (Object.hasOwn(c, 'identity') || !Array.isArray(c.members) || !c.members.length || c.members.length > 1024)
@@ -436,9 +438,13 @@ export function prepareEdit(doc, c) {
             }
             if (patch.water != null && 'water' in patch) {
                 const water = data(patch.water, 'water look');
-                if (Object.keys(water).some(k => !['texture', 'tint'].includes(k)) ||
-                    typeof water.texture !== 'string' || !/^[a-zA-Z0-9_]{1,16}$/.test(water.texture) ||
-                    ('tint' in water && !/^#[0-9a-fA-F]{6}$/.test(water.tint))) throw new Error('invalid water look');
+                if (
+                    Object.keys(water).some(k => !['texture', 'tint'].includes(k)) ||
+                    typeof water.texture !== 'string' ||
+                    !/^[a-zA-Z0-9_]{1,16}$/.test(water.texture) ||
+                    ('tint' in water && !/^#[0-9a-fA-F]{6}$/.test(water.tint))
+                )
+                    throw new Error('invalid water look');
             }
             if (patch.grass != null && 'grass' in patch) {
                 const grass = data(patch.grass, 'grass');

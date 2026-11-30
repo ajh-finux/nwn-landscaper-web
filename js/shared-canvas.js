@@ -5,7 +5,7 @@ import { Area } from './area.js';
 import { CanvasDocument } from './canvas-document.js';
 import { initLegacyPurge } from './legacy-purge-ui.js';
 import { assertLegacyPurgeAccess } from './legacy-purge.js';
-import { captureGroup, translateCapturedGroup } from './persistent-groups.js';
+import { captureGroup, groupPose, translateCapturedGroup } from './persistent-groups.js';
 import { shared } from './canvas-state.js';
 import { ParticipantView, validCamera } from './participant-view.js';
 import { bindings, textFocus } from './keybindings.js';
@@ -50,7 +50,8 @@ export async function initCanvas(ctx) {
         chatUnread = 0;
     let chatHeight = Number(store.get('landscaper.chat.height')) || 220,
         resizingChat = null;
-    const disabled = new Map();
+    const disabled = new Map(),
+        lineCommands = new Map();
     const originalDamping = ctx.view.controls.enableDamping;
     const participantView = new ParticipantView(shared.contributor, ctx.area().name);
     let followOptions = '';
@@ -117,9 +118,12 @@ export async function initCanvas(ctx) {
             participantView.localInput();
             updateViewChoice();
         }
+        const line = objectSelection.beginLineCommand(c);
+        if (line) lineCommands.set(op, line);
         try {
             return await request('/api/canvas/command', { op, area: ctx.area().name, command: c });
         } catch (err) {
+            if (lineCommands.delete(op)) objectSelection.finishLineCommand(line, null);
             if (err.status === 409 && err.message.includes('map changed')) {
                 if (['presence', 'camera'].includes(c.type)) return { changed: false };
                 poll(true);
@@ -164,6 +168,12 @@ export async function initCanvas(ctx) {
             ...ctx,
             readOnly: () => ctx.canvasReadOnly?.() ?? ctx.readOnly?.() ?? false,
             connected: () => !shared.active || shared.connected,
+            // Use the same session originals and exact document as the host
+            // command path, not an independently reloaded preview catalogue.
+            selectionObjects: () => {
+                if (shared.active && doc) return doc.area === ctx.area() ? doc.objects() : [];
+                return new CanvasDocument(ctx.area(), ctx.thingsTool.originals).objects();
+            },
             clearLineSelection: identity => {
                 if (selected === identity) {
                     selected = null;
@@ -425,6 +435,15 @@ export async function initCanvas(ctx) {
         }
         list.value = [...list.options].some(e => e.value === old) ? old : list.options[0]?.value || '';
     }
+    function localSelectionIdentity() {
+        return ctx.view.selected
+            ? `object:${ctx.view.selected.id}`
+            : ctx.thingsTool.selectedKey
+              ? `original:${ctx.thingsTool.selectedKey}`
+              : ctx.thingsTool.selectedId != null
+                ? `thing:${ctx.thingsTool.selectedId}`
+                : null;
+    }
     function select(o) {
         selected = o.identity;
         $('canvasSelection').textContent = `${o.name || o.tag || o.identity} · ${o.identity}`;
@@ -451,6 +470,36 @@ export async function initCanvas(ctx) {
             applyingCamera = previous;
         }
     }
+    function selectionForResync(nextDoc, events) {
+        const previous = ctx.area(),
+            next = nextDoc.area;
+        // Only a same-document snapshot can restore local selection. An
+        // explicit open/replacement, even under the same name, is not a resync.
+        if (
+            !doc ||
+            doc.area !== previous ||
+            !previous.created ||
+            previous.name !== next.name ||
+            previous.created !== next.created ||
+            events.some(event => event.seq > cursor && event.patch?.replacement)
+        )
+            return null;
+        const line = objectSelection.lineSelection;
+        if (line?.busy || drag) return null;
+        const identity = line?.identity ?? localSelectionIdentity() ?? selected;
+        if (!identity) return null;
+        const before = doc.objects().find(o => o.identity === identity),
+            after = nextDoc.objects().find(o => o.identity === identity);
+        if (!before || !after) return null;
+        const expected = line?.expected ?? groupPose(before);
+        const matches = o => {
+            const actual = groupPose(o);
+            return (
+                Object.keys(expected).length === Object.keys(actual).length && Object.keys(expected).every(k => expected[k] === actual[k])
+            );
+        };
+        return matches(before) && matches(after) ? { object: after, line: !!line } : null;
+    }
     function replaceArea(a) {
         const pose = { position: ctx.view.camera.position.toArray(), target: ctx.view.controls.target.toArray() };
         const same = ctx.area().name === a.name;
@@ -465,12 +514,15 @@ export async function initCanvas(ctx) {
         try {
             participantView.setArea(a.name);
             ctx.setArea(a);
-            if (!same) {
-                selected = null;
-                ctx.thingsTool.selectedId = null;
-                ctx.thingsTool.selectedKey = null;
-                ctx.view.select?.(null);
-            }
+            // Replacement invalidates line snapshots and open menus even
+            // when the name is unchanged. Keep outstanding tokens until their
+            // receipts arrive so an old select receipt cannot reselect here.
+            selected = null;
+            drag = null;
+            $('canvasSelection').textContent = 'No selection';
+            ctx.thingsTool.selectedId = null;
+            ctx.thingsTool.selectedKey = null;
+            ctx.view.select?.(null);
             if (same && validCamera(pose)) camera(pose);
             if (ctx.tool() !== local.tool) ctx.selectTool(local.tool);
             if (local.texture && (a.palette.includes(local.texture) || ctx.library?.catalog?.some(t => t.id === local.texture)))
@@ -483,7 +535,12 @@ export async function initCanvas(ctx) {
         }
     }
     function showResult(input, result) {
-        if (result.selection && Number.isFinite(result.selection.x) && input.contributor === shared.contributor) select(result.selection);
+        if (input.contributor === shared.contributor) {
+            const line = lineCommands.get(input.op);
+            lineCommands.delete(input.op);
+            const current = !line || objectSelection.finishLineCommand(line, result);
+            if (current && result.selection && Number.isFinite(result.selection.x)) select(result.selection);
+        }
         const pose = participantView.receive(input, result);
         updateViewChoice();
         if (pose) camera(pose);
@@ -639,20 +696,21 @@ export async function initCanvas(ctx) {
             if (state.snapshot && !shared.host) {
                 // setArea frames a new document. A reconnect must not publish that
                 // automatic framing as this contributor's camera input.
-                replaceArea(Area.fromJSON(state.snapshot));
+                const nextDoc = new CanvasDocument(Area.fromJSON(state.snapshot), state.originals || []),
+                    retained = selectionForResync(nextDoc, state.events || []);
+                replaceArea(nextDoc.area);
                 participantView.people(people);
                 participantView.history(state.events || []);
                 if (participantView.current()) camera(participantView.current());
-                doc = new CanvasDocument(ctx.area(), state.originals || []);
+                doc = nextDoc;
                 await ctx.thingsTool.loadOriginals();
                 cursor = state.cursor;
                 objects();
-                if (selected) {
-                    try {
-                        select(doc.find(selected));
-                    } catch {
-                        selected = null;
-                    }
+                if (retained && ctx.area() === nextDoc.area) {
+                    select(retained.object);
+                    // A new member on the new Area preserves an exact pose;
+                    // old context menus and outstanding receipts stay invalid.
+                    if (retained.line) objectSelection.pickLine(retained.object.identity);
                 }
             } else if (!shared.host) {
                 for (const event of state.events) {
@@ -674,7 +732,7 @@ export async function initCanvas(ctx) {
                             objects();
                     }
                     showResult(
-                        { seq: event.seq, command: event.command, contributor: event.receipt.contributor },
+                        { seq: event.seq, op: event.receipt.op, command: event.command, contributor: event.receipt.contributor },
                         event.receipt.result || {},
                     );
                     if (event.receipt.error && event.receipt.contributor === shared.contributor) say(event.receipt.error);
@@ -761,18 +819,13 @@ export async function initCanvas(ctx) {
         followOptions = '';
         updateViewChoice();
         cursor = 0;
+        lineCommands.clear();
         chatLast = 0;
         chatUnread = 0;
         $('canvasChatLog').textContent = '';
         $('canvasChat').hidden = false;
         layoutChat();
-        selected = ctx.view.selected
-            ? `object:${ctx.view.selected.id}`
-            : ctx.thingsTool.selectedKey
-              ? `original:${ctx.thingsTool.selectedKey}`
-              : ctx.thingsTool.selectedId != null
-                ? `thing:${ctx.thingsTool.selectedId}`
-                : null;
+        selected = localSelectionIdentity();
         pendingAck = null;
         doc = new CanvasDocument(ctx.area(), ctx.thingsTool.originals);
         if (host) {
@@ -810,7 +863,11 @@ export async function initCanvas(ctx) {
         const r = await api('/api/canvas/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: $('sharedCanvasName').value, snapshot: ctx.area().toJSON({ exactObjects: true }), originals: ctx.thingsTool.originals }),
+            body: JSON.stringify({
+                name: $('sharedCanvasName').value,
+                snapshot: ctx.area().toJSON({ exactObjects: true }),
+                originals: ctx.thingsTool.originals,
+            }),
         });
         if (!r.ok) throw Object.assign(new Error(await failure(r)), { status: r.status });
         await enter(await r.json(), true);
@@ -890,6 +947,8 @@ export async function initCanvas(ctx) {
         $('sharedCurvePanel').hidden = true;
         curve.reset();
         Object.assign(shared, { active: false, host: false, connected: false });
+        for (const line of lineCommands.values()) objectSelection.finishLineCommand(line, null);
+        lineCommands.clear();
         if (ctx.tool() === 'pullRoad') ctx.selectTool('paint');
         else if (ctx.tool() === 'pullStream') ctx.selectTool('water');
         $('roadReshapePanel').hidden = true;
