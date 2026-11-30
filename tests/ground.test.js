@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { mixedTiles, BAKED_BYTES, MAP_BYTES } = await import('../js/ground.js');
+const { mixedTiles, mapBytes, BAKED_BYTES, MAP_BYTES, MAP_BYTES_RGB } = await import('../js/ground.js');
 const { groundLine, originalLines, settingsLine } = await import('../js/report.js');
 const { Area } = await import('../js/area.js');
 
@@ -24,14 +24,14 @@ function painted(...paint) {
 }
 
 test('a tile mixes textures where the smoothed paint shows a second one, as the export counts it', () => {
-    assert.deepEqual(mixedTiles(painted()), { mixed: 0, many: 0, imported: 0 });
+    assert.deepEqual(mixedTiles(painted()), { mixed: 0, many: 0, imported: 0, mapBytes: 0 });
     // Dirt across the border of tiles (1, 1) and (2, 1) (sample 32), well inside row 1: both mix, no other.
-    assert.deepEqual(mixedTiles(painted(['dirt', 30, 34, 22, 26])), { mixed: 2, many: 0, imported: 0 });
+    assert.deepEqual(mixedTiles(painted(['dirt', 30, 34, 22, 26])), { mixed: 2, many: 0, imported: 0, mapBytes: 2 * MAP_BYTES_RGB });
     // Five textures in one tile's middle: more than one map's four.
     const five = painted(['dirt', 4, 5, 4, 12], ['sandFine', 7, 8, 4, 12], ['rock', 10, 11, 4, 12], ['snowFresh', 6, 9, 7, 8]);
-    assert.deepEqual(mixedTiles(five), { mixed: 1, many: 1, imported: 0 });
+    assert.deepEqual(mixedTiles(five), { mixed: 1, many: 1, imported: 0, mapBytes: MAP_BYTES + MAP_BYTES_RGB });
     // An imported area's ground stays baked, whatever else is on its tile.
-    assert.deepEqual(mixedTiles(painted(['@import:bay1', 54, 60, 21, 27])), { mixed: 0, many: 0, imported: 1 });
+    assert.deepEqual(mixedTiles(painted(['@import:bay1', 54, 60, 21, 27])), { mixed: 0, many: 0, imported: 1, mapBytes: 0 });
 });
 
 test("the report says which ground the export used, from newer engines' report", () => {
@@ -68,6 +68,8 @@ test('the report names the export settings other than the defaults, and the swit
         "Debugging switches set: LS_BAKE, over the area's choices.",
     );
     assert.ok(BAKED_BYTES > 10 * MAP_BYTES, 'a map is a tenth of a picture at most');
+    // A map of three textures or fewer is 24-bit (the shader reads no channel past the tile's textures).
+    assert.deepEqual([2, 3, 4, 5, 8].map(mapBytes), [MAP_BYTES_RGB, MAP_BYTES_RGB, MAP_BYTES, MAP_BYTES + MAP_BYTES_RGB, 2 * MAP_BYTES]);
 });
 
 test("the report says how many of an import's original tiles stay its tileset's own", () => {
