@@ -5,6 +5,57 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.9.0
+
+- **An AI in the session, and a chat.** While an area is shared, a chat panel at the lower right talks to everyone in the
+  session (Enter sends; Chat in the status bar opens it again). An AI can join through the new MCP server in `mcp/`, from
+  Claude Code, Claude Desktop or another AI client: the list of people marks it `(AI)`, and it looks at the map, edits with the
+  editor's own commands, undoes its own changes and chats
+  ([An AI in the session](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/mcp.md)).
+- **Deep water: Swim depth** in the Export settings, beside Closed and Walkable (lake bed): the walkmesh over deep water lies
+  0.9 m under the surface, so a swim animation keeps the swimmer's head out of the water. The module still makes row 17 of
+  its own `surfacemat.2da` walkable
+  ([Walkable deep water](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#walkable-deep-water)).
+- **Deep water's surface row.** Beside Walkable and Swim depth, a surface row field sets the `surfacemat.2da` row walked deep
+  water is written with (17 unless changed, 0 to 255), for modules whose row 17 also marks chasms or lava; the note says the
+  module makes that row walkable.
+- **Invitees see where they stand.** On a page editing someone else's area by invite, the lit **Sharing live** button reads
+  **Leave** and goes back to your own areas, as **Back to mine** does; the path check button says **Owner only** and why,
+  where it was a blank button. The status bar keeps to one line: the help line gives way first, so **Back to mine** stays in
+  view. **File, Open** with no areas says that **File, New area** makes one, saved as you work, instead of asking you to
+  export first.
+- **Invites: edit someone else's area live, on a team server.** **File, Invite…** lets the area's owner (or an admin) name
+  team users who may edit it with them live, in the owner's workspace, for an hour up to 30 days or until revoked; the dialog
+  lists who is invited, with **Revoke**. An invitee finds the area under **Shared with me** in **File, Open**, and opening it
+  always joins its live session; export, publish, delete and the owner's other areas stay out of reach. Revoking, or an invite
+  running out, ends their session at once with a message saying why
+  ([Share live](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/share-live.md#invite-others-on-a-team-server)).
+- **Share live: undo takes back your own change, whatever others did since.** Ctrl+Z undoes your latest change even when
+  others have edited after it, and leaves their work as it is: where someone changed part of yours since, that part stays theirs,
+  and the status bar says so. Ctrl+Y makes it again. It reaches your last 40 changes, also for someone who joined after them;
+  a change too big to undo while shared (a whole heightmap) says so, and the next Ctrl+Z goes on to the one before
+  ([Share live](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/share-live.md#while-shared)).
+- The path check's button names what it checks in every state: **Paths** before the first check, **Paths…** while checking (shorter
+  than "Checking…", which overflowed the button at 1280 px), **Paths off**, as it already said **Paths OK**. "Live" read like the
+  live session's status beside **Sharing live**.
+- **Share live: several editors on one area at once.** **Share live** in the top bar joins the area's live session on the
+  engine; everyone in it sees each change as it is made (a stroke when the brush lifts), and the status bar lists who is in. Each
+  editor applies everyone's edits in the engine's order, taking its own unconfirmed ones back and applying them again on top, so
+  all end with the same area. Undo and redo take back your own changes and leave everyone else's. A dropped connection holds
+  edits until it is back. An area opened while others share it joins them. Autosave is off while shared: the engine saves
+  ([Share live](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/share-live.md)).
+- **Export settings: trees as placeables by default.** An area that never chose now exports its trees as shaded placeables,
+  for a much smaller hak (the vale showcase's 53 to 29 MB); on a GTX 1050 the vale and grassland drew as fast as baked and
+  the dense forest about 16% slower. Off (baked) stays a choice
+  ([Trees as placeables](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#trees-as-placeables)).
+- **Underlay: a flat layer of its own.** The picture now lies flat at one height (a cave's floor, or an outdoor area's mean
+  ground) and is drawn over the ground, unlit: a cave shows it over undug rock too, digging and filling back no longer bends
+  its lines round the walls, hills no longer warp it, and the light, shadows and time of day leave its colours alone. Things,
+  markers and outlines are still drawn over it.
+- **Deep water: Walkable** in the Export settings, for modules that script swimming: deep water keeps its surface but the
+  walkmesh, path nodes and path check treat it as ground. The module must make row 17 of its own `surfacemat.2da` walkable.
+  Off by default ([Walkable deep water](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#walkable-deep-water)).
+
 ## 0.8.5
 
 - **Export settings: Blended is the default ground where textures meet.** An area that never chose now exports blended, for a
