@@ -66,6 +66,11 @@ export function liveButton({ on, up, state, text, title, owner = null, area = ''
     if (!on) return { state: 'off', text: 'Paths off', title: 'Check paths after each edit (click to turn on)', off: false };
     // (On, and nothing checked yet: the area opened has had no edit.)
     if (!text)
-        return { state: 'idle', text: 'Paths', title: 'Checks paths after each edit.\nClick to stop checking after each edit.', off: false };
+        return {
+            state: 'idle',
+            text: 'Paths',
+            title: 'Checks paths after each edit.\nClick to stop checking after each edit.',
+            off: false,
+        };
     return { state, text, title: `${title}\nClick to stop checking after each edit.`, off: false };
 }
