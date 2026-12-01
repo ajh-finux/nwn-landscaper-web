@@ -144,7 +144,8 @@ button {
     border-color: var(--accent);
     background: #3d3a30;
 }
-.top-btn:disabled {
+.top-btn:disabled,
+.top-btn[aria-disabled="true"] {
     opacity: 0.45;
     cursor: default;
 }
@@ -316,11 +317,35 @@ input[type="radio"] {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 14px;
     padding: 0 14px;
     background: var(--panel);
     border-top: 1px solid #000;
     color: var(--muted);
     font-size: 13px;
+}
+/* One line always: the help line gives way (cut with an ellipsis); the people and the message keep their width up to a share of
+   the bar; who is signed in, with its Back to mine, keeps all of it. (Only the help line shrinks: an item that shrinks by a
+   fraction of a pixel shows its ellipsis.) */
+#status > * {
+    flex: none;
+    white-space: nowrap;
+}
+#statusPos,
+#shareWho,
+#statusMsg {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#statusPos {
+    flex-shrink: 1;
+    min-width: 0;
+}
+#shareWho {
+    max-width: 25%;
+}
+#statusMsg {
+    max-width: 35%;
 }
 
 #report {

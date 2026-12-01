@@ -271,7 +271,6 @@ dialog button.busy:disabled {
     min-width: 0;
 }
 #who {
-    margin-right: 14px;
     color: var(--muted);
 }
 #who.viewing {

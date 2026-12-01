@@ -43,3 +43,29 @@ export function clickCount(clicks) {
         hi = Math.max(...clicks);
     return lo === hi ? `${lo}` : hi === lo + 1 ? `${lo} or ${hi}` : `${lo} to ${hi}`;
 }
+
+/** The Live button as shown: `{ state, text, title, off }`, `off` when a click can't turn it on. `on`: the check is on; `up`:
+ *  the engine answers; `state`, `text` and `title` the last check's (liveState), none before the first. `owner` and `area`:
+ *  whose area this page edits by invite (guest.js), when it does. An invitee can't check paths: the engine refuses it, as the
+ *  check reads the owner's other areas too (nwn-landscaper's docs/TEAM-SERVER.md, "What an invitee may do"). */
+export function liveButton({ on, up, state, text, title, owner = null, area = '' }) {
+    if (owner)
+        return {
+            state: 'off',
+            text: 'Owner only',
+            title: `Only ${owner} can check paths in ${area}: the check reads ${owner}'s other areas too, which an invite doesn't open.`,
+            off: true,
+        };
+    if (!up)
+        return {
+            state: 'off',
+            text: 'Live off',
+            title: 'The live path check needs the Landscaper engine, which is not running.',
+            off: false,
+        };
+    if (!on) return { state: 'off', text: 'Live off', title: 'Check paths after each edit (click to turn on)', off: false };
+    // (On, and nothing checked yet: the area opened has had no edit.)
+    if (!text)
+        return { state: 'idle', text: 'Live', title: 'Checks paths after each edit.\nClick to stop checking after each edit.', off: false };
+    return { state, text, title: `${title}\nClick to stop checking after each edit.`, off: false };
+}

@@ -10,7 +10,8 @@ import { ask } from './ask.js';
 import { $, store, say } from './dom.js';
 import { web } from './web.js';
 import { noteVersion } from './save.js';
-import { guest } from './guest.js';
+import { guest, shareButton } from './guest.js';
+import { backToMine } from './inviteui.js';
 import { initChat, sender } from './chatui.js';
 
 const NAME_KEY = 'landscaper.shareName';
@@ -93,14 +94,14 @@ function cantShare() {
 }
 
 async function toggle() {
+    // (By invite, leaving the session is leaving the area: the page can do nothing else with it.)
+    if (guest.owner && share.status !== 'off') {
+        backToMine();
+        return;
+    }
     if (share.status !== 'off') {
         await share.stop();
-        // (By invite there is no autosave: the area is the owner's, and only its live session saves it.)
-        say(
-            guest.owner
-                ? `Stopped editing ${guest.owner}'s ${guest.area}: Share live joins again.`
-                : 'Stopped sharing: autosave is back on.',
-        );
+        say('Stopped sharing: autosave is back on.');
         return;
     }
     const why = cantShare();
@@ -167,8 +168,12 @@ function show() {
     const on = share.status !== 'off';
     const b = $('btnShare');
     b.classList.toggle('active', on);
-    b.setAttribute('aria-pressed', String(on));
-    b.querySelector('.lbl').textContent = on ? 'Sharing live' : 'Share live';
+    // (By invite it is Leave, an action rather than a switch.)
+    if (guest.owner) b.removeAttribute('aria-pressed');
+    else b.setAttribute('aria-pressed', String(on));
+    const look = shareButton(on);
+    b.querySelector('.lbl').textContent = look.label;
+    b.title = look.title;
     const who = $('shareWho');
     who.hidden = !on;
     who.classList.toggle('offline', share.status === 'offline');

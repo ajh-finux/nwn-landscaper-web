@@ -17,9 +17,10 @@ export function el(tag, props = {}, ...kids) {
 /** The page's element with id `id` (null when there is none). */
 export const $ = id => document.getElementById(id);
 
-/** Shows `text` in the status line under the view (the empty string clears it). */
+/** Shows `text` in the status line under the view (the empty string clears it), and in its tooltip, for when it is cut. */
 export function say(text) {
     $('statusMsg').textContent = text;
+    $('statusMsg').title = text;
 }
 
 /**
