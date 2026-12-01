@@ -108,7 +108,7 @@ let tool = 'raise';
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
  *  read each time they are needed. */
-// Edits wait while a live session can't take them (share.js): disconnected, loading the area, or an undo on its way. Editing
+// Edits wait while a live session can't take them (share.js): disconnected, or loading the area. Editing
 // someone's area by invite, nothing changes it outside its live session.
 const locked = () => readOnly || !!share?.blocked() || (!!guest.owner && share?.status === 'off');
 const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: locked, view };

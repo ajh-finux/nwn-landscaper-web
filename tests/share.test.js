@@ -10,7 +10,7 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { Area } = await import('../js/area.js');
+const { Area, toBase64 } = await import('../js/area.js');
 const { applyCommand, startCommand, extendStroke, endCommand, counters } = await import('../js/commands.js');
 const { Share, fingerprint, canonical } = await import('../js/share.js');
 
@@ -322,66 +322,247 @@ test("an editor's own command comes back as an echo, confirmed in place", async 
     await stopAll(eds);
 });
 
-test('undo while shared takes back only your own latest change, in the log, and only what everyone has', async () => {
+/** Undo or redo in editor `c`, as edit() does while shared. */
+const undo = c => c.share.undoRedo(c.area, { type: 'undo' });
+const redo = c => c.share.undoRedo(c.area, { type: 'redo' });
+
+/** Lets editor `c`'s settled area be saved by the engine (its report, then its upload), and hands everyone what followed. */
+async function save(engine, eds) {
+    mock.timers.tick(1500);
+    await settle();
+    for (const c of eds) engine.deliver(c);
+}
+
+/** A new editor who joins the session now, from the engine's save. */
+async function join(engine, name) {
+    const c = editor(engine, name);
+    await c.share.start(name);
+    await settle();
+    engine.deliver(c);
+    return c;
+}
+
+/** As converge, with editors that loaded the area from a save (which keeps objects' numbers rounded and their keys in another
+ *  order): the same area as the replayed log, read as the fingerprint reads it. */
+async function convergeSaved(engine, eds) {
+    for (let round = 0; round < 20; round++) {
+        await settle();
+        let left = false;
+        for (const c of eds) {
+            engine.deliver(c);
+            left ||= !!engine.queues.get(c.share.pid)?.length;
+        }
+        if (!left && eds.every(c => !c.share.pending.length)) break;
+    }
+    await settle();
+    const fp = fingerprint(engine.replay());
+    for (const c of eds) {
+        assert.equal(c.share.pending.length, 0, `${c.name} has nothing pending`);
+        assert.equal(c.share.seq, engine.head, `${c.name} applied the whole log`);
+        assert.equal(fingerprint(c.area), fp, `${c.name}'s area is the log's`);
+    }
+}
+
+test('undo takes back your own change after others edited since, keeping theirs where they overlap; redo makes it again', async () => {
     const { engine, eds } = await session('Ann', 'Bob');
     const [ann, bob] = eds;
+    const h = () => ann.area.heights.slice();
+    const s0 = h();
     edit(ann, stroke('raise', 8, 8));
     await converge(engine, eds);
-    edit(bob, stroke('lower', 12, 12));
+    const s1 = h();
+    // Bob paints over Ann's raise (another channel) and lowers across part of it.
+    edit(bob, stroke('paint', 9, 8, { texture: 'dirt', softness: 0 }));
+    edit(bob, stroke('lower', 11, 10));
     await converge(engine, eds);
-    // The latest is Bob's: Ann's undo is refused, with a reason.
-    assert.equal(ann.share.undoRedo(ann.area, { type: 'undo' }).done, false);
-    assert.match(ann.said.at(-1), /only your own latest change: the latest is Bob's/);
-    assert.equal(engine.head, 2, 'nothing sent');
-    // Bob's is: sent as a command, applied by everyone when it comes back.
-    const lowered = bytes(bob.area);
-    bob.share.undoRedo(bob.area, { type: 'undo' });
-    assert.ok(bob.share.blocked(), 'edits wait for it');
-    assert.equal(bytes(bob.area), lowered, 'not applied before it comes back');
+    const s2 = h();
+    edit(ann, stroke('raise', 30, 30));
+    edit(bob, stroke('raise', 12, 30));
     await converge(engine, eds);
-    assert.equal(engine.log.at(-1).cmd.type, 'undo');
-    assert.ok(!bob.share.blocked());
-    // Now Ann's raise is the latest step: hers to undo; then Bob's redo is refused (the redo would be hers).
-    ann.share.undoRedo(ann.area, { type: 'undo' });
-    await converge(engine, eds);
-    bob.share.undoRedo(bob.area, { type: 'redo' });
-    assert.match(bob.said.at(-1), /latest is Ann's/);
-    ann.share.undoRedo(ann.area, { type: 'redo' });
-    await converge(engine, eds);
-    assert.deepEqual(
-        engine.log.map(x => x.cmd.type),
-        ['stroke', 'stroke', 'undo', 'undo', 'redo'],
-    );
-    // An undo that someone else's command beat to the engine is refused there, and nothing changes.
-    edit(ann, stroke('raise', 20, 20));
-    await converge(engine, eds);
-    edit(bob, stroke('lower', 5, 5));
-    ann.share.undoRedo(ann.area, { type: 'undo' });
+    const s3 = h(),
+        paint = ann.area.materials.slice();
+    // Saved, and Cy joins from the save: he has no history of Ann's changes.
+    await save(engine, eds);
+    assert.equal(engine.savedSeq, engine.head);
+    const cy = await join(engine, 'Cy');
+    const all = [ann, bob, cy];
+
+    // Ann's latest is her second raise: undone, though Bob changed the area after it.
+    assert.equal(undo(ann).done, true);
+    assert.ok(!ann.share.blocked(), 'edits go on while it is on its way');
+    // Bob edits away from it meanwhile: Ann's undo is applied again on top of his.
+    edit(bob, stroke('smooth', 20, 4));
+    await convergeSaved(engine, all);
+    // Then her first: back to flat where Bob left it as she did, Bob's lowering kept where it crossed it.
+    assert.equal(undo(ann).done, true);
+    await convergeSaved(engine, all);
+    assert.match(ann.said.at(-1), /Partly undone: \d+ parts others changed since stay as they left it/);
+    let back = 0,
+        kept = 0;
+    for (let k = 0; k < s0.length; k++) {
+        if (s0[k] === s1[k]) continue;
+        if (s1[k] === s2[k]) {
+            assert.equal(ann.area.heights[k], s0[k], `sample ${k}: Ann's raise undone`);
+            back++;
+        } else {
+            assert.equal(ann.area.heights[k], s2[k], `sample ${k}: Bob's lowering stays`);
+            kept++;
+        }
+    }
+    assert.ok(back > 10 && kept > 10, `both kinds of sample: ${back} undone, ${kept} kept`);
+    // (Ann's second raise is east of x = 22 m, Bob's west of it)
+    for (let k = 0; k < s0.length; k++)
+        if (s2[k] !== s3[k]) assert.equal(ann.area.heights[k], (k % ann.area.nx) * 0.625 > 22 ? s2[k] : s3[k], `sample ${k}`);
+    assert.deepEqual(ann.area.materials, paint, "Bob's paint stays everywhere");
+
+    // Bob's area is loaded again from the save (told it differs), then Ann redoes once: her first raise is back where the
+    // ground is still as she left it.
+    engine.push(bob.share.pid, 'resync', {});
+    engine.deliver(bob);
     await settle();
-    assert.match(ann.said.at(-1), /someone changed the area just before/);
-    assert.ok(!ann.share.undoing && !ann.share.blocked());
+    assert.equal(redo(ann).done, true);
+    await convergeSaved(engine, all);
+    for (let k = 0; k < s0.length; k++)
+        if (s0[k] !== s1[k]) assert.equal(ann.area.heights[k], s1[k] === s2[k] ? s1[k] : s2[k], `sample ${k} after the redo`);
+    assert.deepEqual(
+        engine.log.filter(x => x.cmd.type === 'revert').map(x => x.by),
+        ['Ann', 'Ann', 'Ann'],
+    );
+    // Her second raise is still hers to redo; Bob's undo takes back his own (the smooth), not Ann's.
+    assert.equal(ann.share.redos.length, 1);
+    assert.equal(undo(bob).done, true);
+    await convergeSaved(engine, all);
+    await stopAll(all);
+});
+
+test('undo and redo wait while your last change is on its way, and a change of your own ends redo', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann] = eds;
+    edit(ann, stroke('raise', 8, 8));
+    assert.equal(undo(ann).done, false);
+    assert.match(ann.said.at(-1), /Undo waits until your last change has reached the others/);
     await converge(engine, eds);
+    assert.equal(undo(ann).done, true);
+    // A second undo may follow the first at once: it has nothing of its own to take back.
+    assert.equal(undo(ann).done, false, 'nothing more of hers');
+    await converge(engine, eds);
+    edit(ann, stroke('lower', 20, 20));
+    await converge(engine, eds);
+    assert.equal(redo(ann).done, false, 'a new change ended redo');
     await stopAll(eds);
 });
 
-test('a command from before an editor joined is out of undo reach for everyone', async () => {
-    const { engine, eds } = await session('Ann');
+/** The objects and things of area `a`, as saved. */
+const records = a => canonical({ objects: a.toJSON().objects, things: a.things });
+
+for (const touched of [false, true])
+    test(`records: a move, a field, an add and a remove undone by id${touched ? ', with Bob changing the same records' : ''}`, async () => {
+        const { engine, eds } = await session('Ann', 'Bob');
+        const [ann, bob] = eds;
+        const set = changes => ({ type: 'set', changes });
+        edit(ann, { type: 'add', list: 'objects', values: [{ id: 1, model: 'rock_a', x: 5.12345, y: 6, z: 5, bearing: 0.5 }] });
+        edit(ann, {
+            type: 'add',
+            list: 'things',
+            values: [
+                { id: 1, kind: 'waypoint', x: 3, y: 3, bearing: 0, tag: 'A', fields: { a: 1, b: 2 } },
+                { id: 2, kind: 'waypoint', x: 4, y: 4, bearing: 0, tag: 'B' },
+                { id: 3, kind: 'waypoint', x: 5, y: 5, bearing: 0, tag: 'C' },
+            ],
+        });
+        await converge(engine, eds);
+        const before = records(ann.area);
+        // Ann moves the rock, edits a field, takes a waypoint out and adds a second rock.
+        edit(
+            ann,
+            set([
+                { path: ['objects', { id: 1 }, 'x'], value: 12.5 },
+                { path: ['objects', { id: 1 }, 'y'], value: 14 },
+            ]),
+        );
+        edit(ann, set([{ path: ['things', { id: 1 }, 'fields', 'a'], value: 5 }]));
+        edit(ann, { type: 'remove', list: 'things', ids: [2] });
+        edit(ann, { type: 'add', list: 'objects', values: [{ id: 2, model: 'rock_b', x: 20, y: 20, z: 5 }] });
+        await converge(engine, eds);
+        if (touched) {
+            // Bob scales the rock Ann moved, edits another field of her waypoint, and turns the rock she added.
+            edit(bob, set([{ path: ['objects', { id: 1 }, 'scale'], value: 2 }]));
+            edit(bob, set([{ path: ['things', { id: 1 }, 'fields', 'b'], value: 9 }]));
+            edit(bob, set([{ path: ['objects', { id: 2 }, 'bearing'], value: 1 }]));
+            await converge(engine, eds);
+        }
+        await save(engine, eds);
+        const cy = await join(engine, 'Cy');
+        const all = [ann, bob, cy];
+        for (let k = 0; k < 4; k++) assert.equal(undo(ann).done, true, `undo ${k + 1}`);
+        await convergeSaved(engine, all);
+        if (!touched) assert.equal(records(ann.area), before, 'as before her four changes');
+        else {
+            // (an object's point as a save keeps it, to the millimetre)
+            const rocks = ann.area.objects.map(o => [o.id, o.x, o.y, o.scale ?? 1, o.bearing]);
+            assert.deepEqual(
+                rocks,
+                [
+                    [1, 5.123, 6, 2, 0.5],
+                    [2, 20, 20, 1, 1],
+                ],
+                "the rock back where it was with Bob's scale; the one he turned stays",
+            );
+            assert.deepEqual(ann.area.things.find(t => t.id === 1).fields, { a: 1, b: 9 });
+            assert.match(ann.said.join('\n'), /Nothing was undone: others have changed all of it since/, 'the rock Bob turned');
+        }
+        assert.deepEqual(
+            ann.area.things.map(t => t.id),
+            [1, 2, 3],
+            'the waypoint taken out is back in its place',
+        );
+        // All four again.
+        for (let k = 0; k < 4; k++) assert.equal(redo(ann).done, true, `redo ${k + 1}`);
+        await convergeSaved(engine, all);
+        assert.deepEqual(
+            ann.area.things.map(t => t.id),
+            [1, 3],
+        );
+        assert.equal(ann.area.things[0].fields.a, 5);
+        assert.equal(ann.area.objects.find(o => o.id === 1).x, 12.5);
+        await stopAll(all);
+    });
+
+test('undo reaches your last 40 changes', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
     const [ann] = eds;
-    edit(ann, stroke('raise', 8, 8));
+    for (let k = 1; k <= 45; k++) edit(ann, { type: 'set', changes: [{ path: ['shadow'], value: k / 100 }] });
     await converge(engine, eds);
-    // Ann's snapshot saves the area at 1; Bob joins from it, so his undo history starts at 1.
-    mock.timers.tick(1500);
+    for (let k = 0; k < 40; k++) assert.equal(undo(ann).done, true, `undo ${k + 1}`);
+    assert.equal(undo(ann).done, false, 'the 41st is out of reach');
+    await converge(engine, eds);
+    assert.equal(ann.area.shadow, 0.05, 'back to her fifth change');
+    await stopAll(eds);
+});
+
+test('a change too big to carry is refused for undo with a reason, and undo goes on to the one before', async () => {
+    const start = Area.create('big', 32, 'flat', 5);
+    const engine = new Engine(start);
+    const ann = editor(engine, 'Ann');
+    await ann.share.start('Ann');
     await settle();
-    assert.equal(engine.savedSeq, 1, 'Ann uploaded a snapshot');
-    const bob = editor(engine, 'Bob');
-    await bob.share.start('Bob');
-    await settle();
-    engine.deliver(bob);
     engine.deliver(ann);
-    assert.equal(ann.share.floor, 1);
-    ann.share.undoRedo(ann.area, { type: 'undo' });
-    assert.match(ann.said.at(-1), /someone joined the session after it/);
-    await stopAll([ann, bob]);
+    edit(ann, stroke('raise', 8, 8));
+    // A heightmap: every sample's height, 263,169 of them, before and after: 2.8 MB as a revert.
+    const hm = new Float32Array(ann.area.heights.length).map((_, k) => 6 + (k % 7) / 10);
+    edit(ann, { type: 'heights', heights: toBase64(new Uint8Array(hm.buffer)) });
+    await converge(engine, [ann]);
+    const head = engine.head;
+    assert.equal(undo(ann).done, false);
+    assert.match(ann.said.at(-1), /too big to undo while sharing \(2\.\d MB; 2 MB at most\)/);
+    assert.equal(engine.head, head, 'nothing sent');
+    assert.equal(undo(ann).done, true, 'the raise before it');
+    await converge(engine, [ann]);
+    assert.ok(
+        ann.area.heights.every((v, k) => v === hm[k]),
+        "the heightmap stays, the raise under it can't show",
+    );
+    await stopAll([ann]);
 });
 
 test('a dropped connection blocks edits, and the stream resumes from the last command with the pending ones resent', async () => {

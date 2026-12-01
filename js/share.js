@@ -8,11 +8,17 @@
 // taken back (each is one undo step), theirs is applied, and the pending ones are applied again on top, so every editor ends
 // with the same area. The engine saves what one editor uploads now and then; each editor's own autosave is off meanwhile.
 //
+// Undo takes back your own last change, whatever others did since: a `revert` command that carries what that change found and
+// left, applied by every editor at its place in the log where the area still holds what you left (revert.js).
+//
 // The page reaches the engine through a transport (shareTransport, over api()); the tests give a fake one.
 
 import { Area, UNDO_STEPS } from './area.js';
-import { startCommand, endCommand, takesStep, revertSet, counters, setCounters } from './commands.js';
+import { startCommand, endCommand, takesStep, revertSet, counters, setCounters, changeOf } from './commands.js';
+import { CARRY_MAX, canonical, carrySize, flip } from './revert.js';
 import { api, json } from './api.js';
+
+export { canonical };
 
 /** A stream with nothing on it for this long is taken as dropped (the engine pings every 5 s). */
 const QUIET_MS = 12000;
@@ -34,13 +40,6 @@ export function fingerprint(area) {
         b = Math.imul(b ^ c, 0x01000193) ^ (b >>> 15);
     }
     return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
-}
-
-/** `v` as JSON with every object's keys sorted, so the same data reads the same whatever order its keys were written in. */
-export function canonical(v) {
-    return JSON.stringify(v, (_, x) =>
-        x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x,
-    );
 }
 
 /** A command's id: unique to this editor (the engine dedupes a retry by participant and id). */
@@ -85,18 +84,17 @@ export class Share {
         this.seq = 0;
         this.saved = 0;
         this.version = null;
-        /** Own commands not yet back from the engine: { op, cmd, run, was (id counters before), seq (once accepted) }. */
+        /** Own commands not yet back from the engine: { op, cmd, run, was (id counters before), seq (once accepted), change (what
+         *  it changed where it was last applied: revert.js), undo (an undo or redo's: its `entry`, and whether an undo) }. */
         this.pending = [];
         this.sending = null;
         /** Someone else's commands (and own echoes) that came during a drag. */
         this.waiting = [];
-        /** Own undo or redo on its way (not applied until it comes back in the log's order). */
-        this.undoing = null;
-        /** Which commands each editor's undo and redo would take back: { seq, pid } for each step, as the area's undo has them. */
-        this.undoSteps = [];
-        this.redoSteps = [];
+        /** Own changes undo and redo take back and make again, the latest last: { seq, change, size }, `change` null when
+         *  too big to carry (`size` bytes). They carry what they need, so they outlast a load of the area again. */
+        this.undos = [];
+        this.redos = [];
         this.people = [];
-        this.floor = 0;
         /** The commands applied since the area was opened (its log, for ?debug's replay). */
         this.applied = [];
         this.stream = null;
@@ -111,9 +109,9 @@ export class Share {
         return !!a && a === this.area && this.status !== 'off';
     }
 
-    /** Whether edits must wait: not connected, loading the area again, or an undo on its way. */
+    /** Whether edits must wait: not connected, or loading the area again. */
     blocked() {
-        return this.status !== 'off' && (this.status !== 'live' || !!this.undoing);
+        return this.status !== 'off' && this.status !== 'live';
     }
 
     /** Joins the session of the area open as `name` (a display name; a team server uses the sign-in name). */
@@ -150,7 +148,7 @@ export class Share {
     async stop() {
         if (this.status === 'off') return;
         const a = this.area;
-        if (this.status === 'live' && !this.pending.length && !this.undoing && this.seq > this.saved) await this.upload(this.seq);
+        if (this.status === 'live' && !this.pending.length && this.seq > this.saved) await this.upload(this.seq);
         this.stream?.close();
         clearTimeout(this.quiet);
         clearTimeout(this.reportTimer);
@@ -181,8 +179,6 @@ export class Share {
         this.session = snap.session;
         this.seq = this.saved = snap.seq;
         this.version = snap.version;
-        this.undoSteps = [];
-        this.redoSteps = [];
         this.applied = [];
         this.waiting = [];
         this.sending = null;
@@ -194,7 +190,7 @@ export class Share {
             const was = counters(a);
             const run = startCommand(a, p.cmd);
             endCommand(a, run);
-            return { op: p.op, cmd: run.cmd, run, was };
+            return { op: p.op, cmd: run.cmd, run, was, undo: p.undo, change: p.undo ? null : changeOf(a, run) };
         });
         this.relog();
     }
@@ -224,7 +220,6 @@ export class Share {
         if (name === 'hello') {
             this.retry = 0;
             this.people = data.presence?.participants ?? this.people;
-            this.floor = data.presence?.floor ?? this.floor;
             this.status = 'live';
             this.h.changed?.();
             this.send();
@@ -232,7 +227,6 @@ export class Share {
         } else if (name === 'command') this.command(data);
         else if (name === 'presence') {
             this.people = data.participants;
-            this.floor = data.floor;
             this.h.changed?.();
         } else if (name === 'saved') {
             this.saved = data.seq;
@@ -307,10 +301,12 @@ export class Share {
 
     // --- Own edits -----------------------------------------------------------------------------------------------------------
 
-    /** A command applied here (edits.js): it is pending, and sent. `was`: the id counters before it. */
+    /** A command applied here (edits.js): it is pending, and sent. `was`: the id counters before it. A new change of one's own
+     *  ends what redo could make again, as without sharing. */
     done(a, run, was) {
         if (a !== this.area) return;
-        this.pending.push({ op: newOp(), cmd: run.cmd, run, was });
+        this.pending.push({ op: newOp(), cmd: run.cmd, run, was, change: changeOf(a, run) });
+        this.redos = [];
         this.relog();
         this.send();
         this.flushWaiting();
@@ -354,48 +350,51 @@ export class Share {
         this.reapply(at, change);
         this.relog();
         this.h.refresh?.(change);
-        this.h.say?.(`That change wasn't shared, and is taken back: ${why}`);
+        if (p.undo) {
+            // (the change goes back where it was: undo or redo can try it again)
+            const { entry, undo } = p.undo,
+                [from, to] = undo ? [this.undos, this.redos] : [this.redos, this.undos];
+            if (to.includes(entry)) to.splice(to.indexOf(entry), 1);
+            from.push(entry);
+        }
+        this.h.say?.(`That ${p.undo ? (p.undo.undo ? 'undo' : 'redo') : 'change'} wasn't shared, and is taken back: ${why}`);
         this.send();
     }
 
-    /** Undo and redo while shared: only one's own latest change, as a command in the session's order. The area changes when it
-     *  comes back. Returns what edit() would (`done` false: nothing changed yet). */
-    undoRedo(_a, cmd) {
+    /**
+     * Undo and redo while shared: your own last change taken back (or made again), whatever others changed since, as a `revert`
+     * command that carries it (revert.js). It is applied here at once and sent like any edit; where someone else has changed
+     * part of it since, that part stays as they left it. Returns what edit() would.
+     */
+    undoRedo(a, cmd) {
         const undo = cmd.type === 'undo';
         const word = undo ? 'Undo' : 'Redo';
-        if (this.blocked() || this.pending.length || this.h.editing?.()) {
+        // (an undo or redo of a change still on its way would carry what it did before the others' that may come first)
+        if (this.blocked() || this.pending.some(p => !p.undo) || this.h.editing?.()) {
             this.h.say?.(`${word} waits until your last change has reached the others.`);
             return { done: false };
         }
-        const top = (undo ? this.undoSteps : this.redoSteps).at(-1);
-        if (!top) return { done: false };
-        if (top.pid !== this.pid) {
-            const who = this.people.find(p => p.pid === top.pid)?.by ?? 'someone else';
-            this.h.say?.(`${word} while sharing takes ${undo ? 'back' : 'again'} only your own latest change: the latest is ${who}'s.`);
+        const [from, to] = undo ? [this.undos, this.redos] : [this.redos, this.undos];
+        const entry = from.at(-1);
+        if (!entry) return { done: false };
+        if (!entry.change) {
+            from.pop();
+            const mb = (entry.size / (1 << 20)).toFixed(1);
+            this.h.say?.(
+                `Your last change is too big to ${undo ? 'undo' : 'redo'} while sharing (${mb} MB; 2 MB at most), so it stays. ${word} goes on to the one before.`,
+            );
             return { done: false };
         }
-        if (top.seq <= this.floor) {
-            this.h.say?.(`${word} can't reach that change: someone joined the session after it.`);
-            return { done: false };
-        }
-        const op = newOp();
-        this.undoing = op;
-        this.h.changed?.();
-        this.h.transport
-            .command(this.area.name, this.pid, { op, cmd: { type: cmd.type }, if_last: this.seq })
-            .catch(() => ({ status: 503, body: {} }))
-            .then(r => {
-                if (this.undoing !== op) return;
-                if (r.status === 200) return; // (applied when it comes back in the log)
-                this.undoing = null;
-                this.h.changed?.();
-                this.h.say?.(
-                    r.status === 409 && r.body?.head !== undefined
-                        ? `Nothing was ${undo ? 'undone' : 'redone'}: someone changed the area just before.`
-                        : `Nothing was ${undo ? 'undone' : 'redone'}: ${r.body?.error || 'the engine did not answer'}.`,
-                );
-            });
-        return { done: false };
+        from.pop();
+        to.push(entry);
+        const was = counters(a);
+        const run = startCommand(a, { type: 'revert', ...(undo ? entry.change : flip(entry.change)) });
+        const out = { ...run.result, ...endCommand(a, run) };
+        a.lastChange = this.grow(null, out, run.cmd);
+        this.pending.push({ op: newOp(), cmd: run.cmd, run, was, undo: { entry, undo } });
+        this.relog();
+        this.send();
+        return { done: true };
     }
 
     // --- The log's commands --------------------------------------------------------------------------------------------------
@@ -423,12 +422,9 @@ export class Share {
         if (mine && this.pending[0]?.op === e.op) {
             const p = this.pending.shift();
             this.confirmed(e, p.cmd);
+            this.mine(e, p);
             if (this.sending === p) this.sending = null;
             this.send();
-        } else if (mine && e.op === this.undoing) {
-            this.undoing = null;
-            this.h.refresh?.(this.foreign(e));
-            this.h.changed?.();
         } else if (mine && this.pending.some(p => p.op === e.op)) {
             // (Can't happen as commands are sent one at a time; if it did, the area is loaded again.)
             this.resync();
@@ -449,22 +445,31 @@ export class Share {
         return this.reapply(0, change);
     }
 
-    /** Command `e` (as applied, `cmd`) is in the log's order here: the undo steps follow it as the area's own undo does. */
+    /** Command `e` (as applied, `cmd`) is in the log's order here. */
     confirmed(e, cmd) {
         this.seq = e.seq;
         this.applied.push(cmd);
-        if (cmd.type === 'undo') {
-            const s = this.undoSteps.pop();
-            if (s) this.redoSteps.push(s);
-        } else if (cmd.type === 'redo') {
-            const s = this.redoSteps.pop();
-            if (s) this.undoSteps.push(s);
-        } else if (takesStep(cmd)) {
-            this.undoSteps.push({ seq: e.seq, pid: e.pid });
-            if (this.undoSteps.length > UNDO_STEPS) this.undoSteps.shift();
-            this.redoSteps = [];
-        }
         this.relog();
+    }
+
+    /** Own pending command `p` came back as `e`: a change is one undo can take back (what it changed was found where it was
+     *  last applied, which is its place in the log, as everything before it came first); an undo or redo says what of it
+     *  stayed as someone else left it. */
+    mine(e, p) {
+        if (p.undo) {
+            const r = p.run.result;
+            const word = p.undo.undo ? 'undone' : 'redone';
+            if (r?.kept && !r.done) this.h.say?.(`Nothing was ${word}: others have changed all of it since.`);
+            else if (r?.kept)
+                this.h.say?.(
+                    `Partly ${word}: ${r.kept} ${r.kept === 1 ? 'part others changed since stays' : 'parts others changed since stay'} as they left it.`,
+                );
+            return;
+        }
+        if (!p.change) return;
+        const size = carrySize(p.change);
+        this.undos.push({ seq: e.seq, change: size <= CARRY_MAX ? p.change : null, size });
+        if (this.undos.length > UNDO_STEPS) this.undos.shift();
     }
 
     /** Takes back the pending commands from `from` on, last first. Returns what changed. */
@@ -485,7 +490,8 @@ export class Share {
         return change;
     }
 
-    /** Applies the pending commands from `from` on again, in order. Returns `change` grown by what they changed. */
+    /** Applies the pending commands from `from` on again, in order, each finding what it changes there anew. Returns `change`
+     *  grown by what they changed. */
     reapply(from, change) {
         const a = this.area;
         for (let k = from; k < this.pending.length; k++) {
@@ -493,6 +499,7 @@ export class Share {
             p.was = counters(a);
             p.run = startCommand(a, p.cmd);
             change = this.grow(change, { ...p.run.result, ...endCommand(a, p.run) }, p.cmd);
+            if (!p.undo) p.change = changeOf(a, p.run);
         }
         return change;
     }
@@ -503,7 +510,10 @@ export class Share {
         const c = change ?? { rect: null, heights: null, entrances: [], shadow: true };
         const all = { i0: 0, i1: a.nx - 1, j0: 0, j1: a.ny - 1 };
         const everything =
-            cmd.type === 'heights' || (cmd.type === 'set' && cmd.changes.some(x => x.path[0] === 'clearance')) || cmd.type === 'descent';
+            cmd.type === 'heights' ||
+            (cmd.type === 'set' && cmd.changes.some(x => x.path[0] === 'clearance')) ||
+            (cmd.type === 'revert' && !!cmd.fields?.clearance) ||
+            cmd.type === 'descent';
         const r = everything ? all : union(union(out?.rect ?? null, out?.wet ?? null), out?.heights ?? null);
         c.rect = union(c.rect, r);
         c.heights = union(c.heights, r);
@@ -526,7 +536,7 @@ export class Share {
 
     /** Whether the area here is the log's at `seq`, with nothing of this editor's on top. */
     settled() {
-        return this.status === 'live' && !this.pending.length && !this.undoing && !this.waiting.length && !this.h.editing?.();
+        return this.status === 'live' && !this.pending.length && !this.waiting.length && !this.h.editing?.();
     }
 
     async report() {

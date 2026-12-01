@@ -171,6 +171,6 @@ function show() {
         return;
     }
     const names = share.people.map(p => (p.pid === share.pid ? `${p.by} (you)` : p.by));
-    const state = STATUS[share.status] ?? (share.undoing ? 'undoing…' : '');
+    const state = STATUS[share.status] ?? '';
     who.textContent = `Live: ${names.join(', ') || '…'}${state ? ` · ${state}` : ''}`;
 }

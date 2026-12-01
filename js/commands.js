@@ -18,6 +18,7 @@ import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
 import { pointsOnBase, firmUnder } from './footing.js';
+import { carryChange, revert } from './revert.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
 const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
@@ -102,6 +103,22 @@ export function setCounters(area, c) {
     area.nextObjectId = c.objects;
     area.nextThingId = c.things;
     area.entranceNextId = c.entrances;
+}
+
+/** What run `run`, applied last, changed, as a live session's undo of it carries it (revert.js), or null when nothing it
+ *  can take back. A step's from the undo base, which holds the area as the step found it; a set without a step's from the
+ *  values it kept. */
+export function changeOf(area, run) {
+    if (takesStep(run.cmd)) {
+        const base = area.undoBase;
+        return base ? carryChange(area, { grids: base, band: area.bandBase, meta: base.meta }) : null;
+    }
+    if (run.cmd.type !== 'set' || !run.state.old) return null;
+    const meta = {},
+        old = [...run.state.old.values()];
+    for (const o of old) if (UNDO_FIELDS.includes(o.path[0])) meta[o.path[0]] ??= structuredClone(area[o.path[0]]);
+    for (const o of old.reverse()) if (Object.hasOwn(meta, o.path[0])) write(meta, o.path, o.had, o.value);
+    return carryChange(area, { meta });
 }
 
 /** Takes a deferred run back: its fields as they were, no undo step. */
@@ -332,7 +349,7 @@ const HANDLERS = {
     waterAdd: {
         apply(area, cmd, state) {
             state.body = area.water.length;
-            area.water.push({ i: cmd.i, j: cmd.j, level: cmd.level });
+            area.water.push({ i: cmd.i, j: cmd.j, level: cmd.level, id: area.newWaterId() });
             return { body: state.body, wet: reflood(area, true) };
         },
         update(area, cmd, state) {
@@ -433,6 +450,14 @@ const HANDLERS = {
             const gone = area[cmd.list].filter(r => cmd.ids.includes(r.id));
             area[cmd.list] = area[cmd.list].filter(r => !cmd.ids.includes(r.id));
             return { removed: gone };
+        },
+    },
+    /** A change carried whole (revert.js carryChange), put back where the area still holds what it left: a live session's
+     *  undo of one's own change, and (the change flipped) its redo. */
+    revert: {
+        apply(area, cmd) {
+            const r = revert(area, cmd);
+            return { ...r, wet: r.heights || r.water ? reflood(area, r.water) : null };
         },
     },
     undo: {
