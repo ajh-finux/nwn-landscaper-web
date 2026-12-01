@@ -14,6 +14,7 @@ const GROUPS = {
     tiles: 'exportTiles',
     picture: 'exportPicture',
     trees: 'exportTrees',
+    deep_water: 'exportDeepWater',
 };
 const NOTES = {
     ground: 'exportGroundNote',
@@ -22,6 +23,7 @@ const NOTES = {
     tiles: 'exportTilesNote',
     picture: 'exportPictureNote',
     trees: 'exportTreesNote',
+    deep_water: 'exportDeepWaterNote',
 };
 
 /** The settings the dialog shows. */

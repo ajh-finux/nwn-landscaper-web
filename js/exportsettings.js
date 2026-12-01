@@ -16,6 +16,7 @@ export const DEFAULTS = Object.freeze({
     tiles: 'keep',
     picture: 512,
     trees: 'placeables',
+    deep_water: 'blocked',
 });
 /** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
 export const IMPORT_EDGE = 'original';
@@ -57,6 +58,7 @@ export function settingsOf(area) {
         tiles: pick('tiles', ['keep', 'rebuild'], false),
         picture: PICTURES.includes(e.picture) ? e.picture : DEFAULTS.picture,
         trees: pick('trees', ['baked', 'placeables'], false),
+        deep_water: pick('deep_water', ['blocked', 'walkable'], false),
     };
 }
 
@@ -253,6 +255,11 @@ export function costs(f, s, last = null) {
         "vale showcase's hak went from 53 to 29 MB and the forest's from 268 to 188 MB. Unlike a baked crown, a placeable tree isn't cut " +
         'away between the camera and the player. On a GTX 1050 the vale and grassland drew as fast as baked, the dense forest about ' +
         '16% slower (80 to 67 frames a second). Trees past the edge stay baked.';
+    // Deep water: walked for a module's swimming scripts, its surface kept (surfacemat.2da row 17).
+    out.deep_water =
+        'Walkable: water deeper than 0.5 m keeps the deep-water surface, so swimming scripts can tell it, but the walkmesh, path nodes ' +
+        "and path check treat it as ground. The module must set row 17's Walk to 1 in its own surfacemat.2da; otherwise creatures " +
+        "still won't enter it though the path nodes say they can.";
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {
