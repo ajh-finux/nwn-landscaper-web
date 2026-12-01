@@ -67,7 +67,10 @@ import {
     noteOpen,
     lastOpen,
     unsaved,
+    rememberOpen,
 } from './save.js';
+import { guest } from './guest.js';
+import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
 import { canvasShown, initCanvas } from './canvasui.js';
 import { initPieces, piecesShown } from './piecesui.js';
 import { initLive, showLive, checkSoon } from './live.js';
@@ -105,8 +108,9 @@ let tool = 'raise';
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
  *  read each time they are needed. */
-// Edits wait while a live session can't take them (share.js): disconnected, loading the area, or an undo on its way.
-const locked = () => readOnly || !!share?.blocked();
+// Edits wait while a live session can't take them (share.js): disconnected, loading the area, or an undo on its way. Editing
+// someone's area by invite, nothing changes it outside its live session.
+const locked = () => readOnly || !!share?.blocked() || (!!guest.owner && share?.status === 'off');
 const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: locked, view };
 
 for (const [id, t] of Object.entries(TOOLS)) {
@@ -426,7 +430,7 @@ $('btnOpen').onclick = async () => {
     let areas = [];
     let unlisted = [];
     try {
-        const answer = await (await api('/api/areas')).json();
+        const answer = await (await api('/api/areas', { own: true })).json();
         areas = answer.areas ?? [];
         unlisted = unlistedOf(answer);
     } catch {
@@ -451,8 +455,10 @@ $('btnOpen').onclick = async () => {
         who.append('Workspace', pick);
     }
     noteSaved(areas);
+    await showShared(me);
     // Areas only saved here (never exported) too: yours, so not while looking at someone else's workspace.
-    if (!readOnly) for (const name of browserCopies()) if (!areas.some(a => a.name === name)) areas.push({ name, local: true });
+    if (!readOnly && !guest.owner)
+        for (const name of browserCopies()) if (!areas.some(a => a.name === name)) areas.push({ name, local: true });
     list.textContent = '';
     for (const a of areas) {
         const row = document.createElement('div');
@@ -463,13 +469,22 @@ $('btnOpen').onclick = async () => {
         const what = a.local
             ? 'only in this browser'
             : `${a.tiles}×${a.tilesY ?? a.tiles}${kind} · module ${a.module}${a.exported ? '' : ' · not exported yet'}`;
-        b.append(el('span', {}, el('b', { textContent: a.name }), a.name === area.name && ' (open)'), el('small', { textContent: what }));
+        b.append(
+            el('span', {}, el('b', { textContent: a.name }), !guest.owner && a.name === area.name && ' (open)'),
+            el('small', { textContent: what }),
+        );
         b.onclick = () => {
             $('openDialog').close();
+            // (One of one's own areas, from a page that edits someone's by invite: one's own workspace again, with it open.)
+            if (guest.owner) {
+                rememberOpen(a.name);
+                backToMine();
+                return;
+            }
             openArea(a);
         };
         row.appendChild(b);
-        if (a.imported && !readOnly) {
+        if (a.imported && !readOnly && !guest.owner) {
             // Import it again from the original it was imported from (with
             // whatever the importer now does better).
             const re = document.createElement('button');
@@ -652,6 +667,7 @@ function setArea(a, blank = false, keep = false) {
     if (!blank) checkSoon();
     showMissingModels();
     underlayAreaChanged();
+    showInviteButton();
 }
 
 // Who is signed in (on a team server) and whose workspace is shown: your own,
@@ -692,7 +708,11 @@ $('noEngineClose').onclick = () => {
 
 /** Which of the file menu's buttons show, and which are off while looking at someone else's workspace. */
 function showButtons() {
-    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase']) if ($(id)) $(id).disabled = readOnly;
+    // (By invite, the page reaches the owner's area through its live session only: the engine refuses the rest.)
+    const away = readOnly || !!guest.owner;
+    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase']) if ($(id)) $(id).disabled = away;
+    if (guest.owner) for (const id of ['btnNew', 'btnNewCanvas', 'btnOpenCanvas', 'btnCanvasFromArea']) $(id).disabled = true;
+    showInviteButton();
     $('btnActivity').hidden = !(me.team && me.admin);
     $('sepFile').hidden = $('btnActivity').hidden;
     $('btnVersion').hidden = !(me.team && me.versions);
@@ -703,8 +723,8 @@ function showButtons() {
     // Its dialog says the same: a package to download, or pull requests for the team.
     $('pubTitle').textContent = me.package ? 'Package for your module' : 'Publish to the team';
     $('pubGo').textContent = me.package ? 'Download the package' : 'Open the pull requests';
-    $('btnPublish').disabled = readOnly;
-    $('btnVersion').disabled = readOnly;
+    $('btnPublish').disabled = away;
+    $('btnVersion').disabled = away;
     if (area?.canvas) canvasShown(area);
 }
 
@@ -712,9 +732,20 @@ function showWho() {
     showButtons();
     const who = $('who');
     who.textContent = '';
-    who.classList.toggle('viewing', readOnly);
+    who.classList.toggle('viewing', readOnly || !!guest.owner);
     if (!me.team) return;
-    if (readOnly) {
+    if (guest.owner) {
+        who.append(
+            guest.refused
+                ? `${me.name}: ${guest.owner}'s ${guest.area} isn't shared with you`
+                : `${me.name}: editing ${guest.owner}'s ${guest.area} by invite`,
+        );
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.textContent = 'Back to mine';
+        back.onclick = backToMine;
+        who.append(back);
+    } else if (readOnly) {
         who.append(`Viewing ${me.viewing}'s workspace: read-only`);
         const back = document.createElement('button');
         back.type = 'button';
@@ -731,7 +762,15 @@ initPublish({ ...editor, flushSave });
 initScripts(editor);
 
 // Save a version, Delete area, and autosave (save.js).
-initSave({ ...editor, open: name => openArea({ name }, false), blank: showBlank, live: a => !!share?.has(a) });
+// (By invite nothing is saved but through the live session, nor kept in this browser: the area is the owner's.)
+initSave({
+    ...editor,
+    readOnly: () => locked() || !!guest.owner,
+    open: name => openArea({ name }, false),
+    blank: showBlank,
+    live: a => !!share?.has(a),
+});
+initInvites({ area: () => area, me: () => me });
 initCanvas({ ...editor, setArea, flushSave, saveSoon: () => saveSoon() });
 initPieces({ ...editor, flushSave, saveSoon: () => saveSoon() });
 
@@ -777,6 +816,11 @@ initShare({
     replace: a => setArea(a, false, true),
     refresh: refreshAll,
     flush: flushSave,
+    ended: why => {
+        guest.refused = why;
+        inviteEnded(why);
+        showWho();
+    },
 });
 let areaLists = null;
 $('btnSettings').onclick = async () => {
@@ -987,7 +1031,7 @@ let reviewArea = null;
 }
 // (the copies kept in this browser, read before anything asks for one)
 await loadCopies();
-if (!readOnly) await moveBrowserAreas();
+if (!readOnly && !guest.owner) await moveBrowserAreas();
 {
     // (the browser page's ?area= link, from the showcase: that area instead of the last one)
     let linked = null;
@@ -997,15 +1041,33 @@ if (!readOnly) await moveBrowserAreas();
     } catch (err) {
         linkFailed = err;
     }
-    const current = reviewArea ?? (readOnly ? null : lastOpen());
-    const local = !reviewArea && current && browserCopy(current);
+    const current = guest.owner ? guest.area : (reviewArea ?? (readOnly ? null : lastOpen()));
+    const local = !reviewArea && !guest.owner && current && browserCopy(current);
     // The engine's copy when it has one, with its version: without it, Delete took the area for one saved from another tab
     // since, and its next save went unchecked.
-    const opened = linked ?? (current ? await openAtStart(current, local) : null);
+    // (By invite, the engine's own reason when it refuses: the invite revoked, run out, or never made.)
+    let refused = null;
+    const shared = async () => {
+        try {
+            return await loadArea(guest.area, false);
+        } catch (err) {
+            refused = err.message;
+            return null;
+        }
+    };
+    const opened = linked ?? (guest.owner ? await shared() : current ? await openAtStart(current, local) : null);
     if (opened) {
         setArea(opened);
         joinIfLive(opened);
     } else showBlank();
+    if (refused) {
+        guest.refused = refused;
+        showWho();
+        showError(
+            `${guest.owner}'s ${guest.area} can't be opened: ${refused}. Back to mine opens your own areas.`,
+            "Couldn't open the shared area",
+        );
+    }
     if (linked) noteOpen(linked.name);
     if (linkFailed) showError(linkFailed.message, "Couldn't open the area");
 }

@@ -57,6 +57,7 @@
                 <button type="button" class="menu-item" id="btnCanvasFromArea" title="A canvas round the area open, which becomes its first piece: the area itself is left as it is"><span>Make a canvas from this area…</span></button>
                 <button type="button" class="menu-item" id="btnVersion" hidden title="Keep this version of the area in the team's history (autosave doesn't)"><span>Save version</span></button>
                 <button type="button" class="menu-item" id="btnDelete" title="Delete the area open: it leaves your areas, and its last copy is kept to bring back"><span>Delete area…</span></button>
+                <button type="button" class="menu-item" id="btnInvite" hidden title="Let other team users edit the area open with you, live, in your workspace"><span>Invite…</span></button>
                 <hr class="menu-sep" id="sepAreaFile" hidden>
                 <button type="button" class="menu-item" id="btnDownloadArea" hidden title="Save the area open as a file on your computer: the browser's storage is no backup"><span>Download area</span></button>
                 <button type="button" class="menu-item" id="btnOpenFile" hidden title="Open an area from a file you downloaded"><span>Open area from a file…</span></button>
@@ -542,8 +543,34 @@
         <form method="dialog">
             <h2 id="openTitle">Open an area</h2>
             <div id="openWho" class="open-who" hidden></div>
+            <div id="openShared" class="open-shared" hidden><h3>Shared with me</h3><div id="openSharedList" class="open-list"></div><h3>Mine</h3></div>
             <div id="openList" class="open-list"></div>
             <div class="dialog-buttons"><button type="button" id="btnImport">Import an NWN area…</button><button type="submit" value="cancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="inviteDialog" aria-labelledby="inviteTitle">
+        <form method="dialog">
+            <h2 id="inviteTitle">Invite to edit live</h2>
+            <p class="note" id="inviteNote"></p>
+            <div class="invite-add">
+                <label>Team user <input type="text" id="inviteUser" list="invitePeople" autocomplete="off" placeholder="their sign-in name" spellcheck="false"></label>
+                <datalist id="invitePeople"></datalist>
+                <label>For <select id="inviteFor"></select></label>
+                <button type="button" id="inviteGo">Invite</button>
+            </div>
+            <p class="note bad" id="inviteError" hidden></p>
+            <h3>Invited</h3>
+            <div id="inviteList" class="invite-list"></div>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="sharedEndDialog" aria-labelledby="sharedEndTitle">
+        <form method="dialog">
+            <h2 id="sharedEndTitle">No longer shared with you</h2>
+            <p id="sharedEndText"></p>
+            <div class="dialog-buttons"><button type="button" id="sharedEndBack">Back to my workspace</button><button type="submit" value="cancel">Stay on this page</button></div>
         </form>
     </dialog>
 

@@ -10,11 +10,13 @@ import { ask } from './ask.js';
 import { $, store, say } from './dom.js';
 import { web } from './web.js';
 import { noteVersion } from './save.js';
+import { guest } from './guest.js';
 
 const NAME_KEY = 'landscaper.shareName';
 
 /** What app.js gives this file: `area()`, `me()`, `viewing()` (someone else's workspace on show), `replace(a)` (opens `a` in
- *  the open area's place, keeping the session) and `refresh()` (redraws from `area.lastChange`). */
+ *  the open area's place, keeping the session), `refresh()` (redraws from `area.lastChange`) and `ended(why)` (the engine let
+ *  this invitee go: inviteui.js says so). */
 let ctx = null;
 /** The session (share.js). */
 export let share = null;
@@ -35,6 +37,7 @@ export function initShare(c) {
         say,
         changed: show,
         saved: noteVersion,
+        ended: why => ctx.ended?.(why),
     });
     shareEdits(share);
     $('btnShare').onclick = toggle;
@@ -87,7 +90,12 @@ function cantShare() {
 async function toggle() {
     if (share.status !== 'off') {
         await share.stop();
-        say('Stopped sharing: autosave is back on.');
+        // (By invite there is no autosave: the area is the owner's, and only its live session saves it.)
+        say(
+            guest.owner
+                ? `Stopped editing ${guest.owner}'s ${guest.area}: Share live joins again.`
+                : 'Stopped sharing: autosave is back on.',
+        );
         return;
     }
     const why = cantShare();
@@ -114,15 +122,26 @@ async function join(name, a = ctx.area()) {
     await ctx.flush();
     if (ctx.area() !== a) return;
     try {
-        if (await share.start(name || 'Builder')) say(`Sharing ${a.name} live: others who open it edit with you.`);
+        if (await share.start(name || 'Builder'))
+            say(
+                guest.owner
+                    ? `Editing ${guest.owner}'s ${a.name} live, by invite.`
+                    : `Sharing ${a.name} live: others who open it edit with you.`,
+            );
     } catch (err) {
-        say(`Couldn't share live: ${err.message}`);
+        if (err.ended) ctx.ended?.(err.message);
+        else say(`Couldn't share live: ${err.message}`);
     }
 }
 
-/** Area `a` was opened: when others are editing it live, this editor joins them. */
+/** Area `a` was opened: when others are editing it live, this editor joins them. Opened by invite, it always joins: the
+ *  session is the only way an invitee changes the owner's area. */
 export async function joinIfLive(a) {
     if (!a || a.canvas || web.on || ctx.viewing() || share.has(a)) return;
+    if (guest.owner) {
+        await join(ctx.me().name, a);
+        return;
+    }
     const st = await shareTransport()
         .status(a.name)
         .catch(() => ({ active: false }));

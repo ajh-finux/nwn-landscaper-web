@@ -132,6 +132,12 @@ export function noteOpen(name) {
     if (!ctx.readOnly()) store.set(currentKey(), name);
 }
 
+/** Notes area `name` of one's own workspace as the one to open at the next start, from a page that can't save (one that
+ *  edits someone's area by invite, about to go back to one's own). */
+export function rememberOpen(name) {
+    store.set(currentKey(), name);
+}
+
 /** The area this user last had open in this browser (its name), or null. */
 export const lastOpen = () => store.get(currentKey());
 

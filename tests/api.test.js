@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // api(): while an admin looks at someone else's workspace, nothing that could change one is sent (the engine would apply it
-// to the admin's own).
+// to the admin's own); on a page that edits someone's area by invite, each request names their workspace.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,4 +41,25 @@ test('a request its caller cancels rejects, and leaves the engine counted as up'
     assert.equal(up.up, true);
     await api('/api/session/join?area=aa', { method: 'POST' });
     assert.equal(engine.log.at(-1), 'POST /api/session/join?area=aa', 'the next request is sent, not refused as "no engine"');
+});
+
+test("a page editing someone's area by invite sends each request for their workspace, but those about one's own", async () => {
+    engine.reset();
+    const { guest } = await import('../js/guest.js');
+    guest.owner = 'alice';
+    guest.area = 'town';
+    await api('/api/session/join?area=town', { method: 'POST' });
+    await api('/api/export/job?name=town', { method: 'POST' });
+    await api('/api/areas', { own: true });
+    await api('/api/invites/shared', { own: true });
+    guest.owner = null;
+    guest.area = null;
+    await api('/api/areas');
+    assert.deepEqual(engine.log, [
+        'POST /api/session/join?area=town&in=alice',
+        'POST /api/export/job?name=town&in=alice',
+        'GET /api/areas',
+        'GET /api/invites/shared',
+        'GET /api/areas',
+    ]);
 });

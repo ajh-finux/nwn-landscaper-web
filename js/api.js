@@ -8,6 +8,7 @@
 
 import { IN_APP } from './desktop.js';
 import { web } from './web.js';
+import { scoped } from './guest.js';
 
 /** What api() answers when the engine can't be reached (stopped, or the network dropped); the app starts its own engine. */
 const NO_ANSWER = IN_APP
@@ -31,8 +32,9 @@ export const engine = { up: true };
  */
 export const viewing = { user: null };
 
-/** The requests other than GETs that change nothing in a workspace: going back to one's own, and checking paths. */
-const CHANGE_NOTHING = new Set(['/api/view-as', '/api/check', '/api/canvas-check']);
+/** The requests other than GETs that change nothing in a workspace: going back to one's own, checking paths, and an admin
+ *  inviting others to the area on show (or revoking that), which changes the team's invites, not the workspace. */
+const CHANGE_NOTHING = new Set(['/api/view-as', '/api/check', '/api/canvas-check', '/api/invites', '/api/invites/revoke']);
 
 /** What a tool that needs the engine says when it isn't there. */
 export const NEEDS_ENGINE = IN_APP
@@ -62,10 +64,15 @@ const ASK_AGAIN_MS = 5000;
  * fetch() for the engine: same-origin URLs only, with the `X-Landscaper` header. When the request can't reach the engine
  * at all, it resolves to a 503 answer whose JSON body is `{ error }`, so callers handle it like any refusal from the engine.
  * While the engine is down it sends nothing to `/api/` but /api/me (which finds out whether it is back), and answers the same way;
- * so too a request that could change something while the page shows someone else's workspace (`viewing`). A request its
+ * so too a request that could change something while the page shows someone else's workspace (`viewing`). On a page that edits
+ * someone's area by invite, each engine request carries `in=<owner>` (guest.js `scoped`), unless `opts.own` says it is about
+ * one's own workspace. A request its
  * caller cancels (`opts.signal`) rejects, as fetch() does.
  */
 export async function api(url, opts = {}) {
+    // (A page editing someone's area by invite says whose workspace each request is for, but for the few that are about one's
+    // own, `opts.own`: Open's list of one's areas and of what is shared with one. guest.js)
+    if (!opts.own) url = scoped(url);
     const where = new URL(url, location.href);
     if (where.origin !== location.origin) throw new Error(`api(): ${url} is not on this server`);
     const engineRoute = where.pathname.startsWith('/api/');

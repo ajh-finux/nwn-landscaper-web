@@ -24,6 +24,7 @@ import { AmbienceLayer } from './ambienceview.js';
 import { SOFT_GLSL, SoftGrid, edgeOf, seed } from './softpaint.js';
 import { Coarse, QUARTER, windowAt, wholeWindow } from './canvasview.js';
 import { pictureToArea, underlayHeight } from './underlay.js';
+import { scoped } from './guest.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -770,7 +771,7 @@ export class View {
         if (at >= 0) {
             const name = this.area.palette[at].slice('@import:'.length);
             picture = await new Promise(resolve =>
-                new THREE.TextureLoader().load(`/api/import/${encodeURIComponent(name)}`, resolve, undefined, () => resolve(null)),
+                new THREE.TextureLoader().load(scoped(`/api/import/${encodeURIComponent(name)}`), resolve, undefined, () => resolve(null)),
             );
             if (picture) {
                 picture.colorSpace = THREE.SRGBColorSpace;
@@ -1434,7 +1435,7 @@ export class View {
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         geo.setIndex(index);
         geo.computeVertexNormals();
-        const map = this.models.picture(`/api/import-file/${encodeURIComponent(name)}/${encodeURIComponent(d.file)}`);
+        const map = this.models.picture(scoped(`/api/import-file/${encodeURIComponent(name)}/${encodeURIComponent(d.file)}`));
         const mesh = new THREE.Mesh(
             geo,
             new THREE.MeshLambertMaterial({

@@ -61,7 +61,9 @@ function union(a, b) {
  * - `refresh(change)`: redraws after someone else's commands (`{ rect, heights, entrances, shadow }`, as undo's lastChange);
  * - `editing()`: whether a drag is under way (someone else's commands wait for its end);
  * - `relog(cmds)`: the commands applied since the area was opened, in order (edits.js relog);
- * - `say(text)`, `changed()` (the session's state or people changed), `saved(name, version)` (the engine saved the area).
+ * - `say(text)`, `changed()` (the session's state or people changed), `saved(name, version)` (the engine saved the area);
+ * - `ended(why)`: the engine let this editor go for good (an invite revoked or run out, on a team server); sharing has
+ *   stopped, and the page says why.
  */
 export class Share {
     constructor(hooks) {
@@ -133,7 +135,9 @@ export class Share {
         if (r.status !== 200) {
             this.off();
             this.h.changed?.();
-            throw new Error(r.body?.error || `the engine answered ${r.status}`);
+            const err = new Error(r.body?.error || `the engine answered ${r.status}`);
+            err.ended = !!r.body?.ended;
+            throw err;
         }
         this.pid = r.body.pid;
         this.session = r.body.session;
@@ -167,7 +171,8 @@ export class Share {
         const snap = await this.h.transport.snapshot(this.area.name);
         if (run !== this.run) return;
         if (snap.status !== 200) {
-            this.lost(snap.body?.error || `the engine answered ${snap.status}`);
+            if (snap.body?.ended) this.ended(snap.body.error);
+            else this.lost(snap.body?.error || `the engine answered ${snap.status}`);
             return;
         }
         const keep = this.pending.filter(p => p.seq === undefined || snap.session === this.session);
@@ -237,12 +242,14 @@ export class Share {
             this.h.say?.("This editor's area differed from the others': loading it again from the engine.");
             this.resync();
         } else if (name === 'reload') this.reload(data.why);
+        else if (name === 'removed') this.ended(data.why);
         else if (name === 'closed' || name === 'error') this.dropped(data);
     }
 
     /** The stream dropped, or the engine can't be reached: edits wait, and the stream is opened again from where it was. */
     dropped(data) {
         if (this.status === 'off' || this.status === 'syncing') return;
+        if (data?.body?.ended) return this.ended(data.body.error);
         if (data?.status === 409 && data.body?.rejoin) return this.reload(data.body.error);
         this.stream?.close();
         this.stream = null;
@@ -269,10 +276,24 @@ export class Share {
             if (r.status === 200) this.h.transport.leave(name, r.body.pid).catch(() => {});
             return;
         }
+        if (r.body?.ended) return this.ended(r.body.error);
         if (r.status !== 200) return this.lost(r.body?.error || `the engine answered ${r.status}`);
         this.pid = r.body.pid;
         this.session = r.body.session;
         await this.resync();
+    }
+
+    /** The engine let this editor go for good (`why`: an invite revoked or run out): sharing stops, and nothing is uploaded or
+     *  sent again, since the engine would refuse it. The page (`ended` hook) says why; without one, the status line. */
+    ended(why) {
+        if (this.status === 'off') return;
+        this.stream?.close();
+        clearTimeout(this.quiet);
+        clearTimeout(this.reportTimer);
+        this.off();
+        this.h.changed?.();
+        if (this.h.ended) this.h.ended(why);
+        else this.h.say?.(`Live sharing stopped: ${why}`);
     }
 
     /** The session can't go on: sharing stops (the area stays as it is here). */
@@ -317,7 +338,8 @@ export class Share {
         if (r.status === 200) {
             p.seq = r.body.seq;
             this.send();
-        } else if (r.status === 409 && r.body?.rejoin) this.dropped({ status: 409, body: r.body });
+        } else if (r.body?.ended) this.ended(r.body.error);
+        else if (r.status === 409 && r.body?.rejoin) this.dropped({ status: 409, body: r.body });
         else if (r.status === 503 && r.body?.full) setTimeout(() => this.send(), 2000);
         else if (r.status >= 500 || r.status === 0) this.dropped();
         else this.refused(p, r.body?.error || `the engine answered ${r.status}`);
@@ -517,6 +539,7 @@ export class Share {
         this.reported = seq;
         const r = await this.h.transport.report(this.area.name, this.pid, { seq, fingerprint: fingerprint(this.area) });
         if (run !== this.run) return;
+        if (r.body?.ended) return this.ended(r.body.error);
         if (r.status !== 200) {
             this.reported = -1;
             return;

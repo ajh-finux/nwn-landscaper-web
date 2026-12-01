@@ -531,3 +531,50 @@ test('fingerprints agree for the same area whatever order its keys were written 
     b.heights[3] += 0.001;
     assert.notEqual(fingerprint(a), fingerprint(b));
 });
+
+test('an invitee the engine lets go stops sharing at once, says why once, and sends nothing more', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds;
+    const ended = [];
+    bob.share.h.ended = why => ended.push(why);
+    const t = bob.share.h.transport;
+    let sent = 0;
+    const real = t.command;
+    t.command = (...args) => {
+        sent++;
+        return real(...args);
+    };
+    // Revoked: the engine takes Bob out and says why on his stream.
+    engine.push(bob.share.pid, 'removed', { why: "ann revoked your invite to edit ann's cc" });
+    engine.deliver(bob);
+    assert.equal(bob.share.status, 'off');
+    assert.deepEqual(ended, ["ann revoked your invite to edit ann's cc"]);
+    edit(bob, stroke('raise', 8, 8));
+    await settle();
+    assert.equal(sent, 0, 'nothing is sent after');
+    assert.equal(ended.length, 1);
+    await stopAll([ann]);
+});
+
+test('a command refused because the invite lapsed stops sharing, rather than taking one change back', async () => {
+    const { eds } = await session('Bob');
+    const [bob] = eds;
+    const ended = [];
+    bob.share.h.ended = why => ended.push(why);
+    bob.share.h.transport.command = () =>
+        Promise.resolve({ status: 403, body: { error: "your invite to edit ann's cc has ended", ended: true } });
+    edit(bob, stroke('raise', 8, 8));
+    await settle();
+    assert.equal(bob.share.status, 'off');
+    assert.deepEqual(ended, ["your invite to edit ann's cc has ended"]);
+    assert.ok(!bob.said.some(s => /taken back/.test(s)), 'not "taken back": the session is over');
+});
+
+test('a join refused because the invite lapsed says so', async () => {
+    const start = Area.create('cc', 4, 'flat', 5);
+    const engine = new Engine(start);
+    const bob = editor(engine, 'Bob');
+    bob.share.h.transport.join = () => Promise.resolve({ status: 403, body: { error: 'ann revoked your invite', ended: true } });
+    await assert.rejects(bob.share.start('Bob'), err => err.ended === true && /revoked/.test(err.message));
+    assert.equal(bob.share.status, 'off');
+});
