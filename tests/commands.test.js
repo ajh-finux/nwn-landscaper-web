@@ -1,0 +1,458 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// The edit commands (commands.js) and their log (edits.js): what each type does, one undo step each, and a mixed run of them
+// (a stroke applied point by point as a drag applies it, live levels and moves, undo and redo) replayed from its log onto the
+// area as it began comes out the same, byte for byte. Every logged command is plain JSON.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import './browser.js';
+
+const { Area, toBase64 } = await import('../js/area.js');
+const { applyCommand, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, recordChanges, COMMAND_TYPES } = await import(
+    '../js/commands.js'
+);
+const { editsFor, edit, editLive, editLog, finishEdit, replayEdits } = await import('../js/edits.js');
+
+/** An area as a save opens it, made once (`start`: Area.create's) and the same each time after. */
+const saved = new Map();
+const opened = (...made) => {
+    const key = made.join();
+    if (!saved.has(key)) saved.set(key, JSON.stringify(Area.create(...made).toJSON()));
+    return Area.fromJSON(JSON.parse(saved.get(key)));
+};
+/** A flat surface area at 5 m, `tiles` a side. */
+const flat = (tiles = 4) => opened('cc', tiles, 'flat', 5);
+/** A cave of `tiles` a side, all rock. */
+const cave = (tiles = 4) => opened('cv', tiles, 'cave', 0);
+const at = (a, x, y) => a.heights[Math.round(y / 0.625) * a.nx + Math.round(x / 0.625)];
+const json = a => JSON.stringify(a.toJSON());
+const stroke = (tool, points, more = {}) => ({ type: 'stroke', tool, radius: 4, strength: 0.6, points, ...more });
+const line = (x0, x1, y, n = 6) => Array.from({ length: n }, (_, k) => ({ x: x0 + ((x1 - x0) * k) / (n - 1), y, dt: 0.1 }));
+
+test('sculpting strokes raise, lower, smooth and flatten the ground under the brush, one undo step each', () => {
+    const a = flat();
+    const r = applyCommand(a, stroke('raise', line(10, 30, 20)));
+    assert.ok(at(a, 20, 20) > 5.1, 'raised');
+    assert.equal(at(a, 2, 2), 5, 'away from the brush');
+    assert.ok(r.rect.i0 <= 32 && r.rect.i1 >= 32);
+    applyCommand(a, stroke('lower', line(10, 30, 20)));
+    applyCommand(a, stroke('smooth', line(10, 30, 20)));
+    applyCommand(a, stroke('flatten', line(10, 30, 20), { flattenTo: 7 }));
+    assert.equal(a.undoStack.length, 4);
+    const raised = flat();
+    applyCommand(raised, stroke('raise', line(10, 30, 20)));
+    a.undo();
+    a.undo();
+    a.undo();
+    assert.equal(json(a), json(raised), 'undone back to the raise');
+});
+
+test('a paint stroke paints its texture, a mix its textures, and a stroke past the edge paints the band too', () => {
+    const a = flat();
+    applyCommand(a, stroke('paint', line(0, 20, 0), { texture: 'dirt', softness: 0 }));
+    assert.equal(a.textureAt(10, 0), 'dirt');
+    assert.ok(
+        a.band.materials.some(m => a.palette[m] === 'dirt'),
+        'the band past the edge',
+    );
+    applyCommand(
+        a,
+        stroke('paint', line(10, 30, 30), {
+            strength: 1,
+            mix: {
+                textures: [
+                    { id: 'sand', weight: 1 },
+                    { id: 'rock', weight: 1 },
+                ],
+                patch: 4,
+                soft: false,
+                seed: 3,
+            },
+        }),
+    );
+    assert.ok(a.palette.includes('sand') && a.palette.includes('rock'));
+    assert.ok(['sand', 'rock'].includes(a.textureAt(20, 30)));
+});
+
+test('dig cuts a cave down to its floor; a chasm opens and fills in; light paints tiles', () => {
+    const c = cave();
+    applyCommand(c, stroke('dig', line(15, 25, 20), { texture: 'dirt', flattenTo: 0 }));
+    assert.equal(at(c, 20, 20), 0);
+    assert.equal(c.textureAt(20, 20), 'dirt');
+    const a = flat();
+    applyCommand(a, stroke('chasm', [{ x: 20, y: 20 }], { fill: false }));
+    assert.ok(a.isChasm(32, 32));
+    applyCommand(a, stroke('chasm', [{ x: 20, y: 20 }], { fill: true }));
+    assert.ok(!a.isChasm(32, 32));
+    const r = applyCommand(a, stroke('light', [{ x: 15, y: 15 }], { pair: [17, 2] }));
+    assert.ok(r.changed);
+    assert.deepEqual(a.lightAt(1, 1), [17, 2]);
+});
+
+test('scatter places the same objects for the same seed, on their ground, and Shift erases them', () => {
+    const models = [{ model: 'rock_a', appearance: 3, base: { min: [-0.5, -0.5], max: [0.5, 0.5] } }];
+    const cmd = stroke('scatter', line(10, 30, 20, 20), {
+        erase: false,
+        seed: 7,
+        density: 4,
+        min: 0.8,
+        max: 1.2,
+        steep: true,
+        solid: true,
+        models,
+    });
+    const a = flat(),
+        b = flat();
+    const r = applyCommand(a, cmd);
+    applyCommand(b, cmd);
+    assert.ok(r.added.length > 3);
+    assert.deepEqual(a.objects, b.objects);
+    assert.ok(a.objects.every(o => o.z === 5 && o.model === 'rock_a' && o.appearance === 3 && o.scale >= 0.8 && o.scale <= 1.2));
+    assert.equal(a.nextObjectId, a.objects.length + 1);
+    const other = flat();
+    applyCommand(other, { ...cmd, seed: 8 });
+    assert.notDeepEqual(other.objects, a.objects, 'another seed, other places');
+    const gone = applyCommand(a, stroke('scatter', [{ x: 20, y: 20 }], { radius: 40, erase: true, seed: 1 }));
+    assert.equal(gone.removed.length, r.added.length);
+    assert.equal(a.objects.length, 0);
+});
+
+test('ambience: the brush adds the kind by its seed and clears it; Fill and Clear', () => {
+    const a = flat();
+    const cmd = stroke('ambience', line(10, 30, 20), { kind: 'motes', erase: false, density: 1, wind: 0, seed: 5 });
+    applyCommand(a, cmd);
+    assert.ok(a.ambience.length > 0 && a.ambience.every(p => p.kind === 'motes'));
+    const b = flat();
+    applyCommand(b, cmd);
+    assert.deepEqual(a.ambience, b.ambience);
+    applyCommand(a, stroke('ambience', [{ x: 20, y: 20 }], { radius: 40, kind: 'motes', erase: true, density: 1, wind: 0, seed: 1 }));
+    assert.equal(a.ambience.length, 0);
+    a.objects = [{ id: 1, model: 'fp_a', x: 12, y: 12, z: 5, bearing: 0, scale: 1, solid: true, baked: true }];
+    const fill = {
+        type: 'ambienceFill',
+        kinds: ['embers'],
+        known: ['embers'],
+        density: 1,
+        wind: 0,
+        seed: 2,
+        names: { fp_a: 'Campfire' },
+        crowns: {},
+        categories: {},
+    };
+    const r = applyCommand(a, fill);
+    assert.equal(r.byKind.embers, 1);
+    assert.equal(a.ambience[0].kind, 'embers');
+    assert.equal(applyCommand(a, { type: 'ambienceClear', kinds: ['embers'] }).removed, 1);
+    assert.equal(applyCommand(a, { type: 'lightFill', pair: [3, 4] }).changed, true);
+    assert.deepEqual(a.lightAt(3, 3), [3, 4]);
+});
+
+test('a chasm round the edge, a room, a ramp and a descent', () => {
+    const a = flat();
+    applyCommand(a, { type: 'chasmEdge', width: 3 });
+    assert.ok(a.isChasm(0, 0) && !a.isChasm(32, 32));
+    const room = opened('rm', 4, 'interior', 0);
+    const r = applyCommand(room, { type: 'room', from: { x: 12, y: 12 }, to: { x: 28, y: 28 }, texture: 'woodOld' });
+    assert.equal(at(room, 20, 20), 0, 'cut down to the floor');
+    assert.equal(room.textureAt(20, 20), 'woodOld');
+    assert.ok(r.rect);
+    const ramp = applyCommand(a, {
+        type: 'ramp',
+        from: { x: 10, y: 20 },
+        to: { x: 30, y: 20 },
+        rise: 2,
+        keepWalkable: true,
+        width: 6,
+        step: null,
+        carve: false,
+    });
+    assert.ok(ramp.rect.changed > 20);
+    assert.ok(Math.abs(at(a, 30, 20) - 7) < 0.3, 'risen to the end');
+    const c = cave(8);
+    const d = applyCommand(c, {
+        type: 'descent',
+        from: { x: 1, y: 1 },
+        to: { x: 79, y: 79 },
+        floors: 2,
+        drop: 3,
+        flip: false,
+        headroom: 4,
+        texture: 'woodOld',
+    });
+    assert.equal(d.plan.error, undefined);
+    assert.equal(c.clearance, 4);
+    assert.ok(
+        c.heights.some(h => Math.abs(h + 3) < 1e-6),
+        'the lower floor',
+    );
+    const bad = applyCommand(flat(), {
+        type: 'descent',
+        from: { x: 1, y: 1 },
+        to: { x: 30, y: 30 },
+        floors: 2,
+        drop: 3,
+        flip: false,
+        headroom: 4,
+    });
+    assert.ok(bad.plan.error);
+});
+
+test('entrances are carved with their ids and taken out; water is added, levelled and drained; heights come in whole', () => {
+    const a = flat();
+    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 5 + (k % a.nx) * 0.1;
+    const e = { x: 20, y: 20, dir: 0, width: 4, depth: 4, floor: 7, id: 1, rock: 'rock' };
+    const r = applyCommand(a, { type: 'entranceAdd', entrance: e });
+    assert.equal(a.entrances[0].id, 1);
+    assert.equal(a.entranceNextId, 2);
+    assert.ok(r.painted && r.rect);
+    applyCommand(a, { type: 'entranceRemove', id: 1 });
+    assert.equal(a.entrances.length, 0);
+    a.undo();
+    assert.equal(a.entrances[0].id, 1);
+    assert.equal(a.entranceNextId, 2, 'the counter never goes back');
+
+    const w = flat();
+    applyCommand(w, { type: 'waterAdd', i: 32, j: 32, level: 5.5 });
+    assert.ok(w.depth(32, 32) > 0.4);
+    applyCommand(w, { type: 'waterLevel', body: 0, level: 6 });
+    assert.ok(Math.abs(w.depth(32, 32) - 1) < 1e-6);
+    applyCommand(w, { type: 'waterDrain', body: 0 });
+    assert.equal(w.water.length, 0);
+    assert.equal(w.depth(32, 32), 0);
+
+    const h = new Float32Array(w.heights.length).fill(9);
+    applyCommand(w, { type: 'heights', heights: toBase64(new Uint8Array(h.buffer)) });
+    assert.equal(at(w, 13, 17), 9);
+    assert.throws(() => applyCommand(w, { type: 'heights', heights: toBase64(new Uint8Array(4)) }), /size/);
+});
+
+test('set changes fields by path and id, deletes, and refuses what it may not touch; add and remove keep their counters', () => {
+    const a = flat();
+    applyCommand(a, { type: 'add', list: 'things', values: [{ id: 3, kind: 'waypoint', x: 1, y: 2, bearing: 0, tag: 'WP' }] });
+    assert.equal(a.nextThingId, 4);
+    const t = a.things[0];
+    applyCommand(a, {
+        type: 'set',
+        changes: [
+            { path: ['things', { id: 3 }, 'fields', 'Plot'], value: 1 },
+            { path: ['things', { id: 3 }, 'tag'] },
+            { path: ['settings'], value: { tag: 'MINE' } },
+            { path: ['originals', 'moved', 'Placeable List:2'], value: { x: 1, y: 1, bearing: 0 } },
+        ],
+    });
+    assert.equal(a.things[0], t, 'the record keeps its identity');
+    assert.deepEqual(t, { id: 3, kind: 'waypoint', x: 1, y: 2, bearing: 0, fields: { Plot: 1 } });
+    assert.deepEqual(a.settings, { tag: 'MINE' });
+    applyCommand(a, { type: 'set', changes: [{ path: ['things', { id: 3 }], value: { id: 3, kind: 'sound', x: 4, y: 4 } }] });
+    assert.equal(a.things[0], t);
+    assert.equal(t.kind, 'sound');
+    for (const bad of [['heights'], ['name'], ['things', { id: 99 }, 'x'], ['settings', '__proto__', 'x'], ['palette', -1]])
+        assert.throws(() => applyCommand(a, { type: 'set', changes: [{ path: bad, value: 1 }] }), bad.join('/'));
+    assert.throws(() => applyCommand(a, { type: 'set', changes: [{ path: ['shadow'], value: Number.NaN }] }), /finite/);
+    assert.throws(() => applyCommand(a, { type: 'nothing' }), /no such edit/);
+    assert.throws(() => applyCommand(a, { type: 'add', list: 'water', values: [] }), /no list/);
+    // The underlay is no undo step (it never was), and `step: false` joins the step before.
+    const steps = a.undoStack.length;
+    applyCommand(a, {
+        type: 'set',
+        changes: [{ path: ['underlay'], value: { x: 1, y: 1, w: 2, h: 2, angle: 0, opacity: 1, shown: true } }],
+    });
+    applyCommand(a, { type: 'set', step: false, changes: [{ path: ['clearance'], value: 3 }] });
+    assert.equal(a.undoStack.length, steps);
+    applyCommand(a, { type: 'remove', list: 'things', ids: [3] });
+    assert.equal(a.things.length, 0);
+    assert.equal(a.nextThingId, 4);
+    assert.deepEqual(recordChanges(['things', { id: 1 }], { a: 1, b: [1], c: 2 }, { a: 1, b: [2], d: 3 }), [
+        { path: ['things', { id: 1 }, 'b'], value: [2] },
+        { path: ['things', { id: 1 }, 'c'] },
+        { path: ['things', { id: 1 }, 'd'], value: 3 },
+    ]);
+});
+
+test('undo and redo are commands too', () => {
+    const a = flat();
+    applyCommand(a, stroke('raise', line(10, 30, 20)));
+    const raised = json(a);
+    assert.equal(applyCommand(a, { type: 'undo' }).done, true);
+    assert.equal(at(a, 20, 20), 5);
+    assert.equal(applyCommand(a, { type: 'redo' }).done, true);
+    assert.equal(json(a), raised);
+    assert.equal(applyCommand(a, { type: 'redo' }).done, false);
+});
+
+test('a deferred set is one undo step when it ends, and none when cancelled', () => {
+    const a = flat();
+    applyCommand(a, {
+        type: 'add',
+        list: 'objects',
+        values: [{ id: 1, model: 'm', x: 5, y: 5, z: 5, bearing: 0, scale: 1, solid: true, baked: true }],
+    });
+    applyCommand(a, { type: 'undo' });
+    assert.equal(a.redoStack.length, 1);
+    applyCommand(a, { type: 'redo' });
+    const move = x => ({ type: 'set', changes: [{ path: ['objects', { id: 1 }, 'x'], value: x }] });
+    let run = startCommand(a, move(6), {}, { defer: true });
+    updateCommand(a, run, move(8));
+    assert.equal(a.objects[0].x, 8);
+    cancelCommand(a, run);
+    assert.equal(a.objects[0].x, 5);
+    assert.equal(a.undoStack.length, 1, 'no step for a cancelled move');
+    run = startCommand(a, move(6), {}, { defer: true });
+    updateCommand(a, run, move(9));
+    endCommand(a, run);
+    assert.equal(a.undoStack.length, 2);
+    a.undo();
+    assert.equal(a.objects[0].x, 5);
+});
+
+test('a stroke applied point by point is the stroke applied whole', () => {
+    const cmd = stroke('paint', line(0, 40, 20, 30), { texture: 'dirt', softness: 0.6 });
+    const whole = flat();
+    applyCommand(whole, cmd);
+    const live = flat();
+    const run = startCommand(live, { ...cmd, points: [] });
+    for (let k = 0; k < cmd.points.length; k += 4) extendStroke(live, run, cmd.points.slice(k, k + 4));
+    endCommand(live, run);
+    assert.deepEqual(run.cmd, cmd);
+    assert.equal(json(live), json(whole));
+});
+
+/** A mixed run of edits through the editor's log, as the tools make them. */
+function session(a) {
+    editsFor(a, { keepStart: true });
+    // Sculpt and paint strokes, point by point; a radius changed part way.
+    for (const [tool, more] of [
+        ['raise', {}],
+        ['flatten', { flattenTo: 6 }],
+        ['paint', { texture: 'sand', softness: 0.5 }],
+        ['smooth', {}],
+    ]) {
+        const s = editLive(a, stroke(tool, [], more));
+        for (const [k, p] of line(2, 38, 18, 24).entries()) s.add([k > 12 ? { ...p, radius: 6 } : p]);
+        s.end();
+    }
+    edit(a, stroke('chasm', [{ x: 35, y: 35 }], { fill: false }));
+    edit(a, stroke('light', line(0, 40, 5), { pair: [9, 1] }));
+    edit(a, {
+        type: 'entranceAdd',
+        entrance: { x: 30, y: 10, dir: 1, width: 4, depth: 4, floor: a.heightAt(30, 10), id: a.entranceNextId, rock: 'rock' },
+    });
+    // A body of water whose level a drag sets, in one edit.
+    const w = editLive(a, { type: 'waterAdd', i: 30, j: 30, level: 5.2 });
+    for (const level of [5.4, 5.8, 6.1]) w.update({ type: 'waterAdd', i: 30, j: 30, level });
+    w.end();
+    const scatter = editLive(
+        a,
+        stroke('scatter', [], {
+            erase: false,
+            seed: 11,
+            density: 3,
+            min: 0.7,
+            max: 1.3,
+            steep: true,
+            solid: true,
+            models: [{ model: 'tree_a', base: { min: [-0.4, -0.4], max: [0.4, 0.4] } }],
+        }),
+    );
+    for (const p of line(5, 35, 32, 15)) scatter.add([p]);
+    scatter.end();
+    edit(a, stroke('ambience', line(5, 35, 25), { kind: 'motes', erase: false, density: 1, wind: 90, seed: 4 }));
+    // A placed object turned by its drag, then moved by a transform (a deferred set), then sized.
+    const id = a.nextObjectId,
+        o = { id, model: 'rock_b', x: 12, y: 30, z: a.heightAt(12, 30), bearing: 0, scale: 1, solid: true, baked: true };
+    const place = editLive(a, { type: 'add', list: 'objects', values: [o] });
+    place.update({ type: 'add', list: 'objects', values: [{ ...o, bearing: 1.25 }] });
+    place.end();
+    const move = editLive(a, { type: 'set', changes: [{ path: ['objects', { id }, 'x'], value: 12 }] }, { defer: true });
+    for (const x of [13, 14.5, 15]) move.update({ type: 'set', changes: [{ path: ['objects', { id }, 'x'], value: x }] });
+    move.end();
+    const cancelled = editLive(a, { type: 'set', changes: [{ path: ['objects', { id }, 'y'], value: 99 }] }, { defer: true });
+    cancelled.cancel();
+    edit(a, { type: 'set', changes: [{ path: ['objects', { id }, 'scale'], value: 1.5 }] });
+    edit(a, { type: 'add', list: 'things', values: [{ id: a.nextThingId, kind: 'waypoint', x: 3, y: 3, bearing: 0, tag: 'WP_cc_1' }] });
+    edit(a, { type: 'set', changes: [{ path: ['things', { id: 1 }, 'fields'], value: { Plot: 1 } }] });
+    edit(a, {
+        type: 'set',
+        changes: [
+            { path: ['atmosphere', 'fogClip'], value: 40 },
+            { path: ['shadow'], value: 0.3 },
+        ],
+    });
+    edit(a, { type: 'undo' });
+    edit(a, { type: 'undo' });
+    edit(a, { type: 'redo' });
+    edit(a, { type: 'set', step: false, changes: [{ path: ['clearance'], value: null }] });
+    edit(a, { type: 'remove', list: 'things', ids: [1] });
+    edit(a, { type: 'undo' });
+    edit(a, { type: 'ramp', from: { x: 5, y: 8 }, to: { x: 20, y: 8 }, rise: 1.5, keepWalkable: true, width: 6, step: 0.3, carve: false });
+    finishEdit();
+}
+
+test('a mixed run of edits replayed from its log onto the area as it began is the same area, its undo too', () => {
+    const start = flat(4),
+        startText = json(start);
+    session(start);
+    const log = editLog();
+    assert.equal(log.length, 23, 'the cancelled move is not logged');
+    assert.ok(new Set(log.map(c => c.type)).size >= 9);
+    for (const cmd of log) assert.deepEqual(JSON.parse(JSON.stringify(cmd)), cmd, `${cmd.type} is plain JSON`);
+    assert.deepEqual(replayEdits(), { same: true, commands: log.length, differ: [], open: false });
+    // Replayed by hand onto a fresh copy: the same JSON, and the same history to undo through.
+    const copy = Area.fromJSON(JSON.parse(startText));
+    for (const cmd of JSON.parse(JSON.stringify(log))) applyCommand(copy, cmd);
+    assert.equal(json(copy), json(start));
+    for (let k = 0; k < 6; k++) {
+        applyCommand(copy, { type: 'undo' });
+        applyCommand(start, { type: 'undo' });
+        assert.equal(json(copy), json(start), `undo ${k + 1}`);
+    }
+});
+
+test('the log starts again for another area, and an edit begun while another is live ends that one first', () => {
+    const a = flat(),
+        b = flat();
+    editsFor(a);
+    const s = editLive(a, stroke('raise', []));
+    s.add(line(10, 20, 10, 3));
+    edit(a, { type: 'lightFill', pair: [1, 1] });
+    assert.equal(s.open, false);
+    assert.deepEqual(
+        editLog().map(c => c.type),
+        ['stroke', 'lightFill'],
+    );
+    assert.equal(editLog()[0].points.length, 3);
+    assert.equal(s.add(line(10, 20, 12, 3)), null, 'an ended edit takes no more');
+    edit(b, { type: 'lightFill', pair: [2, 2] });
+    assert.equal(editLog().length, 1);
+    assert.equal(replayEdits().error !== undefined, true, 'no start kept for it');
+});
+
+test('every command type is covered here', () => {
+    assert.deepEqual(
+        new Set(COMMAND_TYPES),
+        new Set([
+            'stroke',
+            'chasmEdge',
+            'room',
+            'ramp',
+            'descent',
+            'entranceAdd',
+            'entranceRemove',
+            'waterAdd',
+            'waterLevel',
+            'waterDrain',
+            'heights',
+            'lightFill',
+            'ambienceFill',
+            'ambienceClear',
+            'set',
+            'add',
+            'remove',
+            'revert',
+            'undo',
+            'redo',
+        ]),
+    );
+});

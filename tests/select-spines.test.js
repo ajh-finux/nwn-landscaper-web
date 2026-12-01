@@ -301,6 +301,20 @@ for (const host of [true, false]) {
             return { result };
         };
         shared.refreshSelection();
+        const hit = f.event(12, 20);
+        const menu = () => shared.selectSplineMenu(hit.clientX, hit.clientY);
+        assert.deepEqual(
+            menu().map(item => item.label),
+            ['Edit spline', 'Delete spline'],
+        );
+        assert(menu().every(item => !item.disabled)); // local readOnly is true in shared mode
+        assert.equal(sent.length, 0);
+        viewing = true;
+        assert(menu().every(item => item.disabled));
+        viewing = false;
+        shared.connected = false;
+        assert(menu().every(item => item.disabled));
+        shared.connected = true;
         function pointer(type, x, y) {
             listeners.get(type)({ ...f.event(x, y), type, button: 0, preventDefault() {}, stopImmediatePropagation() {} });
         }
@@ -554,4 +568,181 @@ test('gear preview guard distinguishes a clean saved road from active, dirty, ne
     resolve();
     await Promise.resolve();
     assert.equal(pending.hasPreview, false);
+});
+
+test('generated stream patches expose one saved spline, while ordinary water keeps its own handle', () => {
+    const f = fixture();
+    f.doc.apply({
+        type: 'brush',
+        tool: 'paint',
+        radius: 2,
+        strength: 1,
+        curve: {
+            id: 'generated-stream',
+            version: 'v1',
+            base: null,
+            authoringOnly: true,
+            featureKind: 'stream',
+            layerId: 'water',
+            anchors: [
+                { x: 5, y: 12.5 },
+                { x: 20, y: 12.5 },
+            ],
+            profile: { width: 4, height: 1, side: 'both', density: 0.5, blocking: false },
+        },
+    });
+    // Model the core's saved ownership metadata without importing generation code.
+    const stream = f.a.paintCurves.find(c => c.id === 'generated-stream');
+    stream.generation = { kind: 'stream', version: 1 };
+    const patches = Array.from({ length: 64 }, (_, k) => ({
+        i: 8 + (k % 16),
+        j: 18 + Math.floor(k / 16),
+        level: 0.5,
+        bounds: [8 + (k % 16), 18 + Math.floor(k / 16), 8 + (k % 16), 18 + Math.floor(k / 16)],
+        authoringCurveId: stream.id,
+    }));
+    const ordinary = { i: 40, j: 40, level: 8, bounds: [36, 36, 44, 44] };
+    f.a.water = [...patches, ordinary];
+
+    const curves = roadSpines(f.ctx, f.editor)();
+    assert.equal(curves.filter(c => c.id === 'road:generated-stream').length, 1);
+    const water = waterHandles(f.ctx)();
+    assert.deepEqual(
+        water.map(w => w.id),
+        ['water:40:40:36,36,44,44'],
+    );
+    f.selection.refresh();
+    assert.match($('selectionSummary').textContent, /^4 editable/); // two legacy roads, one stream, one ordinary water body
+    assert.equal(f.selection.down(f.event(12, 12.5)), true);
+    assert.equal(f.selection.selectedId, 'road:generated-stream');
+    assert.equal($('paintCurveList').value, stream.id);
+    assert.equal($('selectionWater').hidden, true);
+    assert.equal($('paintCurveTools').hidden, false);
+    f.selection.down(f.event(25, 25, 8.18));
+    assert.equal(f.selection.selectedId, water[0].id);
+    assert.equal($('selectionWater').hidden, false);
+    assert.match($('selectionWaterInfo').textContent, /8.00 m/);
+    $('selectionWaterEdit').onclick();
+    assert.equal(f.ctx.tool(), 'water');
+    assert.equal(f.sent.length, 0);
+
+    // The filter does not hide ordinary or unmatched water records.
+    f.a.water.push({ ...ordinary, i: 48, authoringCurveId: 'unknown-curve' });
+    assert.equal(waterHandles(f.ctx)().length, 2);
+});
+
+test('owned lake patches do not create standalone editable water handles', () => {
+    const f = fixture();
+    const corners = [
+        [25, 25],
+        [35, 25],
+        [35, 35],
+        [25, 35],
+    ].map(([x, y]) => ({
+        x,
+        y,
+        incoming: { x: 0, y: 0 },
+        outgoing: { x: 0, y: 0 },
+    }));
+    f.doc.apply({
+        type: 'brush',
+        tool: 'paint',
+        radius: 2,
+        strength: 1,
+        curve: {
+            id: 'lake',
+            version: 'v1',
+            base: null,
+            authoringOnly: true,
+            generate: true,
+            featureKind: 'lake',
+            layerId: 'water',
+            anchors: corners,
+            fill: true,
+            profile: { width: 4, height: 2, bankWidth: 2, waterMode: 'source', waterLevel: 5 },
+        },
+    });
+    assert(f.a.water.some(b => b.authoringCurveId === 'lake'));
+    f.a.water.push({ i: 1, j: 1, level: 6, bounds: [1, 1, 2, 2] });
+    assert.equal(waterHandles(f.ctx)().length, 1);
+    assert.equal(roadSpines(f.ctx, f.editor)().filter(entry => entry.id === 'road:lake').length, 1);
+});
+
+test('spline context hit is inert until chosen, and deletion uses the existing saved-curve command', async () => {
+    const f = fixture(),
+        before = structuredClone(f.a.toJSON()),
+        steps = f.a.undoStack.length;
+    const items = f.selection.contextItems(f.event(12, 20), () => true);
+    assert.deepEqual(
+        items.map(i => i.label),
+        ['Edit spline', 'Delete spline'],
+    );
+    assert.equal(f.selection.selectedId, null);
+    assert.equal(f.sent.length, 0);
+    assert.deepEqual(f.a.toJSON(), before);
+    assert.equal(f.a.undoStack.length, steps);
+    assert.deepEqual(
+        f.selection.contextItems(f.event(35, 35), () => true),
+        [],
+    );
+    items[0].run();
+    assert.equal(f.selection.selectedId, 'road:north');
+    assert.equal($('paintCurveList').value, 'north');
+    assert.equal(f.ctx.tool(), 'select');
+    assert.equal(f.sent.length, 0);
+    await items[1].run();
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0].curve.action, 'delete');
+    assert.equal(f.sent[0].curve.id, 'north');
+    assert.equal(f.sent[0].curve.base, 'original');
+    assert.equal(f.a.undoStack.length, steps + 1);
+});
+
+test('spline context actions recheck access and record version without selecting stale or unavailable targets', () => {
+    const f = fixture(),
+        event = f.event(12, 20);
+    let writable = false;
+    const menu = () => f.selection.contextItems(event, () => writable);
+    const blocked = menu();
+    assert(blocked.every(i => i.disabled));
+    blocked[0].run();
+    assert.equal(f.selection.selectedId, null);
+    writable = true;
+    const items = menu();
+    const north = f.a.paintCurves.find(c => c.id === 'north');
+    north.version = 'changed'; // even an in-place update must invalidate the captured target
+    items[0].run();
+    items[1].run();
+    assert.equal(f.selection.selectedId, null);
+    assert.equal(f.sent.length, 0);
+    assert.deepEqual(menu(), []);
+    f.selection.refresh();
+    const fresh = menu();
+    writable = false;
+    fresh[1].run();
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.selection.selectedId, null);
+});
+
+test('hidden or locked spline layers cannot open or execute a stale context menu', async () => {
+    const { createAuthoringLayers } = await import('../js/authoring-layers.js');
+    const f = fixture();
+    f.a.authoringLayers ??= createAuthoringLayers();
+    const base = f.a.authoringLayers.layers.find(l => l.id === 'base');
+    const menu = () => f.selection.contextItems(f.event(12, 20), () => true);
+    for (const property of ['visible', 'locked']) {
+        const previous = base[property];
+        const items = menu();
+        assert.equal(items.length, 2);
+        base[property] = !previous;
+        assert.deepEqual(menu(), []);
+        items[0].run();
+        items[1].run();
+        assert.equal(f.selection.selectedId, null);
+        assert.equal(f.sent.length, 0);
+        f.selection.refresh();
+        assert.deepEqual(menu(), []);
+        base[property] = previous;
+        f.selection.refresh();
+    }
 });

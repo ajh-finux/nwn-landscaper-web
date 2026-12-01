@@ -54,7 +54,7 @@ test('rejects baked textures, third-party paint and saved curve footprints witho
 function stream() {
     const a = Area.create('stream', 4, 'flat', 5);
     for (let i = 0; i < a.nx; i++) for (let j = 30; j <= 34; j++) a.heights[j * a.nx + i] = 0;
-    a.water = [{ i: 32, j: 32, level: 2 }];
+    a.water = [{ i: 32, j: 32, level: 2, id: 7 }];
     a.floodWater();
     return a;
 }
@@ -70,7 +70,8 @@ test('pulls an existing channel and seed together while its level, distant banks
     assert.equal(a.depth(4, 32), 2);
     assert.equal(a.heights[at(a, 20, 15)], 5);
     assert.equal(a.toJSON().materials, before.materials);
-    assert.deepEqual(a.water, [{ i: 32, j: 38, level: 2 }]);
+    assert.deepEqual(a.water, [{ i: 32, j: 38, level: 2, id: 7 }]);
+    assert.deepEqual(Area.fromJSON(structuredClone(a.toJSON())).water, a.water);
     guest.patch(moved.patch);
     assert.deepEqual(guest.area.toJSON(), a.toJSON());
     host.apply({ type: 'undo' });
@@ -81,7 +82,7 @@ test('refuses dry, over-boundary or overlapping water without consuming undo', (
         const a = stream();
         if (reason === 'dry') a.water = [];
         if (reason === 'crossing bounds') a.water[0].bounds = [24, 16, 40, 48];
-        if (reason === 'other body') a.water.push({ i: 10, j: 32, level: 1 });
+        if (reason === 'other body') a.water.push({ i: 10, j: 32, level: 1, id: 8 });
         const before = a.toJSON();
         assert.throws(() => new CanvasDocument(a).apply(command('pullStream')));
         assert.equal(a.undoStack.length, 0);
@@ -109,8 +110,8 @@ test('drag shows a bounded handle and sends only the final edit; cancellation di
 test('an imported channel bends within one tile while the shared seam and neighbouring tile remain identical', () => {
     const a = stream();
     a.water = [
-        { i: 12, j: 32, level: 2, bounds: [0, 20, 16, 44] },
-        { i: 20, j: 32, level: 2, bounds: [16, 20, 32, 44] },
+        { i: 12, j: 32, level: 2, bounds: [0, 20, 16, 44], id: 7 },
+        { i: 20, j: 32, level: 2, bounds: [16, 20, 32, 44], id: 8 },
     ];
     a.floodWater();
     const before = a.sharedSnapshot(),

@@ -167,7 +167,8 @@ export const status = () => document.getElementById('statusMsg').textContent;
  * delete (`DELETE /api/area`) is refused the same way when its `base` isn't the version, and with `used_by` when an area's name
  * is in `usedBy` (other areas use its import). `exports`: each export or check sent (its query and body). `blueprints`: the
  * answers to `/api/new-blueprint` (a builder's blueprint), by resref. `routes`: more answers a test sets, by `METHOD /path`,
- * each a function of the URL and options giving `[body, status]`, or a Response (a file's bytes).
+ * each a function of the URL and options giving `[body, status]`, or a Response (a file's bytes). `live`: the areas others edit
+ * live (`GET /api/session` says so, and a save of one is refused, 409 with `live`, as the engine does).
  */
 export const engine = {
     areas: new Map(),
@@ -175,6 +176,7 @@ export const engine = {
     blueprints: new Map(),
     usedBy: new Map(),
     routes: new Map(),
+    live: new Set(),
     exports: [],
     log: [],
     failSaves: false,
@@ -186,6 +188,7 @@ export const engine = {
         this.blueprints.clear();
         this.usedBy.clear();
         this.routes.clear();
+        this.live.clear();
         this.exports = [];
         this.log = [];
         this.failSaves = false;
@@ -232,10 +235,15 @@ async function handle(url, opts = {}) {
         const bp = engine.blueprints.get(u.searchParams.get('resref'));
         return bp ? answer(bp) : answer({ error: 'no such blueprint' }, 404);
     }
+    if (u.pathname === '/api/session' && method === 'GET') {
+        const live = engine.live.has(u.searchParams.get('area'));
+        return answer({ active: live, participants: [], unsaved: 0 });
+    }
     if (u.pathname === '/api/save') {
         const body = opts.body;
         if (engine.saveDelay) await new Promise(r => setTimeout(r, engine.saveDelay));
         if (engine.failSaves) return answer({ error: 'disk full' }, 500);
+        if (engine.live.has(name)) return answer({ error: `${name} is being edited live`, live: true }, 409);
         const replace = u.searchParams.has('replace');
         const old = engine.areas.has(name) ? JSON.parse(engine.areas.get(name)).created : null;
         const created = JSON.parse(body).created;

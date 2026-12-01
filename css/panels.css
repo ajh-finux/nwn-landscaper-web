@@ -486,6 +486,29 @@ input[type="color"] {
 .tool-group-options .tool .key {
     font-size: 10px;
 }
+#drawPanel .draw-error {
+    color: var(--text);
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    line-height: 1.4;
+    margin: 0;
+}
+#drawPanel .draw-error:not(:empty) {
+    margin-top: 8px;
+    padding: 6px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+}
+#brushControls[hidden] {
+    display: none;
+}
+#drawProfile:not([hidden]) {
+    display: grid;
+    gap: 5px;
+}
+#drawProfile input[type="number"] {
+    width: 80px;
+}
 
 #tools .brush-presets {
     display: grid;
@@ -519,7 +542,6 @@ input[type="color"] {
 #tools #brushPresetStatus:empty {
     display: none;
 }
-
 
 /* The underlay panel: its buttons in a row that wraps, and its width and turn side by side. */
 .underlay-row {

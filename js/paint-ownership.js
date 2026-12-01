@@ -9,7 +9,7 @@ export function protectPaintCurves(area, samples, except) {
     const keys = Array.from(samples).sort((a, b) => a - b);
     let changed = false;
     const curves = area.paintCurves.map(curve => {
-        if (curve.id === except) return curve;
+        if (curve.id === except || (curve.authoringOnly && !curve.generation)) return curve;
         let index = 0,
             touched = false;
         const runs = [];
@@ -51,7 +51,6 @@ export function validRunBlend(v, paletteLength) {
 export function appendPaintRun(runs, k, under, owned, underBlend = 0, ownedBlend = 0, explicit = false) {
     const data = underBlend || ownedBlend ? [under, owned, underBlend, ownedBlend] : explicit ? [under, owned] : [under];
     const tail = runs.at(-1);
-    if (tail && tail[0] + tail[1] === k && tail.length === data.length + 2 && data.every((v, i) => v === tail[i + 2]))
-        tail[1]++;
+    if (tail && tail[0] + tail[1] === k && tail.length === data.length + 2 && data.every((v, i) => v === tail[i + 2])) tail[1]++;
     else runs.push([k, 1, ...data]);
 }

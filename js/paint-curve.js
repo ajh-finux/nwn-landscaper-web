@@ -286,8 +286,7 @@ export function roadSamples(a, anchors, radius, strength, closed = false) {
     const covered = new Set();
     const core = paintRadius(radius, strength);
     const points = sampleCurve(anchors, Math.min(2.5, core), a, closed);
-    if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000)
-        throw new Error('Curve too large. Use a shorter or narrower section.');
+    if (points.length * ((2 * core) / SPACING + 3) ** 2 > 4000000) throw new Error('Curve too large. Use a shorter or narrower section.');
     for (const p of points) visitPaintSamples(a, p.x, p.y, core, k => covered.add(k));
     if (covered.size > 100000) throw new Error('Curve covers too much ground. Use a shorter section.');
     return covered;
@@ -330,6 +329,17 @@ export function prepareCurve(a, c, textureIndex) {
         return Object.assign(() => {}, { noop: true });
     const covered =
         deleting || repainting ? new Set() : fill ? filledSamples(a, anchors) : roadSamples(a, anchors, radius, strength, closed);
+    // Legacy paint curves must not claim native authoring-generation footprints.
+    for (const curve of a.paintCurves) {
+        if (!curve.generation || curve === old) continue;
+        const crosses = ['stream', 'lake'].includes(curve.generation.kind)
+            ? curve.generation.heights.some(([k]) => covered.has(k))
+            : curve.runs.some(([start, count]) => {
+                  for (let k = start; k < start + count; k++) if (covered.has(k)) return true;
+                  return false;
+              });
+        if (crosses) throw new Error('Road crosses a generated feature; stop before the crossing.');
+    }
     if (old && !Array.isArray(old.runs)) throw new Error('Invalid saved curve footprint');
     const affected = new Set(covered),
         previous = new Map(),
@@ -425,9 +435,12 @@ export function prepareCurve(a, c, textureIndex) {
             // Preserve a clean underlay that is still owned. A relinquished
             // sample takes its current manual paint as the new underlay, unless
             // it is already covered by a surviving curve (use its clean ground).
-            const clean = under >= 0 && (matchesPaint(k, layer) || matchesPaint(k, other))
-                ? { under, underBlend }
-                : matchesPaint(k, other) ? other : { under: current, underBlend: a.blend[k] };
+            const clean =
+                under >= 0 && (matchesPaint(k, layer) || matchesPaint(k, other))
+                    ? { under, underBlend }
+                    : matchesPaint(k, other)
+                      ? other
+                      : { under: current, underBlend: a.blend[k] };
             appendPaintRun(runs, k, clean.under, owned, clean.underBlend, ownedBlend, true);
             const top = above.get(k) ?? layer;
             materials.push([k, top.owned, top.ownedBlend]);

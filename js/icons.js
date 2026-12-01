@@ -7,6 +7,13 @@ const svg = body =>
     `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 
 export const ICONS = {
+    'draw-road': svg('<path d="M9 43 C9 28 37 30 37 5 M19 43 C19 32 45 30 45 5 M14 43 C14 30 41 30 41 5" stroke-dasharray="4 3"/>'),
+    'draw-stream': svg('<path d="M6 9 C42 0 4 34 42 39 M6 18 C30 8 10 42 42 46"/>'),
+    'draw-forest': svg('<path d="M12 4 L3 24 H9 L3 34 H21 L15 24 H21 Z M32 12 L23 30 H28 L23 40 H41 L36 30 H41 Z M12 34 V44 M32 40 V46"/>'),
+    'draw-cliff': svg('<path d="M3 10 H44 M9 10 V24 L17 29 V44 M24 10 V20 L32 25 V44 M39 10 V32 L44 36"/>'),
+    'draw-shape': svg(
+        '<path d="M8 12 L33 5 L43 32 L19 43 Z" fill="currentColor" fill-opacity=".2"/><circle cx="8" cy="12" r="3"/><circle cx="33" cy="5" r="3"/><circle cx="43" cy="32" r="3"/><circle cx="19" cy="43" r="3"/>',
+    ),
     select: svg('<path d="M10 5 L10 36 L19 28 L27 43 L34 39 L26 25 L38 24 Z" fill="currentColor" fill-opacity="0.25"/>'),
     raise: svg(
         '<path d="M4 40 L18 20 L26 30 L32 22 L44 40 Z" fill="currentColor" fill-opacity="0.25"/><path d="M36 16 V4 M30 10 L36 4 L42 10"/>',

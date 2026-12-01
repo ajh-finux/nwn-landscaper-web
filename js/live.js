@@ -6,6 +6,7 @@
 import { shared } from './canvas-state.js';
 import { api, engine, NEEDS_ENGINE } from './api.js';
 import { $, store } from './dom.js';
+import { rememberKept } from './exportsettings.js';
 import { showError } from './report.js';
 import { sendArea } from './export.js';
 import { liveState } from './routes.js';
@@ -62,6 +63,7 @@ async function liveCheck() {
         error = null;
     try {
         report = await sendArea('check');
+        rememberKept(checked, report);
     } catch (err) {
         error = err;
     }

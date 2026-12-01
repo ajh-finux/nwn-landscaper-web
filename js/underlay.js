@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The underlay: a picture laid under the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
+// The underlay: a picture laid flat over the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
 // moved by dragging, scaled by two points a known distance apart, turned. Where it lies is the area's (area.underlay, saved
 // with it); the picture itself the engine keeps beside the area (/api/underlay), so it is there on another computer too.
 
 import { api, failure } from './api.js';
+import { CAVE_ROCK, VOID_BELOW } from './area.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
+import { edit, editLive } from './edits.js';
 
 /** What app.js gives this file (initUnderlay): `area()`, `readOnly()`, `view` and `saveSoon()`. */
 let ctx = null;
@@ -47,6 +49,44 @@ export function fitToArea(a, aspect) {
         w = h * aspect;
     }
     return { x: a.sizeX / 2, y: a.sizeY / 2, w, h, angle: 0, opacity: 0.6, shown: true };
+}
+
+/** The area point (metres) under spot (s, t) of underlay `u`'s picture: 0 to 1 from its left and bottom edges. */
+export function pictureToArea(u, s, t) {
+    const c = Math.cos(u.angle ?? 0),
+        n = Math.sin(u.angle ?? 0),
+        dx = (s - 0.5) * u.w,
+        dy = (t - 0.5) * u.h;
+    return { x: u.x + c * dx - n * dy, y: u.y + n * dx + c * dy };
+}
+
+/** The one height the underlay lies flat at in area `a`: the floor dug out (a fresh cave's dig depth before any is), else the
+ *  ground's mean, so it sits among what is traced and no rock or hill bends it. Sampled sparsely: a canvas has millions. */
+export function underlayHeight(a) {
+    const h = a.heights,
+        step = Math.max(1, Math.floor(h.length / 65536)),
+        top = a.enclosed() ? a.roof - VOID_BELOW : Infinity;
+    let sum = 0,
+        n = 0;
+    for (let k = 0; k < h.length; k += step) {
+        if (h[k] >= top) continue;
+        sum += h[k];
+        n++;
+    }
+    if (n) return sum / n;
+    return a.enclosed() ? a.roof - CAVE_ROCK : 0;
+}
+
+/** Gives the area underlay `u` (null: none), as an edit (commands.js; undo leaves the underlay as it is, as it always has). With
+ *  `live` (editLive's, or null), as part of a drag's edit: returns the edit, to give it to the next. */
+function setUnderlay(u, live) {
+    const cmd = { type: 'set', changes: [{ path: ['underlay'], value: u }] };
+    if (live === undefined) return edit(ctx.area(), cmd);
+    if (live?.open) {
+        live.update(cmd);
+        return live;
+    }
+    return editLive(ctx.area(), cmd);
 }
 
 /** Shows the area's underlay as it lies now (after a change to area.underlay). */
@@ -139,7 +179,7 @@ export function underlayEscape() {
 export function toggleUnderlay() {
     const u = ctx.area()?.underlay;
     if (!u) return;
-    u.shown = !u.shown;
+    setUnderlay({ ...u, shown: !u.shown });
     place();
     if (!ctx.readOnly()) ctx.saveSoon();
 }
@@ -170,7 +210,7 @@ async function pick(file) {
         return;
     }
     const aspect = img.naturalWidth / img.naturalHeight;
-    a.underlay = a.underlay ? { ...a.underlay, h: a.underlay.w / aspect, shown: true } : fitToArea(a, aspect);
+    setUnderlay(a.underlay ? { ...a.underlay, h: a.underlay.w / aspect, shown: true } : fitToArea(a, aspect));
     place();
     ctx.saveSoon();
     say(`Underlay: ${file.name}. Move it, scale it by two points a known distance apart, or set its width.`);
@@ -217,7 +257,7 @@ async function measure(from, to) {
     const a = ctx.area();
     if (text === null || !a?.underlay) return;
     const k = parseDistance(text) / now;
-    a.underlay = scaleAbout(a.underlay, from, k);
+    setUnderlay(scaleAbout(a.underlay, from, k));
     place();
     ctx.saveSoon();
     say(`Scaled by ${k.toFixed(3)}: the picture is ${a.underlay.w.toFixed(1)} × ${a.underlay.h.toFixed(1)} m.`);
@@ -237,8 +277,10 @@ export function initUnderlay(c) {
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (!p) return;
             e.stopImmediatePropagation();
-            a.underlay.x = drag.start.x + p.x - drag.from.x;
-            a.underlay.y = drag.start.y + p.y - drag.from.y;
+            drag.live = setUnderlay(
+                { ...a.underlay, x: drag.start.x + p.x - drag.from.x, y: drag.start.y + p.y - drag.from.y },
+                drag.live ?? null,
+            );
             place();
         },
         true,
@@ -248,6 +290,7 @@ export function initUnderlay(c) {
         e => {
             if (!drag) return;
             e.stopImmediatePropagation();
+            drag.live?.end();
             drag = null;
             ctx.saveSoon();
         },
@@ -270,7 +313,7 @@ export function initUnderlay(c) {
             say(`The picture wasn't removed: ${await failure(res)}`);
             return;
         }
-        a.underlay = null;
+        setUnderlay(null);
         shown = { name: a.name, image: null, failed: false };
         ctx.view.setUnderlayPicture(null);
         setMode(null);
@@ -281,13 +324,19 @@ export function initUnderlay(c) {
         const u = ctx.area()?.underlay;
         if (u && u.shown !== $('underlayShown').checked) toggleUnderlay();
     };
+    // (one edit for a drag of the slider)
+    let fading = null;
     $('underlayOpacity').oninput = () => {
         const u = ctx.area()?.underlay;
         if (!u) return;
-        u.opacity = Number($('underlayOpacity').value);
+        fading = setUnderlay({ ...u, opacity: Number($('underlayOpacity').value) }, fading);
         place();
     };
-    $('underlayOpacity').onchange = () => ctx.readOnly() || ctx.saveSoon();
+    $('underlayOpacity').onchange = () => {
+        fading?.end();
+        fading = null;
+        if (!ctx.readOnly()) ctx.saveSoon();
+    };
     $('underlayMove').onclick = () => {
         setMode(mode === 'move' ? null : 'move');
         if (mode) say('Drag the picture over the ground; Esc or Move again stops.');
@@ -299,7 +348,7 @@ export function initUnderlay(c) {
     $('underlayFit').onclick = () => {
         const a = ctx.area();
         if (!a?.underlay) return;
-        a.underlay = { ...fitToArea(a, a.underlay.w / a.underlay.h), opacity: a.underlay.opacity, shown: a.underlay.shown };
+        setUnderlay({ ...fitToArea(a, a.underlay.w / a.underlay.h), opacity: a.underlay.opacity, shown: a.underlay.shown });
         place();
         ctx.saveSoon();
     };
@@ -307,7 +356,7 @@ export function initUnderlay(c) {
         const a = ctx.area(),
             w = Number($('underlayWidth').value);
         if (!a?.underlay || !(w > 0)) return;
-        a.underlay = scaleAbout(a.underlay, a.underlay, w / a.underlay.w);
+        setUnderlay(scaleAbout(a.underlay, a.underlay, w / a.underlay.w));
         place();
         ctx.saveSoon();
     };
@@ -315,7 +364,7 @@ export function initUnderlay(c) {
         const a = ctx.area(),
             deg = Number($('underlayAngle').value);
         if (!a?.underlay || !Number.isFinite(deg)) return;
-        a.underlay.angle = (deg * Math.PI) / 180;
+        setUnderlay({ ...a.underlay, angle: (deg * Math.PI) / 180 });
         place();
         ctx.saveSoon();
     };

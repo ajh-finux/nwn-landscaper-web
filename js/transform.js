@@ -15,6 +15,7 @@
 import { bindings } from './keybindings.js';
 import { groupFor } from './persistent-groups.js';
 import * as THREE from 'three';
+import { editLive } from './edits.js';
 
 const SNAP_MOVE = 0.5; // m
 const SNAP_TURN = Math.PI / 36; // 5 degrees
@@ -33,9 +34,11 @@ export class Transformer {
      * @param {(o) => Promise<object>} d.flat  an object's model outline
      * @param {(o, flat) => number} d.settle  an object's height on the ground
      * @param {(msg: string) => void} d.say  the status line
+     * @param {(o) => object} d.command  the edit (commands.js) that gives the area the object's place, turn and size as `o`
+     *   (the transform's copy) has them
      * @param {(o) => void} d.changed  called after a change (panel, autosave)
      * @param {() => object} [d.selected]  the object to move: the view's selected one unless given
-     * @param {(o) => void} [d.moved]  draws the object where it now is: the view's moveObject unless given
+     * @param {(o, copy) => void} [d.moved]  draws the object where it now is (`copy`: the transform's): the view's moveObject unless given
      * @param {boolean} [d.sizes]  false: it moves and turns, but has no size (no S, no corner box)
      * @param {(o, x: number, y: number) => number[]} [d.keep]  where it may stand when moved to (x, y): inside the area unless given
      */
@@ -153,11 +156,13 @@ export class Transformer {
         this.axis = axis;
         this.typed = '';
         this.held = held;
-        this.o = o;
+        // The transform works on a copy, and its edit gives the object the copy's numbers as they change.
+        this.target = o;
+        this.o = { ...o };
         this.orig = Object.fromEntries(['x', 'y', 'bearing', 'scale'].filter(k => Object.hasOwn(o, k)).map(k => [k, o[k]]));
         // One undo step for the whole transform, kept when it is confirmed: a cancelled one leaves the undo and redo
         // history as it was.
-        this.before = this.area().snapshot();
+        this.live = editLive(this.area(), this.command(this.o), { defer: true });
         this.view.controls.enabled = false; // no camera moves while the mouse drives the object
         this.start = at ?? this.ground(this.last ?? null);
         this.startAngle = this.start ? Math.atan2(this.start.y - o.y, this.start.x - o.x) : 0;
@@ -225,10 +230,13 @@ export class Transformer {
     async refresh() {
         const o = this.o;
         o.z = this.settle(o, await this.flat(o));
-        this.moved(o);
+        // (a refresh that ends after the transform was kept or cancelled changes nothing)
+        if (!this.live?.open) return;
+        this.live.update(this.command(o));
+        this.moved(this.target, o);
         this.place(o);
         this.say(this.text());
-        this.changed(o, false);
+        this.changed(this.target, false);
     }
 
     /** The key pressed during a transform: true if it was used. */
@@ -291,7 +299,8 @@ export class Transformer {
         let now;
         if (this.mode === 'move')
             now = `${(o.x - this.orig.x).toFixed(2)} m east, ${(o.y - this.orig.y).toFixed(2)} m north${this.axis ? `, locked to ${this.axis.toUpperCase()}` : ''}`;
-        else if (this.mode === 'rotate') now = `${((((((o.bearing ?? 0) - (this.orig.bearing ?? 0)) * 180) / Math.PI + 540) % 360) - 180).toFixed(1)}°`;
+        else if (this.mode === 'rotate')
+            now = `${((((((o.bearing ?? 0) - (this.orig.bearing ?? 0)) * 180) / Math.PI + 540) % 360) - 180).toFixed(1)}°`;
         else now = `${(o.scale ?? 1).toFixed(2)}×`;
         const hints = this.mode === 'move' ? 'X/Y lock an axis · ' : '';
         return `${LABEL[this.mode]}: ${now}${typed} — ${hints}type a number · Shift fine · Ctrl snap · click or Enter to keep · Esc to cancel`;
@@ -299,10 +308,17 @@ export class Transformer {
 
     confirm() {
         if (!this.mode) return;
-        this.area().beginStroke(this.before);
+        // (its edit ends with the copy's last numbers, its height too, once the model's shape is read: at once, as it is)
+        const { live, o, target } = this;
         this.finish();
         this.say('');
-        this.changed(this.o, true);
+        this.flat(o).then(f => {
+            o.z = this.settle(o, f);
+            live.update(this.command(o));
+            live.end();
+            this.moved(target, o);
+            this.changed(target, true);
+        });
     }
 
     restorePose(o) {
@@ -314,15 +330,12 @@ export class Transformer {
 
     cancel() {
         if (!this.mode) return;
-        const o = this.o;
-        this.restorePose(o);
+        const o = this.target;
+        this.live.cancel();
         this.finish();
-        this.flat(o).then(f => {
-            o.z = this.settle(o, f);
-            this.moved(o);
-            this.place(o);
-            this.changed(o, false);
-        });
+        this.moved(o, { ...o });
+        this.place(o);
+        this.changed(o, false);
         this.say('');
     }
 
@@ -332,6 +345,6 @@ export class Transformer {
         this.typed = '';
         this.held = false;
         this.view.controls.enabled = true;
-        this.before = null;
+        this.live = null;
     }
 }

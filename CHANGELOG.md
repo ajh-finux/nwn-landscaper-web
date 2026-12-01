@@ -5,6 +5,57 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.8.5
+
+- **Export settings: Blended is the default ground where textures meet.** An area that never chose now exports blended, for a
+  hak about half the size and an export about five times faster, at about a tenth to a third fewer frames where textures meet
+  on older graphics cards; Baked stays a choice
+  ([Ground where textures meet](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#ground-where-textures-meet)).
+- **Export settings: blended maps at their new size.** The estimate counts a tile of two or three textures at 12 KB, as the
+  engine now writes its map as a 24-bit TGA, and a tile of four at 16 KB.
+- **Export settings: rebuilt imported tiles are estimated about 6% smaller**, as the engine's thinner walkmesh and ground make
+  them (Lake Dantuc rebuilt: about 53 MB, was 56.8).
+- **Trees as placeables**: the Export settings note says the trees keep their shade under other crowns, cost about 2.4 KB of
+  module each, and aren't cut away between the camera and the player as a baked crown is. Needs an engine with shaded tree
+  placeables ([Trees as placeables](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#trees-as-placeables)).
+- **Trees as placeables** in the Export settings dialog, off by default: on, the area's trees (objects over 4 m tall) are
+  written as static placeables the game draws from its own model, instead of a copy in every tile they stand over, and keep
+  their shadows and footprint. With blended ground, the vale showcase's hak went from 53 to 29 MB, the forest's from 268 to
+  188 MB. Needs an engine with the setting
+  ([Trees as placeables](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#trees-as-placeables)).
+
+## 0.8.4
+
+- **Chasms in caves and interiors.** The Chasm tool no longer refuses an enclosed area. There it opens only in dug floor, never
+  in rock, so a chasm stops at the cave's walls, and the ceiling over it stays where it was. A chasm against a wall drops under
+  the floor beside it and the wall is drawn lit down to the floor, fading only below it, as the engine's export now makes it.
+- **Export to NWN opens an Export settings dialog**, every time, with each choice that changes what the export builds and what
+  it costs in the open area: the ground where textures meet (baked or blended) and a smaller download, which leave Sky & fog;
+  the scenery past the edge (build it or none); for an imported area, its untouched tiles kept or every tile rebuilt; and the
+  ground picture size (256, 512 or 1024 px). Under the choices, an estimate of the hak from the last export's, and the last
+  export's measured size and time. The area keeps the choices (a canvas for its every piece), so Enter exports as last time;
+  an area set before keeps its ground and download ([Export settings](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#export-settings)).
+- **An imported area's band stays out of its export until you shape it** (sculpt or paint past the edge, or place something
+  there), so an untouched import keeps every tile along its edge as the original tileset's. Shaped, the scenery past the edge is
+  built and the tiles along the edge are built again to draw it. The Export settings' note on the scenery past the edge says so.
+- **The export report says how many of an imported area's tiles stay the original tileset's own**, and why the others were
+  built again, from engines that keep the tiles you didn't change.
+- **Scenery past the edge, for an imported area: Keep the original border** (its default), **Rebuild the edge scenery** or
+  **None**, each with what it costs. Kept, the game draws the original tileset's own hills and trees past the edge, as round the
+  original area, for a few KB of hak; rebuilt, the band goes into the export and the tiles along the edge are built again to
+  draw it (Lake Dantuc: 25.9 MB of hak against 2.0 MB). Needs an engine that keeps the original border
+  ([An imported area's border](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#an-imported-areas-border)).
+- **Every dropdown's arrow sits 10 px in from its edge**, drawn by the editor instead of the browser, which put it against the
+  border in some (the Entrance tool's door list, among others).
+- **Smaller download.** A choice in the Export settings dialog (Export to NWN): the export encodes the area's baked ground
+  pictures so players download less of its hak (7 to 10 % less on the showcase; the hak itself stays the same size), for an
+  export about a sixth longer and ground a little softer up close. Off by default. The note under it says what it costs, and the
+  export's report says when it was on. Needs the engine from [nwn-landscaper#173](https://github.com/plenarius/nwn-landscaper/pull/173).
+- **Walkable top in Place.** A new switch beside Blocks walking makes a baked model's top ground creatures walk on (stairs,
+  ramps, bridges, flat rocks), with a walk sound to pick (stone, wood, dirt, grass, carpet, metal, sand, snow). It applies to the
+  next model and to the selected one, and is saved as `walkTop` and `walkSurface` (left out when off). Needs the engine's walkable
+  tops (plenarius/nwn-landscaper#181).
+
 ## 0.8.3
 
 - **Ground where textures meet: baked or blended.** **Sky & fog** has a **Ground** choice: **Baked**, a picture a tile, as

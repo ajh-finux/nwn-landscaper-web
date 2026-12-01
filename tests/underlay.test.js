@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area } = await import('../js/area.js');
-const { parseDistance, scaleAbout, fitToArea } = await import('../js/underlay.js');
+const { CAVE_ROCK } = await import('../js/area.js');
+const { parseDistance, scaleAbout, fitToArea, pictureToArea, underlayHeight } = await import('../js/underlay.js');
 
 test('a distance is metres, or feet with ft', () => {
     assert.equal(parseDistance('30'), 30);
@@ -44,4 +45,35 @@ test('where the underlay lies is kept with the area', () => {
     const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
     assert.deepEqual(back.underlay, a.underlay);
     assert.equal(Area.fromJSON(JSON.parse(JSON.stringify(Area.create('bb', 3, 'flat', 0).toJSON()))).underlay, null);
+});
+
+test('each spot of the picture lies where the old in-shader mapping put it, turned and scaled', () => {
+    const u = { x: 50, y: 40, w: 100, h: 50, angle: 0.3, opacity: 0.5, shown: true };
+    const c = Math.cos(u.angle),
+        s = Math.sin(u.angle);
+    // The mapping the ground's shader used: area metres to the picture's 0..1.
+    const toPicture = p => [(c * (p.x - u.x) + s * (p.y - u.y)) / u.w + 0.5, (-s * (p.x - u.x) + c * (p.y - u.y)) / u.h + 0.5];
+    for (const [a, b] of [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+        [0.5, 0.5],
+        [0.2, 0.7],
+    ]) {
+        const [a2, b2] = toPicture(pictureToArea(u, a, b));
+        assert.ok(Math.abs(a2 - a) < 1e-12 && Math.abs(b2 - b) < 1e-12, `${a},${b}`);
+    }
+    assert.deepEqual(pictureToArea({ x: 10, y: 20, w: 4, h: 2 }, 1, 1), { x: 12, y: 21 });
+});
+
+test("the underlay lies at a cave's floor, dug or not, and at an outdoor area's mean height", () => {
+    const cave = Area.create('cc', 4, 'cave', 5);
+    assert.equal(underlayHeight(cave), cave.roof - CAVE_ROCK);
+    // Dug floor counts, undug rock doesn't.
+    cave.heights.fill(cave.roof - 4, 0, 10);
+    assert.equal(underlayHeight(cave), cave.roof - 4);
+    const hills = Area.create('hh', 4, 'flat', 3);
+    hills.heights.fill(7, 0, hills.heights.length / 2);
+    assert.ok(Math.abs(underlayHeight(hills) - 5) < 0.2);
 });

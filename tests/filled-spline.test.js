@@ -70,7 +70,7 @@ test('128-node concave multi-building lot exceeds the old road cap, with exact f
         { id: 2, model: 'inn', x: 250, y: 250 },
     ];
     a.things = [{ id: 3, kind: 'door', x: 42, y: 40, fields: { LinkedTo: 'inside', LinkedToFlags: 2 } }];
-    a.water = [{ i: 8, j: 8, level: 6 }];
+    a.water = [{ i: 8, j: 8, level: 6, id: 1 }];
     const initial = snapshot(a);
     const expected = filledSamples(a, anchors);
     assert(expected.size > 100000);

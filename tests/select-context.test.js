@@ -62,3 +62,28 @@ test('local Select retains the explicit properties action, but deletion stays in
     assert.equal(picked, 5);
     assert.equal(selectContextItems(ctx, shared, 1, 2), null);
 });
+
+test('Select falls through an empty object menu to the spline menu, but retains a real object menu', () => {
+    const ctx = {
+        tool: () => 'select',
+        readOnly: () => false,
+        view: { pickThing: () => null, pickObject: () => ({ id: 7 }) },
+    };
+    const spline = [{ label: 'Edit spline', run() {} }];
+    let objectItems = [];
+    let calls = 0;
+    const shared = {
+        selectObjectMenu: () => objectItems,
+        selectSplineMenu: (x, y) => {
+            assert.deepEqual([x, y], [4, 5]);
+            calls++;
+            return spline;
+        },
+    };
+    assert.equal(selectContextItems(ctx, shared, 4, 5), spline);
+    objectItems = [{ label: 'Delete', run() {} }];
+    assert.equal(selectContextItems(ctx, shared, 4, 5), objectItems);
+    assert.equal(calls, 1);
+    ctx.tool = () => 'paint';
+    assert.equal(selectContextItems(ctx, shared, 4, 5), null);
+});

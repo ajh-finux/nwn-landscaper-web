@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Copyright (C) 2026 plenarius */
 /* SPDX-License-Identifier: MIT */
 
-/* The Open and Import dialogs, who is editing, the activity list, the Publish dialog's progress, the selected
+/* The Open and Import dialogs, the Invite dialog, who is editing, the activity list, the Publish dialog's progress, the selected
    placeable's numbers and the question dialog. */
 
 .open-list {
@@ -218,6 +218,76 @@ dialog button.busy:disabled {
     opacity: 1;
     color: var(--accent);
 }
+#shareWho {
+    margin-right: 14px;
+    color: var(--accent);
+}
+#shareWho.offline {
+    color: var(--warn);
+    font-weight: 600;
+}
+#chatOpen {
+    margin-right: 14px;
+    padding: 1px 8px;
+    font-size: 12px;
+}
+/* The live session's chat (chatui.js): over the view's lower right, above the status bar. */
+#chatPanel {
+    position: absolute;
+    right: 16px;
+    bottom: 40px;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: 320px;
+    max-height: 45vh;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: 1px solid #000;
+    border-radius: 12px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+#chatPanel[hidden] {
+    display: none;
+}
+#chatPanel h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+}
+#chatList {
+    flex: 1;
+    min-height: 60px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+#chatList li {
+    margin: 0 0 6px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+#chatList b {
+    margin-right: 6px;
+    color: var(--muted);
+}
+#chatList li.mine b {
+    color: var(--accent);
+}
+#chatList li.agent b {
+    color: var(--good);
+}
+#chatNote:empty {
+    display: none;
+}
+.chat-say {
+    display: flex;
+    gap: 6px;
+}
+.chat-say input {
+    flex: 1;
+    min-width: 0;
+}
 #who {
     margin-right: 14px;
     color: var(--muted);
@@ -240,6 +310,69 @@ dialog button.busy:disabled {
     align-items: center;
     gap: 8px;
     margin-bottom: 10px;
+}
+.open-shared h3,
+#inviteDialog h3 {
+    margin: 4px 0 6px;
+    font-size: 13px;
+    color: var(--muted);
+}
+.open-shared .open-list {
+    margin-bottom: 10px;
+}
+#inviteDialog {
+    width: min(520px, 94vw);
+}
+.invite-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+}
+.invite-add label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+}
+.invite-add input,
+.invite-add select,
+.invite-add button {
+    box-sizing: border-box;
+    height: 34px;
+}
+.invite-add input,
+.invite-add select {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 6px;
+    padding: 5px;
+}
+.invite-add label:first-child {
+    flex: 1;
+}
+.invite-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 40vh;
+    overflow-y: auto;
+}
+.invite-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 8px;
+}
+.invite-list:empty::before {
+    content: "Nobody yet.";
+    color: var(--muted);
 }
 .open-who select {
     flex: 1;

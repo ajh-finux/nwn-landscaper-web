@@ -6,6 +6,7 @@
 import { WET_DEPTH } from './area.js';
 import { say } from './dom.js';
 import { saveSoon } from './save.js';
+import { edit, editLive } from './edits.js';
 
 /** What app.js gives this file (initWater): `area()` and `view`. */
 let ctx = null;
@@ -16,65 +17,62 @@ const LEVEL_PER_PIXEL = 0.03;
 /** The Water tool's press at `p` (metres): starts a body there or takes the one clicked; Shift drains it. Returns what
  *  waterDrag() needs, or null. `e` is the pointer event. */
 export function waterDown(e, p) {
-    const { i, j } = ctx.area().sampleAt(p.x, p.y);
-    const body = ctx.area().bodyAt(i, j);
+    const a = ctx.area(),
+        { i, j } = a.sampleAt(p.x, p.y);
+    const body = a.bodyAt(i, j);
+    if (
+        body?.authoringCurveId ||
+        a.paintCurves?.some(c => ['stream', 'lake'].includes(c.generation?.kind) && c.generation.heights.some(([k]) => k === j * a.nx + i))
+    ) {
+        say('Edit or delete the saved curve to change its generated water.');
+        return null;
+    }
     if (e.shiftKey) {
         if (!body) return null;
-        ctx.area().beginStroke();
-        ctx.area().water = ctx.area().water.filter(b => b !== body);
-        waterChanged();
+        showWater(edit(a, { type: 'waterDrain', body: a.water.indexOf(body) }).wet);
         saveSoon();
         return null;
     }
-    let b = body;
-    if (!b) {
-        ctx.area().beginStroke();
-        b = { i, j, level: ctx.area().heights[j * ctx.area().nx + i] + 0.3 };
-        ctx.area().water.push(b);
-        waterChanged();
+    const ground = a.heights[j * a.nx + i];
+    if (!body) {
+        // A new body's drag sets its level in the same edit (and undo step).
+        const cmd = { type: 'waterAdd', i, j, level: ground + 0.3 },
+            live = editLive(a, cmd);
+        showWater(live.result.wet);
+        return { cmd, live, startY: e.clientY, startLevel: cmd.level, ground };
     }
-    // A body that was there takes its undo step with its first change of level: a click that only takes it changes nothing,
-    // and must not empty Redo.
-    return { body: b, startY: e.clientY, startLevel: b.level, ground: ctx.area().heights[b.j * ctx.area().nx + b.i], stepped: !body };
+    // A body that was there takes its edit (and undo step) with its first change of level: a click that only takes it changes
+    // nothing, and must not empty Redo.
+    const g = a.heights[body.j * a.nx + body.i];
+    return {
+        cmd: { type: 'waterLevel', body: a.water.indexOf(body), level: body.level },
+        live: null,
+        startY: e.clientY,
+        startLevel: body.level,
+        ground: g,
+    };
 }
 
 /** Dragging up or down sets the body's level. `w` is what waterDown() gave. */
 export function waterDrag(e, w) {
     const level = Math.max(w.ground + WET_DEPTH + 0.05, w.startLevel + (w.startY - e.clientY) * LEVEL_PER_PIXEL);
-    if (!w.stepped) {
-        if (level === w.body.level) return;
-        ctx.area().beginStroke();
-        w.stepped = true;
+    if (!w.live) {
+        if (level === w.cmd.level) return;
+        w.cmd = { ...w.cmd, level };
+        w.live = editLive(ctx.area(), w.cmd);
+        showWater(w.live.result.wet);
+    } else {
+        w.cmd = { ...w.cmd, level };
+        showWater(w.live.update(w.cmd)?.wet ?? null);
     }
-    w.body.level = level;
-    waterChanged();
-    say(`Water level ${w.body.level.toFixed(2)} m (${(w.body.level - w.ground).toFixed(1)} m deep where you clicked)`);
+    say(`Water level ${level.toFixed(2)} m (${(level - w.ground).toFixed(1)} m deep where you clicked)`);
 }
 
-/** Floods the water again after a change and redraws it: the ground only where a sample got wetter or drier (a drag redrew
- *  the whole ground on every pointer move, 49 ms a move on a 32×32 area). */
-export function waterChanged() {
-    const area = ctx.area(),
-        was = area.waterLevel.slice();
-    area.floodWater();
+/** Redraws the water after an edit flooded it again: the ground only where a sample got wetter or drier (`wet`, commands.js; a
+ *  drag redrew the whole ground on every pointer move, 49 ms a move on a 32×32 area). */
+export function showWater(wet) {
     ctx.view.updateWater();
-    const now = area.waterLevel,
-        nx = area.nx;
-    let r = null;
-    for (let k = 0; k < now.length; k++) {
-        // (NaN is dry, and never equal to itself)
-        if (now[k] === was[k] || (Number.isNaN(now[k]) && Number.isNaN(was[k]))) continue;
-        const i = k % nx,
-            j = (k - i) / nx;
-        if (!r) r = { i0: i, i1: i, j0: j, j1: j };
-        else {
-            if (i < r.i0) r.i0 = i;
-            if (i > r.i1) r.i1 = i;
-            if (j < r.j0) r.j0 = j;
-            r.j1 = j;
-        }
-    }
-    ctx.view.markDirty(r, false);
+    ctx.view.markDirty(wet, false);
 }
 
 /** Gives the Water tool the editor. */

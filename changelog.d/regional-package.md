@@ -1,0 +1,1 @@
+- Package regional procedural maps as a lightweight [overview with exact per-area details](../procedural/PACKAGE.md), retaining full authoring routes and supporting bounded direct converted-source inputs.

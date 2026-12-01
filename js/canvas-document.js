@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 // The same bounded semantic commands for human pointers and AI. Only the host
-// calls apply(); guests receive its patches, including the outcome of global undo.
+// calls apply(); guests receive its patches, including authenticated participant undo.
+import { guardLayerCommand, prepareLayerEdit } from './authoring-tools.js';
+import { relinquishGeneratedHeights } from './authoring-generation.js';
 import { stamp } from './tools.js';
 import { prepareEdit } from './canvas-edits.js';
 import { prepareLegacyPurge } from './legacy-purge.js';
@@ -20,7 +22,8 @@ export function assertFillPayload(snapshot, patch, result = {}) {
 // Contiguous changed samples of the band's exterior only. The interior is
 // derived from the ordinary area patch and must not be transmitted twice.
 function bandPatch(a, before) {
-    const b = a.band, runs = [];
+    const b = a.band,
+        runs = [];
     if (!b || !before) return runs;
     let run = null;
     for (let j = 0, k = 0; j < b.ny; j++)
@@ -83,11 +86,14 @@ export class CanvasDocument {
         if (named.length !== 1) throw new Error(named.length ? 'ambiguous name: use stable identity' : 'object not found');
         return named[0];
     }
-    apply(c, legacySource = null) {
+    apply(c, legacySource = null, historyRestore = null) {
         const a = this.area;
         if (!c || typeof c.type !== 'string') throw new Error('command type required');
-        if (a.canvas && (c.curve || c.conversion || c.legacyPurge || ['group', 'group-transform'].includes(c.type)))
+        if (historyRestore && !['undo', 'redo'].includes(c.type)) throw new Error('invalid history operation');
+        if (a.canvas && (c.curve || c.conversion || c.legacyPurge || c.layerOperation || ['group', 'group-transform'].includes(c.type)))
             throw new Error('This edit requires a single area until multi-area piece metadata supports Finux edits.');
+        guardLayerCommand(this, c);
+        const layerEdit = prepareLayerEdit(this, c);
         const legacy = Object.hasOwn(c, 'legacyPurge') ? prepareLegacyPurge(a, c, legacySource) : null;
         if (legacy?.preview || legacy?.edit.noop) return { changed: false, legacyPurge: legacy.summary };
         if (c.type === 'select' || c.type === 'focus') return { changed: false, selection: this.find(c.identity) };
@@ -110,7 +116,7 @@ export class CanvasDocument {
             };
         }
         if (c.type === 'check' || c.type === 'checkpoint') return { changed: false };
-        const edit = legacy?.edit ?? (c.type === 'group' ? preparePersistentGroup(this, c) : prepareEdit(this, c));
+        const edit = layerEdit ?? legacy?.edit ?? (c.type === 'group' ? preparePersistentGroup(this, c) : prepareEdit(this, c));
         if (edit?.noop) return { changed: false };
         let object, group;
         if (c.type === 'group-transform') {
@@ -158,26 +164,54 @@ export class CanvasDocument {
         const before = a.sharedSnapshot();
         const fillRelated =
             !!c.curve?.fill ||
-            before.curves.some(curve => curve.fill) ||
-            (c.type === 'redo' && a.redoStack.at(-1)?.meta?.paintCurves?.some(curve => curve.fill)) ||
-            (c.type === 'undo' && a.undoStack.at(-1)?.meta?.paintCurves?.some(curve => curve.fill));
-        const rollback = (fillRelated || c.type === 'brush' || c.type === 'undo' || c.type === 'redo')
-            ? {
-                  undo: structuredClone(a.undoStack),
-                  redo: structuredClone(a.redoStack),
-                  undoBase: structuredClone(a.undoBase),
-                  bandBase: structuredClone(a.bandBase),
-                  lastChange: a.lastChange,
-                  nextObjectId: a.nextObjectId,
-                  nextThingId: a.nextThingId,
-                  entranceNextId: a.entranceNextId,
-              }
-            : null;
+            before.curves.some(curve => curve.fill || curve.generation) ||
+            (c.type === 'redo' && a.redoStack.at(-1)?.meta?.paintCurves?.some(curve => curve.fill || curve.generation)) ||
+            (c.type === 'undo' && a.undoStack.at(-1)?.meta?.paintCurves?.some(curve => curve.fill || curve.generation));
+        const rollback =
+            layerEdit || fillRelated || c.type === 'brush' || c.type === 'undo' || c.type === 'redo'
+                ? {
+                      undo: structuredClone(a.undoStack),
+                      redo: structuredClone(a.redoStack),
+                      undoBase: structuredClone(a.undoBase),
+                      bandBase: structuredClone(a.bandBase),
+                      lastChange: a.lastChange,
+                      nextObjectId: a.nextObjectId,
+                      nextThingId: a.nextThingId,
+                      entranceNextId: a.entranceNextId,
+                      bandFirst: a.band?.first,
+                      bandLegacy: a.band?.legacy,
+                  }
+                : null;
+        const restoreRejected = () => {
+            a.restoreShared(before);
+            if (a.band) {
+                a.band.first = rollback.bandFirst;
+                a.band.legacy = rollback.bandLegacy;
+            }
+            a.undoBase = rollback.undoBase;
+            a.bandBase = rollback.bandBase;
+            a.undoStack = rollback.undo;
+            a.redoStack = rollback.redo;
+            a.lastChange = rollback.lastChange;
+            a.nextObjectId = rollback.nextObjectId;
+            a.nextThingId = rollback.nextThingId;
+            a.entranceNextId = rollback.entranceNextId;
+        };
         const painting = c.type === 'brush' && c.tool === 'paint' && !legacy;
         const undoBeforePaint = painting ? a.undoStack.slice() : null;
         const redoBeforePaint = a.redoStack;
         let changed = true;
-        if (c.type === 'undo') changed = a.undo();
+        if (historyRestore) {
+            // Only the host's authenticated receipt history supplies this callback.
+            // Never deserialize a carried revert supplied by a participant.
+            try {
+                a.beginStroke();
+                historyRestore(a);
+            } catch (err) {
+                restoreRejected();
+                throw err;
+            }
+        } else if (c.type === 'undo') changed = a.undo();
         else if (c.type === 'redo') changed = a.redo();
         else {
             a.beginStroke();
@@ -206,9 +240,21 @@ export class CanvasDocument {
             } else for (const pt of c.points) stamp(a, c.tool, pt.x, pt.y, c.radius, c.strength, pt.dt);
         }
         if (!changed) return { changed: false };
+        if (a.authoringLayers && !['undo', 'redo'].includes(c.type)) {
+            const assignments = a.authoringLayers.assignments.filter(
+                x =>
+                    x.areaId !== undefined ||
+                    !['objects', 'things'].includes(x.collection) ||
+                    !before.meta[x.collection].some(o => o.id === x.id) ||
+                    a[x.collection].some(o => o.id === x.id),
+            );
+            if (assignments.length !== a.authoringLayers.assignments.length) a.authoringLayers = { ...a.authoringLayers, assignments };
+        }
+        if (!layerEdit && !['undo', 'redo'].includes(c.type)) relinquishGeneratedHeights(a, before.h);
         a.noteChange(before);
-        const rect = a.lastChange.rect, bandRuns = bandPatch(a, before.band);
-        if (painting) {
+        const rect = a.lastChange.rect,
+            bandRuns = bandPatch(a, before.band);
+        if (painting && !layerEdit) {
             if (!rect && !bandRuns.length && a.palette.length === before.meta.palette.length && a.paintCurves === before.curves) {
                 a.undoStack = undoBeforePaint;
                 a.redoStack = redoBeforePaint;
@@ -222,7 +268,8 @@ export class CanvasDocument {
             materials = [],
             blend = [],
             chasm = [];
-        let blendChanged = false, chasmChanged = false;
+        let blendChanged = false,
+            chasmChanged = false;
         if (rect)
             for (let j = rect.j0; j <= rect.j1; j++)
                 for (let i = rect.i0; i <= rect.i1; i++) {
@@ -248,6 +295,9 @@ export class CanvasDocument {
                 ...(chasmChanged ? { chasm, chasmNull: a.chasm === null } : {}),
                 palette: copy(a.palette),
                 ...(a.paintCurves !== before.curves ? { paintCurves: a.paintCurves } : {}),
+                ...(JSON.stringify(a.authoringLayers) !== JSON.stringify(before.meta.authoringLayers)
+                    ? { authoringLayers: copy(a.authoringLayers) }
+                    : {}),
                 water: copy(a.water),
                 entrances: copy(a.entrances),
                 atmosphere: copy(a.atmosphere),
@@ -271,22 +321,22 @@ export class CanvasDocument {
                       ? this.find(`${c.kind}:${c.kind === 'object' ? a.nextObjectId - 1 : a.nextThingId - 1}`)
                       : undefined,
         };
-        if (rollback && (fillRelated || blendChanged || bandRuns.length)) {
+        if (
+            rollback &&
+            (historyRestore ||
+                layerEdit ||
+                fillRelated ||
+                blendChanged ||
+                bandRuns.length ||
+                JSON.stringify(a.authoringLayers) !== JSON.stringify(before.meta.authoringLayers))
+        ) {
             try {
                 const { patch, ...receipt } = result;
                 assertFillPayload(a.toJSON({ exactObjects: true }), patch, receipt);
             } catch (err) {
                 // No result/patch has escaped. Restore the entire pre-command state
                 // and the exact undo/redo boundary, including monotonic counters.
-                a.restoreShared(before);
-                a.undoBase = rollback.undoBase;
-                a.bandBase = rollback.bandBase;
-                a.undoStack = rollback.undo;
-                a.redoStack = rollback.redo;
-                a.lastChange = rollback.lastChange;
-                a.nextObjectId = rollback.nextObjectId;
-                a.nextThingId = rollback.nextThingId;
-                a.entranceNextId = rollback.entranceNextId;
+                restoreRejected();
                 throw err;
             }
         }
@@ -318,6 +368,7 @@ export class CanvasDocument {
         for (const key of [
             'palette',
             'paintCurves',
+            'authoringLayers',
             'groups',
             'water',
             'entrances',

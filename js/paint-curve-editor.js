@@ -1,6 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
+import { curveLayer, featureColors, stateOf } from './authoring-tools.js';
+import {
+    createDrawProfiles,
+    defaultDrawProfile,
+    drawChoice,
+    drawGenerates,
+    validDrawProfile,
+    isTerrainKind,
+    isWaterKind,
+    TERRAIN_LAYER,
+    depthPointsFor,
+} from './draw-tools.js';
+import { prepareAuthoringGeneration } from './authoring-generation.js';
 import { bindings, textFocus } from './keybindings.js';
 import * as THREE from 'three';
 import { paintRadius } from './tools.js';
@@ -28,6 +41,28 @@ export function paintCurveEditor(ctx, submit) {
     const canvas = view.renderer.domElement;
     const width = $('paintCurveWidth'),
         material = $('paintCurveMaterial');
+    let design = null;
+    const profiles = createDrawProfiles();
+    const profilePanel = $('drawProfile');
+    const profileFields = {
+        width: $('drawWidth'),
+        height: $('drawHeight'),
+        density: $('drawDensity'),
+        side: $('drawSide'),
+        blocking: $('drawBlocking'),
+    };
+    const paintPlacement = $('drawPaintPlacement'),
+        drawMaterial = $('drawMaterial'),
+        waterMode = $('drawWaterMode'),
+        waterLevel = $('drawWaterLevel'),
+        bankWidth = $('drawBankWidth'),
+        depthPreset = $('drawDepthPreset');
+    const terrainDesign = () => isTerrainKind(design?.featureKind);
+    const waterDesign = () => isWaterKind(design?.featureKind);
+    const lakeDesign = () => design?.featureKind === 'lake';
+    const designMaterial = () => (terrainDesign() ? design.profile.paintMaterial : waterDesign() ? design.profile.bedMaterial : null);
+    const drawMode = () => ctx.drawKind?.();
+    const shapePrefs = { kind: 'freeform', filled: true, radius: null, strength: null };
     let radius = Math.min(50, +ctx.sizeIn.value);
     let enabled = false,
         anchors = [],
@@ -70,8 +105,22 @@ export function paintCurveEditor(ctx, submit) {
         deleteRoad = $('paintCurveDelete'),
         repaintRoadButton = $('paintCurveRepaint');
     const draftSignature = () =>
-        JSON.stringify([anchors, closed(), fill(), fill() ? 1 : radius, fill() ? 1 : +ctx.strengthIn.value, ctx.paintTexture()]);
-    const curveLabel = () => (closed() ? 'shape' : 'road');
+        JSON.stringify(
+            design
+                ? [design, anchors, closed(), fill()]
+                : [design, anchors, closed(), fill(), fill() ? 1 : radius, fill() ? 1 : +ctx.strengthIn.value, ctx.paintTexture()],
+        );
+    const curveLabel = () => design?.featureKind ?? (closed() ? 'shape' : 'road');
+    const generationKind = () =>
+        drawGenerates(design?.featureKind) || (terrainDesign() && designMaterial() !== null) ? design.featureKind : null;
+    const savedGeneration = () => !!(id && sheet().paintCurves.find(c => c.id === id)?.generation);
+    const layerBlocked = () => {
+        const a = sheet(),
+            old = a.paintCurves.find(c => c.id === id);
+        const l = old ? curveLayer(a, old) : stateOf(a).layers.find(l => l.id === (design?.layerId ?? 'base'));
+        if (!l && !old && terrainDesign() && design.layerId === TERRAIN_LAYER.id) return false;
+        return !l?.visible || l.locked;
+    };
     function operation(c) {
         const signature = JSON.stringify(c);
         if (retry?.signature === signature) return retry.command;
@@ -83,7 +132,7 @@ export function paintCurveEditor(ctx, submit) {
     function savedRoadBlock(action = 'deleting') {
         if (!enabled || !editing() || !id) return `Choose a saved ${curveLabel()}. Escape cancels an unsaved preview.`;
         if (pending || drag || inserting) return `Finish the ${curveLabel()} edit in progress before ${action}.`;
-        if (ctx.readOnly?.()) return 'This map is read-only.';
+        if (ctx.readOnly?.() || layerBlocked()) return 'This map or layer is read-only, hidden or locked.';
         if (ctx.connected && !ctx.connected()) return `Reconnect to the shared map before ${action}.`;
         if (sheet().paintCurves.find(c => c.id === id)?.version !== base)
             return `This ${curveLabel()} changed. Reopen it before ${action}.`;
@@ -115,7 +164,7 @@ export function paintCurveEditor(ctx, submit) {
     function insertionBlock() {
         if (!enabled || !editing()) return 'Open a curve first.';
         if (pending || drag) return 'Finish the current curve edit first.';
-        if (ctx.readOnly?.()) return 'This map is read-only.';
+        if (ctx.readOnly?.() || layerBlocked()) return 'This map or layer is read-only, hidden or locked.';
         if (ctx.connected && !ctx.connected()) return 'Reconnect before adding a node.';
         if (id && sheet().paintCurves.find(c => c.id === id)?.version !== base) return 'This curve changed. Reopen it first.';
         if (anchors.length < minimum()) return 'Place the outline before adding a node.';
@@ -134,6 +183,87 @@ export function paintCurveEditor(ctx, submit) {
         clearGhost();
         if (canvas.style?.cursor === 'crosshair' && ctx.tool() === 'select') canvas.style.cursor = '';
     }
+    const hasDraft = () =>
+        enabled && (!!pending || !!drag || inserting || (anchors.length > 0 && (!id || draftSignature() !== loadedDraft)));
+    function showProfile() {
+        if (!profilePanel || !design) return;
+        for (const [key, input] of Object.entries(profileFields)) {
+            if (key === 'blocking') input.checked = design.profile[key];
+            else input.value = design.profile[key];
+        }
+        const p = design.profile;
+        $('drawHeightLabel').textContent = lakeDesign() ? 'Maximum depth (m)' : waterDesign() ? 'Depth (m)' : 'Height (m)';
+        paintPlacement.value = p.paintPlacement ?? 'centre';
+        if (terrainDesign() || waterDesign()) {
+            const texture = designMaterial() ?? '';
+            if (!Array.from(drawMaterial.children).some(o => o.value === texture))
+                drawMaterial.append(el('option', { value: texture, textContent: texture || 'No paint' }));
+            drawMaterial.value = texture;
+        }
+        waterMode.value = p.waterMode ?? 'dry';
+        waterLevel.value = p.waterLevel ?? '';
+        bankWidth.value = p.bankWidth ?? 4;
+        depthPreset.value = p.depthPreset ?? 'bowl';
+    }
+    function changeProfile(final, changingControl) {
+        if (!design || pending || ctx.readOnly?.() || layerBlocked() || (ctx.connected && !ctx.connected())) return;
+        const profile = {
+            ...design.profile,
+            width: Number(profileFields.width.value),
+            height: Number(profileFields.height.value),
+            density: Number(profileFields.density.value),
+            side: profileFields.side.value,
+            blocking: profileFields.blocking.checked,
+        };
+        if (terrainDesign()) {
+            profile.paintPlacement = paintPlacement.value;
+            profile.paintMaterial = drawMaterial.value || null;
+        }
+        if (waterDesign()) {
+            profile.bedMaterial = drawMaterial.value || null;
+            profile.waterMode = waterMode.value;
+            profile.waterLevel = waterLevel.value === '' ? null : Number(waterLevel.value);
+            if (profile.waterMode === 'source' && profile.waterLevel === null && waterMode === changingControl) {
+                const a = sheet(),
+                    point = anchors[0] ?? { x: a.sizeX / 2, y: a.sizeY / 2 };
+                profile.waterLevel = a.heightAt(point.x, point.y);
+                waterLevel.value = profile.waterLevel;
+            }
+        }
+        if (lakeDesign()) {
+            profile.bankWidth = bankWidth.value === '' ? NaN : Number(bankWidth.value);
+            profile.depthPreset = depthPreset.value;
+            if (profile.depthPreset !== design.profile.depthPreset) profile.depthPoints = depthPointsFor(profile.depthPreset);
+        }
+        if (!validDrawProfile(profile) || ['width', 'height', 'density'].some(k => profileFields[k].value === '')) {
+            // An input event can contain a temporary empty or out-of-range
+            // number while typing. Keep the last valid profile until change.
+            if (final) {
+                say('Invalid design profile');
+                showProfile();
+            }
+            return;
+        }
+        profiles.remember(design.featureKind, profile);
+        design = { ...design, profile };
+        redraw();
+    }
+    if (profilePanel) {
+        for (const input of [
+            ...Object.values(profileFields),
+            paintPlacement,
+            drawMaterial,
+            waterMode,
+            waterLevel,
+            bankWidth,
+            depthPreset,
+        ]) {
+            // Capture valid edits immediately, not just on focus loss: a Draw
+            // switch reuses these same DOM controls for a different profile.
+            input.oninput = () => changeProfile(false, input);
+            input.onchange = () => changeProfile(true, input);
+        }
+    }
     function refreshDelete() {
         refreshCount();
         const blocked = insertionBlock();
@@ -146,15 +276,96 @@ export function paintCurveEditor(ctx, submit) {
         $('paintCurveInsertHint').hidden = !inserting;
         removeNode.disabled = !!pending || inserting || anchors.length <= minimum() || selected < 0;
         kind.value = shapeKind;
-        kind.disabled = !!id || !!pending || anchors.length > 0;
-        list.disabled = material.disabled = width.disabled = !!pending;
+        kind.disabled = (!!design && !terrainDesign() && !lakeDesign()) || !!id || !!pending || anchors.length > 0;
+        list.disabled = !!pending;
+        material.disabled = width.disabled = !!pending || !!design;
         for (const name of ['Apply', 'Cancel', 'Close']) $('paintCurve' + name).disabled = !!pending;
-        $('paintCurveWidthLabel').hidden = fill();
+        $('paintCurveWidthLabel').hidden = fill() || !!design;
+        if (profilePanel) {
+            profilePanel.hidden = !design;
+            const generates = generationKind();
+            const label = drawChoice(design?.featureKind)?.label ?? 'Custom design';
+            $('paintCurveHeading').textContent = design
+                ? label + (generates ? (savedGeneration() ? ' · generated' : id ? ' · saved design' : ' · preview') : ' · design only')
+                : drawMode() === 'shape'
+                  ? 'Draw shape'
+                  : 'Road / closed shape';
+            const help = $('drawDesignHelp');
+            help.hidden = !design;
+            const guidance = 'Click to place points; drag handles to curve; Enter applies; Escape cancels. ';
+            const limits = 'Both sides only; Base and destination must be visible and unlocked. Crossings are not supported.';
+            const waterHelp =
+                'Dry bed by default; choose Explicit water source and set a level to flood a bounded bed. No cross-area flow or inferred water levels. Select a bed material to paint the ground.';
+            const terrainHelp =
+                'Paint uses the full width, relative to start → end; a filled region paints its interior instead. Density (sparse → impassable) and blocking are generation intent only; no trees or cliff geometry are generated.';
+            help.textContent =
+                guidance +
+                (generates === 'road'
+                    ? 'Apply generates a cobblestone road at the specified full width. No grading or walkability guarantee. ' + limits
+                    : generates === 'stream'
+                      ? 'Apply cuts a stream bed. Width at least 1.25 m, depth 0.25–10 m. ' + waterHelp + ' ' + limits
+                      : lakeDesign()
+                        ? 'Choose a closed freeform, rectangle or ellipse. Maximum depth is reached where the bank width fits. ' + waterHelp
+                        : (designMaterial() === null ? 'Design only: No paint selected. ' : 'Apply paints native ground. ') + terrainHelp);
+            if (generates && id && !savedGeneration()) help.textContent += ' This saved design remains linework until Apply.';
+            if (waterDesign() && id && savedGeneration() && !sheet().paintCurves.find(c => c.id === id)?.profile?.waterMode)
+                help.textContent += ' Legacy water is retained until Apply; select an explicit source to keep water when editing.';
+            $('drawWidthField').hidden = lakeDesign() || (terrainDesign() && fill());
+            $('drawHeightField').hidden = generates === 'road';
+            $('drawDensityField').hidden = !terrainDesign();
+            $('drawBlockingField').hidden = !terrainDesign();
+            $('drawSideField').hidden = lakeDesign();
+            $('drawPlacementField').hidden = !terrainDesign();
+            $('drawPlacementHint').hidden = !terrainDesign() || !fill();
+            $('drawMaterialField').hidden = !terrainDesign() && !waterDesign();
+            $('drawMaterialLabel').textContent = waterDesign() ? 'Bed material' : 'Ground material';
+            $('drawWaterModeField').hidden = !waterDesign();
+            $('drawWaterLevelField').hidden = !waterDesign();
+            $('drawBankWidthField').hidden = !lakeDesign();
+            $('drawDepthPresetField').hidden = !lakeDesign();
+            profileFields.width.min = generates === 'stream' ? '1.25' : '0.1';
+            profileFields.height.min = waterDesign() ? '0.25' : '0';
+            profileFields.height.max = waterDesign() ? '10' : '100';
+            for (const option of Array.from(profileFields.side.options ?? []))
+                option.disabled = (generates === 'road' || generates === 'stream') && option.value !== 'both';
+            $('paintCurveHelp').hidden = !!design;
+            $('paintCurveKindLabel').hidden = !!design && !terrainDesign() && !lakeDesign();
+            $('paintCurveMaterialLabel').hidden = !!design;
+            const destination = $('drawDestination');
+            destination.hidden = !design && drawMode() !== 'shape';
+            const layerId = design?.layerId ?? 'base';
+            destination.textContent =
+                'Destination: ' +
+                (stateOf(sheet()).layers.find(l => l.id === layerId)?.name ??
+                    (layerId === TERRAIN_LAYER.id ? TERRAIN_LAYER.name : layerId));
+            const disabled = !design || !!pending || !!ctx.readOnly?.() || layerBlocked() || (ctx.connected && !ctx.connected());
+            for (const input of [
+                ...Object.values(profileFields),
+                paintPlacement,
+                drawMaterial,
+                waterMode,
+                waterLevel,
+                bankWidth,
+                depthPreset,
+            ])
+                input.disabled = disabled;
+            paintPlacement.disabled = disabled || !terrainDesign() || fill();
+            waterLevel.disabled = disabled || !waterDesign() || design.profile.waterMode !== 'source';
+            const roadOption = kind.querySelector?.('option[value="road"]');
+            if (roadOption) roadOption.disabled = drawMode() === 'shape' || lakeDesign();
+        }
         $('paintCurveShapeActions').hidden = !closed();
         fillLabel.hidden = !closed();
         fillInput.checked = fill();
         fillInput.disabled =
-            !closed() || !!id || !!pending || !!drag || inserting || !!ctx.readOnly?.() || (ctx.connected && !ctx.connected());
+            !closed() ||
+            lakeDesign() ||
+            !!id ||
+            !!pending ||
+            !!drag ||
+            inserting ||
+            !!ctx.readOnly?.() ||
+            (ctx.connected && !ctx.connected());
         fillInput.title = id ? 'Saved paint mode cannot be changed; delete the saved shape before creating a different mode.' : '';
         moveShape.disabled = !!pending || inserting || anchors.length < minimum();
         moveShape.classList.toggle('active', moving);
@@ -162,9 +373,16 @@ export function paintCurveEditor(ctx, submit) {
         corner.disabled = smooth.disabled = !!pending || inserting || selected < 0;
         const reason = savedRoadBlock();
         deleteRoad.disabled = !!reason;
-        deleteRoad.title = reason || `Delete the saved ${curveLabel()} and restore its owned paint (${bindings.label('selection.delete')})`;
+        deleteRoad.title =
+            reason ||
+            (design
+                ? savedGeneration()
+                    ? 'Delete the generated feature and restore its owned terrain; Undo restores it.'
+                    : 'Delete the saved design line; Undo restores it.'
+                : `Delete the saved ${curveLabel()} and restore its owned paint (${bindings.label('selection.delete')})`);
         const repaintBlock = savedRoadBlock('repainting');
-        repaintRoadButton.disabled = !!repaintBlock;
+        repaintRoadButton.hidden = !!design;
+        repaintRoadButton.disabled = !!design || !!repaintBlock;
         repaintRoadButton.title = repaintBlock || 'Restore the saved paint footprint, recording clipped paint as its new underlay';
     }
     async function removeRoad() {
@@ -175,7 +393,12 @@ export function paintCurveEditor(ctx, submit) {
         }
         const a = sheet(),
             saved = id,
-            label = closed() ? 'Shape' : 'Road';
+            label = design ? (drawChoice(design.featureKind)?.label ?? 'Design line') : closed() ? 'Shape' : 'Road',
+            deletionNotice = design
+                ? savedGeneration()
+                    ? `${label} deleted. Undo restores the generated feature.`
+                    : `${label} deleted. Undo restores the design record.`
+                : `${label} deleted. Undo restores the record and its paint.`;
         const command = operation({ type: 'brush', tool: 'paint', curve: { action: 'delete', id: saved, base } });
         const { version } = command.curve;
         pending = version;
@@ -186,12 +409,13 @@ export function paintCurveEditor(ctx, submit) {
             // A host patch may already have cleared this editor. Never clear
             // another road or a new draft chosen while the command was pending.
             if (pending === version) {
-                clear();
+                if (drawMode()) finishDraw();
+                else clear();
                 refreshList();
                 ctx.onRoadDeleted?.(saved);
-                say(`${label} deleted. Undo restores the record and its paint.`);
+                say(deletionNotice);
             } else if (!enabled && !a.paintCurves.some(c => c.id === saved)) {
-                say(`${label} deleted. Undo restores the record and its paint.`);
+                say(deletionNotice);
             }
         } catch (err) {
             if (pending === version) say(err.message);
@@ -272,21 +496,42 @@ export function paintCurveEditor(ctx, submit) {
         if (closed() && anchors.length >= 3) {
             try {
                 path = filledOutline(a, anchors);
-                const samples = fill() ? filledSamples(a, anchors, path) : roadSamples(a, anchors, radius, +ctx.strengthIn.value, true);
-                if (!id || draftSignature() !== loadedDraft) {
+                const samples = design
+                    ? null
+                    : fill()
+                      ? filledSamples(a, anchors, path)
+                      : roadSamples(a, anchors, radius, +ctx.strengthIn.value, true);
+                if (samples && (!id || draftSignature() !== loadedDraft)) {
                     // Existing manual clips remain protected during ordinary Apply.
                     const old = a.paintCurves.find(c => c.id === id);
                     for (const [start, count, under] of old?.runs ?? [])
                         if (under < 0) for (let k = start; k < start + count; k++) samples.delete(k);
                     view.setCurveFillPreview?.(samples, ctx.paintTexture());
-                } else view.clearCurveFillPreview?.();
+                } else if (!design) view.clearCurveFillPreview?.();
             } catch (err) {
                 valid = false;
                 view.clearCurveFillPreview?.();
                 say(err.message);
             }
         }
-        if (!closed() || anchors.length < 3) view.clearCurveFillPreview?.();
+        if (!design && (!closed() || anchors.length < 3)) view.clearCurveFillPreview?.();
+        if (design && anchors.length >= minimum() && valid && designMaterial() !== null && (!id || draftSignature() !== loadedDraft)) {
+            try {
+                const old = a.paintCurves.find(c => c.id === id);
+                const plan = prepareAuthoringGeneration(a, old, {
+                    id: id ?? 'preview',
+                    featureKind: design.featureKind,
+                    profile: design.profile,
+                    anchors,
+                    ...(fill() ? { fill: true } : closed() ? { closed: true } : {}),
+                });
+                view.setCurveFillPreview?.(plan.paintSamples, designMaterial());
+            } catch (err) {
+                valid = false;
+                view.clearCurveFillPreview?.();
+                say(err.message);
+            }
+        } else if (design) view.clearCurveFillPreview?.();
         if (!path.length) {
             try {
                 path = sampleCurve(anchors, spacing, a, closed() && anchors.length >= 3);
@@ -296,7 +541,7 @@ export function paintCurveEditor(ctx, submit) {
                 path = [];
             }
         }
-        if (path.length > 1) draw(path, valid ? 0x64e9ed : 0xff6666);
+        if (path.length > 1) draw(path, valid ? (featureColors[design?.featureKind] ?? 0x64e9ed) : 0xff6666);
         targets = anchors.map((p, index) => ({ ...p, index, part: 'anchor' }));
         draw(anchors, 0xfdf7de, 9);
         if (anchors.length > 1 && selected >= 0) {
@@ -314,12 +559,23 @@ export function paintCurveEditor(ctx, submit) {
         view.scene.add(group);
     }
     function refreshList() {
-        if (listed === sheet().paintCurves) return;
         listed = sheet().paintCurves;
         list.replaceChildren(el('option', { value: '', textContent: ctx.tool() === 'select' ? 'Choose a curve' : 'New curve' }));
         for (const [i, c] of listed.entries()) {
-            const label = c.name || `${c.fill ? 'Shape' : c.closed ? 'Outline' : 'Road'} ${i + 1}`;
-            list.append(el('option', { value: c.id, textContent: `${label} · ${c.texture}` }));
+            const l = curveLayer(sheet(), c);
+            if (!l.visible || l.locked) continue;
+            if (drawMode() === 'shape' && (c.authoringOnly || !(c.closed || c.fill))) continue;
+            if (drawMode() && drawMode() !== 'shape' && (!c.authoringOnly || c.featureKind !== drawMode())) continue;
+            const label =
+                c.name ||
+                (c.authoringOnly ? (drawChoice(c.featureKind)?.label ?? c.featureKind) + ' ' + (i + 1) : '') ||
+                `${c.fill ? 'Shape' : c.closed ? 'Outline' : 'Road'} ${i + 1}`;
+            list.append(
+                el('option', {
+                    value: c.id,
+                    textContent: c.authoringOnly ? `${label} · ${c.generation ? 'generated' : 'design only'}` : `${label} · ${c.texture}`,
+                }),
+            );
         }
         list.value = id || '';
     }
@@ -327,6 +583,7 @@ export function paintCurveEditor(ctx, submit) {
         endInsertion();
         clearPreview();
         anchors = [];
+        design = null;
         selected = -1;
         shapeKind = 'road';
         filledShape = true;
@@ -334,6 +591,11 @@ export function paintCurveEditor(ctx, submit) {
         id = base = drag = pending = loadedDraft = draftId = retry = null;
         list.value = '';
         refreshDelete();
+    }
+    // Explicit completion differs from an internal reset (tool/map switch).
+    function finishDraw() {
+        mode(false);
+        ctx.onDrawExit?.();
     }
     function mode(on) {
         clear();
@@ -348,9 +610,29 @@ export function paintCurveEditor(ctx, submit) {
             const catalog = new Map(ctx.library.catalog.map(t => [t.id, t.name]));
             for (const tex of sheet().palette) if (!catalog.has(tex)) catalog.set(tex, tex);
             material.replaceChildren(...Array.from(catalog, ([value, name]) => el('option', { value, textContent: name })));
+            drawMaterial.replaceChildren(
+                el('option', { value: '', textContent: 'No paint' }),
+                ...Array.from(catalog, ([value, name]) => el('option', { value, textContent: name })),
+            );
             selectMaterial(ctx.paintTexture());
         }
         refreshDelete();
+    }
+    function rememberShapeWidth() {
+        if (drawMode() !== 'shape' || design) return;
+        shapePrefs.radius = radius;
+        shapePrefs.strength = +ctx.strengthIn.value;
+    }
+    function restoreShapePreferences() {
+        shapeKind = shapePrefs.kind;
+        filledShape = shapePrefs.filled;
+        if (shapePrefs.radius !== null) {
+            radius = shapePrefs.radius;
+            ctx.sizeIn.value = radius;
+            ctx.strengthIn.value = shapePrefs.strength;
+            ctx.sizeIn.oninput();
+        }
+        showWidth();
     }
     function showWidth() {
         const diameter = 2 * paintRadius(1, +ctx.strengthIn.value);
@@ -376,24 +658,37 @@ export function paintCurveEditor(ctx, submit) {
         if (width.value && Number.isFinite(+width.value)) radius = Math.min(50, Math.max(0.5, +width.value / diameter));
         ctx.sizeIn.value = radius;
         ctx.sizeIn.oninput();
+        rememberShapeWidth();
         showWidth();
         if (closed() && !fill() && anchors.length >= 3) redraw();
     };
     ctx.sizeIn.addEventListener('input', () => {
+        if (design) return;
         radius = Math.min(50, +ctx.sizeIn.value);
+        rememberShapeWidth();
         showWidth();
         if (closed() && !fill() && anchors.length >= 3) redraw();
     });
     ctx.strengthIn.addEventListener('input', () => {
+        if (design) return;
+        rememberShapeWidth();
         showWidth();
         if (closed() && !fill() && anchors.length >= 3) redraw();
     });
     $('paintCurveApply').onclick = commit;
     $('paintCurveCancel').onclick = () => {
-        if (!pending) clear();
+        if (!pending) {
+            if (drawMode()) finishDraw();
+            else if (design) mode(false);
+            else clear();
+        }
     };
     $('paintCurveClose').onclick = () => {
-        if (!pending) mode(false);
+        if (!pending) {
+            if (drawMode() && hasDraft()) say('Apply or cancel the current Draw draft before closing.');
+            else if (drawMode()) finishDraw();
+            else mode(false);
+        }
     };
     countInput.oninput = () => {
         if (countInput.disabled || !generated()) {
@@ -411,17 +706,28 @@ export function paintCurveEditor(ctx, submit) {
             return;
         }
         const next = kind.value;
-        if (!['road', 'freeform', 'rectangle', 'ellipse'].includes(next)) return;
+        if (!['road', 'freeform', 'rectangle', 'ellipse'].includes(next) || ((drawMode() === 'shape' || lakeDesign()) && next === 'road')) {
+            refreshDelete();
+            return;
+        }
+        const previousDesign = design;
         clear();
+        design = previousDesign;
         shapeKind = next;
+        if (design) showProfile();
+        if (drawMode() === 'shape') {
+            shapePrefs.kind = next;
+            filledShape = shapePrefs.filled;
+        }
         refreshDelete();
     };
     fillInput.onchange = () => {
-        if (!closed() || id || pending || drag || inserting || ctx.readOnly?.() || (ctx.connected && !ctx.connected())) {
+        if (!closed() || lakeDesign() || id || pending || drag || inserting || ctx.readOnly?.() || (ctx.connected && !ctx.connected())) {
             refreshDelete();
             return;
         }
         filledShape = fillInput.checked;
+        if (drawMode() === 'shape') shapePrefs.filled = filledShape;
         redraw();
     };
     moveShape.onclick = () => {
@@ -445,13 +751,22 @@ export function paintCurveEditor(ctx, submit) {
         }
     };
     button.onclick = () => {
-        if (pending) return;
+        if (pending || (drawMode() && hasDraft())) return;
+        if (drawMode()) ctx.selectTool('paint');
         if (ctx.tool() !== 'paint') ctx.selectTool('paint');
         mode(!enabled);
     };
     function load(c) {
         clear();
-        if (!c) return;
+        if (!c || !curveLayer(sheet(), c).visible || curveLayer(sheet(), c).locked) return;
+        if (c.authoringOnly) {
+            design = {
+                featureKind: c.featureKind,
+                layerId: curveLayer(sheet(), c).id,
+                profile: { ...defaultDrawProfile(c.featureKind), ...c.profile },
+            };
+            showProfile();
+        }
         id = c.id;
         base = c.version;
         list.value = id;
@@ -459,18 +774,32 @@ export function paintCurveEditor(ctx, submit) {
         shapeKind = c.fill || c.closed ? 'freeform' : 'road';
         filledShape = !!c.fill;
         selected = 0;
-        ctx.selectTexture(c.texture);
+        if (!design) ctx.selectTexture(c.texture);
         radius = c.radius;
-        ctx.sizeIn.value = radius;
-        ctx.strengthIn.value = c.strength;
-        ctx.sizeIn.oninput();
+        if (!design) {
+            ctx.sizeIn.value = radius;
+            ctx.strengthIn.value = c.strength;
+            ctx.sizeIn.oninput();
+        }
         showWidth();
         loadedDraft = draftSignature();
         redraw();
     }
     list.onchange = () => {
-        if (!pending) load(sheet().paintCurves.find(s => s.id === list.value));
-        else list.value = id || '';
+        if (!pending && !(drawMode() && hasDraft())) {
+            if (!list.value && design && drawMode()) {
+                const next = { ...design, profile: profiles.get(design.featureKind) };
+                clear();
+                design = next;
+                if (lakeDesign()) shapeKind = 'freeform';
+                showProfile();
+                refreshDelete();
+            } else if (!list.value && design) mode(false);
+            else if (!list.value && drawMode() === 'shape') {
+                clear();
+                restoreShapePreferences();
+            } else load(sheet().paintCurves.find(s => s.id === list.value));
+        } else list.value = id || '';
     };
     addNode.onclick = () => {
         if (inserting) endInsertion();
@@ -575,7 +904,7 @@ export function paintCurveEditor(ctx, submit) {
     }
     function down(e, p) {
         if (!enabled || !editing() || e.altKey || ctx.picking()) return false;
-        if (pending) return true;
+        if (pending || layerBlocked() || ctx.readOnly?.() || (ctx.connected && !ctx.connected())) return true;
         if (inserting) {
             canvas.tabIndex = -1;
             canvas.focus({ preventScroll: true });
@@ -637,6 +966,10 @@ export function paintCurveEditor(ctx, submit) {
                 selected = 0;
                 redraw();
                 return true;
+            }
+            if (waterDesign() && !anchors.length && design.profile.waterLevel === null) {
+                design = { ...design, profile: { ...design.profile, waterLevel: sheet().heightAt(p.x, p.y) } };
+                showProfile();
             }
             selected = anchors.length;
             anchors.push(closed() ? cornerPoint(p.x, p.y) : { x: p.x, y: p.y });
@@ -708,7 +1041,7 @@ export function paintCurveEditor(ctx, submit) {
         if (pending || drag) return;
         endInsertion();
         refreshDelete();
-        if (ctx.readOnly?.() || (ctx.connected && !ctx.connected())) {
+        if (ctx.readOnly?.() || layerBlocked() || (ctx.connected && !ctx.connected())) {
             say('Map is read-only or disconnected.');
             return;
         }
@@ -721,10 +1054,29 @@ export function paintCurveEditor(ctx, submit) {
             return;
         }
         try {
-            if (fill()) filledSamples(sheet(), anchors);
+            if (design && closed()) filledOutline(sheet(), anchors);
+            else if (fill()) filledSamples(sheet(), anchors);
             else if (closed()) roadSamples(sheet(), anchors, radius, +ctx.strengthIn.value, true);
         } catch (err) {
             say(err.message);
+            return;
+        }
+        const savedDesign = design;
+        const generates = generationKind();
+        if ((generates === 'road' || generates === 'stream') && design.profile.side !== 'both') {
+            say('Generation supports both sides of the centreline only. Choose Both and Apply again.');
+            return;
+        }
+        if (generates === 'stream' && (design.profile.width < 1.25 || design.profile.height < 0.25 || design.profile.height > 10)) {
+            say('Streams need width at least 1.25 m and depth 0.25–10 m. Adjust the profile and Apply again.');
+            return;
+        }
+        if (lakeDesign() && (design.profile.height < 0.25 || design.profile.height > 10)) {
+            say('Lake maximum depth must be 0.25–10 m.');
+            return;
+        }
+        if (waterDesign() && design.profile.waterMode === 'source' && !Number.isFinite(design.profile.waterLevel)) {
+            say('Enter an explicit water source level.');
             return;
         }
         const a = sheet(),
@@ -736,13 +1088,15 @@ export function paintCurveEditor(ctx, submit) {
         const command = operation({
             type: 'brush',
             tool: 'paint',
-            radius: filled ? 1 : radius,
-            strength: filled ? 1 : +ctx.strengthIn.value,
+            radius: design ? Math.max(0.5, Math.min(50, design.profile.width / 2)) : filled ? 1 : radius,
+            strength: design || filled ? 1 : +ctx.strengthIn.value,
             texture: ctx.paintTexture(),
             curve: {
                 id: saved,
                 base,
                 anchors: structuredClone(anchors),
+                ...(design ? { ...design, authoringOnly: true } : {}),
+                ...(generates ? { generate: true } : {}),
                 ...(filled ? { fill: true } : isClosed ? { closed: true } : {}),
             },
         });
@@ -753,7 +1107,9 @@ export function paintCurveEditor(ctx, submit) {
             const receipt = await submit(command, version);
             if (sheet() === a && pending === version) {
                 const unchanged = receipt?.result?.changed === false || receipt?.changed === false;
-                if (isClosed || (ctx.tool() === 'select' && id)) {
+                const completedDraw = !!drawMode();
+                if (completedDraw) finishDraw();
+                else if (isClosed || (ctx.tool() === 'select' && id)) {
                     // A guest receipt can precede its authoritative patch.
                     const record = a.paintCurves.find(c => c.id === saved);
                     if (record && (record.version === version || unchanged)) load(record);
@@ -766,14 +1122,27 @@ export function paintCurveEditor(ctx, submit) {
                         if (isClosed) shapeKind = 'freeform';
                         redraw();
                     }
-                } else clear();
+                } else if (savedDesign) mode(false);
+                else clear();
                 refreshList();
                 say(
                     unchanged
                         ? 'Curve unchanged.'
-                        : isClosed
-                          ? 'Shape applied. Edit the selected outline or choose New curve.'
-                          : 'Curve applied. Choose it from the list to edit it again.',
+                        : generates
+                          ? generates === 'road'
+                              ? 'Road applied: cobblestone generated.'
+                              : isWaterKind(generates)
+                                ? (generates === 'lake' ? 'Lake' : 'Stream') +
+                                  ' applied: ' +
+                                  (savedDesign.profile.waterMode === 'source' ? 'bed and bounded water generated.' : 'dry bed generated.')
+                                : 'Terrain paint applied; design intent retained.'
+                          : isClosed
+                            ? completedDraw
+                                ? 'Shape applied. Select its outline to edit it again.'
+                                : 'Shape applied. Edit the selected outline or choose New curve.'
+                            : savedDesign
+                              ? 'Design line saved; no terrain was painted.'
+                              : 'Curve applied. Choose it from the list to edit it again.',
                 );
             }
         } catch (err) {
@@ -785,9 +1154,31 @@ export function paintCurveEditor(ctx, submit) {
     }
     refreshDelete();
     return {
+        startDesign(featureKind, layerId, profile) {
+            mode(true);
+            design = { featureKind, layerId, profile: { ...defaultDrawProfile(featureKind), ...profiles.get(featureKind, profile) } };
+            if (lakeDesign()) shapeKind = 'freeform';
+            showProfile();
+            refreshDelete();
+        },
+        startShape() {
+            mode(true);
+            restoreShapePreferences();
+            rememberShapeWidth();
+        },
+        get active() {
+            return enabled && editing();
+        },
+        editDesign(identity, profile) {
+            if (!this.open(identity) || !design) return false;
+            design = { ...design, profile: { ...design.profile, ...profile } };
+            showProfile();
+            redraw();
+            return true;
+        },
         open(identity) {
             const record = sheet().paintCurves.find(c => c.id === identity);
-            if (!record) return false;
+            if (!record || !curveLayer(sheet(), record).visible || curveLayer(sheet(), record).locked) return false;
             mode(true);
             load(record);
             return true;
@@ -795,6 +1186,7 @@ export function paintCurveEditor(ctx, submit) {
         hit(e) {
             return enabled && editing() && (!!pending || inserting || !!nearest(e));
         },
+        removeSaved: removeRoad,
         down,
         doubleClick,
         move,
@@ -808,7 +1200,7 @@ export function paintCurveEditor(ctx, submit) {
             return !!pending;
         },
         get hasPreview() {
-            return enabled && (!!pending || !!drag || inserting || (anchors.length > 0 && (!id || draftSignature() !== loadedDraft)));
+            return hasDraft();
         },
         get dragging() {
             return !!drag;
@@ -822,12 +1214,22 @@ export function paintCurveEditor(ctx, submit) {
         },
         refresh() {
             if (enabled) {
+                if (layerBlocked()) {
+                    mode(false);
+                    return;
+                }
                 refreshList();
                 redraw();
             }
         },
         key(e) {
-            if (!enabled || !editing()) return false;
+            if (!enabled || !editing()) {
+                if (drawMode() && bindings.is('cancel', e)) {
+                    finishDraw();
+                    return true;
+                }
+                return false;
+            }
             if (pending && (bindings.is('cancel', e) || bindings.is('confirm', e))) return true;
             if (inserting && bindings.is('cancel', e)) {
                 endInsertion();
@@ -847,7 +1249,13 @@ export function paintCurveEditor(ctx, submit) {
                 if (!e.repeat) removeRoad();
                 return true;
             }
-            if (!anchors.length) return false;
+            if (!anchors.length) {
+                if (drawMode() && bindings.is('cancel', e)) {
+                    finishDraw();
+                    return true;
+                }
+                return false;
+            }
             if (bindings.is('curve.add', e) && !addNode.disabled) {
                 if (e.repeat) return true;
                 addNode.click();
@@ -864,7 +1272,11 @@ export function paintCurveEditor(ctx, submit) {
                 return true;
             }
             if (bindings.is('cancel', e)) {
-                if (!pending) clear();
+                if (!pending) {
+                    if (drawMode()) finishDraw();
+                    else if (design) mode(false);
+                    else clear();
+                }
                 return true;
             }
             return false;

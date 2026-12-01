@@ -1,0 +1,1 @@
+- Generate isolated [regional terrain previews](../procedural/GENERATION.md) from road and river routes, preserving source data and reporting unsupported crossings. This does not export or deploy a native NWN module.

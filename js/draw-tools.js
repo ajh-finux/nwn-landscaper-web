@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-License-Identifier: MIT
+export const DRAW_TOOLS = [
+    { id: 'road', label: 'Road', shortLabel: 'Road', icon: 'draw-road', layer: 'roads', name: 'Roads' },
+    { id: 'stream', label: 'Stream', shortLabel: 'Stream', icon: 'draw-stream', layer: 'water', name: 'Streams' },
+    { id: 'lake', label: 'Lake', shortLabel: 'Lake', icon: 'draw-shape', layer: 'water', name: 'Streams' },
+    {
+        id: 'forest-edge',
+        label: 'Forest edge',
+        shortLabel: 'Forest',
+        icon: 'draw-forest',
+        layer: 'terrain-features',
+        name: 'Terrain features',
+    },
+    { id: 'cliff', label: 'Cliff', shortLabel: 'Cliff', icon: 'draw-cliff', layer: 'terrain-features', name: 'Terrain features' },
+    { id: 'shape', label: 'Shape', shortLabel: 'Shape', icon: 'draw-shape', layer: 'base', name: 'Base terrain' },
+];
+export const drawChoice = kind => DRAW_TOOLS.find(x => x.id === kind);
+export const isTerrainKind = kind => ['forest-edge', 'cliff', 'custom'].includes(kind);
+export const isWaterKind = kind => kind === 'stream' || kind === 'lake';
+export const drawGenerates = kind => kind === 'road' || isWaterKind(kind);
+export const TERRAIN_LAYER = { id: 'terrain-features', name: 'Terrain features', kind: 'vector' };
+export const DEPTH_PROFILES = {
+    bowl: [
+        [0, 0],
+        [0.25, 0.15625],
+        [0.5, 0.5],
+        [0.75, 0.84375],
+        [1, 1],
+    ],
+    shelf: [
+        [0, 0],
+        [0.2, 0.2],
+        [0.55, 0.2],
+        [1, 1],
+    ],
+    flat: [
+        [0, 0],
+        [0.2, 1],
+        [1, 1],
+    ],
+};
+export const depthPointsFor = preset => DEPTH_PROFILES[preset]?.map(p => [...p]);
+export function validDepthPoints(points) {
+    return (
+        Array.isArray(points) &&
+        points.length >= 2 &&
+        points.length <= 16 &&
+        points.every(
+            (p, i) =>
+                Array.isArray(p) &&
+                p.length === 2 &&
+                p.every(v => Number.isFinite(v) && v >= 0 && v <= 1) &&
+                (!i || (p[0] > points[i - 1][0] && p[1] >= points[i - 1][1])),
+        ) &&
+        points[0][0] === 0 &&
+        points[0][1] === 0 &&
+        points.at(-1)[0] === 1 &&
+        points.at(-1)[1] === 1
+    );
+}
+export const validPaintMaterial = v => v === null || (typeof v === 'string' && /^[a-zA-Z0-9_:@.-]{1,64}$/.test(v));
+export const validPlacement = v => ['centre', 'left', 'right'].includes(v);
+export const validWaterMode = v => ['dry', 'source'].includes(v);
+export const defaultDrawProfile = kind => ({
+    width: kind === 'stream' ? 3 : 4,
+    height: kind === 'road' ? 0 : 2,
+    density: 0.5,
+    side: 'both',
+    blocking: false,
+    ...(isTerrainKind(kind) ? { paintPlacement: 'centre', paintMaterial: null } : {}),
+    ...(isWaterKind(kind) ? { waterMode: 'dry', waterLevel: null, bedMaterial: null } : {}),
+    ...(kind === 'lake' ? { bankWidth: 4, depthPreset: 'bowl', depthPoints: depthPointsFor('bowl') } : {}),
+});
+export function validDrawProfile(p) {
+    return (
+        Number.isFinite(p.width) &&
+        p.width >= 0.1 &&
+        p.width <= 100 &&
+        Number.isFinite(p.height) &&
+        p.height >= 0 &&
+        p.height <= 100 &&
+        Number.isFinite(p.density) &&
+        p.density >= 0 &&
+        p.density <= 1 &&
+        ['left', 'right', 'both'].includes(p.side) &&
+        typeof p.blocking === 'boolean' &&
+        (p.paintPlacement === undefined || validPlacement(p.paintPlacement)) &&
+        (p.paintMaterial === undefined || validPaintMaterial(p.paintMaterial)) &&
+        (p.bedMaterial === undefined || validPaintMaterial(p.bedMaterial)) &&
+        (p.waterMode === undefined || validWaterMode(p.waterMode)) &&
+        (p.waterLevel == null || (Number.isFinite(p.waterLevel) && Math.abs(p.waterLevel) <= 1000)) &&
+        (p.waterMode !== 'source' || Number.isFinite(p.waterLevel)) &&
+        (p.bankWidth === undefined || (Number.isFinite(p.bankWidth) && p.bankWidth >= 0.1 && p.bankWidth <= 100)) &&
+        (p.depthPreset === undefined || Object.hasOwn(DEPTH_PROFILES, p.depthPreset)) &&
+        (p.depthPoints === undefined || validDepthPoints(p.depthPoints))
+    );
+}
+export function createDrawProfiles() {
+    const values = new Map();
+    return {
+        get: (kind, fallback = defaultDrawProfile(kind)) => structuredClone(values.get(kind) ?? fallback),
+        remember(kind, profile) {
+            if (!validDrawProfile(profile)) throw new Error('Invalid design profile');
+            values.set(kind, structuredClone(profile));
+        },
+    };
+}
+export function drawDestination(layers, kind, selected) {
+    const choice = drawChoice(kind);
+    if (!choice) throw new Error('Unknown Draw function');
+    const active = layers.find(l => l.id === selected);
+    const custom = active?.kind === 'vector' && !DRAW_TOOLS.some(x => x.layer === active.id);
+    const target = kind !== 'shape' && custom ? active : layers.find(l => l.id === choice.layer);
+    if (target) {
+        if (!target.visible) throw new Error(target.name + ' is hidden. Open Layers and enable Show.');
+        if (target.locked) throw new Error(target.name + ' is locked. Open Layers and turn off Lock if editing is intended.');
+        if (kind !== 'shape' && target.kind !== 'vector')
+            throw new Error(target.name + ' is not a vector layer. Open Layers and select a visible, unlocked custom vector layer.');
+        return { id: target.id, name: target.name };
+    }
+    if (!isTerrainKind(kind))
+        throw new Error('Missing destination layer: ' + choice.name + '. Open Layers and check the map’s layer configuration.');
+    // The first Apply creates this layer atomically with the curve. Cancel does
+    // not create an empty layer or a separate undo step.
+    return { id: TERRAIN_LAYER.id, name: TERRAIN_LAYER.name };
+}

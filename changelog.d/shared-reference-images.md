@@ -1,0 +1,1 @@
+Shared reference images: joined guests read only acknowledged host image records using session credentials in headers. Preserve host-only uploads, invalidate stale image requests and retain layer Undo.

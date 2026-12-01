@@ -6,11 +6,12 @@
 
 import { TILE } from './area.js';
 import { shared } from './canvas-state.js';
-import { carve, fitInTile, rockFor, groundBehind, nearest as nearestEntrance } from './entrance.js';
+import { fitInTile, rockFor, groundBehind, nearest as nearestEntrance } from './entrance.js';
 import { api } from './api.js';
 import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
-import { waterChanged } from './water.js';
+import { showWater } from './water.js';
+import { edit } from './edits.js';
 
 /** What app.js gives this file (initEntranceTool): `area()`, `view`, the texture `library` and the brush's `sizeIn` slider. */
 let ctx = null;
@@ -58,8 +59,8 @@ export async function showEntrances() {
                 shared.command({ type: 'entrance', action: 'update', id: e.id, properties: { link: ev.target.value || '' } });
                 return;
             }
-            ctx.area().beginStroke();
-            now.link = ev.target.value || undefined;
+            const path = ['entrances', { id: e.id }, 'link'];
+            edit(ctx.area(), { type: 'set', changes: [ev.target.value ? { path, value: ev.target.value } : { path }] });
             saveSoon();
         };
         box.appendChild(row);
@@ -122,8 +123,7 @@ export function entranceDown(e, p) {
     if (e.shiftKey) {
         const hit = nearestEntrance(a.entrances, p.x, p.y);
         if (!hit) return;
-        a.beginStroke();
-        a.entrances = a.entrances.filter(x => x !== hit);
+        edit(a, { type: 'entranceRemove', id: hit.id });
         ctx.view.updateEntrances();
         showEntrances();
         ctx.view.markEntrance(hit);
@@ -153,26 +153,23 @@ export function entranceDown(e, p) {
     // Inside one tile, for the game's pathfinding; the floor where it lands.
     const moved = fitInTile(ent, TILE, a.sizeX, a.sizeY);
     ent.floor = a.heightAt(ent.x, ent.y);
-    a.beginStroke();
-    // Its id comes after the snapshot: undoing this entrance leaves the counter past it, so the id is never given again.
-    ent.id = a.newEntranceId();
-    a.entrances.push(ent);
+    // Its id is the counter's, which the edit moves past it (and undo leaves there), so the id is never given again.
+    ent.id = a.entranceNextId;
     // Rock that suits the slope: what's painted right behind the mouth.
     const ground = groundBehind(a, ent);
     ent.rock = rockFor(ctx.library.byId.get(ground)?.category, ground, id => ctx.library.byId.has(id));
-    // (unpainted when the area has 255 textures without it: materialIndex() would throw with the entrance half made)
-    const rock = ent.rock && a.canPaint(ent.rock) ? a.materialIndex(ent.rock) : undefined;
-    ctx.view.markDirty(carve(a, ent, rock));
+    const r = edit(a, { type: 'entranceAdd', entrance: ent });
+    ctx.view.markDirty(r.rect);
     ctx.view.syncPalette();
-    if (a.water.length) waterChanged();
+    if (a.water.length) showWater(r.wet);
     ctx.view.updateEntrances();
-    ctx.view.markEntrance(ent);
+    ctx.view.markEntrance(r.entrance);
     ctx.view.updateShade();
     showEntrances();
     say(
         `Entrance ${ent.id}: its door will be tagged ${a.doorTag(ent)}` +
             (moved > 0.05 ? ` (moved ${moved.toFixed(1)} m to sit inside one tile)` : '') +
-            (ent.rock && rock === undefined ? `. Its rock isn't painted: this area has 255 textures, the most it can.` : ''),
+            (ent.rock && !r.painted ? `. Its rock isn't painted: this area has 255 textures, the most it can.` : ''),
     );
     saveSoon();
 }

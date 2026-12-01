@@ -1,0 +1,210 @@
+{
+    "format": "finux-procedural-map",
+    "version": 1,
+    "units": "m",
+    "axes": {
+        "x": "east",
+        "y": "north",
+        "origin": "southwest"
+    },
+    "layers": [
+        {
+            "id": "base",
+            "name": "Base",
+            "role": "base",
+            "order": 0,
+            "visible": true,
+            "locked": true,
+            "opacity": 1,
+            "weight": 1
+        },
+        {
+            "id": "roads",
+            "name": "Roads and water",
+            "role": "overlay",
+            "order": 1,
+            "visible": true,
+            "locked": false,
+            "opacity": 0.8,
+            "weight": 0.75
+        },
+        {
+            "id": "spring",
+            "name": "Spring",
+            "role": "seasonal",
+            "order": 2,
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "weight": 0
+        },
+        {
+            "id": "summer",
+            "name": "Summer",
+            "role": "seasonal",
+            "order": 3,
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "weight": 0
+        },
+        {
+            "id": "autumn",
+            "name": "Autumn",
+            "role": "seasonal",
+            "order": 4,
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "weight": 0
+        },
+        {
+            "id": "winter",
+            "name": "Winter",
+            "role": "seasonal",
+            "order": 5,
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "weight": 0
+        }
+    ],
+    "areas": [
+        {
+            "id": "synthetic",
+            "name": "Synthetic wilderness",
+            "width": 40,
+            "height": 20,
+            "source": {
+                "kind": "synthetic",
+                "path": "",
+                "sha256": null
+            },
+            "elevation": {
+                "width": 3,
+                "height": 2,
+                "spacing": 20,
+                "origin": [0, 0],
+                "values": [-8, -2, 0, 12, 16, 20]
+            },
+            "features": [
+                {
+                    "id": "road-1",
+                    "layerId": "roads",
+                    "kind": "road",
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[0, 3], [18, 10], [40, 7]]
+                    },
+                    "properties": {
+                        "originalCurve": {
+                            "synthetic": true
+                        }
+                    },
+                    "provenance": {
+                        "kind": "synthetic",
+                        "uncertainty": "Sampled line, not surveyed"
+                    }
+                },
+                {
+                    "id": "stream-1",
+                    "layerId": "roads",
+                    "kind": "stream",
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[30, 20], [25, 12], [32, 0]]
+                    },
+                    "properties": {},
+                    "provenance": {
+                        "kind": "synthetic"
+                    }
+                },
+                {
+                    "id": "hut",
+                    "layerId": "base",
+                    "kind": "building",
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [8, 12, 4]
+                    },
+                    "properties": {
+                        "name": "Hut"
+                    },
+                    "provenance": {
+                        "kind": "synthetic"
+                    }
+                },
+                {
+                    "id": "shed",
+                    "layerId": "base",
+                    "kind": "building",
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[12, 12], [16, 12], [16, 15], [12, 15], [12, 12]]]
+                    },
+                    "properties": {
+                        "name": "Shed"
+                    },
+                    "provenance": {
+                        "kind": "synthetic"
+                    }
+                },
+                {
+                    "id": "winter-1",
+                    "layerId": "winter",
+                    "kind": "waypoint",
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [22, 16]
+                    },
+                    "properties": {
+                        "name": "Winter marker"
+                    },
+                    "provenance": {
+                        "kind": "synthetic"
+                    }
+                }
+            ],
+            "rasters": [
+                null,
+                {
+                    "id": "unknown",
+                    "layerId": "base",
+                    "kind": "unclassified",
+                    "width": 3,
+                    "height": 2,
+                    "spacing": 20,
+                    "origin": [0, 0],
+                    "values": [null, 1, 2, 3, 4, 5]
+                },
+                {
+                    "id": "water-1",
+                    "layerId": "roads",
+                    "kind": "water",
+                    "width": 3,
+                    "height": 2,
+                    "spacing": 20,
+                    "origin": [0, 0],
+                    "values": [null, null, -2, null, 0, 1]
+                }
+            ],
+            "extensions": {}
+        },
+        {
+            "id": "empty",
+            "name": "Empty area",
+            "width": 10,
+            "height": 10,
+            "source": {
+                "kind": "synthetic",
+                "path": "",
+                "sha256": null
+            },
+            "elevation": null,
+            "features": [],
+            "rasters": [],
+            "extensions": {}
+        }
+    ],
+    "warnings": ["Synthetic data only; no adjacency or real location."]
+}

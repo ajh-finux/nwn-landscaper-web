@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// How the game draws ground where textures meet (atmosphere.ground, the engine's atmosphere.rs `Ground`): baked, each such tile
-// a picture of its own (the default), or blended, the game's shader mixing the library textures as it draws. The Sky & fog
-// panel's Ground box says what the choice costs for the open area.
+// How the game draws ground where textures meet (the engine's atmosphere.rs `Ground`): baked, each such tile a picture of its
+// own (the default), or blended, the game's shader mixing the library textures as it draws. The tiles that mix textures, as the
+// export counts them, and what a picture and a map take in the hak: the Export dialog's costs (exportsettings.js).
 
 import { SoftGrid, SOFT } from './softpaint.js';
 import { SPACING } from './area.js';
@@ -11,25 +11,28 @@ import { SPACING } from './area.js';
 const SAMPLES_PER_TILE = 16;
 /** Bytes in the hak a baked tile's picture takes (512 px, DXT1 with its mipmaps, and its TXI). */
 export const BAKED_BYTES = 174_796 + 9;
-/** Bytes a blended tile's map takes (64 px, four textures a map), and its TXI. */
+/** Bytes a blended tile's map of four textures takes (64 px, 32-bit), and its TXI. */
 export const MAP_BYTES = 18 + 64 * 64 * 4 + 9;
+/** The same for a map of three textures or fewer: 24-bit, as the shader reads no channel past the tile's textures. */
+export const MAP_BYTES_RGB = 18 + 64 * 64 * 3 + 9;
 
-/** Whether `area` is drawn blended. */
-export const blended = area => area.atmosphere?.ground === 'blended';
-
-/** Whether `area`'s baked pictures are encoded for a smaller download (atmosphere.download, the engine's `smaller_download`). */
-export const smallerDownload = area => area.atmosphere?.download === 'smaller';
+/** Bytes a blended tile of `n` textures takes in maps: four textures a map. */
+export function mapBytes(n) {
+    let bytes = 0;
+    for (let k = n; k > 0; k -= 4) bytes += k >= 4 ? MAP_BYTES : MAP_BYTES_RGB;
+    return bytes;
+}
 
 /**
  * The tiles of `area` that mix textures, as the export counts them (its painter.rs `tile_materials`: the soft paint's two
  * heaviest a sample over the tile's samples, the second where it shows): `mixed` tiles, how many of them mix more than four
- * (two maps when blended) and how many hold an imported area's ground (always baked).
+ * (two maps when blended), how many hold an imported area's ground (always baked) and the bytes their maps take blended.
  */
 export function mixedTiles(area) {
     const g = new SoftGrid(area, SPACING);
     const shows = Math.floor(SOFT.minWeight * 255);
     const imported = new Set(area.palette.flatMap((id, m) => (id.startsWith('@import:') ? [m] : [])));
-    const out = { mixed: 0, many: 0, imported: 0 };
+    const out = { mixed: 0, many: 0, imported: 0, mapBytes: 0 };
     const tilesY = (area.ny - 1) / SAMPLES_PER_TILE;
     const tilesX = (area.nx - 1) / SAMPLES_PER_TILE;
     for (let ty = 0; ty < tilesY; ty++)
@@ -45,38 +48,8 @@ export function mixedTiles(area) {
             else if (used.size > 1) {
                 out.mixed++;
                 if (used.size > 4) out.many++;
+                out.mapBytes += mapBytes(used.size);
             }
         }
     return out;
-}
-
-const mb = bytes =>
-    bytes < 1024 * 1024
-        ? `${Math.max(1, Math.round(bytes / 1024))} KB`
-        : `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-
-/** The Ground box's guidance for `area`: what each way costs here, in words. */
-export function groundNote(area) {
-    const { mixed, many, imported } = mixedTiles(area);
-    const kept =
-        imported > 0
-            ? ` ${imported} tile${imported === 1 ? '' : 's'} with an imported area's ground stay${imported === 1 ? 's' : ''} baked either way.`
-            : '';
-    if (mixed === 0) return `No tile here mixes textures yet, so there is nothing to blend: both ways export the same.${kept}`;
-    const baked = mixed * BAKED_BYTES,
-        maps = (mixed + many) * MAP_BYTES;
-    return (
-        `${mixed} tile${mixed === 1 ? ' mixes' : 's mix'} textures here. Baked: a picture each, about ${mb(baked)} of the hak. ` +
-        `Blended: about ${mb(maps)}, a faster export and sharper up close, but slower to draw where textures meet ` +
-        `(on a GTX 1050 or a laptop's Intel Iris Plus, about a tenth to a third fewer frames there).${kept}`
-    );
-}
-
-/** The Download box's guidance for `area`: what a smaller download saves and costs. */
-export function downloadNote(area) {
-    if (blended(area)) return 'Blended ground has few baked pictures (imported ground only), so there is little to save here.';
-    return (
-        'Players download about a tenth less of the hak (7 to 10 % on the showcase); the hak stays the same size. ' +
-        'The export takes about a sixth longer, and the ground is a little softer up close.'
-    );
 }

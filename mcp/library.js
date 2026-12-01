@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// What the engine offers to build with, as the editor reads it: the texture library (and each texture's colour, from its
+// swatch, for the map), the placeables and their models' bases, and the blueprints of things. Read once and kept.
+
+import { baseOf } from '../js/footing.js';
+import { decodePng } from './png.js';
+
+export class Library {
+    /** `engine`: engineAt()'s. */
+    constructor(engine) {
+        this.engine = engine;
+        this.catalog = null;
+        this.colours = new Map();
+        this.placeables = null;
+        this.bases = new Map();
+    }
+
+    /** The texture library's catalog: [{ id, name, category, swatch, ... }]. */
+    async textures() {
+        if (!this.catalog) {
+            const r = await this.engine.get('/textures/catalog.json');
+            this.catalog = r.status === 200 ? (r.body.textures ?? []) : [];
+        }
+        return this.catalog;
+    }
+
+    /** The mean colour (RGB) of every texture in `ids`, read from their swatches. */
+    async coloursOf(ids) {
+        const byId = new Map((await this.textures()).map(t => [t.id, t]));
+        await Promise.all(
+            ids
+                .filter(id => !this.colours.has(id))
+                .map(async id => {
+                    this.colours.set(id, guess(id));
+                    const t = byId.get(id);
+                    if (!t?.swatch) return;
+                    try {
+                        const res = await this.engine.raw(`/textures/${encodeURIComponent(t.swatch)}`);
+                        if (res.ok) this.colours.set(id, mean(decodePng(new Uint8Array(await res.arrayBuffer()))));
+                    } catch {
+                        /* a swatch that isn't a PNG it reads: the guess stays */
+                    }
+                }),
+        );
+        return id => this.colours.get(id) ?? guess(id);
+    }
+
+    /** placeables.2da's rows with a model: [{ row, label, name, model, source }]. */
+    async placeableList() {
+        if (!this.placeables) {
+            const r = await this.engine.get('/api/placeables');
+            this.placeables = (r.status === 200 ? (r.body.placeables ?? []) : []).filter(p => p.source !== null);
+        }
+        return this.placeables;
+    }
+
+    /** The placeable row whose model is `model`, or undefined. */
+    async placeable(model) {
+        return (await this.placeableList()).find(p => p.model === model);
+    }
+
+    /** Model `model`'s base (footing.js baseOf): what it stands on. Throws when the engine has no such model. */
+    async base(model) {
+        if (!this.bases.has(model)) {
+            this.bases.set(
+                model,
+                (async () => {
+                    const r = await this.engine.get(`/api/model/${encodeURIComponent(model)}`);
+                    if (r.status !== 200) throw new Error(`no model ${model}: list_placeables names the ones there are`);
+                    return baseOf(r.body);
+                })(),
+            );
+        }
+        try {
+            return await this.bases.get(model);
+        } catch (err) {
+            this.bases.delete(model);
+            throw err;
+        }
+    }
+}
+
+/** A picture's mean colour, its transparent pixels left out. */
+function mean({ rgba }) {
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let k = 0; k < rgba.length; k += 4) {
+        if (rgba[k + 3] < 128) continue;
+        sum[0] += rgba[k];
+        sum[1] += rgba[k + 1];
+        sum[2] += rgba[k + 2];
+        n++;
+    }
+    return n ? sum.map(v => v / n) : [128, 128, 128];
+}
+
+/** A colour for a texture whose swatch can't be read: from words in its id, else grey. */
+function guess(id) {
+    const s = id.toLowerCase();
+    for (const [word, c] of [
+        ['grass', [86, 110, 52]],
+        ['snow', [225, 228, 235]],
+        ['sand', [196, 176, 130]],
+        ['dirt', [110, 86, 60]],
+        ['mud', [80, 66, 50]],
+        ['rock', [110, 106, 100]],
+        ['stone', [120, 118, 112]],
+        ['water', [50, 90, 130]],
+    ])
+        if (s.includes(word)) return c;
+    return [128, 128, 128];
+}

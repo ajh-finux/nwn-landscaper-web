@@ -50,7 +50,11 @@ export function baseOf(flat) {
 /** The points (area metres, `[x, y]`) object `o` stands on: its base's four corners and middle, turned by its bearing and
  *  sized by its scale; its origin alone when its model has no base. */
 export function basePoints(o, flat) {
-    const base = baseOf(flat);
+    return pointsOnBase(o, baseOf(flat));
+}
+
+/** basePoints with the model's base (baseOf) already worked out: what an edit command carries in place of the model. */
+export function pointsOnBase(o, base) {
     if (!base) return [[o.x, o.y]];
     const c = Math.cos(o.bearing ?? 0),
         s = Math.sin(o.bearing ?? 0),
@@ -65,6 +69,12 @@ export function basePoints(o, flat) {
         [(x0 + x1) / 2, (y0 + y1) / 2],
     ];
     return local.map(([x, y]) => [o.x + (c * x - s * y) * scale, o.y + (s * x + c * y) * scale]);
+}
+
+/** Whether the ground under object `o` (its model's base `base`, baseOf) suits it: walkable and dry at every corner and the
+ *  middle, not only under its origin (a bush at a lake's edge stood in the water). On the band, its own slopes and water. */
+export function firmUnder(area, o, base) {
+    return pointsOnBase(o, base).every(([x, y]) => area.firmAt(x, y));
 }
 
 /** The height object `o` stands at: the lowest ground (`heightAt(x, y)`) under its base, so no corner of it floats. */

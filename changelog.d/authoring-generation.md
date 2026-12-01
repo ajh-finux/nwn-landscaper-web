@@ -1,0 +1,1 @@
+Add explicit single-area Road/Stream Draw generation using native paint and bounded water, sparse underlay ownership, atomic shared edits, and conservative crossing guards. Existing design curves remain ungenerated until explicit Apply.

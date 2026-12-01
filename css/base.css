@@ -137,6 +137,9 @@ button {
     border: 1px solid #000;
     border-radius: 8px;
 }
+.top-btn[hidden] {
+    display: none;
+}
 .top-btn:hover {
     background: #3a4452;
 }

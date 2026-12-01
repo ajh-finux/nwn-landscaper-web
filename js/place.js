@@ -4,6 +4,7 @@
 // The Place tool: placeables found by a search and put down one at a time (baked into the tiles or as game objects), and the
 // selected one moved, turned, sized or removed (G / R / S, the handles, the numbers in its panel).
 
+import { identityEditable } from './authoring-tools.js';
 import { bindings } from './keybindings.js';
 import { shared } from './canvas-state.js';
 import { groupFor } from './persistent-groups.js';
@@ -13,13 +14,16 @@ import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
 import { groundUnder as groundUnderBase, keepPlaced } from './footing.js';
+import { setWalkTop } from './area.js';
+import { edit, editLive } from './edits.js';
+import { recordChanges } from './commands.js';
 
 /** What app.js gives this file (initPlace): `area()`, `tool()` and `view`. */
 let ctx = null;
 
 /** Contributor-local placement settings, captured as a semantic command. */
 export function placementSettings() {
-    return {
+    const settings = {
         model: placeModel,
         appearance: appearanceOf(placeModel),
         scale: +$('placeScale').value,
@@ -27,6 +31,8 @@ export function placementSettings() {
         baked: placeBaked(),
         bearing: $('placeRandom').checked ? Math.random() * Math.PI * 2 : 0,
     };
+    setWalkTop(settings, settings.baked && $('placeWalkTop').checked, $('placeWalkSurface').value);
+    return settings;
 }
 /** The placeables the engine found in the game (placeables.2da), and their models. */
 export let models = null;
@@ -159,12 +165,13 @@ function keepIn(o, x, y) {
 
 /** Removes placed object `o` from the area (undoable), and deselects it. */
 export function removeObject(o) {
+    if (!identityEditable(ctx.area(), `object:${o.id}`)) return;
     if (shared.active) {
         shared.command({ type: 'remove', identity: `object:${o.id}` });
         return;
     }
-    ctx.area().beginStroke();
-    ctx.area().objects = ctx.area().objects.filter(x => x !== o);
+    if (ctx.readOnly() || groupFor(ctx.area(), `object:${o.id}`)) return;
+    edit(ctx.area(), { type: 'remove', list: 'objects', ids: [o.id] });
     if (ctx.view.selected === o) selectObject(null);
     ctx.view.removeObjects(new Set([o]));
     saveSoon();
@@ -176,11 +183,20 @@ function showPlaceMode(baked) {
     for (const b of $('placeMode').children) b.classList.toggle('active', (b.dataset.baked === '1') === baked);
 }
 
+/** Shows the walkable top's settings: the surface only with the switch on, and both only for a baked object. */
+function showWalkTop(on, surface, baked) {
+    $('placeWalkTop').checked = on;
+    $('placeWalkSurface').value = surface || 'stone';
+    $('placeWalkTop').disabled = !baked;
+    $('placeWalkSurface').hidden = !on || !baked;
+}
+
 /** placeables.2da's row of a model (placeable mode's appearance). */
 export const appearanceOf = model => models.list?.find(p => p.model === model)?.row;
 
 /** Selects placed object `o` (null: none): its handles, its panel and the keys it takes on the status line. */
 export function selectObject(o) {
+    if (o && !identityEditable(ctx.area(), `object:${o.id}`)) o = null;
     ctx.view.select(o);
     transformer.show(o);
     showObjectPanel(o);
@@ -189,6 +205,7 @@ export function selectObject(o) {
         showScale();
         showPlaceMode(o.baked !== false);
         $('placeSolid').checked = o.solid !== false;
+        showWalkTop(!!o.walkTop, o.walkSurface, o.baked !== false);
         say(
             `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${bindings.label('place.move')} move · ${bindings.label('place.rotate')} turn · ${bindings.label('place.scale')} size (or the handles) · ${bindings.label('selection.left')} / ${bindings.label('selection.right')} turn 15° · ${bindings.label('selection.delete')} removes · Esc deselects`,
         );
@@ -200,8 +217,10 @@ export function selectObject(o) {
 /** The Place tool's press on the ground at `p` (metres): selects the object under the pointer (Shift: removes it), or places
  *  the chosen model. Resolves to what placeDrag() needs, or null when there is nothing to drag. `e` is the pointer event. */
 export async function placeDown(e, p) {
+    if (ctx.readOnly()) return null;
     // On an object: Shift removes it, else select it and drag to move it.
     const hit = ctx.view.pickObject(e.clientX, e.clientY);
+    if (hit && !identityEditable(ctx.area(), `object:${hit.id}`)) return null;
     if (hit && e.shiftKey) {
         removeObject(hit);
         return null;
@@ -244,7 +263,7 @@ export async function placeDown(e, p) {
         return null;
     }
     const o = {
-        id: ctx.area().nextObjectId++,
+        id: ctx.area().nextObjectId,
         model: placeModel,
         appearance: appearanceOf(placeModel),
         x: p.x,
@@ -255,51 +274,64 @@ export async function placeDown(e, p) {
         solid: $('placeSolid').checked,
         baked: placeBaked(),
     };
+    if (o.baked) setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value);
     o.z = groundUnder(o, flat);
-    ctx.area().beginStroke();
-    ctx.area().objects.push(o);
+    // (a drag that turns it is part of the same edit)
+    const live = editLive(ctx.area(), { type: 'add', list: 'objects', values: [o] }),
+        object = live.result.added[0];
     // Not selected: the panel's settings are for the next one (selecting it
     // made changing them change this one instead). Click it to edit it.
     selectObject(null);
-    ctx.view.addObject(o);
+    ctx.view.addObject(object);
     saveSoon();
-    return { object: o, flat, from: p };
+    return { object, flat, from: p, live };
 }
 
 /** Dragging a new object turns it (towards the pointer); dragging a selected one moves it, kept on the ground. `s` is what
  *  placeDown() gave. */
 export function placeDrag(e, s) {
+    if (ctx.readOnly() || !identityEditable(ctx.area(), `object:${s.object.id}`)) return;
     const p = ctx.view.pick(e.clientX, e.clientY);
     if (!p) return;
+    const o = { ...s.object };
     if (s.move) {
-        if (!s.stepped) {
-            if (Math.hypot(p.x - s.from.x, p.y - s.from.y) < 0.05) return;
-            ctx.area().beginStroke();
-            s.stepped = true;
-        }
-        [s.object.x, s.object.y] = keepIn(s.object, p.x + s.move.dx, p.y + s.move.dy);
+        if (!s.live && Math.hypot(p.x - s.from.x, p.y - s.from.y) < 0.05) return;
+        [o.x, o.y] = keepIn(o, p.x + s.move.dx, p.y + s.move.dy);
     } else {
         if (Math.hypot(p.x - s.from.x, p.y - s.from.y) < 0.3) return;
-        s.object.bearing = Math.atan2(p.y - s.from.y, p.x - s.from.x);
+        o.bearing = Math.atan2(p.y - s.from.y, p.x - s.from.x);
     }
-    s.object.z = settle(s.object, s.flat);
+    o.z = settle(o, s.flat);
+    const cmd = s.move ? placing(o, ['x', 'y', 'z']) : { type: 'add', list: 'objects', values: [o] };
+    // A move's edit (and undo step) is taken when the drag first moves it: a click that only selects it makes none.
+    if (s.live?.open) s.live.update(cmd);
+    else if (s.move) s.live = editLive(ctx.area(), cmd);
     ctx.view.moveObject(s.object);
 }
 
-/** Changes the selected object with `change(o)` (undoable), then settles it on the ground and saves. False when nothing is
- *  selected. `step`: false to add to the undo step taken before (a slider being dragged takes one step for the drag). */
-export async function changeSelected(change, step = true) {
+/** The edit that gives placed object `o`'s record (of the same id) `o`'s `fields`. */
+export const placing = (o, fields) => ({ type: 'set', changes: fields.map(f => ({ path: ['objects', { id: o.id }, f], value: o[f] })) });
+
+/** The size slider's edit while it is dragged: one undo step for the drag. */
+let sizing = null;
+
+/** Changes the selected object with `change(o)` (on a copy: undoable), then settles it on the ground and saves. False when
+ *  nothing is selected. `drag`: part of the slider's drag (one edit, until the slider's `change` ends it). */
+export async function changeSelected(change, drag = false) {
     const o = ctx.view.selected;
-    if (!o) return false;
+    if (!o || !identityEditable(ctx.area(), `object:${o.id}`)) return false;
     if (shared.active) {
         const draft = structuredClone(o);
         change(draft);
         const properties = Object.fromEntries(
             Object.entries(draft).filter(([k, v]) => k !== 'id' && JSON.stringify(v) !== JSON.stringify(o[k])),
         );
-        shared.command({ type: 'edit', identity: `object:${o.id}`, properties });
+        if (o.walkTop && !draft.walkTop) properties.walkTop = false;
+        if (o.walkSurface && !draft.walkSurface) properties.walkSurface = 'stone';
+        if (Object.keys(properties).length) shared.command({ type: 'edit', identity: `object:${o.id}`, properties });
         return true;
     }
+    if (ctx.readOnly()) return false;
     if (groupFor(ctx.area(), `object:${o.id}`)) {
         const draft = structuredClone(o);
         change(draft);
@@ -308,9 +340,19 @@ export async function changeSelected(change, step = true) {
             return false;
         }
     }
-    if (step) ctx.area().beginStroke();
-    change(o);
-    o.z = settle(o, await models.shape(o.model));
+    const next = structuredClone(o);
+    change(next);
+    next.z = settle(next, await models.shape(next.model));
+    // (another area, or the object gone, while its model was read)
+    if (shared.active || ctx.readOnly() || !ctx.area().objects.includes(o) || !identityEditable(ctx.area(), `object:${o.id}`)) return false;
+    const path = ['objects', { id: o.id }];
+    // (a drag's edit is from the object as the drag found it: each step of the drag makes it again)
+    if (drag && sizing?.open && sizing.from.id === o.id) sizing.update({ type: 'set', changes: recordChanges(path, sizing.from, next) });
+    else if (drag) {
+        const from = structuredClone(o);
+        sizing = editLive(ctx.area(), { type: 'set', changes: recordChanges(path, o, next) });
+        sizing.from = from;
+    } else edit(ctx.area(), { type: 'set', changes: recordChanges(path, o, next) });
     ctx.view.moveObject(o);
     saveSoon();
     return true;
@@ -338,6 +380,7 @@ export function initPlace(c) {
         flat: o => models.shape(o.model),
         settle: (o, flat) => settle(o, flat),
         keep: keepIn,
+        command: o => placing(o, ['x', 'y', 'z', 'bearing', 'scale']),
         say,
         changed: (o, final) => {
             showObjectPanel(o);
@@ -361,19 +404,15 @@ export function initPlace(c) {
     $('placeFrom').onchange = showPlaceables;
     // The selected object takes the size too: one undo step for a drag of the slider (each input event took one, and 40 of
     // them pushed every earlier step out of the history). `change` ends the drag (or one key press).
-    let sizing = false;
     $('placeScale').oninput = () => {
         showScale();
         if (ctx.view.selected && ctx.tool() === 'place') {
             changeSelected(o => {
                 o.scale = +$('placeScale').value;
-            }, !sizing);
-            sizing = true;
+            }, true);
         }
     };
-    $('placeScale').onchange = () => {
-        sizing = false;
-    };
+    $('placeScale').onchange = () => sizing?.end();
     showScale();
     for (const b of $('placeMode').children) {
         b.onclick = () => {
@@ -383,10 +422,12 @@ export function initPlace(c) {
                 return;
             }
             showPlaceMode(b.dataset.baked === '1');
-            // The selected object takes the mode too.
+            showWalkTop($('placeWalkTop').checked, $('placeWalkSurface').value, b.dataset.baked === '1');
+            // The selected object takes the mode too (a placeable has no walkable top: its own walkmesh blocks).
             if (sel)
                 changeSelected(o => {
                     o.baked = b.dataset.baked === '1';
+                    if (!o.baked) setWalkTop(o, false);
                 }).then(() => ctx.view.select(ctx.view.selected));
         };
     }
@@ -397,6 +438,13 @@ export function initPlace(c) {
                 o.solid = $('placeSolid').checked;
             });
     };
+    const walkTopChanged = () => {
+        showWalkTop($('placeWalkTop').checked, $('placeWalkSurface').value, placeBaked());
+        if (ctx.view.selected && ctx.tool() === 'place')
+            changeSelected(o => setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value));
+    };
+    $('placeWalkTop').onchange = walkTopChanged;
+    $('placeWalkSurface').onchange = walkTopChanged;
     $('objX').onchange = () =>
         changeSelected(o => {
             [o.x] = keepIn(o, +$('objX').value, o.y);

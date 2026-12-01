@@ -11,7 +11,7 @@ import { shared } from './canvas-state.js';
 import { PRESETS, WATER_LOOKS, copyPreset, installedSkies, setInstalledSkies, waterLook } from './atmosphere.js';
 import { api } from './api.js';
 import { $, el, store } from './dom.js';
-import { blended, groundNote, smallerDownload, downloadNote } from './ground.js';
+import { edit, editLive } from './edits.js';
 
 /** What app.js gives this file (initSky): `area()`, `view` and `saveSoon()`. */
 let ctx = null;
@@ -130,7 +130,7 @@ function showSky() {
                 ? `${s.fogAmount} · heavy`
                 : `${s.fogAmount} · thick`;
     $('skyShadows').checked = s.shadows;
-    $('shadowStrength').value = ctx.area().shadow;
+    $('shadowStrength').value = ctx.area().shadow ?? 0;
     $('shadowOut').textContent = ctx.area().shadow > 0 ? `${Math.round(ctx.area().shadow * 100)}%` : 'off';
     const look = waterLook(a);
     if (!look && !$('skyWater').querySelector('option[value=""]')) $('skyWater').append(new Option('Set by hand', ''));
@@ -146,12 +146,6 @@ function showSky() {
     $('grassHeight').value = g.height;
     $('grassHeightOut').textContent = `${g.height} m`;
     $('grassDensity').disabled = $('grassHeight').disabled = !a.grass?.on;
-    // How the game draws ground where textures meet (atmosphere.ground): baked unless blended, with what each costs here.
-    for (const r of document.querySelectorAll('[name=groundWay]')) r.checked = r.value === (blended(ctx.area()) ? 'blended' : 'baked');
-    if (!$('skyPanel').hidden) $('groundNote').textContent = groundNote(ctx.area());
-    // How the baked pictures are encoded (atmosphere.download): as usual unless a smaller download is asked for.
-    $('smallerDownload').checked = smallerDownload(ctx.area());
-    $('downloadNote').textContent = downloadNote(ctx.area());
     ctx.view.setAtmosphere($('skyPreview').checked ? a : null, skyNight);
     showSkyRow();
 }
@@ -169,34 +163,47 @@ export function refreshSky() {
     showSky();
 }
 
-// Each change is one undo step. A slider dragged or a colour picked sends many `input` events and one `change` at the end:
-// they make one step, as the Place tool's size slider does.
-let dragging = null;
-/** Takes the undo step for a change made with `field`: once per drag when `drag` is true, else every time. */
-function step(field, drag) {
-    if (drag && dragging === field) return;
-    ctx.area().beginStroke();
-    dragging = drag ? field : null;
+// Each change is one edit (and undo step). A slider dragged or a colour picked sends many `input` events and one `change` at the
+// end: they make one edit, as the Place tool's size slider does.
+let dragging = null; // { input, live }
+/** Gives the area `field` (`atmosphere` or `shadow`) as `value`, an edit made with `input`: one for its whole drag when `drag`
+ *  is true, else one each time. */
+function step(input, drag, field, value) {
+    if (shared.active) {
+        if (field === 'atmosphere') {
+            value = structuredClone(value);
+            for (const key of ['sky', 'skyRow', 'water', 'grass', 'ground', 'download']) if (!(key in value)) value[key] = null;
+        }
+        shared.command({ type: 'properties', properties: { [field]: value } });
+        return;
+    }
+    const cmd = { type: 'set', changes: [{ path: [field], value }] };
+    if (drag && dragging?.input === input && dragging.live.open) {
+        dragging.live.update(cmd);
+        return;
+    }
+    dragging = drag ? { input, live: editLive(ctx.area(), cmd) } : null;
+    if (!drag) edit(ctx.area(), cmd);
+}
+/** The atmosphere changed by `change(copy)` as an edit made with `input` (see step). */
+function editAtmosphere(input, drag, change) {
+    const a = structuredClone(ctx.area().atmosphere);
+    change(a);
+    step(input, drag, 'atmosphere', a);
 }
 
 function skyChanged() {
+    if (shared.active) return;
     showSky();
     ctx.saveSoon();
 }
 
 // Hand edits make it the area's own look. `e`: the field's event (`input` events are part of a drag).
-function editSky(e, change, custom = true) {
-    if (shared.active) {
-        const a = structuredClone(ctx.area().atmosphere);
+function editSky(e, change) {
+    editAtmosphere(e.target, e.type === 'input', a => {
         change(a, skyNight ? a.moon : a.sun);
-        if (custom) a.preset = 'custom';
-        for (const key of ['sky', 'skyRow', 'water', 'grass', 'ground', 'download']) if (!(key in a)) a[key] = null;
-        shared.command({ type: 'properties', properties: { atmosphere: a } });
-        return;
-    }
-    step(e.target, e.type === 'input');
-    change(ctx.area().atmosphere, currentSky());
-    if (custom) ctx.area().atmosphere.preset = 'custom';
+        a.preset = 'custom';
+    });
     skyChanged();
 }
 let shadeTimer = null;
@@ -216,19 +223,13 @@ export function initSky(c) {
         look.style.background = `linear-gradient(${s.diffuse}, ${s.fog} 70%, ${s.ambient})`;
         b.append(look, el('span', { textContent: p.name }));
         b.onclick = () => {
-            if (shared.active) {
-                skyNight = p.time === 'night';
-                const atmosphere = { sky: null, skyRow: null, water: null, ...copyPreset(p) };
-                shared.command({ type: 'properties', properties: { atmosphere } });
-                return;
-            }
-            step(b, false);
             // (A look sets the light, not the ground: the grass, how the ground is drawn and its download stay.)
-            const { grass, ground, download } = ctx.area().atmosphere;
-            ctx.area().atmosphere = copyPreset(p);
-            if (grass) ctx.area().atmosphere.grass = grass;
-            if (ground) ctx.area().atmosphere.ground = ground;
-            if (download) ctx.area().atmosphere.download = download;
+            const { grass, ground, download } = ctx.area().atmosphere,
+                look = copyPreset(p);
+            if (grass) look.grass = grass;
+            if (ground) look.ground = ground;
+            if (download) look.download = download;
+            step(b, false, 'atmosphere', look);
             skyNight = p.time === 'night';
             ctx.view.updateWater();
             skyChanged();
@@ -241,20 +242,22 @@ export function initSky(c) {
     $('skyWater').onchange = e => {
         const l = WATER_LOOKS.find(w => w.id === e.target.value);
         if (!l) return;
-        editSky(e, a => {
+        editAtmosphere(e.target, false, a => {
             if (l.water) a.water = { ...l.water };
             else delete a.water;
-        }, false);
-        if (!shared.active) ctx.view.updateWater();
+        });
+        ctx.view.updateWater();
+        skyChanged();
     };
     $('skyPick').onchange = e => {
         const v = e.target.value;
-        editSky(e, a => {
+        editAtmosphere(e.target, false, a => {
             delete a.sky;
             delete a.skyRow;
             if (v.startsWith('sky:')) a.sky = v.slice(4);
             else if (v.startsWith('row:')) a.skyRow = Number(v.slice(4));
-        }, false);
+        });
+        skyChanged();
     };
     // A picture the engine can't make (a sky that isn't installed, a game sky whose model isn't there) shows nothing.
     $('skyStrip').onload = () => {
@@ -292,10 +295,11 @@ export function initSky(c) {
             a.fogClip = +e.target.value;
         });
     const grassEdit = change => e => {
-        editSky(e, a => {
+        editAtmosphere(e.target, e.type === 'input', a => {
             a.grass = { ...GRASS, ...a.grass };
             change(a.grass);
-        }, false);
+        });
+        skyChanged();
     };
     $('grassOn').onchange = grassEdit(g => {
         g.on = $('grassOn').checked;
@@ -308,12 +312,7 @@ export function initSky(c) {
     });
     // Not part of the .are's settings: baked into the tiles.
     $('shadowStrength').oninput = e => {
-        if (shared.active) {
-            shared.command({ type: 'properties', properties: { shadow: +e.target.value } });
-            return;
-        }
-        step(e.target, true);
-        ctx.area().shadow = +e.target.value;
+        step(e.target, true, 'shadow', +e.target.value);
         showSky();
         clearTimeout(shadeTimer);
         shadeTimer = setTimeout(() => ctx.view.updateShade(true), 150);
@@ -322,20 +321,11 @@ export function initSky(c) {
     // The end of a drag: the next change is another step.
     for (const id of ['skyAmbient', 'skyDiffuse', 'skyFog', 'skyFogAmount', 'skyClip', 'shadowStrength', 'grassDensity', 'grassHeight'])
         $(id).addEventListener('change', () => {
-            if (dragging === $(id)) dragging = null;
+            if (dragging?.input === $(id)) {
+                dragging.live.end();
+                dragging = null;
+            }
         });
-    for (const r of document.querySelectorAll('[name=groundWay]'))
-        r.onchange = e =>
-            editSky(e, a => {
-                if (r.value === 'blended') a.ground = 'blended';
-                else delete a.ground;
-            }, false);
-    $('smallerDownload').onchange = e => {
-        editSky(e, a => {
-            if (e.target.checked) a.download = 'smaller';
-            else delete a.download;
-        }, false);
-    };
     for (const r of document.querySelectorAll('[name=skyTime]')) {
         r.onchange = e =>
             editSky(e, a => {

@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           bin="$HOME/.local/bin"; mkdir -p "$bin"; echo "$bin" >> "$GITHUB_PATH"
           cd "$RUNNER_TEMP"
-          get() { curl -fsSL -o "$2" "$1"; }
+          get() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$2" "$1"; }
           # Biome's standalone binary
           get https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.6/biome-linux-x64-musl biome
           # Release archives. Each is checked against a SHA-256: the project's checksum file where it publishes one,
@@ -70,3 +70,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/check.sh $([ "${{ github.event_name }}" = schedule ] && echo --online)
+  # The MCP server (mcp/): its pinned packages, then its tests against a fake engine. A job of its own, so the packages' files
+  # (their test fixtures hold made-up passwords) are never in the tree scripts/check.sh scans for secrets.
+  mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the MCP server's packages (mcp/package-lock.json)
+        run: npm ci --prefix mcp --no-audit --no-fund
+      - name: MCP server tests
+        run: node --test 'mcp/test/*.test.js'

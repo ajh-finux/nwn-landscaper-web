@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
+import { curveLayer, identityEditable } from './authoring-tools.js';
 import { Area } from './area.js';
 import { CanvasDocument } from './canvas-document.js';
+import { ParticipantHistory } from './participant-history.js';
 import { initLegacyPurge } from './legacy-purge-ui.js';
 import { assertLegacyPurgeAccess } from './legacy-purge.js';
 import { captureGroup, groupPose, translateCapturedGroup } from './persistent-groups.js';
@@ -30,6 +32,7 @@ export async function initCanvas(ctx) {
     let lostHost = false,
         hostPump = false,
         switchingMap = false;
+    const history = new ParticipantHistory();
     let doc,
         cursor = 0,
         selected = null,
@@ -147,6 +150,13 @@ export async function initCanvas(ctx) {
             ...ctx,
             readOnly: () => ctx.canvasReadOnly?.() ?? ctx.readOnly?.() ?? false,
             connected: () => !shared.active || shared.connected,
+            drawKind: () => shared.drawKind,
+            onDrawExit: () => {
+                if (!shared.drawKind) return;
+                shared.drawKind = null;
+                ctx.selectTool('select');
+                ctx.refreshDrawToolbar?.();
+            },
             onRoadDeleted: identity => {
                 if (ctx.tool() === 'select' && selection.selectedId === `road:${identity}`) selection.deselect();
             },
@@ -159,6 +169,40 @@ export async function initCanvas(ctx) {
             return result;
         },
     );
+    shared.canStartDraw = () => !curve.hasPreview && !inputs.hasPreview && !objectSelection.hasPreview && !pull.active && !drag;
+    // A toolbar switch is not consent to discard an unfinished curve.
+    shared.leaveDraw = () => {
+        if (!shared.drawKind) return true;
+        if (!shared.canStartDraw()) {
+            say('Apply or cancel the current Draw draft before switching tools.');
+            return false;
+        }
+        shared.drawKind = null;
+        shared.resetPaint();
+        return true;
+    };
+    function beginDraw(kind, start) {
+        if (!shared.canStartDraw() || ctx.canvasReadOnly?.() || (shared.active && !shared.connected)) {
+            say('Apply or cancel the current edit, or reconnect to a writable map.');
+            return false;
+        }
+        ctx.selectTool('paint', true);
+        selection.clear();
+        objectSelection.clear();
+        shared.drawKind = kind;
+        start();
+        ctx.refreshDrawToolbar?.();
+        return true;
+    }
+    shared.startDesignCurve = (kind, layerId, profile) => beginDraw(kind, () => curve.startDesign(kind, layerId, profile));
+    shared.startShapeCurve = () => beginDraw('shape', () => curve.startShape());
+    shared.editDesignCurve = (id, profile) => {
+        const record = ctx.area().paintCurves.find(c => c.id === id);
+        if (!record?.authoringOnly) return false;
+        const l = curveLayer(ctx.area(), record);
+        if (!l.visible || l.locked) return false;
+        return beginDraw(record.featureKind, () => curve.editDesign(id, profile));
+    };
     const selection = selectSpines(ctx, [
         () => (objectSelection.active() ? [] : roadSpines(ctx, curve)()),
         () => (objectSelection.active() ? [] : waterHandles(ctx)()),
@@ -171,8 +215,11 @@ export async function initCanvas(ctx) {
             // Use the same session originals and exact document as the host
             // command path, not an independently reloaded preview catalogue.
             selectionObjects: () => {
-                if (shared.active && doc) return doc.area === ctx.area() ? doc.objects() : [];
-                return new CanvasDocument(ctx.area(), ctx.thingsTool.originals).objects();
+                if (shared.active && doc)
+                    return doc.area === ctx.area() ? doc.objects().filter(o => identityEditable(ctx.area(), o.identity)) : [];
+                return new CanvasDocument(ctx.area(), ctx.thingsTool.originals)
+                    .objects()
+                    .filter(o => identityEditable(ctx.area(), o.identity));
             },
             clearLineSelection: identity => {
                 if (selected === identity) {
@@ -212,6 +259,22 @@ export async function initCanvas(ctx) {
         },
     );
     shared.selectObjectMenu = identity => objectSelection.menuFor(identity);
+    shared.selectSplineMenu = (x, y) => {
+        if (shared.drawKind || objectSelection.active()) return [];
+        return selection.contextItems(
+            { clientX: x, clientY: y },
+            () =>
+                !shared.drawKind &&
+                !objectSelection.active() &&
+                !(ctx.canvasReadOnly?.() ?? ctx.readOnly?.()) &&
+                (!shared.active || (shared.connected && !lostHost)) &&
+                !switchingMap &&
+                !drag &&
+                !curve.hasPreview &&
+                !objectSelection.hasPreview,
+            () => objectSelection.pickLine(null),
+        );
+    };
     shared.refreshSelection = () => {
         if (objectSelection.active()) selection.clear();
         selection.refresh();
@@ -231,8 +294,15 @@ export async function initCanvas(ctx) {
         if (!curve.awaiting) return ctx.tool() === 'select' ? selection.deselect() : closeCurve();
     };
     const chooseCurve = $('paintCurveList').onchange;
-    $('paintCurveList').onchange = () =>
-        ctx.tool() === 'select' && !curve.awaiting ? selection.select(`road:${$('paintCurveList').value}`) : chooseCurve();
+    $('paintCurveList').onchange = () => {
+        const list = $('paintCurveList');
+        if (ctx.tool() === 'select' && !curve.awaiting) return selection.select(`road:${list.value}`);
+        if (shared.drawKind && list.value && shared.canStartDraw()) {
+            const record = ctx.area().paintCurves.find(c => c.id === list.value);
+            if (record?.authoringOnly) return shared.editDesignCurve(record.id, record.profile);
+        }
+        return chooseCurve();
+    };
     shared.paintTextureChanged = curve.selectMaterial;
     shared.resetPaint = () => {
         inputs.resetPaint();
@@ -574,6 +644,7 @@ export async function initCanvas(ctx) {
                     rememberMap(a);
                     await ctx.thingsTool.loadOriginals();
                     doc = new CanvasDocument(a, ctx.thingsTool.originals);
+                    history.clear();
                     result.patch = { replacement: a.toJSON({ exactObjects: true }), originals: ctx.thingsTool.originals };
                     result.camera = { position: ctx.view.camera.position.toArray(), target: ctx.view.controls.target.toArray() };
                     delete result.replacement;
@@ -585,7 +656,7 @@ export async function initCanvas(ctx) {
                 }
             } else if (Object.hasOwn(c, 'legacyPurge')) {
                 const source = await purgeSource(c);
-                result = doc.apply(c, source);
+                result = history.run(doc, input.contributor, c, source);
             } else {
                 if (c.type === 'brush' && (c.conversion || ['pullRoad', 'pullStream'].includes(c.tool)) && c.revision !== shared.revision)
                     throw new Error('The map changed; check the current ground and submit the edit again');
@@ -602,7 +673,12 @@ export async function initCanvas(ctx) {
                     throw new Error('Unknown entrance rock texture');
                 // Resolve model geometry before the undo boundary. Unknown models
                 // fail without leaving a half-created object or a consumed ID.
-                if ((c.type === 'create' && c.kind === 'object') || (c.type === 'edit' && c.identity.startsWith('object:'))) {
+                if (
+                    (c.type === 'create' && c.kind === 'object') ||
+                    (c.type === 'edit' &&
+                        c.identity.startsWith('object:') &&
+                        ['model', 'x', 'y', 'z', 'bearing', 'scale'].some(k => k in c.properties))
+                ) {
                     const base = c.type === 'edit' ? doc.find(c.identity) : {};
                     const o = { ...base, ...c.properties };
                     if (o.model) {
@@ -616,7 +692,7 @@ export async function initCanvas(ctx) {
                     }
                 }
                 if (c.type === 'scatter' && c.action === 'add') for (const model of c.models || []) await models.flat(model.model);
-                result = doc.apply(c);
+                result = history.run(doc, input.contributor, c);
             }
             if (c.type === 'presence' && (!input.area || input.area === ctx.area().name)) {
                 result.host = input.contributor === shared.contributor;
@@ -653,6 +729,7 @@ export async function initCanvas(ctx) {
             showResult(input, result);
         } catch (err) {
             result = { changed: false, error: err.message };
+            if (input.contributor === shared.contributor) say(result.error);
         }
         const patch = result.patch;
         delete result.patch;
@@ -819,6 +896,7 @@ export async function initCanvas(ctx) {
         followOptions = '';
         updateViewChoice();
         cursor = 0;
+        history.clear();
         lineCommands.clear();
         chatLast = 0;
         chatUnread = 0;
@@ -1008,7 +1086,19 @@ export async function initCanvas(ctx) {
         'keydown',
         e => {
             const localRoadDelete = ctx.tool() === 'paint' && bindings.is('selection.delete', e);
-            if ((!shared.active && ctx.tool() !== 'select' && !localRoadDelete) || textFocus(e)) return;
+            if (textFocus(e)) return;
+            if (shared.drawKind) {
+                try {
+                    if (curve.key(e)) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                    }
+                } catch (err) {
+                    say(err.message);
+                }
+                return;
+            }
+            if (!shared.active && ctx.tool() !== 'select' && !curve.active && !localRoadDelete) return;
             try {
                 if (
                     objectSelection.key(e) ||
@@ -1038,9 +1128,14 @@ export async function initCanvas(ctx) {
     canvas.addEventListener(
         'dblclick',
         e => {
-            if ((!shared.active && ctx.tool() !== 'select') || (shared.active && !shared.connected) || e.button !== 0) return;
+            if (
+                (!shared.active && ctx.tool() !== 'select' && !curve.active && !shared.drawKind) ||
+                (shared.active && !shared.connected) ||
+                e.button !== 0
+            )
+                return;
             try {
-                if (curve.doubleClick(e) || ctx.tool() === 'select') stop(e);
+                if (curve.doubleClick(e) || ctx.tool() === 'select' || shared.drawKind) stop(e);
             } catch (err) {
                 say(err.message);
             }
@@ -1050,7 +1145,25 @@ export async function initCanvas(ctx) {
     canvas.addEventListener(
         'pointerdown',
         e => {
-            if ((!shared.active && ctx.tool() !== 'select') || e.button !== 0) return;
+            // Draw owns primary input even if its curve closes or is blocked.
+            if (shared.drawKind && e.button === 0) {
+                stop(e);
+                if (!curve.active || ctx.canvasReadOnly?.() || (shared.active && !shared.connected)) return;
+                try {
+                    curve.down(e, ctx.view.pick(e.clientX, e.clientY));
+                    canvas.setPointerCapture(e.pointerId);
+                } catch (err) {
+                    curve.release();
+                    say(err.message);
+                }
+                return;
+            }
+            if (
+                (!shared.active && ctx.tool() !== 'select' && !curve.active) ||
+                e.button !== 0 ||
+                (!shared.active && curve.active && (e.altKey || ctx.picking()))
+            )
+                return;
             stop(e);
             if (shared.active && !shared.connected) return;
             if (curve.inserting && !e.altKey && curve.down(e, null)) return;
@@ -1068,6 +1181,7 @@ export async function initCanvas(ctx) {
                     const t = ctx.view.pickThing(e.clientX, e.clientY, true),
                         o = ctx.tool() === 'select' && t != null ? null : ctx.view.pickObject(e.clientX, e.clientY);
                     const identity = o ? `object:${o.id}` : t != null ? (typeof t === 'string' ? `original:${t}` : `thing:${t}`) : null;
+                    if (identity && !identityEditable(ctx.area(), identity)) return;
                     if (identity && ctx.tool() === 'select' && !e.shiftKey) objectSelection.pickLine(identity);
                     if (identity && !shared.active) {
                         if (o) selectObject(o);
@@ -1098,7 +1212,18 @@ export async function initCanvas(ctx) {
     canvas.addEventListener(
         'pointermove',
         e => {
-            if (!shared.active && ctx.tool() !== 'select') return;
+            if (shared.drawKind) {
+                if (curve.active && !ctx.canvasReadOnly?.() && (!shared.active || shared.connected)) {
+                    try {
+                        curve.move(e, ctx.view.pick(e.clientX, e.clientY));
+                    } catch (err) {
+                        say(err.message);
+                    }
+                }
+                if (e.buttons & 1) stop(e);
+                return;
+            }
+            if (!shared.active && ctx.tool() !== 'select' && !curve.active) return;
             selectPointer(e);
             if (objectSelection.move(e)) {
                 stop(e);
@@ -1121,11 +1246,23 @@ export async function initCanvas(ctx) {
         true,
     );
     function end(e) {
+        if (shared.drawKind && (e.type !== 'pointerup' || e.button === 0)) {
+            try {
+                if (curve.dragging && e.type === 'pointerup' && !ctx.canvasReadOnly?.() && (!shared.active || shared.connected))
+                    curve.move(e, ctx.view.pick(e.clientX, e.clientY));
+            } catch (err) {
+                say(err.message);
+            } finally {
+                curve.release();
+                stop(e);
+            }
+            return;
+        }
         if (inputs.timedDragging) {
             if (inputs.endTimedPointer(e)) stop(e);
             return;
         }
-        if (!shared.active && ctx.tool() !== 'select') return;
+        if (!shared.active && ctx.tool() !== 'select' && !curve.active) return;
         if (e.type === 'pointerup' && e.button !== 0) return;
         selectPointer(e, true);
         if (objectSelection.up(e)) {

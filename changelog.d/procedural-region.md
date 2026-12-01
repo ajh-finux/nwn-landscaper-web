@@ -1,0 +1,1 @@
+- Assemble converted areas into a deterministic [regional document](../procedural/REGION.md), using explicit manifest coordinates, physical elevation datums, source hashes and unconverted placeholders. Existing terrain seams remain reported and unchanged.

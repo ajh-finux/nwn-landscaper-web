@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Compact layer panel DOM regression</title>
+    <link rel="stylesheet" href="../css/authoring-layers.css">
+</head>
+<body>
+    <div id="panel"></div>
+    <button id="outside">Outside</button>
+    <pre id="result">Running</pre>
+    <script type="module">
+        import { mountLayerPanel } from '../js/layer-panel.js';
+        import { createAuthoringLayers, applyLayerOperation, orderedLayers } from '../js/authoring-layers.js';
+
+        const assert = (ok, message) => { if (!ok) throw new Error(message); };
+        const panelRoot = document.getElementById('panel');
+        const result = document.getElementById('result');
+        let state = createAuthoringLayers(), active = 'roads', rejected = false;
+        const commands = [];
+        const panel = mountLayerPanel(panelRoot, {
+            getState: () => state,
+            getActive: () => active,
+            onActive: id => { active = id; },
+            onOperation: op => {
+                commands.push(op);
+                if (!rejected) state = applyLayerOperation(state, op).state;
+            },
+        });
+        const find = label => panelRoot.querySelector('[aria-label="' + label + '"]');
+        const row = id => panelRoot.querySelector('[data-layer-id="' + id + '"]');
+        const ids = () => orderedLayers(state).map(l => l.id).join(',');
+        const click = label => find(label).click();
+        const key = (target, name) => target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+        const dragEvent = (target, type, dataTransfer, clientY = 0) =>
+            target.dispatchEvent(new DragEvent(type, { dataTransfer, clientY, bubbles: true, cancelable: true }));
+        try {
+            assert(panelRoot.querySelectorAll('.layer-row').length === 4, 'Four compact rows');
+            assert(!panelRoot.querySelector('.layer-settings'), 'Settings initially closed');
+            click('Settings for Roads');
+            assert(find('Rename Roads') && find('Roads opacity'), 'Gear initializes real inputs');
+            click('Settings for Streams');
+            assert(panelRoot.querySelectorAll('.layer-settings').length === 1 && find('Rename Streams'), 'Only one gear panel');
+            document.getElementById('outside').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            assert(!panelRoot.querySelector('.layer-settings'), 'Outside dismissal');
+            click('Settings for Roads');
+            key(find('Rename Roads'), 'Escape');
+            assert(!panelRoot.querySelector('.layer-settings'), 'Escape dismissal');
+            click('Settings for Roads');
+            const rename = find('Rename Roads');
+            rename.value = 'Tracks';
+            rename.dispatchEvent(new Event('change', { bubbles: true }));
+            assert(find('Rename Tracks') && state.layers.find(l => l.id === 'roads').name === 'Tracks', 'Rename through settings');
+
+            // Programmatic value assignment does not produce a trusted change
+            // event. Bridge a real focus/blur to change to reproduce the native
+            // typed-rename path, including the synchronous refresh in dismissal.
+            const dirtyRename = (name, value) => {
+                const input = find('Rename ' + name);
+                input.focus();
+                assert(document.activeElement === input, 'Rename actually focused');
+                input.value = value;
+                input.addEventListener('blur', () => input.dispatchEvent(new Event('change', { bubbles: true })), { once: true });
+            };
+            const errors = [];
+            const captureError = event => errors.push(event.error ?? event.message);
+            window.addEventListener('error', captureError);
+            const beforeDismiss = commands.length;
+            dirtyRename('Tracks', 'Paths');
+            row('objects').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            assert(errors.length === 0, 'No exception during reentrant outside dismissal');
+            assert(commands.length === beforeDismiss + 1 && state.layers.find(l => l.id === 'roads').name === 'Paths', 'Blur commits rename once');
+            assert(!panelRoot.querySelector('.layer-settings'), 'Outside dismissal stays closed after refresh');
+            assert(find('Settings for Paths').getAttribute('aria-expanded') === 'false', 'Refreshed gear is closed');
+            click('Settings for Paths');
+            dirtyRename('Paths', 'Tracks');
+            const pressedGear = find('Settings for Streams');
+            const focusedRename = document.activeElement;
+            // Synthetic pointer events have no native focus default. Model
+            // that default explicitly if pointerdown was not cancelled, and
+            // deliver click only if the original pressed node survives.
+            const down = new PointerEvent('pointerdown', { button: 0, pointerType: 'mouse', bubbles: true, cancelable: true });
+            if (pressedGear.dispatchEvent(down)) pressedGear.focus();
+            assert(down.defaultPrevented, 'Dirty rename suppresses gear pointerdown focus');
+            assert(pressedGear.isConnected && document.activeElement === focusedRename, 'Pressed gear survives until click');
+            assert(commands.length === beforeDismiss + 1, 'No early rename or refresh on gear pointerdown');
+            pressedGear.dispatchEvent(new PointerEvent('pointerup', { button: 0, pointerType: 'mouse', bubbles: true }));
+            if (pressedGear.isConnected) pressedGear.click();
+            assert(errors.length === 0, 'No exception during reentrant gear switch');
+            assert(commands.length === beforeDismiss + 2 && state.layers.find(l => l.id === 'roads').name === 'Tracks', 'Gear switch commits rename once');
+            assert(panelRoot.querySelectorAll('.layer-settings').length === 1 && find('Rename Streams'), 'One pointer click opens the current row');
+            assert(document.activeElement === find('Settings for Streams'), 'Replacement gear receives focus');
+            key(find('Rename Streams'), 'Escape');
+            assert(!panelRoot.querySelector('.layer-settings'), 'Escape still closes settings');
+            assert(document.activeElement === find('Settings for Streams'), 'Escape restores gear focus');
+            window.removeEventListener('error', captureError);
+            const before = commands.length;
+            const transfer = new DataTransfer();
+            dragEvent(find('Reorder Tracks'), 'dragstart', transfer);
+            const target = row('objects');
+            const y = target.getBoundingClientRect().bottom - 1;
+            dragEvent(target, 'dragover', transfer, y);
+            assert(target.dataset.insertion === 'after' && commands.length === before, 'Insertion preview only');
+            dragEvent(target, 'drop', transfer, y);
+            assert(ids() === 'base,water,objects,roads' && commands.length === before + 1, 'One atomic drop');
+            assert(active === 'roads', 'Active ID stable');
+            key(find('Reorder Tracks'), 'ArrowUp');
+            assert(ids() === 'base,water,roads,objects' && commands.length === before + 2, 'Keyboard uses same move');
+            const cancelled = new DataTransfer();
+            dragEvent(find('Reorder Tracks'), 'dragstart', cancelled);
+            dragEvent(find('Reorder Tracks'), 'dragend', cancelled);
+            assert(commands.length === before + 2, 'Cancelled drag unchanged');
+            const noop = new DataTransfer();
+            dragEvent(find('Reorder Tracks'), 'dragstart', noop);
+            const self = row('roads');
+            dragEvent(self, 'drop', noop, self.getBoundingClientRect().top + 1);
+            assert(commands.length === before + 2, 'No-op drop unchanged');
+            rejected = true;
+            key(find('Reorder Tracks'), 'ArrowUp');
+            assert(ids() === 'base,water,roads,objects', 'Rejected operation leaves order');
+            panel.refresh();
+            assert(panelRoot.querySelector('[role="alert"]').textContent.includes('rejected'), 'Persistent rejection alert');
+            rejected = false;
+            click('Lock Tracks');
+            assert(find('Reorder Tracks').disabled && !find('Reorder Tracks').draggable, 'Locked grip disabled');
+            click('Settings for Tracks');
+            assert(find('Rename Tracks').disabled && find('Remove Tracks').disabled, 'Locked settings constraints');
+            panel.destroy();
+            assert(!panelRoot.children.length, 'Panel teardown');
+            result.textContent = 'PASS';
+            document.body.dataset.result = 'pass';
+        } catch (error) {
+            result.textContent = 'FAIL: ' + error.stack;
+            document.body.dataset.result = 'fail';
+            throw error;
+        }
+    </script>
+</body>
+</html>

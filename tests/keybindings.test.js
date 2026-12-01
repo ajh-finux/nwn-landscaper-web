@@ -160,22 +160,28 @@ test('configured Ctrl selection commands work in Things while unrelated modifier
     const previous = bindings.serialize();
     t.after(() => bindings.load(previous));
     bindings.apply({ 'selection.left': ['Ctrl+j'] });
-    const item = { bearing: 0 };
-    let changes = 0,
-        steps = 0;
+    const { Area } = await import('../js/area.js');
+    const area = Area.create('keys', 3, 'flat');
+    const item = { id: 7, kind: 'waypoint', x: 5, y: 5, bearing: 0 };
+    area.things = [item];
+    area.nextThingId = 8;
+    let changes = 0;
     const tool = {
         transformer: { active: false },
         selected: () => item,
         selectedKey: null,
         draft: null,
-        area: () => ({ beginStroke: () => steps++ }),
+        area: () => area,
         changed: () => changes++,
     };
     assert.equal(ThingsTool.prototype.key.call(tool, event('j', { ctrlKey: true })), true);
     assert.ok(item.bearing > 0);
     assert.equal(changes, 1);
-    assert.equal(steps, 1);
+    assert.equal(area.undoStack.length, 1);
     assert.equal(ThingsTool.prototype.key.call(tool, event('j')), false);
     assert.equal(ThingsTool.prototype.key.call(tool, event('v', { ctrlKey: true })), false);
     assert.equal(changes, 1);
+    assert.equal(area.undoStack.length, 1);
+    assert.equal(area.undo(), true);
+    assert.equal(area.things[0].bearing, 0);
 });

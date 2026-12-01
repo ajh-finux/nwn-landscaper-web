@@ -6,13 +6,16 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { engine } from './browser.js';
+import { engine, stub } from './browser.js';
 
+stub('exportdialog.js');
 const { Area } = await import('../js/area.js');
-const { initExport, sendArea } = await import('../js/export.js');
+const { areaRequest, initExport, sendArea } = await import('../js/export.js');
+const { dialog } = await import('./stubs/exportdialog.js');
 
 let open = null;
 let asked = 0;
+let saves = 0;
 initExport({
     area: () => {
         asked++;
@@ -20,11 +23,15 @@ initExport({
     },
     readOnly: () => false,
     view: { setMarkers() {} },
+    saveSoon: () => saves++,
 });
 
 beforeEach(() => {
     engine.reset();
     asked = 0;
+    saves = 0;
+    dialog.opened.length = 0;
+    dialog.answers.length = 0;
 });
 
 test('an export sends its lists in the body, and only its name and simple settings in the query string', async () => {
@@ -52,6 +59,7 @@ test('an export sends its lists in the body, and only its name and simple settin
     assert.deepEqual(json.water, a.water);
     assert.deepEqual(json.entrances, a.entrances);
     assert.equal(json.atmosphere.preset, 'golden');
+    assert.equal('export' in json, false, 'never chosen: none sent, and the engine takes the defaults');
     for (const key of ['objects', 'things', 'settings']) assert.ok(key in json, key);
 });
 
@@ -165,4 +173,88 @@ test('a cancelled export says so, not that it failed', async () => {
     await clickExport();
     const body = document.getElementById('reportBody');
     assert.match(JSON.stringify(body.children.map(c => c.textContent)), /Export cancelled/);
+});
+
+test('Export asks for the settings first: closing the dialog exports nothing', async () => {
+    open = Area.create('ex', 3, 'flat');
+    dialog.answers.push(null);
+    await clickExport();
+    assert.deepEqual(dialog.opened, [open]);
+    assert.equal(engine.exports.length, 0);
+    assert.equal(engine.log.length, 0, engine.log.join('\n'));
+    assert.equal(open.export, null, 'nothing saved');
+});
+
+test('the settings chosen are saved with the area and sent, and the export measured for next time', async () => {
+    open = Area.create('ex', 3, 'flat');
+    open.atmosphere.ground = 'blended';
+    const s = {
+        ground: 'baked',
+        download: 'smaller',
+        edge: 'none',
+        tiles: 'keep',
+        picture: 1024,
+        trees: 'baked',
+        deep_water: 'walkable',
+        deep_water_surface: 24,
+    };
+    dialog.answers.push(s);
+    engine.routes.set('POST /api/export/job', () => [
+        {
+            job: 3,
+            running: false,
+            progress: { step: 'done' },
+            result: { name: 'ex', routes: { ok: 1, total: 1 }, warnings: [], ground: { hak_bytes: 4321 }, seconds: 7.5 },
+        },
+        202,
+    ]);
+    await clickExport();
+    assert.deepEqual(open.export, s);
+    assert.equal(open.atmosphere.ground, undefined, "the old field gives way to the dialog's");
+    const sent = engine.log.find(l => l.startsWith('POST /api/export/job'));
+    assert.ok(sent, engine.log.join('\n'));
+    const { body } = areaRequest();
+    // (the JSON after the grids: read as bytes, the grids can't hold this text)
+    assert.match(
+        new TextDecoder('latin1').decode(body),
+        /"export":\{"ground":"baked","download":"smaller","edge":"none","tiles":"keep","picture":1024,"trees":"baked","deep_water":"walkable","deep_water_surface":24\}/,
+    );
+    assert.deepEqual(open.lastExport, { hakBytes: 4321, seconds: 7.5, settings: s });
+    assert.ok(saves >= 2, 'saved when chosen and when measured');
+    // Exporting again the same way changes nothing to save before it starts.
+    dialog.answers.push({ ...s });
+    saves = 0;
+    await clickExport();
+    assert.equal(saves, 1, 'only the new measure');
+});
+
+test("an import's band goes only once someone shaped it or placed something on it, and stays unsent through a save", async () => {
+    const a = Area.create('imp', 3, 'flat');
+    a.palette[0] = '@import:imp';
+    a.shadow = null;
+    open = a;
+    // As it came: the area alone, as the import recorded its edge tiles (the engine's keep.rs), and no shadow strength.
+    const { query, body } = areaRequest();
+    let q = new URLSearchParams(query);
+    assert.equal(q.get('halo'), null);
+    assert.equal(q.get('shadow'), null);
+    assert.equal(new Float32Array(body.slice(0, a.heights.byteLength).buffer)[0], a.heights[0]);
+    // An edge sample changed since the fill: still unsent; saved and opened again, still its fill, still unsent.
+    a.heights[0] += 1;
+    open = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+    assert.ok(open.band.first?.from === null, 'read back as its fill');
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), null);
+    // Something standing on the band: it goes.
+    open.objects.push({ id: 1, model: 'tree', x: -5, y: 10, z: 0, baked: true });
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), String(open.band.n));
+    open.objects.pop();
+    // Its ground shaped: it goes, and so through a save.
+    open.band.heights[0] += 2;
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), String(open.band.n));
+    open = Area.fromJSON(JSON.parse(JSON.stringify(open.toJSON())));
+    q = new URLSearchParams(areaRequest().query);
+    assert.equal(q.get('halo'), String(open.band.n));
+    // Not an import: its untouched band goes, as before.
+    open = Area.create('own', 3, 'flat');
+    assert.equal(new URLSearchParams(areaRequest().query).get('halo'), String(open.band.n));
 });

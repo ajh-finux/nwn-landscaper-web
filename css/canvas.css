@@ -63,6 +63,9 @@
 #editorPanels #paintCurveTools label {
     display: block;
 }
+#editorPanels #paintCurveTools [hidden] {
+    display: none;
+}
 #editorPanels #paintCurveTools .curve-actions {
     position: sticky;
     top: 0;

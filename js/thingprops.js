@@ -13,6 +13,8 @@ import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
 import { conversationPicker } from './dialogs.js';
 import { api, json } from './api.js';
+import { edit } from './edits.js';
+import { recordChanges } from './commands.js';
 
 const BOOLEAN = new Set([
     'HasMapNote',
@@ -164,7 +166,7 @@ const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 ThingsTool.prototype.linkTargets = function (self) {
     const a = this.area(),
         tags = new Set(this.moduleLinks?.filter(l => l.area !== a.name).map(l => l.tag));
-    for (const t of a.things) if (t !== self && ['waypoint', 'door'].includes(t.kind) && t.tag) tags.add(t.tag);
+    for (const t of a.things) if (t.id !== self?.id && ['waypoint', 'door'].includes(t.kind) && t.tag) tags.add(t.tag);
     for (const g of this.ghosts()) if (['waypoint', 'door'].includes(g.kind) && g.tag) tags.add(g.tag);
     return [...tags].sort();
 };
@@ -278,9 +280,8 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
         if (type === 'checkbox') i.checked = !!value;
         else i.value = value ?? '';
         i.onchange = () => {
-            this.beginEdit();
             apply(type === 'checkbox' ? i.checked : i.value);
-            this.changed();
+            this.propsChanged();
         };
         return i;
     };
@@ -404,9 +405,8 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 for (const tr of this.lists.traps) sel.add(new Option(`${tr.name}`, String(tr.row)));
                 sel.value = t.fields.TrapType !== undefined ? String(t.fields.TrapType) : '';
                 sel.onchange = () => {
-                    this.beginEdit();
                     setv(sel.value === '' ? undefined : +sel.value);
-                    this.changed();
+                    this.propsChanged();
                 };
                 into(label(f.label), sel);
             } else if (BOOLEAN.has(f.label)) {
@@ -426,9 +426,8 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 const v = t.fields[f.label];
                 sel.value = v === undefined || v === '' ? (original ? '0' : '') : v ? '1' : '0';
                 sel.onchange = () => {
-                    this.beginEdit();
                     setv(sel.value === '' ? undefined : +sel.value);
-                    this.changed();
+                    this.propsChanged();
                 };
                 into(label(f.label), sel);
             } else if ('bifwdh'.includes(f.type))
@@ -475,7 +474,7 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
     vh.textContent = 'Local variables';
     box.appendChild(vh);
     t.vars ??= [];
-    renderVars(box, t.vars, { before: () => this.beginEdit(), after: () => this.changed(), keep: String(t.id) });
+    renderVars(box, t.vars, { after: () => this.propsChanged(), keep: String(t.id) });
 };
 
 /** Draws the properties panel again for what is selected; in someone else's workspace (read-only) with every control off,
@@ -492,6 +491,8 @@ ThingsTool.prototype.drawProps = function () {
         t = this.active ? this.selected() : null;
     const g = this.active && this.selectedKey ? this.originals.find(x => x.key === this.selectedKey) : null;
     if (g) {
+        this.workThing = null;
+        if (this.workShared?.identity !== `original:${g.key}`) this.workShared = null;
         box.hidden = false;
         $('thingDelete').hidden = true;
         // Typing in a field must not be torn down by the redraw its own change causes.
@@ -516,13 +517,11 @@ ThingsTool.prototype.drawProps = function () {
             back.type = 'button';
             back.textContent = 'Put it back where it was';
             back.onclick = () => {
-                const a = this.area();
                 if (shared.active) {
                     shared.command({ type: 'revert', identity: `original:${g.key}`, part: 'movement' });
                     return;
                 }
-                a.beginStroke();
-                delete a.originals.moved[g.key];
+                edit(this.area(), { type: 'set', changes: [{ path: ['originals', 'moved', g.key] }] });
                 this.changed();
             };
             box.appendChild(back);
@@ -539,14 +538,12 @@ ThingsTool.prototype.drawProps = function () {
             reset.type = 'button';
             reset.textContent = 'Put its properties back';
             reset.onclick = () => {
-                const a = this.area();
                 if (shared.active) {
                     shared.command({ type: 'revert', identity: `original:${g.key}`, part: 'properties' });
                     return;
                 }
-                a.beginStroke();
                 this.workOrig = null;
-                delete a.originals.edited[g.key];
+                edit(this.area(), { type: 'set', changes: [{ path: ['originals', 'edited', g.key] }] });
                 this.changed();
             };
             box.appendChild(reset);
@@ -558,16 +555,35 @@ ThingsTool.prototype.drawProps = function () {
     // (nothing selected: no original's form is being worked on either, so a change can't write one into another area)
     if (!t) {
         this.workOrig = null;
+        this.workThing = null;
+        this.workShared = null;
         return;
     }
     // Typing in a field must not be torn down by the redraw its own change causes.
     if (box.contains(document.activeElement) && document.activeElement.dataset.keep === String(t.id)) return;
     box.textContent = '';
     this.workOrig = null;
-    const k = this.kindOf(t);
-    const target = shared.active ? structuredClone(t) : t;
-    if (shared.active) this.workShared = { identity: `thing:${t.id}`, t: target, base: structuredClone(target) };
-    this.propsForm(box, target, k, false);
+    this.workShared = null;
+    // The form edits a copy; each change is an edit of the fields it changed (propsChanged).
+    const copy = structuredClone(t);
+    this.workThing = { id: t.id, from: structuredClone(t), t: copy };
+    if (shared.active) this.workShared = { identity: `thing:${t.id}`, t: copy, base: structuredClone(copy) };
+    this.propsForm(box, copy, this.kindOf(copy), false);
+};
+
+/** A change made in the properties panel, as one edit: the original's (what differs from what it had), or the fields of the
+ *  thing's copy that the panel changed since its last edit. */
+ThingsTool.prototype.propsChanged = function () {
+    if (shared.active) return this.changed();
+    if (this.ctx.readOnly()) return;
+    const a = this.area();
+    if (this.workOrig) edit(a, this.originalCommand());
+    else if (this.workThing && a.things.some(x => x.id === this.workThing.id)) {
+        const w = this.workThing;
+        edit(a, { type: 'set', changes: recordChanges(['things', { id: w.id }], w.from, w.t) });
+        w.from = structuredClone(w.t);
+    }
+    this.changed();
 };
 
 /** What a container, creature or store holds, or what an encounter spawns: the list the blueprint has to start from, changed
@@ -613,11 +629,10 @@ ThingsTool.prototype.contentsSection = function (box, t, original = false) {
         return;
     }
     const edit = fn => {
-        this.beginEdit();
         const next = (mine ?? (encounter ? base?.creatures : base?.items) ?? []).map(i => ({ ...i }));
         fn(next);
         t[field] = next;
-        this.changed();
+        this.propsChanged();
     };
     const rows = document.createElement('div');
     rows.className = 'stock';
@@ -702,9 +717,8 @@ ThingsTool.prototype.contentsSection = function (box, t, original = false) {
             textContent: original ? 'Put its contents back' : "Use the blueprint's",
         });
         back.onclick = () => {
-            this.beginEdit();
             delete t[field];
-            this.changed();
+            this.propsChanged();
         };
         d.appendChild(back);
     }
@@ -741,11 +755,10 @@ ThingsTool.prototype.equipmentSection = function (box, t, original = false) {
     const list = mine ?? base?.equipment ?? [];
     sum.textContent = `Worn and wielded (${base || mine ? list.length : '…'})${mine ? ' · changed' : ''}`;
     const edit = fn => {
-        this.beginEdit();
         const next = (mine ?? base?.equipment ?? []).map(i => ({ ...i }));
         fn(next);
         t.equipment = next;
-        this.changed();
+        this.propsChanged();
     };
     const rows = document.createElement('div');
     rows.className = 'stock';
@@ -822,9 +835,8 @@ ThingsTool.prototype.equipmentSection = function (box, t, original = false) {
             textContent: original ? 'Put its gear back' : "Use the blueprint's",
         });
         back.onclick = () => {
-            this.beginEdit();
             delete t.equipment;
-            this.changed();
+            this.propsChanged();
         };
         d.appendChild(back);
     }
@@ -890,11 +902,10 @@ ThingsTool.prototype.destinationPicker = function (t, _input) {
     };
     wps.onchange = () => {
         if (!wps.value) return;
-        this.beginEdit();
         t.fields ??= {};
         t.fields.LinkedTo = wps.value;
         t.fields.LinkedToFlags = 2;
-        this.changed();
+        this.propsChanged();
         this.renderProps();
     };
     return d;

@@ -1,0 +1,1 @@
+Main 3D editor: add participant-local layer selection, canonical authoring metadata and host-authoritative undoable layer operations; support non-destructive road, stream, forest-edge and cliff design splines and independently transformed scoped reference images. Prototype linework only; no automatic terrain bake.

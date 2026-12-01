@@ -45,6 +45,7 @@ const HEADER_FIELDS = [
     'tilesY',
     'palette',
     'atmosphere',
+    'export',
     'water',
     'shadow',
     'entrances',
@@ -188,6 +189,8 @@ export class CanvasArea extends Area {
         if (this.groups.length || this.paintCurves.length)
             throw new Error('Multi-area canvas piece metadata cannot yet preserve Finux groups or editable curves.');
         const o = Object.fromEntries(HEADER_FIELDS.map(f => [f, this[f]]));
+        // (none set: no key, so a canvas saved before the Export dialog reads the same to publish)
+        if (o.export == null) delete o.export;
         o.lights = this.lightsForExport();
         const prefix = this.canvas.tagPrefix ? { tagPrefix: this.canvas.tagPrefix } : {};
         return {

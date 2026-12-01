@@ -18,7 +18,8 @@ import { keepCanvas, saveCanvas } from './canvassave.js';
 export { loadCopies } from './copies.js';
 
 /** What app.js gives this file (initSave): `area()`, `me()`, `readOnly()`, `open(name)`, which opens area `name` from the
- *  engine as Open does, and `blank()`, which shows a new blank area (the one the page starts with when none was open). */
+ *  engine as Open does, `blank()`, which shows a new blank area (the one the page starts with when none was open), and
+ *  `live(a)`, whether area `a` is shared live (its session saves it: no autosave). */
 let ctx = null;
 
 let saveTimer = null;
@@ -55,6 +56,11 @@ export function saveSoon() {
     // Looking at someone else's workspace: nothing is saved (not into yours either).
     if (shared.active ? !shared.host || !shared.connected : ctx.readOnly()) return;
     const a = ctx.area();
+    // Shared live: the session saves it (share.js).
+    if (ctx.live?.(a)) {
+        checkSoon();
+        return;
+    }
     if (pending && pending !== a) flushSave();
     clearTimeout(saveTimer);
     pending = a;
@@ -132,6 +138,12 @@ export function openCopy(name) {
 /** Notes that area `name` is open, so the next start opens it (not while looking at someone else's workspace). */
 export function noteOpen(name) {
     if (shared.active ? shared.host : !ctx.readOnly()) store.set(currentKey(), name);
+}
+
+/** Notes area `name` of one's own workspace as the one to open at the next start, from a page that can't save (one that
+ *  edits someone's area by invite, about to go back to one's own). */
+export function rememberOpen(name) {
+    store.set(currentKey(), name);
 }
 
 /** The area this user last had open in this browser (its name), or null. */
@@ -256,6 +268,12 @@ async function writeArea(a, also = '') {
         }
     } catch (err) {
         if (err.status === 409 && also) throw err;
+        // (Someone shares it live: the session saves it. This tab's change stays in this browser.)
+        if (err.status === 409 && err.live) {
+            await keepInBrowser(a, json);
+            say(`${a.name} is being edited live: Share live to join, or open it again.`);
+            return;
+        }
         if (err.status === 409) return replaced(a, json, err.moved);
         if (await keepInBrowser(a, json))
             say(
@@ -359,11 +377,20 @@ async function putArea(name, text, also = '', base = engineVersion.get(name)) {
     });
     if (!res.ok) {
         const body = await json(res.clone());
-        throw Object.assign(new Error(await failure(res)), { status: res.status, moved: body.moved ? { saved: body.saved } : undefined });
+        throw Object.assign(new Error(await failure(res)), {
+            status: res.status,
+            moved: body.moved ? { saved: body.saved } : undefined,
+            live: !!body.live,
+        });
     }
     const answer = await json(res);
     if (answer.saved) engineSaved.set(name, answer.saved);
     if (answer.version) engineVersion.set(name, answer.version);
+}
+
+/** The engine saved area `name` as `version` some other way (a live session's save, share.js): the next save starts from it. */
+export function noteVersion(name, version) {
+    if (version) engineVersion.set(name, version);
 }
 
 /** Areas kept in this browser (before landscaper saved to disk, or when a save failed) go to landscaper, then leave the
@@ -409,6 +436,9 @@ async function settleCopy(name, there) {
             dropCopy(name);
             return true;
         } catch (err) {
+            // (Shared live meanwhile, maybe from another tab of this browser: the session saves it, so the copy waits for the
+            // next start, unasked.)
+            if (err.live) return false;
             // (refused as another area of that name: asked below)
             if (err.status !== 409) {
                 console.warn(`couldn't move ${name} to disk`, err);
@@ -419,6 +449,11 @@ async function settleCopy(name, there) {
     // The same area as the engine's (its save got there, but the page closed before hearing so): nothing to move or ask.
     if (await sameAsEngine(name)) {
         dropCopy(name);
+        return false;
+    }
+    // (Shared live, maybe from another tab of this browser: neither copy can be saved over the session's meanwhile.)
+    if (await liveNow(name)) {
+        say(`${name} is being edited live: this browser's copy of it waits for the next start.`);
         return false;
     }
     const answer = await ask({
@@ -435,6 +470,16 @@ async function settleCopy(name, there) {
         return answer;
     } catch (err) {
         console.warn(`couldn't move ${name} to disk`, err);
+        return false;
+    }
+}
+
+/** Whether others edit area `name` live (its live session saves it). */
+async function liveNow(name) {
+    try {
+        const res = await api(`/api/session?area=${encodeURIComponent(name)}`);
+        return res.ok && !!(await json(res)).active;
+    } catch {
         return false;
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
+import { curveLayer } from './authoring-tools.js';
 import { bindings, textFocus } from './keybindings.js';
 import * as THREE from 'three';
 import { SPACING } from './area.js';
@@ -11,36 +12,59 @@ import { $, say } from './dom.js';
 // the list here small lets another genuine spine join without changing picking.
 export function roadSpines(ctx, editor) {
     return () =>
-        ctx.area().paintCurves.map((curve, index) => {
-            const closed = !!(curve.fill || curve.closed);
-            const lines = [closed ? filledOutline(ctx.area(), curve.anchors) : sampleCurve(curve.anchors, 0.625, ctx.area())],
-                markers = [...curve.anchors];
-            for (let i = 0; i < curve.anchors.length; i++) {
-                const h = handles(curve.anchors, i, closed);
-                for (const part of ['incoming', 'outgoing']) {
-                    if (!closed && (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1)) continue;
-                    // Vector2.height aliases its y coordinate; overlay points use
-                    // height only for an explicit elevation, as water seeds do.
-                    const point = { x: h[part].x, y: h[part].y };
-                    lines.push([curve.anchors[i], point]);
-                    markers.push(point);
+        ctx
+            .area()
+            .paintCurves.filter(c => curveLayer(ctx.area(), c).visible && !curveLayer(ctx.area(), c).locked)
+            .map((curve, index) => {
+                const area = ctx.area(),
+                    version = curve.version,
+                    closed = !!(curve.fill || curve.closed);
+                const lines = [closed ? filledOutline(ctx.area(), curve.anchors) : sampleCurve(curve.anchors, 0.625, ctx.area())],
+                    markers = [...curve.anchors];
+                for (let i = 0; i < curve.anchors.length; i++) {
+                    const h = handles(curve.anchors, i, closed);
+                    for (const part of ['incoming', 'outgoing']) {
+                        if (!closed && (part === 'incoming' ? i === 0 : i === curve.anchors.length - 1)) continue;
+                        // Vector2.height aliases its y coordinate; overlay points use
+                        // height only for an explicit elevation, as water seeds do.
+                        const point = { x: h[part].x, y: h[part].y };
+                        lines.push([curve.anchors[i], point]);
+                        markers.push(point);
+                    }
                 }
-            }
-            return {
-                id: `road:${curve.id}`,
-                label: curve.name || `${curve.fill ? 'Shape' : curve.closed ? 'Outline' : 'Road'} ${index + 1}`,
-                lines,
-                markers,
-                editable: true,
-                hit: e => editor.hit(e),
-                activate: () => editor.open(curve.id),
-                clear: () => editor.reset(),
-            };
-        });
+                return {
+                    id: `road:${curve.id}`,
+                    label:
+                        curve.name ||
+                        (curve.authoringOnly ? curve.featureKind + ' ' + (index + 1) : '') ||
+                        `${curve.fill ? 'Shape' : curve.closed ? 'Outline' : 'Road'} ${index + 1}`,
+                    lines,
+                    markers,
+                    editable: true,
+                    contextCurrent: () => {
+                        if (ctx.area() !== area) return false;
+                        const current = area.paintCurves.find(c => c.id === curve.id);
+                        if (!current || current.version !== version) return false;
+                        const layer = curveLayer(area, current);
+                        return layer.visible && !layer.locked;
+                    },
+                    remove: () => editor.removeSaved(),
+                    hit: e => editor.hit(e),
+                    activate: () => editor.open(curve.id),
+                    clear: () => editor.reset(),
+                };
+            });
 }
 export function waterHandles(ctx) {
-    return () =>
-        ctx.area().water.map((body, index) => {
+    return () => {
+        const area = ctx.area();
+        // Generated stream and lake patches are implementation details of the saved spline.
+        // Keep the spline or outline selectable through roadSpines, even when its layer is hidden or locked.
+        const ownedWater = new Set(
+            area.paintCurves.filter(c => c.authoringOnly && ['stream', 'lake'].includes(c.generation?.kind)).map(c => c.id),
+        );
+        return area.water.flatMap((body, index) => {
+            if (ownedWater.has(body.authoringCurveId)) return [];
             const point = { x: body.i * SPACING, y: body.j * SPACING, height: body.level + 0.18 },
                 lines = [];
             if (body.bounds) {
@@ -55,22 +79,25 @@ export function waterHandles(ctx) {
                     ].map(([i, j]) => ({ x: i * SPACING, y: j * SPACING, height: body.level + 0.18 })),
                 );
             }
-            return {
-                id: `water:${body.i}:${body.j}:${body.bounds?.join(',') ?? ''}`,
-                label: `Water ${index + 1}`,
-                lines,
-                markers: [point],
-                activate() {
-                    $('selectionWater').hidden = false;
-                    $('selectionWaterInfo').textContent =
-                        `Seed ${point.x.toFixed(2)}, ${point.y.toFixed(2)} m · Level ${body.level.toFixed(2)} m${body.bounds ? ' · Imported flood bounds shown' : ''}`;
-                    $('selectionWaterEdit').onclick = () => ctx.selectTool('water');
+            return [
+                {
+                    id: `water:${body.i}:${body.j}:${body.bounds?.join(',') ?? ''}`,
+                    label: `Water ${index + 1}`,
+                    lines,
+                    markers: [point],
+                    activate() {
+                        $('selectionWater').hidden = false;
+                        $('selectionWaterInfo').textContent =
+                            `Seed ${point.x.toFixed(2)}, ${point.y.toFixed(2)} m · Level ${body.level.toFixed(2)} m${body.bounds ? ' · Imported flood bounds shown' : ''}`;
+                        $('selectionWaterEdit').onclick = () => ctx.selectTool('water');
+                    },
+                    clear() {
+                        $('selectionWater').hidden = true;
+                    },
                 },
-                clear() {
-                    $('selectionWater').hidden = true;
-                },
-            };
+            ];
         });
+    };
 }
 export function selectSpines(ctx, providers) {
     const group = new THREE.Group(),
@@ -134,7 +161,7 @@ export function selectSpines(ctx, providers) {
         $('selectionSummary').textContent =
             `${entries.length} editable curves or water bodies. ${selected ? (entries.find(e => e.id === selected)?.label ?? '') : 'Nothing selected.'}`;
     }
-    function nearest(e) {
+    function nearest(e, candidates = entries) {
         const rect = canvas.getBoundingClientRect(),
             mouse = new THREE.Vector2(e.clientX, e.clientY);
         const screen = p => {
@@ -143,7 +170,7 @@ export function selectSpines(ctx, providers) {
         };
         let hit = null,
             distance = 10;
-        for (const entry of entries)
+        for (const entry of candidates)
             for (const p of entry.markers) {
                 const d = screen(p).distanceTo(mouse);
                 if (d < distance) {
@@ -153,7 +180,7 @@ export function selectSpines(ctx, providers) {
             }
         if (hit) return hit;
         distance = 7;
-        for (const entry of entries)
+        for (const entry of candidates)
             for (const line of entry.lines)
                 for (let i = 1; i < line.length; i++) {
                     const start = screen(line[i - 1]),
@@ -178,6 +205,28 @@ export function selectSpines(ctx, providers) {
     return {
         refresh,
         clear,
+        contextItems(e, allowed, beforeChoose = () => {}) {
+            if (ctx.tool() !== 'select') return [];
+            // Only rendered saved splines qualify; ordinary water handles have
+            // their own editor and must not become spline commands.
+            const hit = nearest(
+                e,
+                entries.filter(entry => entry.contextCurrent?.()),
+            );
+            if (!hit) return [];
+            const valid = () => ctx.tool() === 'select' && allowed() && hit.contextCurrent();
+            const activate = () => {
+                if (!valid()) return false;
+                beforeChoose();
+                choose(hit.id);
+                return selected === hit.id;
+            };
+            const disabled = !valid();
+            return [
+                { label: 'Edit spline', disabled, run: activate },
+                { label: 'Delete spline', disabled, run: () => (activate() ? hit.remove() : undefined) },
+            ];
+        },
         get selectedId() {
             return selected;
         },

@@ -103,7 +103,7 @@ test('an area read back from its JSON is the same area', () => {
     assert.deepEqual(b.toJSON(), a.toJSON());
 });
 
-test("a save keeps anonymous scenery points to the millimetre and bearing and scale to a ten-thousandth, and leaves out defaults", () => {
+test('a save keeps anonymous scenery points to the millimetre and bearing and scale to a ten-thousandth, and leaves out defaults', () => {
     const a = Area.create('ob', 3, 'flat', 5);
     for (let k = 0; k < 200; k++)
         a.objects.push({
@@ -338,10 +338,19 @@ test("an interior's wall tops move onto their foot's line, as the game draws the
     assert.deepEqual(at(10 - SPACING, 18), [0, 0]);
 });
 
-
 test('grouped objects keep exact poses through compact area saves', () => {
     const a = Area.create('group', 3, 'flat');
-    const object = { id: 7, model: 'house', x: 10.123456789, y: 12.345678901, z: 5, bearing: 0.123456789, scale: 1, solid: true, baked: true };
+    const object = {
+        id: 7,
+        model: 'house',
+        x: 10.123456789,
+        y: 12.345678901,
+        z: 5,
+        bearing: 0.123456789,
+        scale: 1,
+        solid: true,
+        baked: true,
+    };
     a.objects = [object];
     a.things = [{ id: 9, kind: 'door', x: 11.123456789, y: 12.345678901 }];
     a.groups = [{ id: 'g', name: 'House', members: ['object:7', 'thing:9'] }];
@@ -351,11 +360,21 @@ test('grouped objects keep exact poses through compact area saves', () => {
     assert.deepEqual(b.groups, a.groups);
 });
 
-
 test('identified and retained import records preserve every value and explicit default independently of groups', () => {
     const a = Area.create('exact', 3, 'flat');
     a.objects = [
-        { id: 1, model: 'house', x: 10.123456789, y: 12.345678901, z: 5.123456789, bearing: 0, scale: 1, solid: true, baked: true, provenance: { resref: 'house' } },
+        {
+            id: 1,
+            model: 'house',
+            x: 10.123456789,
+            y: 12.345678901,
+            z: 5.123456789,
+            bearing: 0,
+            scale: 1,
+            solid: true,
+            baked: true,
+            provenance: { resref: 'house' },
+        },
         { id: 2, model: 'tree', x: 11.123456789, y: 13.345678901, bearing: 0.123456789 },
         { id: 3, model: 'rock', x: 20, y: 21 },
         { model: '@import:exact:0001', x: 1.123456789, y: 2, bearing: 0, source: 'original' },
@@ -367,4 +386,29 @@ test('identified and retained import records preserve every value and explicit d
     assert.deepEqual(roundTrip(a).objects, exact);
     a.groups = [];
     assert.deepEqual(roundTrip(a).objects, exact);
+});
+
+test('a walkable top is saved with its surface, and an object without one saves as before', async () => {
+    const { setWalkTop } = await import('../js/area.js');
+    const a = Area.create('wt', 4, 'flat', 5);
+    const o = { id: 1, model: 'plc_rock01', x: 5, y: 5, z: 0, bearing: 0, scale: 1, solid: true, baked: true };
+    a.objects.push(o, { ...o, id: 2 });
+    setWalkTop(o, true, 'wood');
+    setWalkTop(a.objects[1], true, 'stone');
+    const saved = a.toJSON().objects;
+    assert.deepEqual(saved[0], { ...o, walkTop: true, walkSurface: 'wood' });
+    // Stone is the engine's default: left out.
+    assert.deepEqual(saved[1], { ...a.objects[1], walkTop: true });
+    setWalkTop(o, false);
+    assert.deepEqual(a.toJSON().objects[0], {
+        id: 1,
+        model: 'plc_rock01',
+        x: 5,
+        y: 5,
+        z: 0,
+        bearing: 0,
+        scale: 1,
+        solid: true,
+        baked: true,
+    });
 });

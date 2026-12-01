@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 /** Return null for other tools, or the Select menu for the visible hit.
- * Local properties are a separate, explicit switch to Things. In shared mode
- * the only mutation offered here is the selection controller's semantic removal. */
+ * Local properties explicitly switch to Things; object and spline actions
+ * otherwise go through their respective selection controllers. */
 export function selectContextItems(ctx, shared, x, y) {
-    if (ctx.tool() !== 'select' || !shared.selectObjectMenu) return null;
+    if (ctx.tool() !== 'select' || (!shared.selectObjectMenu && !shared.selectSplineMenu)) return null;
     const thing = ctx.view.pickThing(x, y, true),
         // Keep the existing marker menu when imported tile scenery sits beneath it.
         object = thing == null ? ctx.view.pickObject(x, y) : null,
@@ -16,8 +16,10 @@ export function selectContextItems(ctx, shared, x, y) {
               : typeof thing === 'string'
                 ? `original:${thing}`
                 : `thing:${thing}`;
-    if (!identity) return [];
-    const items = shared.selectObjectMenu(identity);
+    const items = identity ? (shared.selectObjectMenu?.(identity) ?? []) : [];
+    // A marker or object with a real menu wins; an ineligible object must not
+    // hide a visible spline beneath it.
+    if (!items.length) return shared.selectSplineMenu?.(x, y) ?? [];
     if (!shared.active && !ctx.readOnly() && !object && thing != null && items.length)
         items.unshift({
             label: 'Edit properties',

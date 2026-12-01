@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Finux procedural map viewer</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --ink: #253847;
+            --muted: #536775;
+            --line: #c9d4dc;
+            --paper: #f6f8fa;
+            --blue: #156d9b;
+            font: 14px system-ui, sans-serif;
+            color: var(--ink);
+            background: var(--paper);
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; height: 100dvh; display: flex; flex-direction: column; }
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px 16px;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--line);
+            background: white;
+        }
+        h1 { font-size: 17px; margin: 0; }
+        button, select, input { font: inherit; }
+        button, select {
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            padding: 5px 9px;
+            background: white;
+            color: var(--ink);
+        }
+        button:disabled, select:disabled { opacity: .5; }
+        input[type="file"] { max-width: 250px; }
+        input[type="checkbox"] { accent-color: var(--blue); }
+        .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .status { margin: 0; padding: 6px 14px; min-height: 30px; color: var(--muted); overflow-wrap: anywhere; }
+        .status.error { color: #a02323; }
+        .warning-notice { margin: 0; padding: 6px 14px; color: #784b0a; background: #fff4d9; overflow-wrap: anywhere; }
+        .warning-notice[hidden] { display: none; }
+        main {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 275px;
+            flex: 1;
+            height: 0;
+            min-height: 360px;
+            border-top: 1px solid var(--line);
+        }
+        #map {
+            position: relative;
+            overflow: hidden;
+            background: #e7edf1;
+            touch-action: none;
+            cursor: grab;
+            outline-offset: -3px;
+            min-width: 0;
+        }
+        #map.dragging { cursor: grabbing; }
+        #heightmap, #linework { position: absolute; inset: 0; width: 100%; height: 100%; }
+        #heightmap { pointer-events: none; }
+        #linework { user-select: none; }
+        .feature { cursor: pointer; outline: none; }
+        .feature:focus-visible .ink, .feature.selected .ink { stroke: #b74414; stroke-width: 3; }
+        .feature text {
+            font: 11px system-ui, sans-serif;
+            fill: #253847;
+            paint-order: stroke;
+            stroke: #fff;
+            stroke-width: 3px;
+            stroke-linejoin: round;
+            pointer-events: none;
+        }
+        .labels-off .feature:not(.selected):not(:hover):not(:focus-visible) text { display: none; }
+        .route-node { cursor: move; }
+        .route-node:focus-visible { stroke: #b74414; stroke-width: 4; }
+        #routeTools label, #referenceImages label { display: block; margin: 5px 0; }
+        #routeTools input[type="number"], #referenceImages input[type="number"], #referenceImages input[type="text"], #referenceImages select { width: 100%; box-sizing: border-box; }
+        #routeTools .toolbar { margin: 6px 0; }
+        .north, .scale, .hint {
+            position: absolute;
+            pointer-events: none;
+            background: #fffffff0;
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            padding: 6px 9px;
+        }
+        .north { top: 10px; right: 10px; text-align: center; font-weight: 600; line-height: 1.1; }
+        .north span { font-size: 21px; }
+        .scale { bottom: 10px; left: 10px; font-size: 12px; }
+        #scaleBar { height: 6px; border: solid var(--ink); border-width: 0 1px 2px; }
+        .hint { top: 10px; left: 10px; max-width: calc(100% - 75px); font-size: 12px; color: var(--muted); }
+        aside { overflow: auto; background: white; border-left: 1px solid var(--line); padding: 12px; min-width: 0; }
+        aside h2 { font-size: 13px; margin: 0 0 7px; }
+        aside p { margin: 5px 0; overflow-wrap: anywhere; }
+        details { border-top: 1px solid var(--line); padding: 10px 0; }
+        summary { cursor: pointer; font-weight: 600; }
+        #legendRamp {
+            height: 12px;
+            border: 1px solid var(--line);
+            margin-top: 8px;
+        }
+        #range { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+        .small { font-size: 12px; color: var(--muted); }
+        .key { display: inline-block; width: 20px; height: 0; border-top: 3px solid #524636; vertical-align: middle; margin-right: 5px; }
+        .key.water { border-color: #146baf; }
+        .key.other { border-color: #485c69; }
+        .layer { padding: 8px 0; border-bottom: 1px solid #e6edf1; }
+        .layer label { display: flex; align-items: center; gap: 5px; overflow-wrap: anywhere; }
+        .layer input[type="range"] { width: 100%; margin: 3px 0; }
+        .layer-meta { display: flex; justify-content: space-between; gap: 4px; }
+        pre {
+            font: 12px ui-monospace, monospace;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            margin: 6px 0;
+            max-height: 240px;
+            overflow: auto;
+        }
+        @media (max-width: 700px) {
+            body { height: auto; min-height: 100dvh; }
+            main { display: flex; flex-direction: column; flex: auto; height: auto; }
+            #map { height: 64dvh; min-height: 320px; }
+            aside { border-left: 0; border-top: 1px solid var(--line); max-height: none; }
+        }
+    </style>
+    <link rel="stylesheet" href="./css/authoring-layers.css">
+    <script type="module" src="./js/procedural-viewer.js"></script>
+</head>
+<body>
+    <header>
+        <h1>Procedural map</h1>
+        <div class="toolbar">
+            <label for="fileInput">Open JSON</label>
+            <input id="fileInput" type="file" accept=".json,application/json">
+            <label for="packageURL">Package URL</label>
+            <input id="packageURL" type="url" placeholder="overview.json" aria-label="Same-origin package overview URL">
+            <button id="openPackage" type="button">Open package</button>
+            <label for="areaSelect">Area</label>
+            <select id="areaSelect" disabled></select>
+            <button id="fit" type="button" disabled>Fit loaded / area</button>
+            <button id="fitRegion" type="button" hidden>Fit region</button>
+            <label id="focusLabel" hidden>Focus <select id="focusArea"></select></label>
+            <button id="loadDetail" type="button" hidden>Load / retry detail</button>
+            <button id="zoomIn" type="button" aria-label="Zoom in" disabled>+</button>
+            <button id="zoomOut" type="button" aria-label="Zoom out" disabled>−</button>
+            <label><input id="showElevation" type="checkbox" checked> Elevation</label>
+            <label><input id="showGrid" type="checkbox" checked> Grid</label>
+            <label><input id="showLabels" type="checkbox"> Labels</label>
+        </div>
+    </header>
+    <p id="status" class="status" role="status">Open a procedural JSON document, matching edits JSON, or same-origin package URL. Read-only source.</p>
+    <p id="detailState" class="status" role="status" hidden></p>
+    <p id="warningNotice" class="warning-notice" role="status" hidden></p>
+    <main>
+        <div id="map" tabindex="0" aria-label="North-up map. Drag to pan, scroll to zoom. Arrow keys pan.">
+            <canvas id="heightmap" aria-hidden="true"></canvas>
+            <svg id="linework" class="labels-off" xmlns="http://www.w3.org/2000/svg" aria-label="Map features"></svg>
+            <div class="hint" id="mapHint">No area loaded</div>
+            <div class="north" aria-label="North is up">N<br><span aria-hidden="true">↑</span></div>
+            <div class="scale" id="scale" hidden>
+                <div id="scaleBar"></div>
+                <span id="scaleLabel"></span>
+            </div>
+        </div>
+        <aside aria-label="Map display and inspection">
+            <h2>Elevation (metres)</h2>
+            <div id="legendRamp" hidden></div>
+            <div id="range"></div>
+            <p id="elevationNote" class="small">No elevation loaded.</p>
+            <p class="small"><span class="key"></span>Road / path &nbsp; <span class="key water"></span>Water</p>
+            <p class="small"><span class="key other"></span>Other linework / outline</p>
+            <p class="small">Point symbols are schematic, not footprints.</p>
+            <details open>
+                <summary>Layers</summary>
+                <p class="small">Visibility and opacity affect display; enabled controls terrain preview. Active layer is local to this viewer.</p>
+                <div id="layers"></div>
+                <div id="regionalLayerExtras" hidden>
+                    <label>Active layer influence (preview weight) <input id="activeLayerWeight" type="number" min="0" max="1" step="0.05"></label>
+                    <label>Reference layer name <input id="referenceLayerName" type="text" maxlength="256"></label>
+                    <button id="addReferenceLayer" type="button">Add reference layer</button>
+                </div>
+            </details>
+            <details id="routeTools" open hidden>
+                <summary>Global route editor</summary>
+                <p class="small">World-metre cubic splines or exact legacy polylines. White anchors and gold handles are draggable. Source terrain, objects and painted evidence remain read-only.</p>
+                <label>Mode <select id="routeMode"><option value="select">Select</option><option value="road">Add road spline</option><option value="river">Add stream spline</option><option value="forest-edge">Add forest edge</option><option value="cliff">Add cliff boundary</option><option value="custom">Add custom spline</option></select></label>
+                <p id="activeRouteLayer" class="small"></p>
+                <label>Route <select id="routeSelect"></select></label>
+                <label>Move to layer <select id="routeLayerSelect" disabled></select></label>
+                <button id="convertSpline" type="button" disabled>Convert to spline</button>
+                <label><input id="routeEnabled" type="checkbox" disabled> Use in preview</label>
+                <p class="small">Dashed routes are excluded from regeneration. Forest edges, cliffs and custom splines are design linework only; no terrain or collision is generated.</p>
+                <label>Width (m) <input id="routeWidth" type="number" min="0.01" step="any" disabled></label>
+                <label>Stream depth (m) <input id="routeDepth" type="number" min="0.01" step="any" disabled></label>
+                <details>
+                    <summary>Design profile (metadata only)</summary>
+                    <label>Falloff (m) <input id="profile-falloff" type="number" min="0" step="any" disabled></label>
+                    <label>Height (m) <input id="profile-height" type="number" min="0" step="any" disabled></label>
+                    <label>Density <input id="profile-density" type="number" min="0" step="any" disabled></label>
+                    <label>Side <select id="profile-side" disabled><option value="">Unspecified</option><option value="left">Left</option><option value="right">Right</option><option value="both">Both</option></select></label>
+                    <label><input id="profile-blocking" type="checkbox" disabled> Intended blocking</label>
+                </details>
+                <div class="toolbar">
+                    <button id="finishRoute" type="button" disabled>Finish route</button>
+                    <button id="cancelRoute" type="button">Cancel</button>
+                    <button id="undoRoute" type="button" disabled>Undo</button>
+                    <button id="redoRoute" type="button" disabled>Redo</button>
+                </div>
+                <div class="toolbar">
+                    <button id="exportEdits" type="button">Export edits JSON</button>
+                    <button id="importEdits" type="button">Import edits JSON</button>
+                    <input id="editsFileInput" type="file" accept=".json,application/json" hidden aria-label="Import edits JSON">
+                    <button id="previewRegion" type="button">Preview regeneration</button>
+                    <button id="resetPreview" type="button" disabled>Reset preview</button>
+                </div>
+                <p id="routeState" class="small" role="status"></p>
+                <pre id="previewReport"></pre>
+            </details>
+            <p id="imageNotice" class="small" role="status" hidden></p>
+            <details id="referenceImages" hidden>
+                <summary>Reference images</summary>
+                <p class="small">Choose an unlocked reference layer. Link an existing engine underlay by saved area name and optional image ID. Local files do not carry image bytes. Positions are centre coordinates in area-local metres (or explicit world metres).</p>
+                <label><input id="useEngineImages" type="checkbox"> Use this site's same-origin staging engine</label>
+                <button id="retryReferenceImages" type="button">Retry images</button>
+                <label>Saved area name <input id="imageSourceName" type="text" maxlength="9"></label>
+                <label>Source image ID (optional) <input id="imageSourceLayer" type="text" maxlength="128"></label>
+                <label>Coordinate frame <select id="imageArea"></select></label>
+                <button id="addReferenceImage" type="button" disabled>Add image record</button>
+                <label>Image <select id="referenceImageSelect"></select></label>
+                <label>Centre X (m) <input id="image-x" type="number" step="any" disabled></label>
+                <label>Centre Y (m) <input id="image-y" type="number" step="any" disabled></label>
+                <label>Width (m) <input id="image-w" type="number" min="0.01" step="any" disabled></label>
+                <label>Height (m) <input id="image-h" type="number" min="0.01" step="any" disabled></label>
+                <label>Angle (radians, anticlockwise) <input id="image-angle" type="number" step="any" disabled></label>
+                <button id="removeReferenceImage" type="button" disabled>Remove image record</button>
+                <p class="small">Image visibility, opacity and locking use its owning layer. Removing a record does not delete engine assets.</p>
+            </details>
+            <details open>
+                <summary>Feature inspection</summary>
+                <div id="inspection" aria-live="polite"><p class="small">Select a feature on the map.</p></div>
+            </details>
+            <details>
+                <summary>Area source and warnings</summary>
+                <pre id="metadata">No document loaded.</pre>
+            </details>
+        </aside>
+    </main>
+</body>
+</html>

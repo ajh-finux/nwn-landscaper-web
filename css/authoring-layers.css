@@ -1,0 +1,180 @@
+/* A nonmodal panel below the top bar: only its body scrolls. */
+#authoringLayerDialog {
+    position: fixed;
+    inset: 68px 8px 34px auto;
+    margin: 0;
+    width: min(440px, calc(100vw - 16px));
+    max-height: calc(100% - 102px);
+    padding: 0;
+    overflow: hidden;
+    z-index: 20;
+}
+#authoringLayerDialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+#authoringLayerDialog .authoring-layers-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--panel);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--muted);
+}
+#authoringLayerDialog .authoring-layers-header h2 {
+    margin: 0;
+    font-size: 18px;
+}
+#authoringLayerDialog .authoring-layers-header button {
+    padding: 5px 12px;
+}
+#authoringLayerDialog .authoring-layers-body {
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 14px;
+}
+.authoring-layer-panel {
+    display: grid;
+    gap: 0.4rem;
+    min-width: 0;
+}
+.authoring-layer-panel h3,
+.authoring-layer-panel p {
+    margin: 0;
+}
+.authoring-layer-panel .layer-toolbar,
+.authoring-layer-panel .layer-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+}
+.authoring-layer-panel .layer-row {
+    position: relative;
+    flex-wrap: nowrap;
+    min-width: 0;
+    border-radius: 3px;
+    padding: 2px 0;
+}
+/* A flat layer stack in both the dark area editor and light regional editor.
+   Tint with inherited foreground rather than assuming a fixed panel colour. */
+.authoring-layer-panel .layer-row:hover {
+    background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.authoring-layer-panel .layer-row:has(> .layer-select[aria-pressed="true"]) {
+    background: color-mix(in srgb, currentColor 13%, transparent);
+}
+.authoring-layer-panel .layer-row[data-insertion="before"]::before,
+.authoring-layer-panel .layer-row[data-insertion="after"]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--accent, #468de0);
+    pointer-events: none;
+    z-index: 1;
+}
+.authoring-layer-panel .layer-row[data-insertion="before"]::before {
+    top: -2px;
+}
+.authoring-layer-panel .layer-row[data-insertion="after"]::after {
+    bottom: -2px;
+}
+.authoring-layer-panel .layer-row > button {
+    box-sizing: border-box;
+    padding: 3px 5px;
+    min-width: 0;
+    min-height: 26px;
+    margin: 0;
+    font: inherit;
+    line-height: 1.25;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    border-radius: 3px;
+    box-shadow: none;
+}
+.authoring-layer-panel .layer-row > button:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.authoring-layer-panel .layer-row > button:focus-visible {
+    outline: 2px solid var(--accent, var(--blue, currentColor));
+    outline-offset: -2px;
+}
+.authoring-layer-panel .layer-row > button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+.authoring-layer-panel .layer-select {
+    flex: 1 1 0;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.authoring-layer-panel .layer-row > .layer-grip,
+.authoring-layer-panel .layer-row > .layer-toggle,
+.authoring-layer-panel .layer-row > .layer-gear {
+    flex: 0 0 27px;
+    width: 27px;
+    font-size: 14px;
+    text-align: center;
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+}
+.authoring-layer-panel .layer-grip:not(:disabled) {
+    cursor: grab;
+}
+.authoring-layer-panel .layer-toggle[aria-pressed="false"] {
+    opacity: 0.65;
+}
+.authoring-layer-panel .layer-settings {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    margin: 0 0 3px 30px;
+    padding: 8px;
+    border: 1px solid var(--muted, currentColor);
+    border-radius: 4px;
+    background: var(--panel, transparent);
+}
+.authoring-layer-panel .layer-settings-header,
+.authoring-layer-panel .layer-settings label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+}
+.authoring-layer-panel .layer-settings-header strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.authoring-layer-panel .layer-settings input:not([type="checkbox"]) {
+    flex: 1 1 7rem;
+    max-width: 65%;
+}
+.authoring-layer-panel .layer-error {
+    overflow-wrap: anywhere;
+    border-left: 3px solid var(--accent, currentColor);
+    padding-left: 6px;
+}
+.authoring-layer-panel .layer-select[aria-pressed="true"] {
+    font-weight: 600;
+}
+.authoring-layer-panel input:not([type="checkbox"]) {
+    min-width: 0;
+    max-width: 100%;
+    width: 7rem;
+}
+.authoring-layer-panel label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+}
+.authoring-layer-panel .layer-error:empty {
+    display: none;
+}

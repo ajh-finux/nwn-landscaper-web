@@ -11,6 +11,7 @@ import { shared } from './canvas-state.js';
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
 import { $ } from './dom.js';
+import { edit } from './edits.js';
 
 const PVP = [
     [0, 'No PvP'],
@@ -160,8 +161,7 @@ export function openSettings(area, template, lists, onSave) {
             shared.command({ type: 'properties', properties: { settings: out } });
             return;
         }
-        area.beginStroke();
-        area.settings = out;
+        edit(area, { type: 'set', changes: [{ path: ['settings'], value: out }] });
         onSave?.();
     };
     dlg.showModal();

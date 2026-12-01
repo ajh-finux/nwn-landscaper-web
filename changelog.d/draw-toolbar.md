@@ -1,0 +1,1 @@
+Draw is the second main toolbar button, with road/stream design, forest edge, cliff and closed shape modes. Design profiles and destinations are shown in the curve editor; no design generation or automatic terrain painting is performed.

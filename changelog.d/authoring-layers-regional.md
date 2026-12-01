@@ -1,0 +1,1 @@
+Regional procedural viewer: canonical layer history, independent Roads/Streams selection, locked and reassigned global splines, generic forest/cliff/custom design boundaries, scoped reference image records and generation eligibility independent of visibility. Preserve legacy geometry/source hashes and reject unsupported terrain adapters; preview remains non-destructive.

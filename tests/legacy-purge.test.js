@@ -55,7 +55,7 @@ function fixture() {
     a.groups = [{ id: 'g', name: 'building', members: ['object:2', 'thing:1'] }];
     a.originals = { removed: [], moved: { 'Door List:1': { x: 3, y: 4 } }, edited: {} };
     a.settings = { name: 'Surface', tag: 'fixture' };
-    a.water = [{ i: 5, j: 5, level: 1, bounds: [0, 0, 10, 10] }];
+    a.water = [{ i: 5, j: 5, level: 1, bounds: [0, 0, 10, 10], id: 1 }];
     a.floodWater();
     a.entrances = [{ id: 1, x: 4, y: 4, target: 'inside', dir: 0, width: 4, depth: 3, floor: 0 }];
     a.entranceNextId = 2;
@@ -91,7 +91,8 @@ for (const [ground, scenery] of [
             materialBuffer = a.materials;
         const bandExterior = () => {
             const b = a.band;
-            return [...b.heights.keys()].filter(k => !b.inArea(k % b.nx, Math.floor(k / b.nx), a))
+            return [...b.heights.keys()]
+                .filter(k => !b.inArea(k % b.nx, Math.floor(k / b.nx), a))
                 .map(k => [b.heights[k], b.materials[k], b.blend[k]]);
         };
         const exterior = bandExterior();

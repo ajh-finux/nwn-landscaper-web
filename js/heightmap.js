@@ -6,6 +6,8 @@
 // 256 levels, which leaves terraces 12 cm high over 30 m); an 8-bit image can be smoothed to hide its steps.
 
 import { $, say } from './dom.js';
+import { toBase64 } from './area.js';
+import { edit } from './edits.js';
 
 /** What app.js gives this file (initHeightmap): `area()`, `readOnly()` and `changed()`, which redraws and saves the whole area. */
 let ctx = null;
@@ -270,9 +272,7 @@ export function initHeightmap(c) {
         const a = ctx.area();
         const fit = new FormData($('heightmapDialog').querySelector('form')).get('heightmapFit');
         const heights = fitHeights(a, picked, { low, high, fit, smooth: $('heightmapSmooth').checked ? 2 : 0 });
-        a.beginStroke();
-        a.heights.set(heights);
-        a.floodWater();
+        edit(a, { type: 'heights', heights: toBase64(new Uint8Array(new Float32Array(heights).buffer)) });
         $('heightmapDialog').close('ok');
         ctx.changed();
         say(`Ground from the heightmap: ${low} m (black) to ${high} m (white). Undo puts the old ground back.`);

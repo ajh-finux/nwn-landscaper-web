@@ -8,6 +8,9 @@
 // water (water.js), entrances (entrancetool.js), activity and publish (activity.js, publish.js),
 // autosave (save.js), the live path check (live.js), New area (newarea.js), and Export and Check paths (export.js).
 
+import { localToolBlocked, identityEditable } from './authoring-tools.js';
+import { initMainLayers } from './layer-images.js';
+import { CanvasDocument } from './canvas-document.js';
 import { shared } from './canvas-state.js';
 import { bindings, textFocus } from './keybindings.js';
 import { initKeybindingSettings } from './keybindings-ui.js';
@@ -77,13 +80,17 @@ import {
     noteOpen,
     lastOpen,
     unsaved,
+    rememberOpen,
 } from './save.js';
+import { guest } from './guest.js';
+import { backToMine } from './inviteui.js';
 import { canvasShown, initCanvas } from './canvasui.js';
 import { initPieces, piecesShown } from './piecesui.js';
 import { initLive, showLive, checkSoon } from './live.js';
 import { initMissing, showMissing } from './missing.js';
 import { initExport } from './export.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
+import { edit, editsFor } from './edits.js';
 
 /** An icon from icons.js: fixed SVG markup, written in this repository (no data reaches it). */
 function setIcon(e, name) {
@@ -116,10 +123,37 @@ let editorSettings = null;
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
  *  read each time they are needed. */
-const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: () => readOnly || shared.active, view };
+const editor = {
+    area: () => area,
+    tool: () => tool,
+    me: () => me,
+    readOnly: () => locked() || localToolBlocked(area, tool),
+    view,
+};
+let mainLayers = null;
+let drawRequestSerial = 0;
+// The existing host-validated canvas session remains the sole active editing transport.
+const locked = () => readOnly || shared.active || !!guest.owner;
 
 const selectOptions = selectionPanel($('selectionPanel'), $('selectionClose'), $('selectionReopen'));
-const toolbox = createToolbox({ root: $('toolButtons'), panels: $('toolPanels'), tools: TOOLS, bindings, setIcon, select: selectTool });
+const toolbox = createToolbox({
+    root: $('toolButtons'),
+    panels: $('toolPanels'),
+    tools: TOOLS,
+    bindings,
+    setIcon,
+    select: selectTool,
+    draw: {
+        active: () => shared.drawKind,
+        async choose(kind) {
+            if (!mainLayers || !shared.canStartDraw) throw new Error('The Draw editor is not ready. Try again.');
+            if (!shared.canStartDraw() || currentStroke() || moving())
+                throw new Error('Apply or cancel the current edit first, then choose Draw again.');
+            const request = ++drawRequestSerial;
+            return mainLayers.startDraw(kind, () => request === drawRequestSerial && !currentStroke() && !moving());
+        },
+    },
+});
 
 // Whether the next click on the ground in the Paint tool picks its texture up (see setPicking).
 let picking = false;
@@ -133,7 +167,9 @@ function showStrengthName() {
     $('softnessGroup').hidden = tool !== 'paint' || (!shared.active && mixOn());
 }
 
-function selectTool(id) {
+function selectTool(id, fromDraw = false) {
+    if (!fromDraw) drawRequestSerial++;
+    if (!fromDraw && shared.drawKind && !shared.leaveDraw?.()) return false;
     if (tool !== id) {
         brushSettings?.remember(tool);
         shared.resetPaint?.();
@@ -152,6 +188,7 @@ function selectTool(id) {
     if (toolbox.groupFor(id)) skyOpen = false;
     updatePanels();
     shared.refreshSelection?.();
+    return true;
 }
 
 // One panel over the left of the view: the sky's when open, else the
@@ -172,8 +209,9 @@ function updatePanels() {
     // (either lies over the tools' panels)
     const over = skyOpen || underlayOpen;
     toolbox.sync(tool, over);
+    $('brushControls').hidden = !!shared.drawKind && shared.drawKind !== 'shape';
     selectOptions.sync(!over && tool === 'select');
-    $('palette').hidden = over || !['paint', 'pullRoad'].includes(tool);
+    $('palette').hidden = over || !!shared.drawKind || !['paint', 'pullRoad'].includes(tool);
     $('streamReshapePanel').hidden = over || !shared.active || !['water', 'pullStream'].includes(tool);
     $('roadReshapePanel').hidden = !shared.active;
     $('pullRoad').setAttribute('aria-pressed', String(tool === 'pullRoad'));
@@ -213,7 +251,7 @@ const thingsTool = new ThingsTool({
     $,
     area: () => area,
     view,
-    readOnly: () => readOnly || shared.active,
+    readOnly: () => locked() || localToolBlocked(area, 'things'),
     saveSoon: () => saveSoon(),
     say,
 });
@@ -419,7 +457,12 @@ async function pickTexture(p, add = false) {
         say(`Picked ${name}.`);
     };
     if (!ground.startsWith('@import:') || secondaryGrounds().includes(ground)) {
-        picked(ground, ground.startsWith('@import:') ? `Original ground (${ground.slice('@import:'.length)})` : library.byId.get(ground)?.name ?? ground);
+        picked(
+            ground,
+            ground.startsWith('@import:')
+                ? `Original ground (${ground.slice('@import:'.length)})`
+                : (library.byId.get(ground)?.name ?? ground),
+        );
         return;
     }
     if (readOnly) {
@@ -475,7 +518,7 @@ $('btnOpen').onclick = async () => {
     let areas = [];
     let unlisted = [];
     try {
-        const answer = await (await api('/api/areas')).json();
+        const answer = await (await api('/api/areas', { own: true })).json();
         areas = answer.areas ?? [];
         unlisted = unlistedOf(answer);
     } catch {
@@ -501,7 +544,8 @@ $('btnOpen').onclick = async () => {
     }
     noteSaved(areas);
     // Areas only saved here (never exported) too: yours, so not while looking at someone else's workspace.
-    if (!readOnly) for (const name of browserCopies()) if (!areas.some(a => a.name === name)) areas.push({ name, local: true });
+    if (!readOnly && !guest.owner)
+        for (const name of browserCopies()) if (!areas.some(a => a.name === name)) areas.push({ name, local: true });
     list.textContent = '';
     for (const a of areas) {
         const row = document.createElement('div');
@@ -512,9 +556,18 @@ $('btnOpen').onclick = async () => {
         const what = a.local
             ? 'only in this browser'
             : `${a.tiles}×${a.tilesY ?? a.tiles}${kind} · module ${a.module}${a.exported ? '' : ' · not exported yet'}`;
-        b.append(el('span', {}, el('b', { textContent: a.name }), a.name === area.name && ' (open)'), el('small', { textContent: what }));
+        b.append(
+            el('span', {}, el('b', { textContent: a.name }), !guest.owner && a.name === area.name && ' (open)'),
+            el('small', { textContent: what }),
+        );
         b.onclick = () => {
             $('openDialog').close();
+            // (One of one's own areas, from a page that edits someone's by invite: one's own workspace again, with it open.)
+            if (guest.owner) {
+                rememberOpen(a.name);
+                backToMine();
+                return;
+            }
             openArea(a);
         };
         row.appendChild(b);
@@ -540,7 +593,7 @@ $('btnOpen').onclick = async () => {
             };
             row.appendChild(remove);
         }
-        if (a.imported && !readOnly && !shared.active) {
+        if (a.imported && !readOnly && !shared.active && !guest.owner) {
             // Import it again from the original it was imported from (with
             // whatever the importer now does better).
             const re = document.createElement('button');
@@ -640,6 +693,10 @@ initWater(editor);
 initEntranceTool({ ...editor, library, sizeIn });
 initStrokes({
     ...editor,
+    // Draw's geometry is routed by shared-canvas, never by the brush.
+    // Suppress the local brush ring, including after Apply/Cancel.
+    tool: () => (shared.drawKind ? 'select' : tool),
+    readOnly: () => !!shared.drawKind || editor.readOnly(),
     thingsTool,
     selectTool,
     paintTexture: () => paintTexture,
@@ -744,6 +801,8 @@ function setArea(a, blank = false) {
     shared.clearPull?.();
     area = a;
     buildPalette();
+    // (with ?debug, the area as it opens is kept, to replay its edits onto: window.landscaper.replay())
+    editsFor(a, { keepStart: new URLSearchParams(location.search).has('debug') });
     view.setArea(a);
     thingsTool.selectedId = null;
     if (!blank) thingsTool.loadOriginals();
@@ -762,6 +821,7 @@ function setArea(a, blank = false) {
     if (!blank) checkSoon();
     showMissingModels();
     underlayAreaChanged();
+    mainLayers?.refresh();
 }
 
 // Who is signed in (on a team server) and whose workspace is shown: your own,
@@ -805,7 +865,10 @@ $('noEngineClose').onclick = () => {
 
 /** Which of the file menu's buttons show, and which are off while looking at someone else's workspace. */
 function showButtons() {
-    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase']) if ($(id)) $(id).disabled = readOnly;
+    // (By invite, the page reaches the owner's area through its live session only: the engine refuses the rest.)
+    const away = readOnly || !!guest.owner;
+    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase']) if ($(id)) $(id).disabled = away;
+    if (guest.owner) for (const id of ['btnNew', 'btnNewCanvas', 'btnOpenCanvas', 'btnCanvasFromArea']) $(id).disabled = true;
     $('btnActivity').hidden = !(me.team && me.admin);
     $('sepFile').hidden = $('btnActivity').hidden;
     $('btnVersion').hidden = !(me.team && me.versions);
@@ -816,8 +879,8 @@ function showButtons() {
     // Its dialog says the same: a package to download, or pull requests for the team.
     $('pubTitle').textContent = me.package ? 'Package for your module' : 'Publish to the team';
     $('pubGo').textContent = me.package ? 'Download the package' : 'Open the pull requests';
-    $('btnPublish').disabled = readOnly;
-    $('btnVersion').disabled = readOnly;
+    $('btnPublish').disabled = away;
+    $('btnVersion').disabled = away;
     if (area?.canvas) canvasShown(area);
 }
 
@@ -825,9 +888,20 @@ function showWho() {
     showButtons();
     const who = $('who');
     who.textContent = '';
-    who.classList.toggle('viewing', readOnly);
+    who.classList.toggle('viewing', readOnly || !!guest.owner);
     if (!me.team) return;
-    if (readOnly) {
+    if (guest.owner) {
+        who.append(
+            guest.refused
+                ? `${me.name}: ${guest.owner}'s ${guest.area} isn't shared with you`
+                : `${me.name}: editing ${guest.owner}'s ${guest.area} by invite`,
+        );
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.textContent = 'Back to mine';
+        back.onclick = backToMine;
+        who.append(back);
+    } else if (readOnly) {
         who.append(`Viewing ${me.viewing}'s workspace: read-only`);
         const back = document.createElement('button');
         back.type = 'button';
@@ -839,12 +913,21 @@ function showWho() {
     }
 }
 
+// Do not start the upstream replay session alongside the validated host canvas.
+$('btnShare').hidden = true;
+$('btnInvite').hidden = true;
 initActivity();
 initPublish({ ...editor, flushSave });
 initScripts(editor);
 
 // Save a version, Delete area, and autosave (save.js).
-initSave({ ...editor, open: name => openArea({ name }, false), blank: showBlank });
+// (By invite nothing is saved but through the live session, nor kept in this browser: the area is the owner's.)
+initSave({
+    ...editor,
+    readOnly: () => locked() || !!guest.owner,
+    open: name => openArea({ name }, false),
+    blank: showBlank,
+});
 initCanvas({ ...editor, setArea, flushSave, saveSoon: () => saveSoon() });
 initPieces({ ...editor, flushSave, saveSoon: () => saveSoon() });
 
@@ -882,12 +965,13 @@ function refreshAll() {
     if (tool === 'light' && !skyOpen) showLightTool();
     refreshSky();
     showMissing();
+    mainLayers?.refresh();
     saveSoon();
 }
 initMissing({ ...editor, library, refresh: refreshAll, reload: libraryChanged });
 let areaLists = null;
 $('btnSettings').onclick = async () => {
-    if (!area || readOnly) return;
+    if (!area || readOnly || guest.owner) return;
     const meta = await thingsTool.loadMeta();
     // (a failed answer isn't kept: the next time asks again, and the settings show plain numbers meanwhile)
     areaLists ??= await api('/api/area-lists')
@@ -905,7 +989,7 @@ $('menuArea')
         $('btnHeightmap').hidden = !area || area.enclosed();
     });
 $('btnCeiling').onclick = async () => {
-    if (!area?.enclosed() || readOnly) return;
+    if (!area?.enclosed() || readOnly || guest.owner) return;
     const text = await ask({
         title: 'Ceiling height',
         text: 'How many metres of headroom to keep over the floor everywhere, so a passage that descends keeps the same ceiling. Leave empty for one flat roof (the walls grow as the floor drops).',
@@ -918,18 +1002,19 @@ $('btnCeiling').onclick = async () => {
         shared.command({ type: 'properties', properties: { clearance: text === '' ? null : +text } });
         return;
     }
-    area.clearance = text === '' ? null : +text;
+    // (part of the undo step before, as it has always been)
+    edit(area, { type: 'set', step: false, changes: [{ path: ['clearance'], value: text === '' ? null : +text }] });
     view.markDirty(view.everything(), false);
     saveSoon();
     say(area.clearance ? `The ceiling stays ${area.clearance} m over the floor.` : 'One flat roof.');
 };
 $('btnUndo').onclick = () => {
     if (shared.active) shared.command({ type: 'undo' });
-    else if (area?.undo()) refreshAll();
+    else if (area && edit(area, { type: 'undo' }).done) refreshAll();
 };
 $('btnRedo').onclick = () => {
     if (shared.active) shared.command({ type: 'redo' });
-    else if (area?.redo()) refreshAll();
+    else if (area && edit(area, { type: 'redo' }).done) refreshAll();
 };
 
 // The New area dialog (newarea.js).
@@ -942,14 +1027,14 @@ initWebDemo({ area: () => area, setArea });
 // Import heightmap (heightmap.js): the whole ground changes, so all of it is redrawn and saved.
 initHeightmap({
     area: () => area,
-    readOnly: () => readOnly,
+    readOnly: locked,
     changed: () => {
         area.lastChange = null;
         refreshAll();
     },
 });
 
-initExport({ ...editor, flushSave });
+initExport({ ...editor, flushSave, saveSoon });
 
 // The report box (report.js).
 initReport();
@@ -973,7 +1058,8 @@ window.addEventListener(
 );
 
 window.addEventListener('keydown', e => {
-    if (textFocus(e) || keyBelongsTo(e.target, e)) return;
+    if (textFocus(e) || keyBelongsTo(e.target, e) || ($('authoringLayerDialog').open && e.target?.closest?.('#authoringLayerDialog')))
+        return;
     if (bindings.is('cancel', e) && underlayEscape()) return;
     if (bindings.is('cancel', e) && underlayOpen) {
         underlayOpen = false;
@@ -985,7 +1071,7 @@ window.addEventListener('keydown', e => {
         updatePanels();
         return;
     }
-    if (tool === 'things' && !readOnly && !shared.active && thingsTool.key(e)) {
+    if (tool === 'things' && !editor.readOnly() && thingsTool.key(e)) {
         e.preventDefault();
         return;
     }
@@ -994,6 +1080,10 @@ window.addEventListener('keydown', e => {
         return;
     }
     if (tool === 'place' && view.selected) {
+        if (localToolBlocked(area, 'place') || !identityEditable(area, 'object:' + view.selected.id)) {
+            selectObject(null);
+            return;
+        }
         const transform = bindings.match(e, 'place', shared.active);
         if (transform) {
             e.preventDefault();
@@ -1031,9 +1121,9 @@ window.addEventListener('keydown', e => {
         else if (action.camera === 'out') view.zoomBy(1 / 0.88);
         else view.topDown();
     } else if (action.id === 'picker') {
-        selectTool('paint');
-        setPicking(true);
+        if (selectTool('paint')) setPicking(true);
     } else if (action.id === 'brush.smaller' || action.id === 'brush.larger') {
+        if (shared.drawKind && shared.drawKind !== 'shape') return;
         sizeIn.value = +sizeIn.value + (action.id === 'brush.smaller' ? -1 : 1);
         showSliders();
     } else if (action.id === 'frame') view.frame();
@@ -1075,7 +1165,7 @@ let reviewArea = null;
 }
 // (the copies kept in this browser, read before anything asks for one)
 await loadCopies();
-if (!readOnly) await moveBrowserAreas();
+if (!readOnly && !guest.owner) await moveBrowserAreas();
 {
     // (the browser page's ?area= link, from the showcase: that area instead of the last one)
     let linked = null;
@@ -1085,17 +1175,51 @@ if (!readOnly) await moveBrowserAreas();
     } catch (err) {
         linkFailed = err;
     }
-    const current = reviewArea ?? (readOnly ? null : lastOpen());
-    const local = !reviewArea && current && browserCopy(current);
+    const current = guest.owner ? guest.area : (reviewArea ?? (readOnly ? null : lastOpen()));
+    const local = !reviewArea && !guest.owner && current && browserCopy(current);
     // The engine's copy when it has one, with its version: without it, Delete took the area for one saved from another tab
     // since, and its next save went unchecked.
-    const opened = linked ?? (current ? await openAtStart(current, local) : null);
-    if (opened) setArea(opened);
-    else showBlank();
+    // (By invite, the engine's own reason when it refuses: the invite revoked, run out, or never made.)
+    let refused = null;
+    const shared = async () => {
+        try {
+            return await loadArea(guest.area, false);
+        } catch (err) {
+            refused = err.message;
+            return null;
+        }
+    };
+    const opened = linked ?? (guest.owner ? await shared() : current ? await openAtStart(current, local) : null);
+    if (opened) {
+        setArea(opened);
+    } else showBlank();
+    if (refused) {
+        guest.refused = refused;
+        showWho();
+        showError(
+            `${guest.owner}'s ${guest.area} can't be opened: ${refused}. Back to mine opens your own areas.`,
+            "Couldn't open the shared area",
+        );
+    }
     if (linked) noteOpen(linked.name);
     if (linkFailed) showError(linkFailed.message, "Couldn't open the area");
 }
 
+mainLayers = initMainLayers({
+    area: () => area,
+    view,
+    thingsTool,
+    clearObject: () => selectObject(null),
+    readOnly: () => readOnly || !!guest.owner,
+    async submit(c) {
+        if (readOnly || guest.owner) throw new Error('Read-only area');
+        if (shared.active) return shared.run(c);
+        const result = new CanvasDocument(area, thingsTool.originals).apply(c);
+        if (result.changed) refreshAll();
+        return result;
+    },
+});
+mainLayers.refresh();
 await initSharedCanvas({
     refreshPaintMode: () => {
         $('mixPanelWrap').hidden = shared.active;
@@ -1104,12 +1228,13 @@ await initSharedCanvas({
     ...editor,
     stroke: currentStroke,
     softnessIn,
-    canvasReadOnly: () => readOnly,
+    canvasReadOnly: () => readOnly || !!guest.owner,
     editorSettings,
     thingsTool,
     setArea,
     refreshAll,
     selectTool,
+    refreshDrawToolbar: updatePanels,
     sizeIn,
     strengthIn,
     library,

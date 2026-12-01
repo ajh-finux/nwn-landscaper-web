@@ -323,3 +323,27 @@ test('local reload waits for the current save', async () => {
     );
     assert.equal(reloads, 1);
 });
+
+test("a copy kept in this browser of an area shared live waits for the next start, unasked (another tab's session)", async () => {
+    const a = await made('aa');
+    engine.failSaves = true;
+    a.atmosphere.preset = 'golden';
+    save.saveSoon();
+    await save.flushSave();
+    engine.failSaves = false;
+    // Another tab of this browser shares it live since: the engine refuses saves of it, and says it is live.
+    engine.live.add('aa');
+    // (moved without asking, as the engine's copy is the one it started from: refused as live)
+    await save.moveBrowserAreas();
+    assert.ok(save.browserCopy('aa'), 'kept');
+    // (the engine's saved since, by the session: asked about, but not while it is live)
+    engine.saved.set('aa', engine.saved.get('aa') + 5);
+    await save.moveBrowserAreas();
+    assert.deepEqual(questions.asked, []);
+    assert.ok(save.browserCopy('aa'), 'still kept');
+    assert.match(status(), /edited live/);
+    engine.live.clear();
+    questions.answers = [false];
+    await save.moveBrowserAreas();
+    assert.deepEqual(questions.asked, ['Two copies of aa'], 'asked once the session is over');
+});

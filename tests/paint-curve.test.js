@@ -9,6 +9,7 @@ const { CanvasDocument } = await import('../js/canvas-document.js');
 const { sampleCurve, handles, insertAnchor, generateShape, curvePoint, roadSamples } = await import('../js/paint-curve.js');
 const { paintCurveEditor } = await import('../js/paint-curve-editor.js');
 const THREE = await import('three');
+const { defaultDrawProfile } = await import('../js/draw-tools.js');
 
 const anchors = [
     { x: 2.5, y: 5 },
@@ -228,7 +229,7 @@ for (const order of [
     test(`delete crossing roads in order ${order.join(', ')} restores clean ground and manual paint through save and undo`, () => {
         let host = new CanvasDocument(area());
         host.area.objects.push({ id: 1, model: 'tree', x: 5, y: 5 });
-        host.area.water.push({ i: 50, j: 50, level: 2 });
+        host.area.water.push({ i: 50, j: 50, level: 2, id: 1 });
         const base = structuredClone(host.area.toJSON());
         const horizontal = [
             { x: 2.5, y: 10 },
@@ -354,7 +355,7 @@ test('Repaint repairs manual clips without changing Apply no-op, and restores th
     const host = new CanvasDocument(area()),
         a = host.area;
     a.objects.push({ id: 1, model: 'tree', x: 5, y: 5 });
-    a.water.push({ i: 50, j: 50, level: 2 });
+    a.water.push({ i: 50, j: 50, level: 2, id: 1 });
     host.apply(brush);
     host.apply(manual(7.5, 5, 'moss'));
     host.apply(manual(2.5, 5, 'cobble')); // same colour still relinquishes ownership
@@ -551,7 +552,6 @@ for (const order of [
     });
 }
 
-
 test('soft paint is restored beneath a curve and shared through repaint, deletion and region undo', () => {
     let host = new CanvasDocument(area());
     const guest = new CanvasDocument(Area.fromJSON(host.area.toJSON()));
@@ -563,7 +563,13 @@ test('soft paint is restored beneath a curve and shared through repaint, deletio
         return result.patch;
     };
     const soft = (x, y, texture) => ({
-        type: 'brush', tool: 'paint', texture, radius: 3, strength: 1, softness: 1, points: [{ x, y, dt: 0.1 }],
+        type: 'brush',
+        tool: 'paint',
+        texture,
+        radius: 3,
+        strength: 1,
+        softness: 1,
+        points: [{ x, y, dt: 0.1 }],
     });
     assert.ok(apply(soft(5, 5, 'moss')).blend.some(v => v > 0));
     const before = host.area.blend.slice();
@@ -711,7 +717,13 @@ test('closed outline and old filled shape preserve crossing order and restore th
         const guest = new CanvasDocument(Area.fromJSON(JSON.parse(JSON.stringify(a))));
         assert.deepEqual(guest.area.toJSON(), a.toJSON());
         assert.equal(guest.area.paintCurves.find(c => c.id === 'lot').fill, true);
-        assert.equal(Object.hasOwn(guest.area.paintCurves.find(c => c.id === 'lot'), 'closed'), false);
+        assert.equal(
+            Object.hasOwn(
+                guest.area.paintCurves.find(c => c.id === 'lot'),
+                'closed',
+            ),
+            false,
+        );
         const receipt = host.apply(removeRoad(first));
         guest.patch(receipt.patch);
         assert.deepEqual(guest.area.toJSON(), a.toJSON());
@@ -920,4 +932,91 @@ test('closed outline restores blended underlay along its closing edge through sh
     assert.equal(host.area.materials[k], clippedMaterial);
     assert.ok(host.area.band.same(halo, host.area));
     assert.equal(host.area.paintCurves.length, 0);
+});
+
+test('Draw remembers actual profile control input and change events when switching modes', () => {
+    const host = new CanvasDocument(area()),
+        scene = new THREE.Scene(),
+        canvas = { focus() {} },
+        slider = value => ({ value, addEventListener() {}, oninput() {} }),
+        $ = id => document.getElementById(id);
+    let kind = 'stream',
+        readOnly = false;
+    const editor = paintCurveEditor(
+        {
+            view: { scene, renderer: { domElement: canvas } },
+            area: () => host.area,
+            picking: () => false,
+            tool: () => 'paint',
+            drawKind: () => kind,
+            readOnly: () => readOnly,
+            connected: () => true,
+            library: { catalog: [{ id: 'cobble', name: 'Cobble' }] },
+            sizeIn: slider(1),
+            strengthIn: slider(1),
+            paintTexture: () => 'cobble',
+            selectTexture() {},
+        },
+        () => assert.fail('Profile preferences alone must not submit a command'),
+    );
+    const start = next => {
+        kind = next;
+        editor.startDesign(kind, kind === 'stream' ? 'water' : 'roads', defaultDrawProfile(kind));
+    };
+    const depth = $('drawHeight'),
+        width = $('drawWidth'),
+        density = $('drawDensity'),
+        side = $('drawSide'),
+        blocking = $('drawBlocking');
+    start('stream');
+    assert.equal(Number(depth.value), 2);
+    assert.equal(depth.disabled, false);
+
+    // Browser fill emits input; it must be retained even if a later change
+    // event never arrives before the controls are reused.
+    depth.value = '4';
+    depth.oninput();
+    assert.equal(editor.hasPreview, false);
+    start('road');
+    assert.equal(Number(depth.value), 0);
+    width.value = '9';
+    width.onchange();
+    start('stream');
+    assert.equal(Number(depth.value), 4);
+    assert.equal(Number(width.value), 3);
+    assert.equal($('drawHeightLabel').textContent, 'Depth (m)');
+
+    // A transient invalid edit must not replace the last valid preference.
+    depth.value = '';
+    depth.oninput();
+    assert.equal(depth.value, '');
+    depth.onchange();
+    assert.equal(Number(depth.value), 4);
+
+    density.value = '0.75';
+    density.oninput();
+    side.value = 'left';
+    side.onchange();
+    blocking.checked = true;
+    blocking.oninput();
+    start('road');
+    assert.equal(Number(width.value), 9);
+    assert.equal(Number(depth.value), 0);
+    start('stream');
+    assert.equal(Number(depth.value), 4);
+    assert.equal(Number(density.value), 0.75);
+    assert.equal(side.value, 'left');
+    assert.equal(blocking.checked, true);
+
+    readOnly = true;
+    editor.refreshDelete();
+    assert.equal(depth.disabled, true);
+    depth.value = '7';
+    depth.oninput();
+    readOnly = false;
+    start('road');
+    start('stream');
+    assert.equal(Number(depth.value), 4);
+    assert.equal(host.area.paintCurves.length, 0);
+    editor.reset();
 });

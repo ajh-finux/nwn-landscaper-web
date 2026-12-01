@@ -239,8 +239,9 @@ test('a large brush paints quickly', () => {
     const sand = area.materialIndex('sand');
     // Against the plain Paint brush over the same 7,200 samples (a 30 m brush), each the best of 15 taken in turn and in the
     // process's CPU time, so a slow or busy machine slows both alike and time spent waiting for a core counts for neither: wall
-    // time alone failed whenever other work shared the machine. The mix costs about 20 to 29 plain dabs (each patch is a
-    // nearest-cell search and two hashes); past 60 it has got slower than it should, toward a frame's 16 ms on a slow machine.
+    // time alone failed whenever other work shared the machine. The mix costs about 36 to 42 plain dabs (each patch is a
+    // nearest-cell search and two hashes, and since Softness each sample keeps a second texture and its weight), up to 62 on
+    // CI's runners; past 90 it has got slower than it should, toward a frame's 16 ms on a slow machine.
     const time = f => {
         const c0 = process.cpuUsage();
         f();
@@ -262,5 +263,5 @@ test('a large brush paints quickly', () => {
             }) / 10,
         );
     }
-    assert.ok(mix < 60 * plain, `a mix dab ${mix.toFixed(1)} ms, ${(mix / plain).toFixed(0)} plain dabs`);
+    assert.ok(mix < 90 * plain, `a mix dab ${mix.toFixed(1)} ms, ${(mix / plain).toFixed(0)} plain dabs`);
 });

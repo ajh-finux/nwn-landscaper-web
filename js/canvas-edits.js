@@ -8,7 +8,7 @@ import { stamp, roomRect, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } 
 import { carve, fitInTile } from './entrance.js';
 import { prepareCurve } from './paint-curve.js';
 import { prepareRoadConversion } from './road-conversion.js';
-import { TILE } from './area.js';
+import { TILE, setWalkTop } from './area.js';
 import { preparePull } from './reshape.js';
 import { StrokePaint } from './blend.js';
 const clone = x => structuredClone(x);
@@ -66,7 +66,7 @@ function fields(a, raw, kind) {
     const o = data(raw, 'properties');
     const allowed =
         kind === 'object'
-            ? ['model', 'appearance', 'x', 'y', 'z', 'bearing', 'scale', 'solid', 'baked', 'name', 'tag']
+            ? ['model', 'appearance', 'x', 'y', 'z', 'bearing', 'scale', 'solid', 'baked', 'name', 'tag', 'walkTop', 'walkSurface']
             : [
                   'kind',
                   'blueprint',
@@ -90,8 +90,10 @@ function fields(a, raw, kind) {
     if ('bearing' in o) number(o.bearing, -Math.PI * 2, Math.PI * 2, 'bearing');
     if ('scale' in o) number(o.scale, 0.1, 5, 'scale');
     if ('appearance' in o) number(o.appearance, 0, 65535, 'appearance');
-    for (const k of ['solid', 'baked']) if (k in o) bool(o[k], k);
+    for (const k of ['solid', 'baked', 'walkTop']) if (k in o) bool(o[k], k);
     for (const k of ['name', 'tag', 'blueprint', 'model']) if (k in o) text(o[k], k === 'name' ? 256 : 160, k);
+    if ('walkSurface' in o && !['stone', 'wood', 'dirt', 'grass', 'carpet', 'metal', 'sand', 'snow'].includes(o.walkSurface))
+        throw new Error('invalid walk surface');
     if ('model' in o && !/^[a-zA-Z0-9_:@. -]+$/.test(o.model)) throw new Error('invalid model');
     if ('blueprint' in o && !/^[a-zA-Z0-9_]{0,16}$/.test(o.blueprint)) throw new Error('invalid blueprint resref');
     if ('kind' in o && !['creature', 'waypoint', 'trigger', 'sound', 'encounter', 'store', 'item', 'door', 'placeable'].includes(o.kind))
@@ -123,11 +125,31 @@ export function prepareEdit(doc, c) {
             throw new Error(`Invalid curve ${c.curve.action} command`);
         return prepareCurve(a, c);
     }
-    if (c.type === 'brush' && ['pullRoad', 'pullStream'].includes(c.tool)) return preparePull(a, c);
+    if (c.type === 'brush' && ['pullRoad', 'pullStream'].includes(c.tool)) {
+        if (c.tool === 'pullStream') {
+            const p = point(a, c.from),
+                { i, j } = a.sampleAt(p.x, p.y);
+            const owner = a.bodyAt(i, j)?.authoringCurveId;
+            if (owner) {
+                const label = a.paintCurves.find(curve => curve.id === owner)?.featureKind === 'lake' ? 'lake outline' : 'stream spline';
+                throw new Error('Use the saved ' + label + ' anchors to move its generated water.');
+            }
+        }
+        return preparePull(a, c);
+    }
     if (c.type === 'water') {
         const p = point(a, c),
             { i, j } = a.sampleAt(p.x, p.y),
             body = a.bodyAt(i, j);
+        const owner = a.paintCurves.find(
+            curve =>
+                ['stream', 'lake'].includes(curve.generation?.kind) &&
+                (curve.id === body?.authoringCurveId || curve.generation.heights.some(([k]) => k === j * a.nx + i)),
+        );
+        if (body?.authoringCurveId || owner) {
+            const label = owner?.featureKind === 'lake' ? 'lake outline' : 'stream spline';
+            throw new Error('Edit or delete the saved ' + label + ' to change its generated water.');
+        }
         if (c.action === 'remove') {
             if (!body) throw new Error('no water at this point');
             return () => {
@@ -141,7 +163,7 @@ export function prepareEdit(doc, c) {
         if (body && body.level === level) return Object.assign(() => {}, { noop: true });
         return () => {
             if (body) body.level = level;
-            else a.water.push({ i, j, level });
+            else a.water.push({ i, j, level, id: a.newWaterId() });
         };
     }
     if (c.type === 'brush') {
@@ -278,6 +300,10 @@ export function prepareEdit(doc, c) {
                 id,
                 z: o.z ?? a.heightAt(o.x, o.y),
             });
+            if (c.kind === 'object') {
+                const placed = target.at(-1);
+                setWalkTop(placed, placed.baked !== false && !!placed.walkTop, placed.walkSurface);
+            }
         };
     }
     if (c.type === 'restore' || c.type === 'revert') {
@@ -356,7 +382,11 @@ export function prepareEdit(doc, c) {
         if (props.fields) props.fields = { ...target.fields, ...props.fields };
         if (!props.outline && target.outline && ('x' in props || 'y' in props))
             props.outline = target.outline.map(([x, y]) => [x + (props.x ?? target.x) - target.x, y + (props.y ?? target.y) - target.y]);
-        return () => Object.assign(target, props);
+        return () => {
+            Object.assign(target, props);
+            if (kind === 'object' && ['baked', 'walkTop', 'walkSurface'].some(k => k in props))
+                setWalkTop(target, target.baked !== false && !!target.walkTop, target.walkSurface);
+        };
     }
     if (c.type === 'entrance') {
         const old = a.entrances.find(e => e.id === c.id);

@@ -1,0 +1,1 @@
+- Pan across a [composite procedural map](../docs/procedural-region-viewer.md), author and drag global road or river nodes across area boundaries, undo changes and export separate source-bound edits.

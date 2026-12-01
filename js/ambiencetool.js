@@ -4,7 +4,8 @@
 // The Ambience tool's panel: the particle pack's kinds (the brush's kind, and the ones Fill and Clear take), the density, the
 // wind, and the particles the area keeps alive. The rules and the brush are ambience.js's; the stroke is strokes.js's.
 
-import { AREA_LIVE_HEAVY, WINDS, FILL_KINDS, kindsOf, liveOf, fill, clearKinds, ambienceStamp, isTreeName } from './ambience.js';
+import { AREA_LIVE_HEAVY, WINDS, FILL_KINDS, kindsOf, liveOf, isTreeName } from './ambience.js';
+import { edit } from './edits.js';
 import { api, json, engine, NEEDS_ENGINE } from './api.js';
 import { $, el } from './dom.js';
 
@@ -130,40 +131,54 @@ export function showAmbienceTool() {
     showLive(a);
 }
 
-/** What Fill reads of the area beyond its ground: the placeables' names (trees, fires), the trees' crowns and the textures'
- *  categories. The trees' models are read first, for their size. */
-async function fillEnv(a) {
+/** What Fill reads of the area beyond its ground, as an ambienceFill edit carries it (commands.js): the placeables' names (trees,
+ *  fires), the trees' crowns and the textures' categories. The trees' models are read first, for their size. */
+async function fillLookups(a) {
     const models = ctx.models();
     await models.load();
-    const names = new Map(models.list.map(p => [p.model, `${p.name} ${p.label} ${p.model}`]));
-    const nameOf = o => names.get(o.model) ?? o.model ?? '';
-    const crowns = new Map();
+    const all = new Map(models.list.map(p => [p.model, `${p.name} ${p.label} ${p.model}`]));
+    const names = {},
+        crowns = {},
+        categories = {};
+    const used = [...new Set(a.objects.map(o => o.model))];
+    for (const m of used) if (all.has(m)) names[m] = all.get(m);
     await Promise.all(
-        [...new Set(a.objects.filter(o => isTreeName(nameOf(o))).map(o => o.model))].map(m =>
-            models.flat(m).then(
-                f => crowns.set(m, Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1]) / 2),
-                () => {},
+        used
+            .filter(m => isTreeName(names[m] ?? m ?? ''))
+            .map(m =>
+                models.flat(m).then(
+                    f => {
+                        crowns[m] = Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1]) / 2;
+                    },
+                    () => {},
+                ),
             ),
-        ),
     );
+    for (const id of a.palette) categories[id] = ctx.library.byId.get(id)?.category ?? '';
+    return { names, crowns, categories };
+}
+
+/** The edit an ambience stroke makes (commands.js): the brush kind's placements added, or (Shift's `erase`) cleared, at the
+ *  panel's density and wind. */
+export function ambienceCommand(erase, radius) {
     return {
-        nameOf,
-        crownOf: o => (crowns.has(o.model) ? crowns.get(o.model) * (o.scale ?? 1) : null),
-        categoryOf: id => ctx.library.byId.get(id)?.category ?? '',
+        type: 'stroke',
+        tool: 'ambience',
+        radius,
+        kind: brushKind,
+        erase,
+        density: density(),
+        wind: wind(),
+        seed: Math.floor(Math.random() * 2 ** 31),
+        points: [],
     };
 }
 
-/** The brush, a frame of a stroke at area point `p` (strokes.js): adds or (Shift) clears the brush kind's placements. Returns
- *  whether anything changed. */
-export function ambienceBrush(p, radius, erase) {
-    const a = ctx.area(),
-        k = ambienceKinds().find(q => q.id === brushKind);
-    if (!a || !k) return false;
-    const r = ambienceStamp(a, k, p.x, p.y, radius, { erase, density: density(), wind: wind() });
-    if (!r.added && !r.removed) return false;
+/** Draws what a stroke's points changed (commands.js applyStrokePoints). */
+export function showAmbienceStroke(r) {
+    if (!r?.changed) return;
     ctx.view.updateAmbience();
     showAmbienceTool();
-    return true;
 }
 
 /** What the brush needs before a stroke: a kind from the pack. Says why not, and returns false, when there is none. */
@@ -186,16 +201,23 @@ export function initAmbienceTool(c) {
         const ids = kinds.filter(k => ticked.has(k.id)).map(k => k.id);
         if (!ids.length) return ctx.say('Tick the kinds to fill first.');
         ctx.say('Filling…');
-        const env = await fillEnv(a);
+        const lookups = await fillLookups(a);
         if (ctx.area() !== a) return;
-        a.beginStroke();
-        const r = fill(a, kinds, ids, { density: density(), wind: wind(), env });
+        const r = edit(a, {
+            type: 'ambienceFill',
+            kinds: ids,
+            known: kinds.map(k => k.id),
+            density: density(),
+            wind: wind(),
+            seed: Math.floor(Math.random() * 2 ** 31),
+            ...lookups,
+        });
         ctx.view.updateAmbience();
         ctx.saveSoon();
         showAmbienceTool();
         const where = ids
             .filter(id => FILL_KINDS.includes(id))
-            .map(id => `${r.byKind.get(id)} ${kinds.find(k => k.id === id).name.toLowerCase()}`)
+            .map(id => `${r.byKind[id]} ${kinds.find(k => k.id === id).name.toLowerCase()}`)
             .join(', ');
         ctx.say(
             r.placed
@@ -206,8 +228,7 @@ export function initAmbienceTool(c) {
     $('ambienceClear').onclick = () => {
         const a = ctx.area();
         if (!a || ctx.readOnly()) return;
-        a.beginStroke();
-        const gone = clearKinds(a, [...ticked]);
+        const gone = edit(a, { type: 'ambienceClear', kinds: [...ticked] }).removed;
         ctx.view.updateAmbience();
         ctx.saveSoon();
         showAmbienceTool();
