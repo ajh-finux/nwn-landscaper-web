@@ -887,7 +887,7 @@ export class View {
         this.controls.update();
     }
 
-    /** Lays picture `image` (an HTMLImageElement or canvas; null: none) under the ground, as underlay.js keeps it. */
+    /** Lays picture `image` (an HTMLImageElement or canvas; null: none) flat over the ground, as underlay.js keeps it. */
     setUnderlayPicture(image) {
         const m = this.underlay.material;
         m.map?.dispose();

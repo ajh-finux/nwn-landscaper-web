@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The underlay: a picture laid under the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
+// The underlay: a picture laid flat over the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
 // moved by dragging, scaled by two points a known distance apart, turned. Where it lies is the area's (area.underlay, saved
 // with it); the picture itself the engine keeps beside the area (/api/underlay), so it is there on another computer too.
 

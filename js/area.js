@@ -153,7 +153,7 @@ export class Area {
         this.things = [];
         this.nextThingId = 1;
         this.settings = null;
-        // A picture laid under the ground to trace over (underlay.js): where it lies { x, y, w, h, angle, opacity, shown };
+        // A picture laid flat over the ground to trace over (underlay.js): where it lies { x, y, w, h, angle, opacity, shown };
         // the engine keeps the picture itself. null: none.
         this.underlay = null;
         // An imported area's own objects, as the editor changed them: { removed: ["Creature List:3"], moved: { "Placeable List:7": { x, y, bearing } } }.
