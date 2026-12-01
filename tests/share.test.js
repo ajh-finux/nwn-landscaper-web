@@ -759,3 +759,58 @@ test('a join refused because the invite lapsed says so', async () => {
     await assert.rejects(bob.share.start('Bob'), err => err.ended === true && /revoked/.test(err.message));
     assert.equal(bob.share.status, 'off');
 });
+
+test('chat: the hello brings what was said, each message once, and say() sends with who said it from the session', async () => {
+    const start = Area.create('cc', 4, 'flat', 5);
+    const engine = new Engine(start);
+    const chat = [];
+    let no = 100;
+    const bob = editor(engine, 'Bob');
+    const heard = [];
+    bob.share.h.chat = list => heard.push(...list.map(m => `${m.by}: ${m.text}`));
+    bob.share.h.kind = 'agent';
+    const t = bob.share.h.transport;
+    const join = t.join;
+    let kind = null;
+    t.join = (area, by, k) => {
+        kind = k;
+        return join(area, by, k);
+    };
+    t.chat = (_area, pid, body) => {
+        const m = { no: ++no, at: 0, pid, by: engine.people.get(pid).by, kind: 'agent', text: body.text };
+        chat.push(m);
+        engine.all('chat', m);
+        return Promise.resolve({ status: 200, body: { no: m.no } });
+    };
+    const events = t.events;
+    t.events = (area, pid, query, on) => {
+        assert.match(query, /&kind=agent/);
+        const s = events(area, pid, query, on);
+        // (the engine's hello carries the history)
+        engine.queues.get(pid)[0][1].chat = [{ no: 7, at: 0, pid: 'pX', by: 'Ann', kind: 'human', text: 'hello?' }];
+        return s;
+    };
+    await bob.share.start('Bob');
+    await settle();
+    engine.deliver(bob);
+    assert.equal(kind, 'agent', 'the join says what kind of participant');
+    assert.deepEqual(heard, ['Ann: hello?']);
+    assert.deepEqual(await bob.share.say('on it'), { no: 101 });
+    engine.deliver(bob);
+    // A stream opened again sends the hello's history again: nothing is heard twice.
+    engine.all('chat', { no: 7, at: 0, pid: 'pX', by: 'Ann', kind: 'human', text: 'hello?' });
+    engine.deliver(bob);
+    assert.deepEqual(heard, ['Ann: hello?', 'Bob: on it']);
+    assert.equal(bob.share.chat.length, 2);
+    await bob.share.stop();
+    assert.deepEqual(await bob.share.say('late'), { error: 'not connected to the live session' });
+});
+
+test("someone else's command is applied in an editor that draws nothing (no refresh hook)", async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds;
+    delete bob.share.h.refresh;
+    edit(ann, stroke('raise', 8, 8));
+    await converge(engine, eds);
+    await stopAll([ann, bob]);
+});

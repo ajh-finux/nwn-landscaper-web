@@ -11,6 +11,7 @@ import { $, store, say } from './dom.js';
 import { web } from './web.js';
 import { noteVersion } from './save.js';
 import { guest } from './guest.js';
+import { initChat, sender } from './chatui.js';
 
 const NAME_KEY = 'landscaper.shareName';
 
@@ -20,6 +21,8 @@ const NAME_KEY = 'landscaper.shareName';
 let ctx = null;
 /** The session (share.js). */
 export let share = null;
+/** The chat panel (chatui.js). */
+let chat = null;
 // What changed since the last redraw, drawn at the next frame.
 let change = null;
 let frame = 0;
@@ -38,7 +41,9 @@ export function initShare(c) {
         changed: show,
         saved: noteVersion,
         ended: why => ctx.ended?.(why),
+        chat: messages => chat.heard(messages),
     });
+    chat = initChat(share);
     shareEdits(share);
     $('btnShare').onclick = toggle;
     addEventListener('pagehide', () => share.stop());
@@ -158,6 +163,7 @@ const STATUS = {
 
 /** The button and the status bar's list of people. */
 function show() {
+    chat?.changed();
     const on = share.status !== 'off';
     const b = $('btnShare');
     b.classList.toggle('active', on);
@@ -170,7 +176,8 @@ function show() {
         who.textContent = '';
         return;
     }
-    const names = share.people.map(p => (p.pid === share.pid ? `${p.by} (you)` : p.by));
+    // (An AI that joined through the MCP server is marked as one.)
+    const names = share.people.map(p => (p.pid === share.pid ? `${sender(p)} (you)` : sender(p)));
     const state = STATUS[share.status] ?? '';
     who.textContent = `Live: ${names.join(', ') || '…'}${state ? ` · ${state}` : ''}`;
 }

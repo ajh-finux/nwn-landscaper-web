@@ -208,6 +208,68 @@ dialog button.busy:disabled {
     color: var(--warn);
     font-weight: 600;
 }
+#chatOpen {
+    margin-right: 14px;
+    padding: 1px 8px;
+    font-size: 12px;
+}
+/* The live session's chat (chatui.js): over the view's lower right, above the status bar. */
+#chatPanel {
+    position: absolute;
+    right: 16px;
+    bottom: 40px;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: 320px;
+    max-height: 45vh;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: 1px solid #000;
+    border-radius: 12px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+#chatPanel[hidden] {
+    display: none;
+}
+#chatPanel h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+}
+#chatList {
+    flex: 1;
+    min-height: 60px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+#chatList li {
+    margin: 0 0 6px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+#chatList b {
+    margin-right: 6px;
+    color: var(--muted);
+}
+#chatList li.mine b {
+    color: var(--accent);
+}
+#chatList li.agent b {
+    color: var(--good);
+}
+#chatNote:empty {
+    display: none;
+}
+.chat-say {
+    display: flex;
+    gap: 6px;
+}
+.chat-say input {
+    flex: 1;
+    min-width: 0;
+}
 #who {
     margin-right: 14px;
     color: var(--muted);

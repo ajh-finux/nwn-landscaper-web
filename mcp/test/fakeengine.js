@@ -1,0 +1,192 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// An engine for the MCP server's tests, over real HTTP on this machine: one area's live session as nwn-landscaper's
+// src/serve/session.rs keeps it (an ordered log, its events pushed to every participant, the chat, snapshots), the texture
+// library's catalog and a swatch, two placeables and their models, and a look in game that it pretends to draw.
+
+import { createServer } from 'node:http';
+import { encodePng } from '../png.js';
+
+/** Starts the engine with area `area` (an Area) saved. Resolves to `{ url, close(), log, chat, saved(), looks }`. */
+export async function fakeEngine(area) {
+    const e = {
+        text: JSON.stringify(area.toJSON()),
+        name: area.name,
+        session: 's1',
+        savedSeq: 0,
+        version: 'v0',
+        log: [],
+        chat: [],
+        people: new Map(),
+        streams: new Map(),
+        n: 0,
+        chatNo: 1000,
+        looks: [],
+        lookCache: new Map(),
+        noGame: false,
+    };
+    const presence = () => ({ participants: [...e.people.values()].map(p => ({ pid: p.pid, by: p.by, kind: p.kind, base: 0 })), floor: 0 });
+    const event = (res, name, data, id) => res.write(`${id ? `id: ${id}\n` : ''}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    const all = (name, data, id) => {
+        for (const res of e.streams.values()) event(res, name, data, id);
+    };
+    const swatch = encodePng(
+        2,
+        2,
+        new Uint8Array(12).fill(0).map((_, k) => [40, 160, 60][k % 3]),
+    );
+    const server = createServer(async (req, res) => {
+        const u = new URL(req.url, 'http://x');
+        const send = (status, body) => {
+            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(body));
+        };
+        if (u.pathname.startsWith('/api/') && req.headers['x-landscaper'] !== '1') return send(403, { error: 'no X-Landscaper header' });
+        const body = await new Promise(r => {
+            const parts = [];
+            req.on('data', c => parts.push(c));
+            req.on('end', () => r(Buffer.concat(parts).toString()));
+        });
+        const pid = u.searchParams.get('pid');
+        const p = route => req.method === route.split(' ')[0] && u.pathname === route.split(' ')[1];
+        if (p('GET /textures/catalog.json'))
+            return send(200, {
+                textures: [
+                    { id: 'grassMedium', name: 'Medium grass', category: 'Grass', swatch: 'grassMedium_128.png' },
+                    { id: 'dirt', name: 'Dirt', category: 'Dirt', swatch: 'dirt_128.png' },
+                ],
+            });
+        if (u.pathname.startsWith('/textures/')) {
+            res.writeHead(200, { 'Content-Type': 'image/png' });
+            return res.end(swatch);
+        }
+        if (p('GET /api/placeables'))
+            return send(200, {
+                placeables: [
+                    { row: 3, label: 'Tree', name: 'Oak', model: 'plc_oak', source: 'game' },
+                    { row: 4, label: 'Rock', name: 'Rock', model: 'plc_rock', source: 'game' },
+                ],
+            });
+        if (u.pathname.startsWith('/api/model/'))
+            return u.pathname.endsWith('plc_oak') || u.pathname.endsWith('plc_rock')
+                ? send(200, {
+                      footprint: [
+                          [
+                              [-0.5, -0.5],
+                              [0.5, -0.5],
+                              [0, 0.5],
+                          ],
+                      ],
+                      positions: [],
+                      min: [0, 0, 0],
+                  })
+                : send(404, { error: 'no such model' });
+        if (p('POST /api/session/join')) {
+            const b = JSON.parse(body || '{}');
+            const id = `p${(++e.n).toString(16).padStart(16, '0')}`;
+            e.people.set(id, { pid: id, by: b.name || 'Builder', kind: b.kind === 'agent' ? 'agent' : 'human' });
+            all('presence', presence());
+            return send(200, {
+                pid: id,
+                session: e.session,
+                head: e.log.length,
+                saved: e.savedSeq,
+                presence: presence(),
+                chat: e.chat.slice(-50),
+            });
+        }
+        if (p('POST /api/session/leave')) {
+            e.people.delete(pid);
+            e.streams.get(pid)?.end();
+            e.streams.delete(pid);
+            all('presence', presence());
+            return send(200, { left: true });
+        }
+        if (p('GET /api/session/snapshot')) {
+            res.writeHead(200, {
+                'Content-Type': 'application/json',
+                'X-Landscaper-Seq': String(e.savedSeq),
+                'X-Landscaper-Version': e.version,
+                'X-Landscaper-Session': e.session,
+            });
+            return res.end(e.text);
+        }
+        if (p('GET /api/session/events')) {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            e.streams.set(pid, res);
+            const after = Number(u.searchParams.get('after') ?? 0);
+            event(res, 'hello', {
+                session: e.session,
+                head: e.log.length,
+                saved: e.savedSeq,
+                version: e.version,
+                presence: presence(),
+                chat: e.chat.slice(-50),
+            });
+            for (const x of e.log.filter(x => x.seq > after)) event(res, 'command', x, x.seq);
+            res.on('close', () => e.streams.get(pid) === res && e.streams.delete(pid));
+            return;
+        }
+        if (p('GET /api/session/look')) return send(200, e.job);
+        if (!e.people.has(pid) && u.pathname.startsWith('/api/session/')) return send(409, { error: 'join first', rejoin: true });
+        if (p('POST /api/session/command')) {
+            const b = JSON.parse(body);
+            const dup = e.log.find(x => x.pid === pid && x.op === b.op);
+            if (dup) return send(200, { seq: dup.seq, duplicate: true });
+            const x = { seq: e.log.length + 1, pid, by: e.people.get(pid).by, op: b.op, cmd: b.cmd };
+            e.log.push(x);
+            send(200, { seq: x.seq, duplicate: false });
+            all('command', x, x.seq);
+            return;
+        }
+        if (p('POST /api/session/report')) {
+            const b = JSON.parse(body);
+            return send(200, { upload: b.seq === e.log.length && b.seq > e.savedSeq, resync: false, saved: e.savedSeq });
+        }
+        if (p('PUT /api/session/snapshot')) {
+            e.text = body;
+            e.savedSeq = Number(u.searchParams.get('seq'));
+            e.version = `v${e.savedSeq}`;
+            all('saved', { seq: e.savedSeq, version: e.version, fingerprint: u.searchParams.get('fingerprint') });
+            return send(200, { saved: e.savedSeq, version: e.version, unsaved: e.log.length - e.savedSeq });
+        }
+        if (p('POST /api/session/chat')) {
+            const text = String(JSON.parse(body).text ?? '').trim();
+            if (!text || text.length > 2000) return send(400, { error: 'a chat message is 1 to 2000 characters' });
+            const who = e.people.get(pid);
+            const m = { no: ++e.chatNo, at: Date.now(), pid, by: who.by, kind: who.kind, text };
+            e.chat.push(m);
+            all('chat', m);
+            return send(200, { no: m.no });
+        }
+        if (p('POST /api/session/look')) {
+            if (e.noGame) return send(503, { error: 'no game install was found', no_game: true });
+            const key = `${u.searchParams.get('view')}:${body.length}:${body.slice(0, 64)}`;
+            e.looks.push(u.searchParams.get('view'));
+            if (e.lookCache.has(key)) return send(200, { ...e.lookCache.get(key), cached: true });
+            const result = {
+                view: u.searchParams.get('view'),
+                png: encodePng(4, 3, new Uint8Array(36)).toString('base64'),
+                manifest: { width: 4, height: 3 },
+                took_s: 0.1,
+            };
+            e.lookCache.set(key, result);
+            e.job = { job: 1, running: false, step: 'done', result: { ...result, cached: false } };
+            return send(202, { job: 1, running: true, step: 'exporting the area', eta_s: 30 });
+        }
+        send(404, { error: `no ${u.pathname} in the fake engine` });
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    return {
+        url,
+        e,
+        close: () =>
+            new Promise(r => {
+                for (const s of e.streams.values()) s.end();
+                server.closeAllConnections();
+                server.close(r);
+            }),
+    };
+}
