@@ -23,6 +23,7 @@ import { metresOf, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
 import { AmbienceLayer } from './ambienceview.js';
 import { SOFT_GLSL, SoftGrid, edgeOf, seed } from './softpaint.js';
 import { Coarse, QUARTER, windowAt, wholeWindow } from './canvasview.js';
+import { pictureToArea, underlayHeight } from './underlay.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -112,16 +113,9 @@ const LIGHTS_FRAGMENT = `
         reflectedLight.directDiffuse += diffuseColor.rgb * wash;
     }`;
 
-// The underlay (underlay.js): a picture lying on the ground to trace over, blended over the ground's colour where it covers
-// it. uUnderM maps area metres to the picture's 0..1; uUnderOpacity 0 hides it.
-const UNDERLAY_FRAGMENT = `
-    if (uUnderOpacity > 0.0) {
-        vec2 uv = (uUnderM * vec3(vArea, 1.0)).xy;
-        if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) {
-            vec4 under = texture2D(uUnder, uv);
-            diffuseColor.rgb = mix(diffuseColor.rgb, under.rgb, under.a * uUnderOpacity);
-        }
-    }`;
+// The ground is drawn first of the opaque things, then the underlay over it (its own layer, setUnderlayPlace), then the rest.
+const GROUND_ORDER = -1;
+const UNDERLAY_ORDER = -0.5;
 
 const SPLAT_VERTEX = `
     vArea = vec2(transformed.x, uSize.y - transformed.z);
@@ -227,6 +221,36 @@ const SKY_TOP = 90,
     SKY_BOTTOM = -30,
     SKY_CUT = -3;
 
+// The underlay's corners, as spots of its picture (south-west first, anticlockwise: its face up).
+const UNDERLAY_UV = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+];
+
+/** The underlay's layer: unlit, unfogged, see-through at its opacity, and not depth-tested, so rock and walls in front of its
+ *  height don't hide it. Drawn after the ground and before the things over it (still in the opaque pass: blended by hand). */
+function underlayMesh() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(UNDERLAY_UV.flat()), 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    const material = new THREE.MeshBasicMaterial({
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.SrcAlphaFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = UNDERLAY_ORDER;
+    mesh.visible = false;
+    return mesh;
+}
+
 /** The 3D view in `container`: the ground, objects, water, things and markers of the area, the camera, and picking with the
  *  pointer. */
 export class View {
@@ -306,16 +330,11 @@ export class View {
             // An imported area's picture, and its palette index (-1: none).
             uImport: { value: null },
             uImportLayer: { value: -1 },
-            // The underlay's picture, where it lies (area metres to its 0..1) and how opaque it is (0: not shown).
-            uUnder: { value: new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1) },
-            uUnderM: { value: new THREE.Matrix3() },
-            uUnderOpacity: { value: 0 },
             // The tiles' lights (updateLights): one texel a tile, and whether any is lit.
             uLights: { value: new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType) },
             uLightTiles: { value: new THREE.Vector2(1, 1) },
             uLightsOn: { value: false },
         };
-        this.uniforms.uUnder.value.needsUpdate = true;
         this.uniforms.uTex.value.needsUpdate = true;
         this.raycaster = new THREE.Raycaster();
         this.dirty = null;
@@ -328,6 +347,8 @@ export class View {
         this.ambienceKinds = new Map();
         this.night = false;
         this.ambienceMarking = false;
+        this.underlay = underlayMesh();
+        this.scene.add(this.underlay);
         new ResizeObserver(() => this.resize()).observe(container);
         const loop = () => {
             requestAnimationFrame(loop);
@@ -504,6 +525,7 @@ export class View {
         this.mesh = new THREE.Mesh(this.windowGeometry(), this.splatMaterial());
         // (So three.js hands it the object shadows' map. Its own dimming darkens only the shadow light, which lights nothing.)
         this.mesh.receiveShadow = true;
+        this.mesh.renderOrder = GROUND_ORDER;
         this.scene.add(this.mesh);
         if (area.canvas) this.coarse = new Coarse(this);
         this.buildSkirt();
@@ -601,9 +623,9 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform sampler2D uUnder;\nuniform mat3 uUnderM;\nuniform float uUnderOpacity;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}`,
                 )
-                .replace('#include <color_fragment>', `#include <color_fragment>${SPLAT_FRAGMENT}${UNDERLAY_FRAGMENT}${SHADE_FRAGMENT}`)
+                .replace('#include <color_fragment>', `#include <color_fragment>${SPLAT_FRAGMENT}${SHADE_FRAGMENT}`)
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
         };
         material.customProgramCacheKey = () => 'landscaper-splat';
@@ -867,40 +889,35 @@ export class View {
 
     /** Lays picture `image` (an HTMLImageElement or canvas; null: none) under the ground, as underlay.js keeps it. */
     setUnderlayPicture(image) {
-        const old = this.uniforms.uUnder.value;
-        const tex = image ? new THREE.Texture(image) : new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+        const m = this.underlay.material;
+        m.map?.dispose();
+        m.map = null;
         if (image) {
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.anisotropy = 4;
-            tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+            m.map = new THREE.Texture(image);
+            m.map.colorSpace = THREE.SRGBColorSpace;
+            m.map.anisotropy = 4;
+            m.map.needsUpdate = true;
         }
-        tex.needsUpdate = true;
-        this.uniforms.uUnder.value = tex;
-        old.dispose();
+        m.needsUpdate = true;
+        this.underlay.visible = !!(m.map && this.underlayShown);
     }
 
     /** Where the underlay lies: `u` is { x, y (its middle, area metres), w, h (metres), angle (radians, anticlockwise),
-     *  opacity (0 to 1), shown }, or null for none. */
+     *  opacity (0 to 1), shown }, or null for none. Flat at underlayHeight, so the ground's height neither hides nor bends it. */
     setUnderlayPlace(u) {
-        if (!u?.shown || !(u.w > 0) || !(u.h > 0)) {
-            this.uniforms.uUnderOpacity.value = 0;
-            return;
-        }
-        const c = Math.cos(u.angle ?? 0),
-            s = Math.sin(u.angle ?? 0);
-        // Area point p: its offset from the middle turned back by the angle, over the size, plus a half.
-        this.uniforms.uUnderM.value.set(
-            c / u.w,
-            s / u.w,
-            -(c * u.x + s * u.y) / u.w + 0.5,
-            -s / u.h,
-            c / u.h,
-            (s * u.x - c * u.y) / u.h + 0.5,
-            0,
-            0,
-            1,
-        );
-        this.uniforms.uUnderOpacity.value = Math.min(1, Math.max(0, u.opacity ?? 0.6));
+        const a = this.area;
+        this.underlayShown = !!(a && u?.shown && u.w > 0 && u.h > 0);
+        this.underlay.visible = this.underlayShown && !!this.underlay.material.map;
+        if (!this.underlayShown) return;
+        const height = underlayHeight(a),
+            pos = this.underlay.geometry.attributes.position;
+        UNDERLAY_UV.forEach(([s, t], k) => {
+            const p = pictureToArea(u, s, t);
+            pos.setXYZ(k, p.x, height, a.sizeY - p.y);
+        });
+        pos.needsUpdate = true;
+        this.underlay.geometry.computeBoundingSphere();
+        this.underlay.material.opacity = Math.min(1, Math.max(0, u.opacity ?? 0.6));
     }
 
     /** The whole area, as a dirty range. */
@@ -2041,6 +2058,7 @@ export class View {
         // A cave has no edge scenery.
         this.skirt.visible = !this.area.enclosed() && !this.area.band;
         this.skirt.material.side = THREE.DoubleSide;
+        this.skirt.renderOrder = GROUND_ORDER;
         this.scene.add(this.skirt);
     }
 
@@ -2078,6 +2096,7 @@ export class View {
         this.band = new THREE.Mesh(geo, this.splatMaterial(this.bandUniforms));
         this.band.material.side = THREE.DoubleSide;
         this.band.receiveShadow = true;
+        this.band.renderOrder = GROUND_ORDER;
         this.scene.add(this.band);
         this.updateBand();
     }
