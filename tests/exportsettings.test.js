@@ -38,6 +38,7 @@ test('an area that never chose exports with the defaults, and saves no settings'
         tiles: 'keep',
         picture: 512,
         trees: 'placeables',
+        deep_water: 'blocked',
     });
     assert.equal('export' in a.toJSON(), false);
     assert.equal('lastExport' in a.toJSON(), false);
@@ -45,14 +46,22 @@ test('an area that never chose exports with the defaults, and saves no settings'
 
 test('the settings are saved with the area and read back', () => {
     const a = Area.create('aa', 3, 'flat', 5);
-    const s = { ground: 'blended', download: 'smaller', edge: 'none', tiles: 'rebuild', picture: 1024, trees: 'placeables' };
+    const s = {
+        ground: 'blended',
+        download: 'smaller',
+        edge: 'none',
+        tiles: 'rebuild',
+        picture: 1024,
+        trees: 'placeables',
+        deep_water: 'walkable',
+    };
     S.saveSettings(a, s);
     a.lastExport = { hakBytes: 1234, seconds: 9.5, settings: { ...s } };
     const back = roundTrip(a);
     assert.deepEqual(S.settingsOf(back), s);
     assert.deepEqual(back.lastExport, a.lastExport);
     // Only the values the dialog offers count; anything else is the default.
-    back.export = { ground: 'shiny', download: true, edge: 0, tiles: 'all', picture: 700, trees: true };
+    back.export = { ground: 'shiny', download: true, edge: 0, tiles: 'all', picture: 700, trees: true, deep_water: 'swim' };
     assert.deepEqual(S.settingsOf(back), S.DEFAULTS);
 });
 
@@ -209,4 +218,12 @@ test('trees are placeables unless the area chose baked, and the note gives the m
     a.export = { trees: 'baked' };
     assert.equal(S.settingsOf(a).trees, 'baked');
     assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).trees, /over 4 m tall.*from 53 to 29 MB.*16% slower/);
+});
+
+test('deep water is closed unless the area chose walkable, and the note says what the module must do', () => {
+    const a = Area.create('aa', 3, 'flat', 5);
+    assert.equal(S.settingsOf(a).deep_water, 'blocked');
+    a.export = { deep_water: 'walkable' };
+    assert.equal(S.settingsOf(a).deep_water, 'walkable');
+    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water, /surfacemat\.2da.*won't enter/);
 });

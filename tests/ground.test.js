@@ -57,12 +57,21 @@ test("the report says which ground the export used, from newer engines' report",
 
 test('the report names the export settings other than the defaults, and the switches over them', () => {
     assert.equal(settingsLine(undefined), null, 'an older engine says nothing of them');
-    const plain = { ground: 'baked', download: 'standard', edge: 'built', tiles: 'keep', picture: 512, switches: [] };
+    const plain = {
+        ground: 'baked',
+        download: 'standard',
+        edge: 'built',
+        tiles: 'keep',
+        picture: 512,
+        deep_water: 'blocked',
+        switches: [],
+    };
     assert.equal(settingsLine(plain), null, 'the defaults: nothing more to say');
     assert.equal(
         settingsLine({ ...plain, edge: 'none', tiles: 'rebuild', picture: 1024 }).textContent,
         'Export settings: no scenery past the edge, every imported tile rebuilt, ground pictures 1024 px.',
     );
+    assert.equal(settingsLine({ ...plain, deep_water: 'walkable' }).textContent, 'Export settings: deep water walkable.');
     assert.equal(
         settingsLine({ ...plain, switches: ['LS_BAKE'] }).textContent,
         "Debugging switches set: LS_BAKE, over the area's choices.",
