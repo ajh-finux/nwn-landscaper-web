@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The underlay: a picture laid under the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
+// The underlay: a picture laid flat over the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
 // moved by dragging, scaled by two points a known distance apart, turned. Where it lies is the area's (area.underlay, saved
 // with it); the picture itself the engine keeps beside the area (/api/underlay), so it is there on another computer too.
 
 import { api, failure } from './api.js';
+import { CAVE_ROCK, VOID_BELOW } from './area.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
 import { edit, editLive } from './edits.js';
@@ -48,6 +49,32 @@ export function fitToArea(a, aspect) {
         w = h * aspect;
     }
     return { x: a.sizeX / 2, y: a.sizeY / 2, w, h, angle: 0, opacity: 0.6, shown: true };
+}
+
+/** The area point (metres) under spot (s, t) of underlay `u`'s picture: 0 to 1 from its left and bottom edges. */
+export function pictureToArea(u, s, t) {
+    const c = Math.cos(u.angle ?? 0),
+        n = Math.sin(u.angle ?? 0),
+        dx = (s - 0.5) * u.w,
+        dy = (t - 0.5) * u.h;
+    return { x: u.x + c * dx - n * dy, y: u.y + n * dx + c * dy };
+}
+
+/** The one height the underlay lies flat at in area `a`: the floor dug out (a fresh cave's dig depth before any is), else the
+ *  ground's mean, so it sits among what is traced and no rock or hill bends it. Sampled sparsely: a canvas has millions. */
+export function underlayHeight(a) {
+    const h = a.heights,
+        step = Math.max(1, Math.floor(h.length / 65536)),
+        top = a.enclosed() ? a.roof - VOID_BELOW : Infinity;
+    let sum = 0,
+        n = 0;
+    for (let k = 0; k < h.length; k += step) {
+        if (h[k] >= top) continue;
+        sum += h[k];
+        n++;
+    }
+    if (n) return sum / n;
+    return a.enclosed() ? a.roof - CAVE_ROCK : 0;
 }
 
 /** Gives the area underlay `u` (null: none), as an edit (commands.js; undo leaves the underlay as it is, as it always has). With
