@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           bin="$HOME/.local/bin"; mkdir -p "$bin"; echo "$bin" >> "$GITHUB_PATH"
           cd "$RUNNER_TEMP"
-          get() { curl -fsSL -o "$2" "$1"; }
+          get() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$2" "$1"; }
           # Biome's standalone binary
           get https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.6/biome-linux-x64-musl biome
           # Release archives. Each is checked against a SHA-256: the project's checksum file where it publishes one,
