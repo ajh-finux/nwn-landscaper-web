@@ -476,6 +476,52 @@ test('leaving saves what the engine has not, and a command the engine refuses is
     assert.equal(engine.saved, raised);
 });
 
+test('a join answered after the editor stopped, or started again, leaves the engine; only the latest join goes on', async () => {
+    const start = Area.create('cc', 4, 'flat', 5);
+    const engine = new Engine(start);
+    const bob = editor(engine, 'Bob');
+    const t = bob.share.h.transport;
+    const real = t.join;
+    // (the engine answers each join when the test says: a slow engine)
+    const held = [];
+    t.join = (area, by) => new Promise(done => held.push(() => done(real(area, by))));
+    // Stopped while joining (another area opened): the place the engine gave it is left, and the session stays off.
+    const first = bob.share.start('Bob');
+    await bob.share.stop();
+    held.shift()();
+    assert.equal(await first, false);
+    await settle();
+    assert.equal(bob.share.status, 'off');
+    assert.equal(engine.people.size, 0, 'nobody left behind in the session');
+    // Started twice (the area opened again while its first join was on its way): one participant, live.
+    const one = bob.share.start('Bob');
+    const two = bob.share.start('Bob');
+    held.shift()();
+    held.shift()();
+    assert.deepEqual(await Promise.all([one, two]), [false, true]);
+    await settle();
+    engine.deliver(bob);
+    assert.equal(bob.share.status, 'live');
+    assert.deepEqual([...engine.people.keys()], [bob.share.pid], 'only the latest join is in the session');
+    await bob.share.stop();
+});
+
+test('the event stream is asked for before the area is drawn again (the engine drops one who joined without a stream)', async () => {
+    const engine = new Engine(Area.create('cc', 4, 'flat', 5));
+    const bob = editor(engine, 'Bob');
+    let streaming = null;
+    bob.share.h.replace = a => {
+        streaming = engine.queues.has(bob.share.pid);
+        bob.area = a;
+    };
+    await bob.share.start('Bob');
+    assert.equal(streaming, true);
+    await settle();
+    engine.deliver(bob);
+    assert.equal(bob.share.status, 'live');
+    await bob.share.stop();
+});
+
 test('fingerprints agree for the same area whatever order its keys were written in, and differ for another', () => {
     const a = Area.create('cc', 3, 'hills', 5);
     applyCommand(a, { type: 'add', list: 'objects', values: [{ id: 1, model: 'x', z: 1, y: 2, x: 3 }] });

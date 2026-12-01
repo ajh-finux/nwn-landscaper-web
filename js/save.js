@@ -410,6 +410,9 @@ async function settleCopy(name, there) {
             dropCopy(name);
             return true;
         } catch (err) {
+            // (Shared live meanwhile, maybe from another tab of this browser: the session saves it, so the copy waits for the
+            // next start, unasked.)
+            if (err.live) return false;
             // (refused as another area of that name: asked below)
             if (err.status !== 409) {
                 console.warn(`couldn't move ${name} to disk`, err);
@@ -420,6 +423,11 @@ async function settleCopy(name, there) {
     // The same area as the engine's (its save got there, but the page closed before hearing so): nothing to move or ask.
     if (await sameAsEngine(name)) {
         dropCopy(name);
+        return false;
+    }
+    // (Shared live, maybe from another tab of this browser: neither copy can be saved over the session's meanwhile.)
+    if (await liveNow(name)) {
+        say(`${name} is being edited live: this browser's copy of it waits for the next start.`);
         return false;
     }
     const answer = await ask({
@@ -436,6 +444,16 @@ async function settleCopy(name, there) {
         return answer;
     } catch (err) {
         console.warn(`couldn't move ${name} to disk`, err);
+        return false;
+    }
+}
+
+/** Whether others edit area `name` live (its live session saves it). */
+async function liveNow(name) {
+    try {
+        const res = await api(`/api/session?area=${encodeURIComponent(name)}`);
+        return res.ok && !!(await json(res)).active;
+    } catch {
         return false;
     }
 }

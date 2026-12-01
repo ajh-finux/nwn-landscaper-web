@@ -109,11 +109,12 @@ async function toggle() {
     await join(name);
 }
 
-async function join(name) {
+/** Joins the session of the area open, `a` when given (it may have been left meanwhile). */
+async function join(name, a = ctx.area()) {
     await ctx.flush();
+    if (ctx.area() !== a) return;
     try {
-        await share.start(name || 'Builder');
-        say(`Sharing ${ctx.area().name} live: others who open it edit with you.`);
+        if (await share.start(name || 'Builder')) say(`Sharing ${a.name} live: others who open it edit with you.`);
     } catch (err) {
         say(`Couldn't share live: ${err.message}`);
     }
@@ -127,7 +128,7 @@ export async function joinIfLive(a) {
         .catch(() => ({ active: false }));
     if (!st.active || ctx.area() !== a) return;
     const name = ctx.me().team ? ctx.me().name : (store.get(NAME_KEY) ?? 'Builder');
-    await join(name);
+    await join(name, a);
 }
 
 const STATUS = {
@@ -146,7 +147,10 @@ function show() {
     const who = $('shareWho');
     who.hidden = !on;
     who.classList.toggle('offline', share.status === 'offline');
-    if (!on) return;
+    if (!on) {
+        who.textContent = '';
+        return;
+    }
     const names = share.people.map(p => (p.pid === share.pid ? `${p.by} (you)` : p.by));
     const state = STATUS[share.status] ?? (share.undoing ? 'undoing…' : '');
     who.textContent = `Live: ${names.join(', ') || '…'}${state ? ` · ${state}` : ''}`;

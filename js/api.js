@@ -62,7 +62,8 @@ const ASK_AGAIN_MS = 5000;
  * fetch() for the engine: same-origin URLs only, with the `X-Landscaper` header. When the request can't reach the engine
  * at all, it resolves to a 503 answer whose JSON body is `{ error }`, so callers handle it like any refusal from the engine.
  * While the engine is down it sends nothing to `/api/` but /api/me (which finds out whether it is back), and answers the same way;
- * so too a request that could change something while the page shows someone else's workspace (`viewing`).
+ * so too a request that could change something while the page shows someone else's workspace (`viewing`). A request its
+ * caller cancels (`opts.signal`) rejects, as fetch() does.
  */
 export async function api(url, opts = {}) {
     const where = new URL(url, location.href);
@@ -89,7 +90,9 @@ export async function api(url, opts = {}) {
             if (where.pathname !== '/api/me') answered = true;
         }
         return res;
-    } catch {
+    } catch (err) {
+        // (cancelled by the caller, such as a live session's event stream closed before its answer: the engine isn't down)
+        if (opts.signal?.aborted) throw err;
         engine.up = false;
         return refusal(NO_ANSWER);
     }

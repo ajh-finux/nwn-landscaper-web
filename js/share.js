@@ -66,10 +66,14 @@ function union(a, b) {
 export class Share {
     constructor(hooks) {
         this.h = hooks;
+        /** Counts the sessions begun and ended here: a join or a load whose answer comes after its session ended (stopped, or
+         *  started again) is dropped. */
+        this.run = 0;
         this.off();
     }
 
     off() {
+        this.run++;
         this.area = null;
         this.status = 'off';
         this.pid = null;
@@ -115,11 +119,17 @@ export class Share {
         const a = this.h.area();
         if (!a) return false;
         this.off();
+        const { run } = this;
         this.area = a;
         this.name = name;
         this.status = 'joining';
         this.h.changed?.();
         const r = await this.h.transport.join(a.name, name);
+        if (run !== this.run) {
+            // (stopped, or started again, while joining: the place the engine gave this one is left)
+            if (r.status === 200) this.h.transport.leave(a.name, r.body.pid).catch(() => {});
+            return false;
+        }
         if (r.status !== 200) {
             this.off();
             this.h.changed?.();
@@ -143,17 +153,19 @@ export class Share {
         const { pid } = this;
         this.off();
         this.h.changed?.();
-        await this.h.transport.leave(a.name, pid).catch(() => {});
+        if (pid) await this.h.transport.leave(a.name, pid).catch(() => {});
     }
 
     /** Loads the area as the engine last saved it and the log from there: to join, when told this editor differs, or after the
      *  session restarted. Own commands not yet confirmed are applied again on top and sent again (a retry is deduped). */
     async resync() {
+        const { run } = this;
         this.status = 'syncing';
         this.stream?.close();
         this.stream = null;
         this.h.changed?.();
         const snap = await this.h.transport.snapshot(this.area.name);
+        if (run !== this.run) return;
         if (snap.status !== 200) {
             this.lost(snap.body?.error || `the engine answered ${snap.status}`);
             return;
@@ -169,6 +181,9 @@ export class Share {
         this.applied = [];
         this.waiting = [];
         this.sending = null;
+        // (The stream is asked for before the area is drawn, which on a slow machine takes seconds: the engine drops a
+        // participant who joined and opened no stream within 5 s. Its events are handled once this has run.)
+        this.listen(true);
         this.h.replace(a);
         this.pending = keep.map(p => {
             const was = counters(a);
@@ -177,7 +192,6 @@ export class Share {
             return { op: p.op, cmd: run.cmd, run, was };
         });
         this.relog();
-        this.listen(true);
     }
 
     /** Opens the event stream from the last command applied. `fresh`: the area was loaded again, so this editor's undo
@@ -248,7 +262,13 @@ export class Share {
     async reload(why) {
         this.h.say?.(`${why ?? 'The live session restarted'}: loading the area again.`);
         this.pending = this.pending.filter(p => p.seq === undefined);
-        const r = await this.h.transport.join(this.area.name, this.name);
+        const { run } = this;
+        const name = this.area.name;
+        const r = await this.h.transport.join(name, this.name);
+        if (run !== this.run) {
+            if (r.status === 200) this.h.transport.leave(name, r.body.pid).catch(() => {});
+            return;
+        }
         if (r.status !== 200) return this.lost(r.body?.error || `the engine answered ${r.status}`);
         this.pid = r.body.pid;
         this.session = r.body.session;
@@ -493,9 +513,10 @@ export class Share {
             return;
         }
         if (this.reported === this.seq) return;
-        const seq = this.seq;
+        const { seq, run } = this;
         this.reported = seq;
         const r = await this.h.transport.report(this.area.name, this.pid, { seq, fingerprint: fingerprint(this.area) });
+        if (run !== this.run) return;
         if (r.status !== 200) {
             this.reported = -1;
             return;
@@ -508,12 +529,13 @@ export class Share {
 
     /** Uploads the area as it is at command `seq` for the engine to save. */
     async upload(seq) {
+        const { name } = this.area;
         const text = JSON.stringify(this.area.toJSON());
-        const r = await this.h.transport.upload(this.area.name, this.pid, seq, fingerprint(this.area), text);
+        const r = await this.h.transport.upload(name, this.pid, seq, fingerprint(this.area), text);
         if (r.status === 200) {
             this.saved = Math.max(this.saved, r.body.saved);
             this.version = r.body.version;
-            this.h.saved?.(this.area.name, r.body.version);
+            this.h.saved?.(name, r.body.version);
         }
         return r.status === 200;
     }
