@@ -41,8 +41,8 @@ test('click counts in words', () => {
 });
 
 test('the Live button shows its label before the first check, and why it is off', () => {
-    assert.deepEqual(liveButton({ on: true, up: true }).text, 'Live', 'on, nothing checked yet: never an empty button');
-    assert.equal(liveButton({ on: false, up: true }).text, 'Live off');
+    assert.deepEqual(liveButton({ on: true, up: true }).text, 'Paths', 'on, nothing checked yet: never an empty button');
+    assert.equal(liveButton({ on: false, up: true }).text, 'Paths off');
     assert.match(liveButton({ on: true, up: false }).title, /needs the Landscaper engine/);
     const ok = liveButton({ on: true, up: true, state: 'ok', text: 'Paths OK', title: 'All 40 test routes work.' });
     assert.deepEqual(ok, {

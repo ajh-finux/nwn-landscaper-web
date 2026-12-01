@@ -56,7 +56,7 @@ async function liveCheck() {
     live.running = true;
     const edits = live.edits,
         checked = ctx.area();
-    showLive('busy', 'Checking…', 'Checking how NWN will path this area.');
+    showLive('busy', 'Paths…', 'Checking how NWN will path this area.');
     let report = null,
         error = null;
     try {
