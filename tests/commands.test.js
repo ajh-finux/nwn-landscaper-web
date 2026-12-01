@@ -450,6 +450,7 @@ test('every command type is covered here', () => {
             'set',
             'add',
             'remove',
+            'revert',
             'undo',
             'redo',
         ]),

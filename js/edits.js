@@ -47,7 +47,7 @@ function track(a) {
 export function edit(a, cmd) {
     finishEdit();
     track(a);
-    // (In a live session undo and redo go through the session's order: see share.js.)
+    // (In a live session undo and redo take back your own last change: see share.js.)
     if ((cmd.type === 'undo' || cmd.type === 'redo') && share?.has(a)) return share.undoRedo(a, cmd);
     const was = counters(a);
     const run = startCommand(a, cmd);

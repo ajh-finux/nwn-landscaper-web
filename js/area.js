@@ -639,6 +639,17 @@ export class Area {
         this.entranceNextId = Math.max(Number.isInteger(next) ? next : 1, top + 1);
     }
 
+    /** Gives the bodies of water without an id one (an area saved before ids): the next after the highest, in the list's
+     *  order. A live session's undo (revert.js) finds a body by its id, not its place in the list. */
+    giveWaterIds() {
+        for (const w of this.water) if (!Number.isInteger(w.id)) w.id = this.newWaterId();
+    }
+
+    /** A new body of water's id: one past the highest there is. */
+    newWaterId() {
+        return Math.max(0, ...this.water.map(w => (Number.isInteger(w.id) ? w.id : 0))) + 1;
+    }
+
     /** A new entrance's id: the counter's, which then moves on. */
     newEntranceId() {
         return this.entranceNextId++;
@@ -985,6 +996,7 @@ export class Area {
         area.nextObjectId = o.nextObjectId ?? Math.max(0, ...area.objects.map(x => x.id ?? 0)) + 1;
         // (before the band's fill, which keeps the beds of rivers running out past the edge)
         if (o.water) area.water = o.water;
+        area.giveWaterIds();
         // (an area saved before bands, or whose band was the untouched first fill, gets its first fill)
         if (!area.enclosed()) {
             let band = Band.fromJSON(o.band, area);
@@ -1002,7 +1014,7 @@ export class Area {
 }
 
 /** An object's fields a save leaves out when they hold these: the engine reads a missing one the same (heightmap.rs). */
-const OBJECT_DEFAULTS = { bearing: 0, scale: 1, solid: true, baked: true };
+export const OBJECT_DEFAULTS = { bearing: 0, scale: 1, solid: true, baked: true };
 /** Gives object `o` a walkable top with walk surface `surface` (stone when not given), or takes it away: the engine walks on its
  *  top (heightmap.rs `walkTop`, `walkSurface`). Left out of `o` when off, so a save without one is as before. */
 export function setWalkTop(o, on, surface) {
@@ -1021,7 +1033,7 @@ export function setWalkTop(o, on, surface) {
 const OBJECT_STEPS = { x: 1000, y: 1000, z: 1000, bearing: 10000, scale: 10000 };
 
 /** Object `o` as a save keeps it (OBJECT_STEPS, OBJECT_DEFAULTS): placed by the thousand, objects were most of a save. */
-function savedObject(o) {
+export function savedObject(o) {
     const out = { ...o };
     for (const [f, per] of Object.entries(OBJECT_STEPS)) if (Number.isFinite(out[f])) out[f] = Math.round(out[f] * per) / per || 0;
     for (const [f, v] of Object.entries(OBJECT_DEFAULTS)) if (out[f] === v) delete out[f];
@@ -1059,7 +1071,7 @@ function pick(o, fields) {
 }
 
 /** Whether `a` and `b` hold the same data: the same primitives, or arrays and plain objects with the same keys and values. */
-function same(a, b) {
+export function same(a, b) {
     if (Object.is(a, b)) return true;
     if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
     const ka = Object.keys(a);
