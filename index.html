@@ -702,7 +702,9 @@
                     <span class="export-name" id="exportName7">Deep water</span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportDeepWater" value="blocked"> Closed</label>
-                        <label><input type="radio" name="exportDeepWater" value="walkable"> Walkable</label>
+                        <label><input type="radio" name="exportDeepWater" value="walkable"> Walkable (lake bed)</label>
+                        <label><input type="radio" name="exportDeepWater" value="swim"> Swim depth</label>
+                        <label id="exportDeepWaterRow" title="The surfacemat.2da row walked deep water is written with: 17 (deep water) unless the module walks another">Surface row <input type="number" id="exportDeepWaterSurface" min="0" max="255" step="1"></label>
                     </div>
                     <p class="note" id="exportDeepWaterNote"></p>
                 </div>

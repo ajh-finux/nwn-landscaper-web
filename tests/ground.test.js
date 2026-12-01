@@ -72,6 +72,12 @@ test('the report names the export settings other than the defaults, and the swit
         'Export settings: no scenery past the edge, every imported tile rebuilt, ground pictures 1024 px.',
     );
     assert.equal(settingsLine({ ...plain, deep_water: 'walkable' }).textContent, 'Export settings: deep water walkable.');
+    assert.equal(settingsLine({ ...plain, deep_water: 'swim' }).textContent, 'Export settings: deep water walked at swim depth.');
+    assert.equal(
+        settingsLine({ ...plain, deep_water: 'swim', deep_water_surface: 24 }).textContent,
+        'Export settings: deep water walked at swim depth (surface row 24).',
+    );
+    assert.equal(settingsLine({ ...plain, deep_water_surface: 17 }), null);
     assert.equal(
         settingsLine({ ...plain, switches: ['LS_BAKE'] }).textContent,
         "Debugging switches set: LS_BAKE, over the area's choices.",

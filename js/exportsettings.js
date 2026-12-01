@@ -17,6 +17,7 @@ export const DEFAULTS = Object.freeze({
     picture: 512,
     trees: 'placeables',
     deep_water: 'blocked',
+    deep_water_surface: 17,
 });
 /** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
 export const IMPORT_EDGE = 'original';
@@ -58,9 +59,13 @@ export function settingsOf(area) {
         tiles: pick('tiles', ['keep', 'rebuild'], false),
         picture: PICTURES.includes(e.picture) ? e.picture : DEFAULTS.picture,
         trees: pick('trees', ['baked', 'placeables'], false),
-        deep_water: pick('deep_water', ['blocked', 'walkable'], false),
+        deep_water: pick('deep_water', ['blocked', 'walkable', 'swim'], false),
+        deep_water_surface: surfaceRow(e.deep_water_surface),
     };
 }
+
+/** A surfacemat.2da row walked deep water may take: a whole number from 0 to 255, else deep water's own (17). */
+export const surfaceRow = v => (Number.isInteger(v) && v >= 0 && v <= 255 ? v : DEFAULTS.deep_water_surface);
 
 /** Saves settings `s` with `area`: every key written, so a canvas's settings win over a piece's older atmosphere. */
 export function saveSettings(area, s) {
@@ -256,10 +261,15 @@ export function costs(f, s, last = null) {
         'away between the camera and the player. On a GTX 1050 the vale and grassland drew as fast as baked, the dense forest about ' +
         '16% slower (80 to 67 frames a second). Trees past the edge stay baked.';
     // Deep water: walked for a module's swimming scripts, its surface kept (surfacemat.2da row 17).
+    // (swim depth: the engine's heightmap::SWIM_DEPTH)
     out.deep_water =
-        'Walkable: water deeper than 0.5 m keeps the deep-water surface, so swimming scripts can tell it, but the walkmesh, path nodes ' +
-        "and path check treat it as ground. The module must set row 17's Walk to 1 in its own surfacemat.2da; otherwise creatures " +
-        "still won't enter it though the path nodes say they can.";
+        'Walkable and swim depth keep the deep-water surface, so swimming scripts can tell it, but the walkmesh, path nodes and path ' +
+        'check treat it as ground. Walkable: creatures walk the bed, however deep. Swim depth: the walkmesh lies 0.9 m under the ' +
+        "surface, or on the bed where that is higher, so a swim animation keeps the swimmer's head out. Its faces take surface row " +
+        `${surfaceRow(s.deep_water_surface)} (17 is deep water; a module that uses 17 for chasms or lava gives it a row of its own); ` +
+        'at swim depth only where it is 0.8 m or more under, the slope up to the shore wading. ' +
+        `The module must set that row's Walk to 1 in its own surfacemat.2da; otherwise creatures won't enter it though the path nodes ` +
+        'say they can.';
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {

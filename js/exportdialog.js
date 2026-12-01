@@ -5,7 +5,7 @@
 // measured size and time. Enter exports with the choices shown, which the area keeps; Esc closes it without exporting.
 
 import { $ } from './dom.js';
-import { costs, factsOf, keptOf, lastLine, settingsOf, size } from './exportsettings.js';
+import { costs, factsOf, keptOf, lastLine, settingsOf, size, surfaceRow } from './exportsettings.js';
 
 const GROUPS = {
     ground: 'exportGround',
@@ -33,7 +33,13 @@ function chosen() {
         const v = document.querySelector(`[name=${name}]:checked`)?.value;
         s[key] = key === 'picture' ? Number(v) : v;
     }
+    s.deep_water_surface = surfaceRow(Number($('exportDeepWaterSurface').value));
     return s;
+}
+
+/** The surface row shows only where deep water is walked. */
+function showRow() {
+    $('exportDeepWaterRow').hidden = chosen().deep_water === 'blocked';
 }
 
 /** Shows what settings `s` cost for an area of facts `f` (and the last export, `last`). */
@@ -54,6 +60,8 @@ export function askExportSettings(area) {
     const s = settingsOf(area);
     for (const [key, name] of Object.entries(GROUPS))
         for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === String(s[key]);
+    $('exportDeepWaterSurface').value = String(s.deep_water_surface);
+    showRow();
     $('exportTilesRow').hidden = !f.import;
     // (an import: its original border, or the Landscaper's scenery rebuilt in its place)
     $('exportEdgeOriginal').hidden = !f.import;
@@ -65,7 +73,11 @@ export function askExportSettings(area) {
     $('exportLast').textContent = lastLine(last);
     showCosts(f, last);
     const form = dialog.querySelector('form');
-    form.onchange = () => showCosts(f, last);
+    form.onchange = () => {
+        showRow();
+        showCosts(f, last);
+    };
+    form.oninput = form.onchange;
     return new Promise(resolve => {
         // Enter exports from anywhere in the dialog, a radio button included; on a button it does what the button does.
         dialog.onkeydown = e => {

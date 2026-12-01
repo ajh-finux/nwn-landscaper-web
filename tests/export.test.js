@@ -135,7 +135,16 @@ test('Export asks for the settings first: closing the dialog exports nothing', a
 test('the settings chosen are saved with the area and sent, and the export measured for next time', async () => {
     open = Area.create('ex', 3, 'flat');
     open.atmosphere.ground = 'blended';
-    const s = { ground: 'baked', download: 'smaller', edge: 'none', tiles: 'keep', picture: 1024, trees: 'baked', deep_water: 'walkable' };
+    const s = {
+        ground: 'baked',
+        download: 'smaller',
+        edge: 'none',
+        tiles: 'keep',
+        picture: 1024,
+        trees: 'baked',
+        deep_water: 'walkable',
+        deep_water_surface: 24,
+    };
     dialog.answers.push(s);
     engine.routes.set('POST /api/export/job', () => [
         {
@@ -155,7 +164,7 @@ test('the settings chosen are saved with the area and sent, and the export measu
     // (the JSON after the grids: read as bytes, the grids can't hold this text)
     assert.match(
         new TextDecoder('latin1').decode(body),
-        /"export":\{"ground":"baked","download":"smaller","edge":"none","tiles":"keep","picture":1024,"trees":"baked","deep_water":"walkable"\}/,
+        /"export":\{"ground":"baked","download":"smaller","edge":"none","tiles":"keep","picture":1024,"trees":"baked","deep_water":"walkable","deep_water_surface":24\}/,
     );
     assert.deepEqual(open.lastExport, { hakBytes: 4321, seconds: 7.5, settings: s });
     assert.ok(saves >= 2, 'saved when chosen and when measured');

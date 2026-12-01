@@ -534,6 +534,9 @@ dialog div:where(.dialog-buttons) button.primary {
 .export-option .note {
     grid-column: 2;
 }
+#exportDeepWaterSurface {
+    width: 4.5em;
+}
 .export-total {
     margin: 18px 0 0;
     font-weight: 600;

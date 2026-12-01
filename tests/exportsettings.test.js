@@ -39,6 +39,7 @@ test('an area that never chose exports with the defaults, and saves no settings'
         picture: 512,
         trees: 'placeables',
         deep_water: 'blocked',
+        deep_water_surface: 17,
     });
     assert.equal('export' in a.toJSON(), false);
     assert.equal('lastExport' in a.toJSON(), false);
@@ -54,6 +55,7 @@ test('the settings are saved with the area and read back', () => {
         picture: 1024,
         trees: 'placeables',
         deep_water: 'walkable',
+        deep_water_surface: 24,
     };
     S.saveSettings(a, s);
     a.lastExport = { hakBytes: 1234, seconds: 9.5, settings: { ...s } };
@@ -61,7 +63,16 @@ test('the settings are saved with the area and read back', () => {
     assert.deepEqual(S.settingsOf(back), s);
     assert.deepEqual(back.lastExport, a.lastExport);
     // Only the values the dialog offers count; anything else is the default.
-    back.export = { ground: 'shiny', download: true, edge: 0, tiles: 'all', picture: 700, trees: true, deep_water: 'swim' };
+    back.export = {
+        ground: 'shiny',
+        download: true,
+        edge: 0,
+        tiles: 'all',
+        picture: 700,
+        trees: true,
+        deep_water: 'deep',
+        deep_water_surface: 256,
+    };
     assert.deepEqual(S.settingsOf(back), S.DEFAULTS);
 });
 
@@ -225,5 +236,12 @@ test('deep water is closed unless the area chose walkable, and the note says wha
     assert.equal(S.settingsOf(a).deep_water, 'blocked');
     a.export = { deep_water: 'walkable' };
     assert.equal(S.settingsOf(a).deep_water, 'walkable');
-    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water, /surfacemat\.2da.*won't enter/);
+    a.export = { deep_water: 'swim' };
+    assert.equal(S.settingsOf(a).deep_water, 'swim');
+    // The surface row: a whole number from 0 to 255, else deep water's own; the note names it.
+    assert.equal(S.settingsOf(a).deep_water_surface, 17);
+    assert.deepEqual([24, 0, 255, 256, -1, 2.5, '24'].map(S.surfaceRow), [24, 0, 255, 17, 17, 17, 17]);
+    a.export = { deep_water: 'swim', deep_water_surface: 24 };
+    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water, /surface row 24 .*set that row's Walk to 1/);
+    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water, /0\.9 m under the surface.*surfacemat\.2da.*won't enter/);
 });
