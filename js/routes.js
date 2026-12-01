@@ -59,13 +59,13 @@ export function liveButton({ on, up, state, text, title, owner = null, area = ''
     if (!up)
         return {
             state: 'off',
-            text: 'Live off',
+            text: 'Paths off',
             title: 'The live path check needs the Landscaper engine, which is not running.',
             off: false,
         };
-    if (!on) return { state: 'off', text: 'Live off', title: 'Check paths after each edit (click to turn on)', off: false };
+    if (!on) return { state: 'off', text: 'Paths off', title: 'Check paths after each edit (click to turn on)', off: false };
     // (On, and nothing checked yet: the area opened has had no edit.)
     if (!text)
-        return { state: 'idle', text: 'Live', title: 'Checks paths after each edit.\nClick to stop checking after each edit.', off: false };
+        return { state: 'idle', text: 'Paths', title: 'Checks paths after each edit.\nClick to stop checking after each edit.', off: false };
     return { state, text, title: `${title}\nClick to stop checking after each edit.`, off: false };
 }
