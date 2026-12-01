@@ -1,0 +1,262 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// The MCP server against a fake engine (fakeengine.js), driven by the SDK's own client: it joins as an AI, its edits and a
+// person's (an editor's share.js, as the page runs it) end with the same area in both, its map is a PNG of the size asked,
+// chat goes both ways, look_in_game waits for its job, and input out of bounds is refused by the schema.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import '../modules.js';
+
+const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+const { Area } = await import('../../js/area.js');
+const { Share, fingerprint } = await import('../../js/share.js');
+const { startCommand, endCommand, counters, applyCommand } = await import('../../js/commands.js');
+const { engineAt } = await import('../engine.js');
+const { makeServer } = await import('../serve.js');
+const { decodePng } = await import('../png.js');
+const { fakeEngine } = await import('./fakeengine.js');
+
+let engine, client, ctx, human;
+const start = Area.create('town', 3, 'flat', 5);
+
+/** A person's editor: share.js with the engine's own transport, edits applied here and sent as the page sends them. */
+function editor(url, name) {
+    const h = { area: start, said: [] };
+    h.share = new Share({
+        transport: engineAt(url).transport,
+        area: () => h.area,
+        replace: a => {
+            h.area = a;
+        },
+        editing: () => false,
+        say: t => h.said.push(t),
+        chat: list => h.said.push(...list.map(m => `${m.by}: ${m.text}`)),
+    });
+    h.edit = cmd => {
+        const a = h.share.area,
+            was = counters(a),
+            run = startCommand(a, cmd);
+        endCommand(a, run);
+        h.share.done(a, run, was);
+    };
+    h.name = name;
+    return h;
+}
+
+/** Tool `name`'s answer: its JSON, and its images. */
+async function call(name, args = {}) {
+    const r = await client.callTool({ name, arguments: args });
+    const text = r.content.find(c => c.type === 'text')?.text ?? '{}';
+    let v;
+    try {
+        v = JSON.parse(text);
+    } catch {
+        v = { error: text };
+    }
+    return { ...v, isError: !!r.isError, images: r.content.filter(c => c.type === 'image') };
+}
+
+/** Waits until `ok()` holds, up to `ms`. */
+async function until(ok, ms = 5000) {
+    const end = Date.now() + ms;
+    while (!ok()) {
+        if (Date.now() > end) throw new Error('timed out');
+        await new Promise(r => setTimeout(r, 20));
+    }
+}
+
+before(async () => {
+    engine = await fakeEngine(start);
+    human = editor(engine.url, 'Ann');
+    await human.share.start('Ann');
+    await until(() => human.share.status === 'live');
+    const made = makeServer(engineAt(engine.url), { name: 'Claude' });
+    ctx = made.ctx;
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await made.server.connect(a);
+    client = new Client({ name: 'test', version: '1' });
+    await client.connect(b);
+});
+
+after(async () => {
+    await client.close();
+    await ctx.p.leave();
+    await human.share.stop();
+    await engine.close();
+});
+
+test('the AI joins as an agent and the person sees it marked as one', async () => {
+    const tools = (await client.listTools()).tools.map(t => t.name);
+    for (const t of [
+        'session_info',
+        'view_map',
+        'inspect_region',
+        'stroke',
+        'place_objects',
+        'scatter',
+        'add_things',
+        'set_area',
+        'undo',
+        'chat_send',
+        'wait_for_chat',
+        'look_in_game',
+    ])
+        assert.ok(tools.includes(t), t);
+    const r = await call('join_area', { area: 'town' });
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    assert.deepEqual(r.size_m, { east: 30, north: 30 });
+    assert.deepEqual(
+        r.participants.map(p => [p.name, p.kind, p.you]),
+        [
+            ['Ann', 'human', false],
+            ['Claude', 'agent', true],
+        ],
+    );
+    await until(() => human.share.people.some(p => p.by === 'Claude' && p.kind === 'agent'));
+});
+
+test("the AI's edits and the person's, made at once, end with the same area everywhere", async () => {
+    // Ann paints while the AI raises a hill near the middle; both go into one order.
+    human.edit({
+        type: 'stroke',
+        tool: 'paint',
+        radius: 3,
+        strength: 1,
+        texture: 'dirt',
+        softness: 0,
+        points: [{ x: 16, y: 14, dt: 0.1 }],
+    });
+    const hill = await call('stroke', { tool: 'raise', points: [{ x: 15, y: 15 }], radius: 6, strength: 1, repeat: 10 });
+    assert.equal(hill.changed, true, JSON.stringify(hill));
+    assert.ok(hill.seq >= 1);
+    assert.ok(hill.heights_m.max > 8.9 && hill.heights_m.max < 9.1, `a 4 m hill on 5 m ground: ${JSON.stringify(hill.heights_m)}`);
+    const paint = await call('stroke', { tool: 'paint', points: [{ x: 15, y: 15 }], radius: 2, texture: 'grassMedium', strength: 1 });
+    assert.equal(paint.changed, true);
+    const placed = await call('place_objects', { objects: [{ model: 'plc_oak', x: 20, y: 20, bearing_deg: 90 }] });
+    assert.deepEqual(placed.added, [1]);
+    human.edit({ type: 'stroke', tool: 'lower', radius: 2, strength: 1, points: [{ x: 5, y: 5, dt: 0.1 }] });
+    await until(() => human.share.seq === engine.e.log.length && ctx.p.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(engine.e.log.length, 5);
+    const replay = Area.fromJSON(start.toJSON());
+    for (const x of engine.e.log) applyCommand(replay, x.cmd);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.equal(fingerprint(ctx.p.area), fingerprint(replay), 'the log replayed is the same area');
+    const o = ctx.p.area.objects[0];
+    assert.ok(Math.abs(o.bearing - Math.PI / 2) < 1e-9 && o.z === ctx.p.area.groundAt(20, 20), JSON.stringify(o));
+    // What the AI sees of it.
+    const near = await call('inspect_region', { region: { x0: 12, y0: 12, x1: 18, y1: 18 } });
+    assert.ok(near.heights_m.max > 8.9, JSON.stringify(near.heights_m));
+    assert.equal(near.textures[0].id, 'grassMedium');
+});
+
+test('undo takes back only the AI’s own last change', async () => {
+    const before = fingerprint(ctx.p.area);
+    const r = await call('stroke', { tool: 'raise', points: [{ x: 25, y: 5 }], radius: 2, strength: 1 });
+    assert.equal(r.changed, true);
+    human.edit({ type: 'stroke', tool: 'paint', radius: 2, strength: 1, texture: 'dirt', softness: 0, points: [{ x: 5, y: 25, dt: 0.1 }] });
+    await until(() => ctx.p.share.seq === engine.e.log.length && human.share.seq === engine.e.log.length);
+    const u = await call('undo');
+    assert.equal(u.changed, true, JSON.stringify(u));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.notEqual(fingerprint(ctx.p.area), before, "Ann's paint stays");
+    assert.equal(ctx.p.area.heightAt(25, 5).toFixed(3), '5.000');
+});
+
+test('view_map is a PNG of the size asked, of the area or a region', async () => {
+    const m = await call('view_map', { size: 300 });
+    assert.equal(m.images.length, 1);
+    const png = decodePng(Buffer.from(m.images[0].data, 'base64'));
+    assert.deepEqual([png.width, png.height, m.width, m.height], [300, 300, 300, 300]);
+    // The hill's top is lit, its north-west side brighter than its south-east (the sun from the north-west).
+    const px = (x, y) => {
+        const k = (Math.round(300 - (y / 30) * 300) * 300 + Math.round((x / 30) * 300)) * 4;
+        return png.rgba[k] + png.rgba[k + 1] + png.rgba[k + 2];
+    };
+    assert.ok(px(12, 18) > px(18, 12), `${px(12, 18)} vs ${px(18, 12)}`);
+    const r = await call('view_map', { region: { x0: 10, y0: 10, x1: 30, y1: 20 }, size: 200, grid: false });
+    const part = decodePng(Buffer.from(r.images[0].data, 'base64'));
+    assert.deepEqual([part.width, part.height], [200, 100]);
+});
+
+test('chat goes both ways, and wait_for_chat returns what a person said', async () => {
+    const sent = await call('chat_send', { text: 'Raised a hill at (15, 15).' });
+    assert.equal(sent.sent, true);
+    await until(() => human.said.includes('Claude: Raised a hill at (15, 15).'));
+    const waiting = call('wait_for_chat', { timeout_s: 10 });
+    await new Promise(r => setTimeout(r, 100));
+    await human.share.say('Lovely, now some trees on it');
+    const w = await waiting;
+    assert.equal(w.timed_out, false);
+    assert.deepEqual(
+        w.messages.map(m => [m.by, m.kind, m.text]),
+        [['Ann', 'human', 'Lovely, now some trees on it']],
+    );
+    const none = await call('wait_for_chat', { timeout_s: 1 });
+    assert.deepEqual([none.messages, none.timed_out], [[], true]);
+});
+
+test('look_in_game waits for the engine’s job, then answers from its cache', async () => {
+    const first = await call('look_in_game', { view: 'top', wait_s: 5 });
+    assert.equal(first.ready, true, JSON.stringify(first));
+    assert.equal(first.images.length, 1);
+    const again = await call('look_in_game', { view: 'top' });
+    assert.equal(again.cached, true);
+    engine.e.noGame = true;
+    const no = await call('look_in_game', { view: 'sw' });
+    assert.equal(no.no_game, true);
+    assert.ok(no.isError);
+    engine.e.noGame = false;
+});
+
+test('input out of bounds is refused by the schema, before anything is sent', async () => {
+    const head = engine.e.log.length;
+    const bad = [
+        ['stroke', { tool: 'raise', points: [{ x: 1, y: 1 }], radius: 60 }],
+        ['stroke', { tool: 'raise', points: [{ x: 1, y: 1 }], radius: 0.2 }],
+        ['stroke', { tool: 'raise', points: Array.from({ length: 2001 }, () => ({ x: 1, y: 1 })), radius: 2 }],
+        ['stroke', { tool: 'carve', points: [{ x: 1, y: 1 }], radius: 2 }],
+        ['stroke', { tool: 'raise', points: [{ x: 1, y: 1 }], radius: 2, strength: 3 }],
+        ['stroke', { tool: 'raise', points: [{ x: 1, y: 1 }], radius: 2, colour: 'red' }],
+        ['chat_send', { text: 'x'.repeat(2001) }],
+        ['view_map', { size: 5000 }],
+        ['join_area', { area: '../etc' }],
+        ['wait_for_chat', { timeout_s: 3600 }],
+    ];
+    for (const [name, args] of bad) {
+        const r = await call(name, args);
+        assert.ok(r.isError, `${name} ${JSON.stringify(args).slice(0, 80)}: ${JSON.stringify(r).slice(0, 200)}`);
+    }
+    // Within the schema but off the area, or too many points once repeated.
+    const off = await call('stroke', { tool: 'raise', points: [{ x: 500, y: 5 }], radius: 2 });
+    assert.match(off.error, /off the area/);
+    const many = await call('stroke', {
+        tool: 'raise',
+        points: Array.from({ length: 100 }, () => ({ x: 1, y: 1 })),
+        radius: 2,
+        repeat: 21,
+    });
+    assert.match(many.error, /at most 2000/);
+    assert.equal(engine.e.log.length, head, 'nothing was sent');
+});
+
+test('the server over standard input and output joins the area it is given, and leaves when its client goes', async () => {
+    const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [new URL('../server.js', import.meta.url).pathname, '--engine', engine.url, '--name', 'Helper', '--area', 'town'],
+        stderr: 'pipe',
+    });
+    const c = new Client({ name: 'test', version: '1' });
+    await c.connect(transport);
+    const r = await c.callTool({ name: 'session_info', arguments: {} });
+    const info = JSON.parse(r.content[0].text);
+    assert.equal(info.area, 'town');
+    assert.ok(info.participants.some(p => p.name === 'Helper' && p.kind === 'agent' && p.you));
+    await until(() => human.share.people.some(p => p.by === 'Helper'));
+    await c.close();
+    await until(() => !human.share.people.some(p => p.by === 'Helper'));
+});

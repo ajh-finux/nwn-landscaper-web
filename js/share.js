@@ -11,7 +11,10 @@
 // Undo takes back your own last change, whatever others did since: a `revert` command that carries what that change found and
 // left, applied by every editor at its place in the log where the area still holds what you left (revert.js).
 //
-// The page reaches the engine through a transport (shareTransport, over api()); the tests give a fake one.
+// The session also has a chat, on the same stream: plain text to everyone in it, never part of the area, its log or its undo.
+//
+// The page reaches the engine through a transport (shareTransport, over api()); the tests give a fake one, and the MCP server
+// (mcp/) its own, as it joins as a participant of its own kind (`agent`).
 
 import { Area, UNDO_STEPS } from './area.js';
 import { startCommand, endCommand, takesStep, revertSet, counters, setCounters, changeOf } from './commands.js';
@@ -24,6 +27,9 @@ export { canonical };
 const QUIET_MS = 12000;
 /** How long the area must stay as it is before its fingerprint is reported, which lets the engine ask for a save. */
 const REPORT_MS = 1000;
+
+/** Chat messages kept here, as the engine keeps them. */
+const CHAT_KEEP = 200;
 
 /** The area's fingerprint: two 32-bit FNV-1a hashes (16 hex digits) of its JSON with every object's keys sorted, leaving out
  *  what each editor keeps for itself (its last export). Every editor computes the same for the same area. */
@@ -62,7 +68,9 @@ function union(a, b) {
  * - `relog(cmds)`: the commands applied since the area was opened, in order (edits.js relog);
  * - `say(text)`, `changed()` (the session's state or people changed), `saved(name, version)` (the engine saved the area);
  * - `ended(why)`: the engine let this editor go for good (an invite revoked or run out, on a team server); sharing has
- *   stopped, and the page says why.
+ *   stopped, and the page says why;
+ * - `chat(messages)`: chat messages new to this editor, oldest first ({ no, at, by, kind, pid, text });
+ * - `kind`: what this participant is, `agent` for an AI (the MCP server); a person's editor gives none.
  */
 export class Share {
     constructor(hooks) {
@@ -102,6 +110,8 @@ export class Share {
         this.retry = 0;
         this.reported = -1;
         this.reportTimer = null;
+        /** The session's chat as this editor heard it, oldest first. */
+        this.chat = [];
     }
 
     /** Whether area `a` is the one shared. */
@@ -124,7 +134,7 @@ export class Share {
         this.name = name;
         this.status = 'joining';
         this.h.changed?.();
-        const r = await this.h.transport.join(a.name, name);
+        const r = await this.h.transport.join(a.name, name, this.h.kind);
         if (run !== this.run) {
             // (stopped, or started again, while joining: the place the engine gave this one is left)
             if (r.status === 200) this.h.transport.leave(a.name, r.body.pid).catch(() => {});
@@ -199,7 +209,8 @@ export class Share {
      *  history begins here. */
     listen(fresh = false) {
         this.stream?.close();
-        const q = `after=${this.seq}&session=${encodeURIComponent(this.session)}&name=${encodeURIComponent(this.name)}${fresh ? '&fresh=1' : ''}`;
+        const kind = this.h.kind ? `&kind=${encodeURIComponent(this.h.kind)}` : '';
+        const q = `after=${this.seq}&session=${encodeURIComponent(this.session)}&name=${encodeURIComponent(this.name)}${kind}${fresh ? '&fresh=1' : ''}`;
         const stream = this.h.transport.events(this.area.name, this.pid, q, (name, data) => {
             if (this.stream === stream) this.event(name, data);
         });
@@ -220,11 +231,14 @@ export class Share {
         if (name === 'hello') {
             this.retry = 0;
             this.people = data.presence?.participants ?? this.people;
+            // (the history first: what was said before this editor was live)
+            this.heard(data.chat ?? []);
             this.status = 'live';
             this.h.changed?.();
             this.send();
             this.settleSoon();
         } else if (name === 'command') this.command(data);
+        else if (name === 'chat') this.heard([data]);
         else if (name === 'presence') {
             this.people = data.participants;
             this.h.changed?.();
@@ -265,7 +279,7 @@ export class Share {
         this.pending = this.pending.filter(p => p.seq === undefined);
         const { run } = this;
         const name = this.area.name;
-        const r = await this.h.transport.join(name, this.name);
+        const r = await this.h.transport.join(name, this.name, this.h.kind);
         if (run !== this.run) {
             if (r.status === 200) this.h.transport.leave(name, r.body.pid).catch(() => {});
             return;
@@ -297,6 +311,34 @@ export class Share {
         clearTimeout(this.quiet);
         this.off();
         this.h.changed?.();
+    }
+
+    // --- Chat --------------------------------------------------------------------------------------------------------------
+
+    /** Chat messages from the stream (a hello's history, or one as it is said): those not heard yet are kept and passed on. */
+    heard(list) {
+        const last = this.chat.at(-1)?.no ?? -1;
+        const fresh = list.filter(m => Number.isFinite(m?.no) && m.no > last && typeof m.text === 'string');
+        if (!fresh.length) return;
+        this.chat.push(...fresh);
+        if (this.chat.length > CHAT_KEEP) this.chat.splice(0, this.chat.length - CHAT_KEEP);
+        this.h.chat?.(fresh);
+    }
+
+    /** Says `text` to everyone in the session. Resolves to `{ no }`, or `{ error }` when it wasn't sent. */
+    async say(text) {
+        if (this.status !== 'live') return { error: 'not connected to the live session' };
+        let r;
+        try {
+            r = await this.h.transport.chat(this.area.name, this.pid, { text });
+        } catch {
+            return { error: "the engine can't be reached" };
+        }
+        if (r.body?.ended) {
+            this.ended(r.body.error);
+            return { error: r.body.error };
+        }
+        return r.status === 200 ? { no: r.body.no } : { error: r.body?.error || `the engine answered ${r.status}` };
     }
 
     // --- Own edits -----------------------------------------------------------------------------------------------------------
@@ -421,6 +463,8 @@ export class Share {
         const mine = e.pid === this.pid;
         if (mine && this.pending[0]?.op === e.op) {
             const p = this.pending.shift();
+            // (its echo can come before the engine's answer to it)
+            p.seq ??= e.seq;
             this.confirmed(e, p.cmd);
             this.mine(e, p);
             if (this.sending === p) this.sending = null;
@@ -429,7 +473,11 @@ export class Share {
             // (Can't happen as commands are sent one at a time; if it did, the area is loaded again.)
             this.resync();
             return;
-        } else this.h.refresh?.(this.foreign(e));
+        } else {
+            // (applied whether or not anything is drawn: `refresh?.(this.foreign(e))` would skip it without a refresh hook)
+            const change = this.foreign(e);
+            this.h.refresh?.(change);
+        }
         this.settleSoon();
     }
 
@@ -591,11 +639,12 @@ export function shareTransport() {
             const res = await api(`/api/session?${q(area)}`);
             return res.ok ? json(res) : { active: false };
         },
-        join: (area, name) => post(`/api/session/join?${q(area)}`, { name }),
+        join: (area, name, kind) => post(`/api/session/join?${q(area)}`, kind ? { name, kind } : { name }),
         // (keepalive: a leave sent as the page goes still reaches the engine)
         leave: (area, pid) => post(`/api/session/leave?${q(area, pid)}`, {}, { keepalive: true }),
         command: (area, pid, body) => post(`/api/session/command?${q(area, pid)}`, body),
         report: (area, pid, body) => post(`/api/session/report?${q(area, pid)}`, body),
+        chat: (area, pid, body) => post(`/api/session/chat?${q(area, pid)}`, body),
         async snapshot(area) {
             const res = await api(`/api/session/snapshot?${q(area)}`);
             if (!res.ok) return { status: res.status, body: await json(res) };
@@ -623,12 +672,13 @@ export function shareTransport() {
     };
 }
 
-/** Reads the Server-Sent Events at `url` (through api(), which adds the header an EventSource can't), calling `on(name, data)`
- *  for each, then `on('closed')` when the stream ends, or `on('error', { status, body })` when it is refused. */
-async function readEvents(url, signal, on) {
+/** Reads the Server-Sent Events at `url` (through api(), which adds the header an EventSource can't; the MCP server gives its
+ *  own `send`), calling `on(name, data)` for each, then `on('closed')` when the stream ends, or `on('error', { status, body })`
+ *  when it is refused. */
+export async function readEvents(url, signal, on, send = api) {
     let res;
     try {
-        res = await api(url, { signal, headers: { Accept: 'text/event-stream' } });
+        res = await send(url, { signal, headers: { Accept: 'text/event-stream' } });
     } catch {
         if (!signal.aborted) on('closed', {});
         return;

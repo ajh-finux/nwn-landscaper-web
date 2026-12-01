@@ -1,0 +1,21 @@
+{
+    "name": "landscaper-mcp",
+    "version": "0.1.0",
+    "description": "An AI joins a live Landscaper area as a participant, through the Model Context Protocol",
+    "private": true,
+    "license": "MIT",
+    "type": "module",
+    "bin": {
+        "landscaper-mcp": "server.js"
+    },
+    "engines": {
+        "node": ">=24"
+    },
+    "scripts": {
+        "test": "node --test 'test/*.test.js'"
+    },
+    "dependencies": {
+        "@modelcontextprotocol/sdk": "1.32.2",
+        "zod": "4.6.7"
+    }
+}

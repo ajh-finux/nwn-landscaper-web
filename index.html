@@ -442,7 +442,18 @@
         </div>
     </section>
 
-    <aside id="report" hidden>
+    <aside id="chatPanel" aria-labelledby="chatTitle" hidden>
+        <button type="button" class="panel-close" id="chatClose" title="Close (the status bar's Chat opens it again)">×</button>
+        <h3 id="chatTitle">Chat</h3>
+        <ol id="chatList" aria-live="polite"></ol>
+        <p class="note" id="chatNote"></p>
+        <div class="chat-say">
+            <input type="text" id="chatInput" maxlength="2000" placeholder="Say something to everyone here" aria-label="Your message">
+            <button type="button" id="chatSend">Send</button>
+        </div>
+    </aside>
+
+    <aside id="report" aria-label="Report" hidden>
         <button type="button" id="reportClose" title="Close">×</button>
         <div id="reportBody"></div>
     </aside>
@@ -469,6 +480,7 @@
     <footer id="status">
         <span id="statusPos">Left-drag to sculpt or paint · right-drag to turn · middle-drag to move · wheel to zoom · arrows move, Shift+arrows turn, +/- zoom, Home top-down, F frame</span>
         <span id="shareWho" hidden></span>
+        <button type="button" id="chatOpen" hidden>Chat</button>
         <span id="who"></span>
         <span id="statusMsg"></span>
     </footer>

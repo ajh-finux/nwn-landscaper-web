@@ -247,6 +247,20 @@ requests go to the page's own server. A change to the import map changes that ha
 it expected, which goes into the policy. The engine reads this `<meta>` and sends the same policy as a header (adding
 `frame-ancestors 'none'`), so the `<meta>` is the one place to change it.
 
+## An AI in the session (`mcp/`)
+
+`mcp/` is an MCP server (the Model Context Protocol): an AI client such as Claude Code or Claude Desktop starts it, and the AI
+joins an area's live session as a participant of its own, marked as an AI. It loads this page's own modules in Node (`area.js`,
+`commands.js`, `share.js` and what they import), so it keeps its own copy of the area from the session and its edits are the
+editor's commands. Its tools look at the map (`view_map`, drawn here; `look_in_game`, drawn by the engine with nwn-bake), edit
+it, undo its own changes and chat. Setting it up, and every tool: the engine's handbook,
+[An AI in the session](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/mcp.md).
+
+Unlike the page it has dependencies, pinned in `mcp/package.json` and `mcp/package-lock.json`: the official SDK,
+`@modelcontextprotocol/sdk` 1.32.2, and `zod` 4.6.7 (both MIT; what they pull in is MIT, ISC, BSD-2-Clause or BSD-3-Clause).
+`npm ci` in `mcp/` installs them, and `node --test 'mcp/test/*.test.js'` runs its tests against a fake engine. It reaches the
+engine through one helper, `request()` in `mcp/engine.js`, which sends the `X-Landscaper` header as `api()` does.
+
 ## Credits
 
 Forked from [ergin3d/heightmap-generator](https://github.com/ergin3d/heightmap-generator) (MIT), which supplied the three.js
