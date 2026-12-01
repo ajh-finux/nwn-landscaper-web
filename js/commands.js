@@ -87,6 +87,23 @@ export function endCommand(area, run) {
     return out;
 }
 
+/** Takes back a run of a set that took no undo step of its own (takesStep): its fields as they were. A live session (share.js)
+ *  takes back its own commands not yet confirmed this way, or with undo, to apply someone else's before them. */
+export function revertSet(area, run) {
+    restore(area, run.state);
+}
+
+/** The counters that give new records their ids, which undo leaves as they are (an id is never given twice): a live session
+ *  puts them back with a command it takes back, so the command applied again gives the ids every other editor gives. */
+export const counters = area => ({ objects: area.nextObjectId, things: area.nextThingId, entrances: area.entranceNextId });
+
+/** Puts the counters back to `c` (counters()). */
+export function setCounters(area, c) {
+    area.nextObjectId = c.objects;
+    area.nextThingId = c.things;
+    area.entranceNextId = c.entrances;
+}
+
 /** Takes a deferred run back: its fields as they were, no undo step. */
 export function cancelCommand(area, run) {
     if (!run.before) throw new Error('only a deferred set can be cancelled');
@@ -101,7 +118,7 @@ function handler(cmd) {
 
 /** Whether `cmd` takes an undo step of its own: not undo and redo, nor a set of fields undo leaves alone, nor a set made part
  *  of the step before (`step: false`, as the ceiling height has always been). */
-function takesStep(cmd) {
+export function takesStep(cmd) {
     if (cmd.type === 'undo' || cmd.type === 'redo') return false;
     if (cmd.type === 'set') return cmd.step !== false && cmd.changes.some(c => UNDO_FIELDS.includes(c.path[0]));
     return true;
@@ -293,8 +310,9 @@ const HANDLERS = {
     entranceAdd: {
         apply(area, cmd) {
             const e = structuredClone(cmd.entrance);
-            // (the counter only goes up: an id is never given twice)
-            e.id ??= area.newEntranceId();
+            // (the counter only goes up: an id is never given twice; two people in a live session who add one at once with the
+            // same id: the one applied later takes a new one, the same in every editor)
+            if (e.id == null || area.entrances.some(x => x.id === e.id)) e.id = area.newEntranceId();
             area.entranceNextId = Math.max(area.entranceNextId, e.id + 1);
             area.entrances.push(e);
             // (unpainted when the area has 255 textures without it)
@@ -389,9 +407,14 @@ const HANDLERS = {
     add: {
         apply(area, cmd, state) {
             const counter = listOf(cmd.list);
+            const taken = new Set(area[cmd.list].map(r => r.id));
             state.added = cmd.values.map(v => {
                 if (!Number.isInteger(v.id)) throw new Error('a record needs its id');
                 const r = structuredClone(v);
+                // (Two people in a live session may add at once with the same id: the one applied later takes the next free
+                // one, the same in every editor, as every editor applies them in the same order.)
+                while (taken.has(r.id)) r.id = Math.max(r.id + 1, area[counter]);
+                taken.add(r.id);
                 area[cmd.list].push(r);
                 area[counter] = Math.max(area[counter], r.id + 1);
                 return r;
@@ -399,7 +422,7 @@ const HANDLERS = {
             return { added: state.added };
         },
         update(_area, cmd, state) {
-            for (const [k, v] of cmd.values.entries()) replaceRecord(state.added[k], v);
+            for (const [k, v] of cmd.values.entries()) replaceRecord(state.added[k], { ...v, id: state.added[k].id });
             return { added: state.added };
         },
     },

@@ -200,6 +200,14 @@ dialog button.busy:disabled {
     opacity: 1;
     color: var(--accent);
 }
+#shareWho {
+    margin-right: 14px;
+    color: var(--accent);
+}
+#shareWho.offline {
+    color: var(--warn);
+    font-weight: 600;
+}
 #who {
     margin-right: 14px;
     color: var(--muted);

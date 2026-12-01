@@ -17,7 +17,8 @@ import { keepCanvas, saveCanvas } from './canvassave.js';
 export { loadCopies } from './copies.js';
 
 /** What app.js gives this file (initSave): `area()`, `me()`, `readOnly()`, `open(name)`, which opens area `name` from the
- *  engine as Open does, and `blank()`, which shows a new blank area (the one the page starts with when none was open). */
+ *  engine as Open does, `blank()`, which shows a new blank area (the one the page starts with when none was open), and
+ *  `live(a)`, whether area `a` is shared live (its session saves it: no autosave). */
 let ctx = null;
 
 let saveTimer = null;
@@ -54,6 +55,11 @@ export function saveSoon() {
     // Looking at someone else's workspace: nothing is saved (not into yours either).
     if (ctx.readOnly()) return;
     const a = ctx.area();
+    // Shared live: the session saves it (share.js).
+    if (ctx.live?.(a)) {
+        checkSoon();
+        return;
+    }
     if (pending && pending !== a) flushSave();
     clearTimeout(saveTimer);
     pending = a;
@@ -237,6 +243,12 @@ async function writeArea(a, also = '') {
         }
     } catch (err) {
         if (err.status === 409 && also) throw err;
+        // (Someone shares it live: the session saves it. This tab's change stays in this browser.)
+        if (err.status === 409 && err.live) {
+            await keepInBrowser(a, json);
+            say(`${a.name} is being edited live: Share live to join, or open it again.`);
+            return;
+        }
         if (err.status === 409) return replaced(a, json, err.moved);
         if (await keepInBrowser(a, json))
             say(
@@ -339,11 +351,20 @@ async function putArea(name, text, also = '', base = engineVersion.get(name)) {
     });
     if (!res.ok) {
         const body = await json(res.clone());
-        throw Object.assign(new Error(await failure(res)), { status: res.status, moved: body.moved ? { saved: body.saved } : undefined });
+        throw Object.assign(new Error(await failure(res)), {
+            status: res.status,
+            moved: body.moved ? { saved: body.saved } : undefined,
+            live: !!body.live,
+        });
     }
     const answer = await json(res);
     if (answer.saved) engineSaved.set(name, answer.saved);
     if (answer.version) engineVersion.set(name, answer.version);
+}
+
+/** The engine saved area `name` as `version` some other way (a live session's save, share.js): the next save starts from it. */
+export function noteVersion(name, version) {
+    if (version) engineVersion.set(name, version);
 }
 
 /** Areas kept in this browser (before landscaper saved to disk, or when a save failed) go to landscaper, then leave the

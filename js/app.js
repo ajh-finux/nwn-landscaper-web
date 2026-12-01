@@ -75,6 +75,7 @@ import { initMissing, showMissing } from './missing.js';
 import { initExport } from './export.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
 import { edit, editsFor } from './edits.js';
+import { initShare, joinIfLive, share } from './shareui.js';
 
 /** An icon from icons.js: fixed SVG markup, written in this repository (no data reaches it). */
 function setIcon(e, name) {
@@ -104,7 +105,9 @@ let tool = 'raise';
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
  *  read each time they are needed. */
-const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: () => readOnly, view };
+// Edits wait while a live session can't take them (share.js): disconnected, loading the area, or an undo on its way.
+const locked = () => readOnly || !!share?.blocked();
+const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: locked, view };
 
 for (const [id, t] of Object.entries(TOOLS)) {
     const b = document.createElement('button');
@@ -194,7 +197,7 @@ const thingsTool = new ThingsTool({
     $,
     area: () => area,
     view,
-    readOnly: () => readOnly,
+    readOnly: locked,
     saveSoon: () => saveSoon(),
     say,
 });
@@ -503,6 +506,7 @@ async function openArea(a, settle = true) {
         setArea(opened);
         noteOpen(area.name);
         say(`Opened ${area.name} (module ${area.module}).`);
+        joinIfLive(opened);
     } catch (err) {
         showError(`Couldn't open ${a.name}: ${err.message}`, 'Open failed');
     }
@@ -619,8 +623,10 @@ function showBlank() {
 }
 
 /** Shows area `a`. `blank`: the area made when none was open, which the engine has never seen: nothing to look up or check
- *  until it is changed (saveSoon checks it then). */
-function setArea(a, blank = false) {
+ *  until it is changed (saveSoon checks it then). `keep`: the live session's own (the shared area loaded again), which it
+ *  stays in; any other area leaves it. */
+function setArea(a, blank = false, keep = false) {
+    if (!keep && share?.area && share.area !== a) share.stop();
     // A stroke under way ends on the area it began on: it never carries on into this one (with that area's textures, and its
     // undo step left behind).
     if (currentStroke()) endStroke();
@@ -725,7 +731,7 @@ initPublish({ ...editor, flushSave });
 initScripts(editor);
 
 // Save a version, Delete area, and autosave (save.js).
-initSave({ ...editor, open: name => openArea({ name }, false), blank: showBlank });
+initSave({ ...editor, open: name => openArea({ name }, false), blank: showBlank, live: a => !!share?.has(a) });
 initCanvas({ ...editor, setArea, flushSave, saveSoon: () => saveSoon() });
 initPieces({ ...editor, flushSave, saveSoon: () => saveSoon() });
 
@@ -764,9 +770,17 @@ function refreshAll() {
     saveSoon();
 }
 initMissing({ ...editor, library, refresh: refreshAll, reload: libraryChanged });
+initShare({
+    area: () => area,
+    me: () => me,
+    viewing: () => readOnly,
+    replace: a => setArea(a, false, true),
+    refresh: refreshAll,
+    flush: flushSave,
+});
 let areaLists = null;
 $('btnSettings').onclick = async () => {
-    if (!area || readOnly) return;
+    if (!area || locked()) return;
     const meta = await thingsTool.loadMeta();
     // (a failed answer isn't kept: the next time asks again, and the settings show plain numbers meanwhile)
     areaLists ??= await api('/api/area-lists')
@@ -784,7 +798,7 @@ $('menuArea')
         $('btnHeightmap').hidden = !area || area.enclosed();
     });
 $('btnCeiling').onclick = async () => {
-    if (!area?.enclosed() || readOnly) return;
+    if (!area?.enclosed() || locked()) return;
     const text = await ask({
         title: 'Ceiling height',
         text: 'How many metres of headroom to keep over the floor everywhere, so a passage that descends keeps the same ceiling. Leave empty for one flat roof (the walls grow as the floor drops).',
@@ -816,7 +830,7 @@ initWebDemo({ area: () => area, setArea });
 // Import heightmap (heightmap.js): the whole ground changes, so all of it is redrawn and saved.
 initHeightmap({
     area: () => area,
-    readOnly: () => readOnly,
+    readOnly: locked,
     changed: () => {
         area.lastChange = null;
         refreshAll();
@@ -881,7 +895,7 @@ window.addEventListener('keydown', e => {
         updatePanels();
         return;
     }
-    if (tool === 'things' && !readOnly && thingsTool.key(e)) {
+    if (tool === 'things' && !locked() && thingsTool.key(e)) {
         e.preventDefault();
         return;
     }
@@ -988,8 +1002,10 @@ if (!readOnly) await moveBrowserAreas();
     // The engine's copy when it has one, with its version: without it, Delete took the area for one saved from another tab
     // since, and its next save went unchecked.
     const opened = linked ?? (current ? await openAtStart(current, local) : null);
-    if (opened) setArea(opened);
-    else showBlank();
+    if (opened) {
+        setArea(opened);
+        joinIfLive(opened);
+    } else showBlank();
     if (linked) noteOpen(linked.name);
     if (linkFailed) showError(linkFailed.message, "Couldn't open the area");
 }

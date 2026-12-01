@@ -86,6 +86,7 @@
         <div class="spacer"></div>
         <button type="button" class="top-btn icon-only" id="btnUndo" title="Undo (Ctrl+Z)"><span class="icon" data-icon="undo"></span><span class="lbl">Undo</span></button>
         <button type="button" class="top-btn icon-only" id="btnRedo" title="Redo (Ctrl+Y)"><span class="icon" data-icon="redo"></span><span class="lbl">Redo</span></button>
+        <button type="button" class="top-btn" id="btnShare" aria-pressed="false" title="Edit this area with others, live: everyone who opens it on this engine sees each change as it is made"><span class="lbl">Share live</span></button>
         <span class="group-sep"></span>
         <button type="button" class="top-btn" id="btnDetail" hidden aria-pressed="true" title="A canvas is drawn at full detail round what the camera looks at, the rest at a quarter: off draws all of it at a quarter, for broad shaping"><span class="lbl">Full detail near</span></button>
         <button type="button" class="top-btn" id="btnCheck" title="Check how NWN will path this area (nothing is exported)"><span class="icon" data-icon="check"></span><span class="lbl">Check paths</span></button>
@@ -466,6 +467,7 @@
 
     <footer id="status">
         <span id="statusPos">Left-drag to sculpt or paint · right-drag to turn · middle-drag to move · wheel to zoom · arrows move, Shift+arrows turn, +/- zoom, Home top-down, F frame</span>
+        <span id="shareWho" hidden></span>
         <span id="who"></span>
         <span id="statusMsg"></span>
     </footer>
