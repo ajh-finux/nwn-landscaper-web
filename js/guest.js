@@ -137,3 +137,19 @@ export function endedMessage(why) {
 /** Whether an engine answer's body says the guest's invite has lapsed (revoked, ended, or the owner's assignment of the area
  *  ended), rather than refusing one request. */
 export const lapsed = body => !!body?.ended;
+
+/** The Share live button's label and tooltip, `on` while this page is in the area's live session. By invite it is the way
+ *  out when on: Leave goes back to one's own workspace, as Back to mine does (the session already saved every change). */
+export function shareButton(on) {
+    if (guest.owner)
+        return on
+            ? {
+                  label: 'Leave',
+                  title: `Leave ${guest.owner}'s ${guest.area} and go back to your own areas (as Back to mine does). What you changed is in the area already.`,
+              }
+            : { label: 'Join live', title: `Join ${guest.owner}'s ${guest.area} live again, to edit it with the others` };
+    return {
+        label: on ? 'Sharing live' : 'Share live',
+        title: 'Edit this area with others, live: everyone who opens it on this engine sees each change as it is made',
+    };
+}

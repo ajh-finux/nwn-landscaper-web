@@ -4,11 +4,12 @@
 // The live path check: Check paths again a moment after each edit, its result on the Live button and as markers on the map.
 
 import { api, engine, NEEDS_ENGINE } from './api.js';
-import { $, store } from './dom.js';
+import { $, say, store } from './dom.js';
 import { rememberKept } from './exportsettings.js';
 import { showError } from './report.js';
 import { sendArea } from './export.js';
-import { liveState } from './routes.js';
+import { liveButton, liveState } from './routes.js';
+import { guest } from './guest.js';
 
 /** What app.js gives this file (initLive): `area()`, `readOnly()`, `view`, `stroke()` (the stroke under way, if any) and
  *  `showEngine()` (the banner when the engine is not running). */
@@ -23,22 +24,20 @@ export const live = { on: store.get('landscaper.live') !== 'off', timer: null, r
 const LIVE_DELAY = 1500;
 
 /** Shows the live check on its button: `state` is 'ok', 'warn', 'bad', 'busy' or 'off', `text` its label and `title` its
- *  tooltip. Off (or no engine) shows "Live off" whatever is asked. */
+ *  tooltip (routes.js liveButton). Off, no engine, or a page editing by invite shows that whatever is asked. */
 export function showLive(state, text, title) {
-    const b = $('btnLive'),
-        on = live.on && engine.up;
-    b.className = `top-btn live ${on ? state : 'off'}`;
-    $('liveText').textContent = on ? text : 'Live off';
-    b.title = on
-        ? `${title}\nClick to stop checking after each edit.`
-        : engine.up
-          ? 'Check paths after each edit (click to turn on)'
-          : 'The live path check needs the Landscaper engine, which is not running.';
+    const b = $('btnLive');
+    const s = liveButton({ on: live.on, up: engine.up, state, text, title, owner: guest.owner, area: guest.area });
+    b.className = `top-btn live ${s.state}`;
+    b.setAttribute('aria-disabled', String(s.off));
+    $('liveText').textContent = s.text;
+    b.title = s.title;
 }
 
 /** Counts an edit and checks paths again a moment after the last one, when Live is on and the engine is there. */
 export function checkSoon() {
-    if (ctx.readOnly()) return;
+    // (By invite the engine refuses the check: see liveButton.)
+    if (ctx.readOnly() || guest.owner) return;
     live.edits++;
     clearTimeout(live.timer);
     // (a canvas is checked by its pieces, which come with cutting)
@@ -105,6 +104,10 @@ export function initLive(c) {
     showMarkers(store.get(MARKERS_KEY) === 'on');
 
     $('btnLive').onclick = async () => {
+        if (guest.owner) {
+            say($('btnLive').title);
+            return;
+        }
         // Off for want of the engine: started since? (Asking again sets engine.up when it answers.) Then the click turns it on.
         const wasDown = !engine.up;
         if (wasDown) {
