@@ -6,7 +6,7 @@
 // the log to the area as it was opened and says whether that makes the area as it is.
 
 import { Area } from './area.js';
-import { applyCommand, startCommand, extendStroke, updateCommand, endCommand, cancelCommand } from './commands.js';
+import { applyCommand, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, counters } from './commands.js';
 
 /** The area the log is of, its commands, the area as it was opened (JSON text; only when asked to keep it), and the live edit
  *  under way. */
@@ -14,6 +14,20 @@ let area = null;
 const log = [];
 let start = null;
 let open = null;
+/** The live session (share.js) the edits go to while the area is shared, or null: `has(a)`, `done(a, run, was)` (a command
+ *  applied here, with the id counters from before it), `cancelled(a)`, and `undoRedo(a, cmd)`, which takes undo and redo over. */
+let share = null;
+
+/** Sends the edits of a shared area to live session `s` (null: none). */
+export function shareEdits(s) {
+    share = s;
+}
+
+/** Makes `cmds` the log (a live session's commands in the order it applied them, its own unconfirmed last). */
+export function relog(cmds) {
+    log.length = 0;
+    log.push(...cmds);
+}
 
 /** Starts the log of area `a`'s edits (it was opened, or made): empty, and with `keepStart`, the area as it is now, to replay. */
 export function editsFor(a, { keepStart = false } = {}) {
@@ -33,9 +47,13 @@ function track(a) {
 export function edit(a, cmd) {
     finishEdit();
     track(a);
+    // (In a live session undo and redo go through the session's order: see share.js.)
+    if ((cmd.type === 'undo' || cmd.type === 'redo') && share?.has(a)) return share.undoRedo(a, cmd);
+    const was = counters(a);
     const run = startCommand(a, cmd);
     const out = { ...run.result, ...endCommand(a, run) };
     log.push(run.cmd);
+    if (share?.has(a)) share.done(a, run, was);
     return out;
 }
 
@@ -47,6 +65,7 @@ export function edit(a, cmd) {
 export function editLive(a, cmd, opts) {
     finishEdit();
     track(a);
+    const was = counters(a);
     const run = startCommand(a, cmd, {}, opts);
     const live = {
         result: run.result,
@@ -60,9 +79,11 @@ export function editLive(a, cmd, opts) {
             if (!live.open) return;
             open = null;
             cancelCommand(a, run);
+            if (share?.has(a)) share.cancelled(a);
         },
         run,
         area: a,
+        was,
     };
     open = live;
     return live;
@@ -71,12 +92,16 @@ export function editLive(a, cmd, opts) {
 /** Ends the live edit under way, if any, and logs it. Returns what its end changed. */
 export function finishEdit() {
     if (!open) return null;
-    const { run, area: a } = open;
+    const { run, area: a, was } = open;
     open = null;
     const out = endCommand(a, run);
     if (a === area) log.push(run.cmd);
+    if (share?.has(a)) share.done(a, run, was);
     return out;
 }
+
+/** Whether a live edit (a drag) is under way. */
+export const editing = () => !!open;
 
 /** The open area's logged commands (the live one under way isn't one yet). */
 export const editLog = () => log;
