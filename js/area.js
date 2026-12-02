@@ -154,7 +154,8 @@ export class Area {
         // vars, fields }. And the area's own settings (scripts, weather, music...): null until set.
         this.things = [];
         this.nextThingId = 1;
-        // The Draw tool's curves (roads.js): { id, featureKind, anchors, width, texture | mix, runs }. Ids as things' are given.
+        // The Draw tool's curves: roads (roads.js) { id, featureKind, anchors, width, texture | mix, runs } and streams
+        // (streams.js) { id, featureKind, anchors, width, depth, level?, bed, water }. Ids as things' are given.
         this.curves = [];
         this.nextCurveId = 1;
         this.settings = null;
@@ -386,12 +387,12 @@ export class Area {
 
     /** Each body's samples: joined to its own (4-connected) through samples
      *  lower than its level, within its bounds if it has them ([i0, j0, i1,
-     *  j1]: an imported area's water stays where its tiles drew it). */
-    flood(body) {
+     *  j1]: an imported area's water stays where its tiles drew it). `wet`: a cleared grid to fill instead of a new one, and
+     *  `each(k)` called for each sample it floods. */
+    flood(body, wet = new Uint8Array(this.nx * this.ny), each = null) {
         const n = this.nx,
             rows = this.ny,
-            h = this.heights,
-            wet = new Uint8Array(n * rows);
+            h = this.heights;
         if (body.i < 0 || body.j < 0 || body.i >= n || body.j >= rows) return wet;
         const [i0, j0, i1, j1] = body.bounds ?? [0, 0, n - 1, rows - 1];
         const stack = [body.j * n + body.i];
@@ -402,6 +403,7 @@ export class Area {
             // (water never runs into a chasm)
             if (wet[k] || h[k] >= body.level || x < i0 || x > i1 || y < j0 || y > j1 || this.chasm?.[k]) continue;
             wet[k] = 1;
+            each?.(k);
             if (x > 0) stack.push(k - 1);
             if (x + 1 < n) stack.push(k + 1);
             if (y > 0) stack.push(k - n);
@@ -415,11 +417,13 @@ export class Area {
     floodWater() {
         const surface = this.surfaceLevel.fill(NaN),
             h = this.heights;
+        // (one grid for every body, and only the samples each floods visited: a stream's many small bodies cost what they flood)
+        const wet = new Uint8Array(this.nx * this.ny);
         for (const b of this.water) {
-            const wet = this.flood(b);
-            for (let k = 0; k < wet.length; k++) {
-                if (wet[k] && !(surface[k] >= b.level)) surface[k] = b.level;
-            }
+            if (b !== this.water[0]) wet.fill(0);
+            this.flood(b, wet, k => {
+                if (!(surface[k] >= b.level)) surface[k] = b.level;
+            });
         }
         dryShallows(surface, h, this.waterLevel);
         if (this.band) {

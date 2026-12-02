@@ -128,6 +128,9 @@ export const TOOLS = {
                 roads: a.curves
                     .filter(c => c.featureKind === 'road')
                     .map(c => ({ id: c.id, width: c.width, texture: c.texture ?? 'a mix', anchors: c.anchors })),
+                streams: a.curves
+                    .filter(c => c.featureKind === 'stream')
+                    .map(c => ({ id: c.id, width: c.width, depth: c.depth, level: c.level ?? null, anchors: c.anchors })),
                 fingerprint: fingerprint(a),
                 chat: s.chat.slice(-10).map(m => ({ by: m.by, kind: m.kind, text: m.text })),
             });
@@ -307,6 +310,48 @@ export const TOOLS = {
         description: 'Takes road `id` away: its ground gets back what was under it, except where someone has painted over it since.',
         input: { id: z.number().int().min(1) },
         async run(ctx, { id }) {
+            return editing(ctx, { type: 'curveRemove', id });
+        },
+    },
+    draw_stream: {
+        title: 'Cut a stream',
+        description:
+            'Cuts a stream bed `width` metres wide along a smooth curve through `anchors` (as draw_road’s), `depth` metres deep at ' +
+            'its line and shallowing to nothing at its banks, as the Draw tool’s Stream does. Dry, it is cut that far below the ' +
+            'ground; with `level`, it is cut that far below the level, like a canal, and holds water to it, only in its bed. The ' +
+            'ground only goes down. Refused, nothing changed, when the water would spill or reach the area’s edge, or the bed would ' +
+            'cross another stream, a chasm or other water: a level no higher than the ground at the stream’s low end keeps it in. ' +
+            'With `id` (from session_info’s streams), that stream is cut anew: the ground it left comes back, except where someone ' +
+            'changed its height since.',
+        input: {
+            anchors: z
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .min(2)
+                .max(64),
+            width: z.number().min(1.25).max(30).describe('Metres (1.25 to 30)'),
+            depth: z.number().min(0.25).max(10).describe('Metres (0.25 to 10)'),
+            level: z.number().min(-1000).max(1000).optional().describe('The water’s height in metres; none: a dry bed'),
+            id: z.number().int().min(1).optional().describe('A stream to cut anew'),
+        },
+        async run(ctx, { anchors, width, depth, level, id }) {
+            onArea(areaOf(ctx), anchors);
+            return editing(ctx, {
+                type: 'curve',
+                featureKind: 'stream',
+                anchors,
+                width,
+                depth,
+                ...(level !== undefined && { level }),
+                ...(id !== undefined && { id }),
+            });
+        },
+    },
+    remove_stream: {
+        title: 'Remove a stream',
+        description: 'Takes stream `id` away with its water: the ground it cut comes back, except where someone changed its height since.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'stream') throw new Error(`no stream ${id}`);
             return editing(ctx, { type: 'curveRemove', id });
         },
     },

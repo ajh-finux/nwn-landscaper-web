@@ -14,9 +14,10 @@
 
 import { SPACING } from './area.js';
 import { mixPlan, patchAt, patchChoice } from './mix.js';
+import { validStream } from './streams.js';
 
-/** The kinds of curve the Draw tool makes. Streams, lakes and design lines come later. */
-export const CURVE_KINDS = ['road'];
+/** The kinds of curve the Draw tool makes (a stream's are in streams.js). Lakes and design lines come later. */
+export const CURVE_KINDS = ['road', 'stream'];
 /** A curve's anchors, at least and at most. */
 export const ANCHORS_MIN = 2;
 export const ANCHORS_MAX = 64;
@@ -160,7 +161,8 @@ function addRun(runs, k, um, ub, own) {
 
 /** Each sample `curve` owns, with what lies under it and its own paint: calls `f(k, underPaint, underBlend, ownPaint)`. */
 function eachOwned(curve, f) {
-    for (const [first, count, um, ub, own] of curve.runs) for (let k = first; k < first + count; k++) f(k, um, ub, own);
+    // (a stream owns heights, not paint: none)
+    for (const [first, count, um, ub, own] of curve.runs ?? []) for (let k = first; k < first + count; k++) f(k, um, ub, own);
 }
 
 /** For samples `keys` (a Set): each one's owners among `curves` but `except`, bottom first (the list's order), as a Map from
@@ -180,6 +182,7 @@ function ownersOf(curves, keys, except) {
 
 /** Takes samples `drop` (k => bool) from `curve`'s runs. Returns the curve as it is now (the same one when none went). */
 function without(curve, drop) {
+    if (!curve.runs) return curve;
     let changed = false;
     const runs = [];
     for (const [first, count, um, ub, own] of curve.runs) {
@@ -328,15 +331,16 @@ export function validCurves(v, samples) {
     if (!Array.isArray(v) || v.length > CURVES_MAX) return false;
     return v.every(
         c =>
-            Number.isInteger(c?.id) &&
-            c.id > 0 &&
-            CURVE_KINDS.includes(c.featureKind) &&
-            Array.isArray(c.anchors) &&
-            finite(c.width) &&
-            (typeof c.texture === 'string' || Array.isArray(c.mix?.textures)) &&
-            Array.isArray(c.runs) &&
-            c.runs.every(
-                r => Array.isArray(r) && r.length === 5 && r.every(Number.isInteger) && r[0] >= 0 && r[1] > 0 && r[0] + r[1] <= samples,
-            ),
+            (c?.featureKind === 'stream' && validStream(c, samples)) ||
+            (Number.isInteger(c?.id) &&
+                c.id > 0 &&
+                CURVE_KINDS.includes(c.featureKind) &&
+                Array.isArray(c.anchors) &&
+                finite(c.width) &&
+                (typeof c.texture === 'string' || Array.isArray(c.mix?.textures)) &&
+                Array.isArray(c.runs) &&
+                c.runs.every(
+                    r => Array.isArray(r) && r.length === 5 && r.every(Number.isInteger) && r[0] >= 0 && r[1] > 0 && r[0] + r[1] <= samples,
+                )),
     );
 }

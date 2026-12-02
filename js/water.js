@@ -7,6 +7,7 @@ import { WET_DEPTH } from './area.js';
 import { say } from './dom.js';
 import { saveSoon } from './save.js';
 import { edit, editLive } from './edits.js';
+import { streamWater } from './streams.js';
 
 /** What app.js gives this file (initWater): `area()` and `view`. */
 let ctx = null;
@@ -20,6 +21,10 @@ export function waterDown(e, p) {
     const a = ctx.area(),
         { i, j } = a.sampleAt(p.x, p.y);
     const body = a.bodyAt(i, j);
+    if (streamWater(a, body)) {
+        say("That water is a stream's: change its level, or remove it, with Draw.");
+        return null;
+    }
     if (e.shiftKey) {
         if (!body) return null;
         showWater(edit(a, { type: 'waterDrain', body: a.water.indexOf(body) }).wet);
