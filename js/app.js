@@ -21,6 +21,7 @@ import { ThingsTool } from './things.js';
 import './thingprops.js'; // (adds the properties panel to ThingsTool)
 import './newbp.js'; // (adds the builder's own blueprints to ThingsTool)
 import { ask } from './ask.js';
+import { initBrushSettings } from './brush-settings.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
 import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
@@ -106,6 +107,8 @@ if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) {
 const view = new View($('viewport'));
 let area = null;
 let tool = 'raise';
+// Each tool's own brush size and strength, and the presets under the sliders (brush-settings.js); set up once the sliders exist.
+let brushSettings = null;
 
 /** What the feature files (import.js, sky.js, place.js, strokes.js, save.js, live.js, export.js and others) read of the editor.
  *  `area`, `tool`, `me` and `readOnly` change (another area opened, another tool picked, /api/me answered), so they are getters,
@@ -140,6 +143,7 @@ function showStrengthName() {
 }
 
 function selectTool(id) {
+    brushSettings?.remember(tool);
     tool = id;
     // (Sky & fog lies over the tool's panel.)
     skyOpen = false;
@@ -148,6 +152,7 @@ function selectTool(id) {
     picking = false;
     $('btnPick')?.classList.remove('active');
     for (const b of document.querySelectorAll('#toolButtons .tool')) b.classList.toggle('active', b.dataset.tool === id);
+    brushSettings?.select();
     updatePanels();
 }
 
@@ -219,6 +224,9 @@ const showSliders = () => {
 };
 sizeIn.oninput = strengthIn.oninput = softnessIn.oninput = showSliders;
 showSliders();
+brushSettings = initBrushSettings({ tools: TOOLS, tool: () => tool, size: sizeIn, strength: strengthIn, show: showSliders, store, ask });
+// (kept when the slider is let go, so a reload keeps them without waiting for a tool change)
+sizeIn.onchange = strengthIn.onchange = () => brushSettings.remember(tool);
 
 $('btnWalk').onclick = () => {
     const on = !$('btnWalk').classList.contains('active');
@@ -695,6 +703,7 @@ async function loadMe() {
             engine.up = false; // (a file server that answers every path with the page)
         }
     } else engine.up = false; // no engine: stopped (503 from api()), or a plain file server (404)
+    brushSettings?.load(me);
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
     showWho();
@@ -1000,9 +1009,11 @@ window.addEventListener('keydown', e => {
     } else if (e.key === '[') {
         sizeIn.value = +sizeIn.value - 1;
         showSliders();
+        brushSettings.remember(tool);
     } else if (e.key === ']') {
         sizeIn.value = +sizeIn.value + 1;
         showSliders();
+        brushSettings.remember(tool);
     } else if (e.ctrlKey || e.metaKey || e.altKey) {
         /* the browser's own (Ctrl+F, Ctrl+N, Ctrl+O...) */
     } else if (key === 'w') $('btnWalk').click();
