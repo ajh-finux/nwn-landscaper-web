@@ -32,6 +32,7 @@ import { initLightTool, showLightTool, lightPair } from './lighttool.js';
 import { initMenus } from './menus.js';
 import { initDesktop } from './help.js';
 import { initWebDemo, linkedArea } from './webdemo.js';
+import { initAreaFile } from './areafile.js';
 import { web } from './web.js';
 import { initUpdate } from './update.js';
 import { showVersion } from './version.js';
@@ -417,7 +418,7 @@ async function libraryChanged() {
     buildPalette();
     showMissing();
 }
-initPacks({ changed: libraryChanged });
+initPacks({ changed: libraryChanged, swatchUrl: id => library.swatchUrl(id) });
 
 initPlace(editor);
 initMissingModels({ area: () => area, models });
@@ -719,7 +720,8 @@ $('noEngineClose').onclick = () => {
 function showButtons() {
     // (By invite, the page reaches the owner's area through its live session only: the engine refuses the rest.)
     const away = readOnly || !!guest.owner;
-    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase']) if ($(id)) $(id).disabled = away;
+    for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase', 'btnOpenAreaFile', 'btnSaveFile'])
+        if ($(id)) $(id).disabled = away;
     if (guest.owner) for (const id of ['btnNew', 'btnNewCanvas', 'btnOpenCanvas', 'btnCanvasFromArea']) $(id).disabled = true;
     showInviteButton();
     $('btnActivity').hidden = !(me.team && me.admin);
@@ -879,6 +881,7 @@ initShowcase({ setArea });
 
 // The engine in this browser (webdemo.js): Download area, Open area from a file, Help's source link.
 initWebDemo({ area: () => area, setArea });
+initAreaFile({ area: () => area, setArea });
 
 // Import heightmap (heightmap.js): the whole ground changes, so all of it is redrawn and saved.
 initHeightmap({
