@@ -21,7 +21,7 @@ const opened = (...made) => {
     if (!saved.has(key)) saved.set(key, JSON.stringify(Area.create(...made).toJSON()));
     return Area.fromJSON(JSON.parse(saved.get(key)));
 };
-const flat = () => opened('fo', 4, 'flat', 5);
+const flat = () => opened('forest', 4, 'flat', 5);
 const state = a => {
     const o = a.toJSON();
     delete o.nextCurveId;
