@@ -10,7 +10,8 @@ import { engine } from './browser.js';
 
 const p = await import('../js/problem.js');
 const { api } = await import('../js/api.js');
-const { showError, initReport } = await import('../js/report.js');
+const { showError, initReport, openTeamReport } = await import('../js/report.js');
+const { guest } = await import('../js/guest.js');
 const $ = id => document.getElementById(id);
 
 test('home folders and the signed-in name are taken out', () => {
@@ -127,6 +128,109 @@ test('on a team server the links say to report to the team, and open nothing', (
     note.children[0].onclick({ preventDefault: () => (stopped = true) });
     assert.equal(stopped, true);
     p.context.team = false;
+    p.forgetErrors();
+});
+
+test("a team server's draft is the three questions, its context apart, the errors scrubbed", () => {
+    const d = p.teamDraft({
+        errors: ['Export failed: /home/jim/x', 'GET /api/me: 500'],
+        names: ['jim'],
+        editor: '0.10.1',
+        engine: null,
+        platform: 'program alone, Firefox on Linux',
+        ua: 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0',
+        areaName: 'town',
+    });
+    assert.equal(d.title, '');
+    assert.equal(d.text, 'What happened:\n\nWhat I expected:\n\nSteps:\n\n');
+    assert.deepEqual(d.context, {
+        editor: '0.10.1',
+        platform: 'program alone, Firefox on Linux',
+        browser: 'Firefox',
+        area_name: 'town',
+        errors: ['Export failed: /home/<user>/x', 'GET /api/me: 500'],
+    });
+});
+
+test('a team report goes to the engine as the reporter themselves, and comes back as its number or the words why not', async () => {
+    engine.reset();
+    let sent = null;
+    engine.routes.set('POST /api/report', (u, opts) => {
+        sent = { search: u.search, type: new Headers(opts.headers).get('Content-Type'), body: JSON.parse(opts.body) };
+        return [{ id: 12, url: 'https://www.example.org/feedback/12' }];
+    });
+    guest.owner = 'alice';
+    guest.area = 'town';
+    const draft = { title: '  Paint stops  ', text: 'What happened: x', context: { editor: '1', errors: ['e1'] } };
+    assert.deepEqual(await p.sendTeamReport(draft), { id: 12, url: 'https://www.example.org/feedback/12' });
+    assert.equal(sent.search, '', 'no in=: an invitee reports as themselves');
+    assert.equal(sent.type, 'application/json');
+    assert.deepEqual(sent.body, { title: 'Paint stops', text: 'What happened: x', context: { editor: '1', errors: ['e1'] } });
+    guest.owner = null;
+    guest.area = null;
+    // Without the errors, when the reporter unticks them.
+    await p.sendTeamReport(draft, false);
+    assert.deepEqual(sent.body.context, { editor: '1' });
+    await assert.rejects(p.sendTeamReport({ ...draft, title: ' ' }), { message: 'Give the report a title.' });
+    engine.routes.set('POST /api/report', () => [{ error: "Reports aren't set up on this server yet" }, 503]);
+    await assert.rejects(p.sendTeamReport(draft), { message: "Reports aren't set up on this server yet" });
+    engine.routes.set('POST /api/report', () => [{ error: 'no such route' }, 405]);
+    await assert.rejects(p.sendTeamReport(draft), { message: p.OLD_ENGINE });
+    engine.routes.set('POST /api/report', () => [{ id: 3 }]);
+    assert.deepEqual(await p.sendTeamReport(draft), { id: 3, url: null });
+    engine.reset();
+    p.forgetErrors();
+});
+
+test('on a team server with a reports hub, Help and Report this open the dialog, and Send says the report', async () => {
+    engine.reset();
+    p.forgetErrors();
+    p.context.team = true;
+    p.context.reports = true;
+    p.context.project = 'Layonara';
+    engine.routes.set('POST /api/report', () => [{ id: 41, url: 'https://www.example.org/feedback/41' }]);
+    initReport();
+    $('report').hidden = true;
+    let stopped = false;
+    $('helpReport').onclick({ preventDefault: () => (stopped = true) });
+    assert.equal(stopped, true);
+    assert.equal($('problemDialog').open, true);
+    assert.equal($('report').hidden, true, 'the dialog, not the report box');
+    assert.match($('problemNote').textContent, /^Goes to the Layonara team: it becomes a report you can follow on the website/);
+    assert.match($('problemText').value, /^What happened:/);
+    // Send without a title: the dialog says so and stays open.
+    $('problemTitle').value = '';
+    await $('problemSend').onclick();
+    assert.equal($('problemError').hidden, false);
+    assert.equal($('problemError').textContent, 'Give the report a title.');
+    $('problemTitle').value = 'Paint stops';
+    await $('problemSend').onclick();
+    assert.equal($('problemError').hidden, true);
+    assert.equal($('problemSent').hidden, false);
+    const [words, link] = $('problemSent').children;
+    assert.equal(words.textContent, 'Sent: report #41. ');
+    assert.equal(link.href, 'https://www.example.org/feedback/41');
+    assert.equal($('problemCancel').textContent, 'Close');
+    assert.equal($('problemSend').hidden, true);
+    // Report this in the report box opens it too, fresh, with the error it showed.
+    $('problemDialog').close();
+    showError('the hub is down', 'Export failed');
+    $('reportBody')
+        .children.at(-1)
+        .children[0].onclick({ preventDefault() {} });
+    assert.equal($('problemDialog').open, true);
+    assert.equal($('problemSend').hidden, false);
+    assert.equal($('problemErrorList').textContent, 'Export failed: the hub is down');
+    // The engine's words when it refuses.
+    engine.routes.set('POST /api/report', () => [{ error: 'the reports hub did not answer: try again in a moment' }, 502]);
+    $('problemTitle').value = 'x';
+    await $('problemSend').onclick();
+    assert.equal($('problemError').textContent, 'the reports hub did not answer: try again in a moment');
+    assert.equal($('problemSend').disabled, false);
+    openTeamReport({ title: '', text: '', context: {} });
+    assert.equal($('problemErrorsLabel').hidden, true, 'no errors, nothing to untick');
+    Object.assign(p.context, { team: false, reports: false, project: null });
+    engine.reset();
     p.forgetErrors();
 });
 
