@@ -14,7 +14,7 @@ not released yet wait in `changelog.d/`, a file each, until the release puts the
 - **Help > Report a problem…** opens the handbook's report page in your browser with a draft: the editor's and engine's
   versions, where it runs, and the last errors the page met, with your home folder and name taken out. You check and edit it
   there before it becomes a public issue. An error in the report box has a **Report this** link that does the same. Help now
-  shows in a browser too. On a team server it says to report to your team instead.
+  shows in a browser too. On a team server it opens the report box above instead.
 - The File menu says at its top that every change saves itself, and Ctrl+S (⌘S) saves at once and says so instead of the
   browser saving the page. A builder looked for a Save button and didn't find out that there is none to press.
 - **Paint: Fill a shape.** Beside the brush, Paint can now fill an outline: click corners on the ground (or Shift-drag a
