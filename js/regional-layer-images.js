@@ -89,7 +89,15 @@ export function referenceImageDimensions(bytes, mime) {
     return { width: w, height: h };
 }
 
-async function loadBitmap(url, signal) {
+async function loadBitmap(url, signal, embedded) {
+    if (embedded) {
+        const bitmap = await createImageBitmap(embedded);
+        if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > MAX_PIXELS) {
+            bitmap.close();
+            throw new Error('Image exceeds 4M decoded pixels');
+        }
+        return bitmap;
+    }
     // Same-origin engine GET, with its required CSRF/header convention.
     // biome-ignore lint/plugin: standalone regional viewer deliberately uses bounded streaming fetch
     const response = await fetch(url, { headers: { 'X-Landscaper': '1' }, credentials: 'same-origin', redirect: 'error', signal });
@@ -134,7 +142,7 @@ export class RegionalImageCache {
         this.onChange = onChange;
         this.entries = new Map();
     }
-    retain(urls) {
+    retain(urls, embedded = new Map()) {
         const keep = new Set([...urls].slice(0, MAX_REFERENCE_IMAGES));
         for (const [url, entry] of this.entries) {
             if (keep.has(url)) continue;
@@ -146,7 +154,7 @@ export class RegionalImageCache {
             if (this.entries.has(url)) continue;
             const entry = { controller: new AbortController(), bitmap: null, error: null };
             this.entries.set(url, entry);
-            loadBitmap(url, entry.controller.signal)
+            loadBitmap(url, entry.controller.signal, embedded.get(url))
                 .then(bitmap => {
                     if (this.entries.get(url) !== entry) {
                         bitmap.close();

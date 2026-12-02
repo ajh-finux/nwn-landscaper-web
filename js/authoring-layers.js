@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
+import { assetBytes } from './layer-interchange-assets.js';
+
 const token = v => typeof v === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(v);
 const name = v => typeof v === 'string' && v.trim().length > 0 && v.length <= 256;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -22,7 +24,7 @@ const scope = a => a.areaId === undefined || (typeof a.areaId === 'string' && en
 function check(ok, message) {
     if (!ok) throw new Error(message);
 }
-function bounded(v) {
+export function validateLayerJSON(v) {
     let count = 0,
         characters = 0;
     const seen = new Set();
@@ -62,7 +64,7 @@ function layer(id, label, kind, order) {
     return { id, name: label, kind, order, visible: true, locked: false, opacity: 1, enabled: true, properties: {} };
 }
 export function validateAuthoringLayers(state, { hasEntity } = {}) {
-    bounded(state);
+    validateLayerJSON(state);
     check(object(state) && state.version === 1 && object(state.extensions), 'Invalid authoring layer header');
     check(!Object.hasOwn(state, 'activeLayer') && !Object.hasOwn(state, 'activeLayerId'), 'Active layer is participant-local');
     check(
@@ -120,6 +122,7 @@ export function validateAuthoringLayers(state, { hasEntity } = {}) {
                 i.h > 0,
             'Invalid or duplicate layer image',
         );
+        if (i.asset !== undefined) assetBytes(i.asset);
         images.add(imageKey(i));
     }
     return state;
@@ -212,7 +215,7 @@ export function projectProceduralLayers(state) {
 }
 export function applyLayerOperation(input, op, context = {}) {
     validateAuthoringLayers(input);
-    bounded(op);
+    validateLayerJSON(op);
     check(object(op), 'Invalid layer operation');
     const state = copy(input);
     const get = id => {
@@ -274,6 +277,59 @@ export function applyLayerOperation(input, op, context = {}) {
             for (const [i, l] of moved.entries()) l.order = i;
             break;
         }
+        case 'importLayerCopy': {
+            // Only append a complete, fresh layer and its fresh memberships.
+            // Entity-bearing consumers must validate the records and frame
+            // before invoking this operation inside their normal history.
+            check(JSON.stringify(op.expectedOrder) === JSON.stringify(layerOrderSnapshot(state)), 'Layer order changed; preview again');
+            const l = op.layer;
+            check(
+                object(l) && ['vector', 'reference'].includes(l.kind) && !state.layers.some(x => x.id === l.id),
+                'Unsupported or conflicting copied layer',
+            );
+            check(Array.isArray(op.assignments) && Array.isArray(op.images) && Array.isArray(op.records), 'Invalid layer copy records');
+            const collection = op.target?.kind === 'area' ? 'paintCurves' : op.target?.kind === 'region' ? 'routes' : null;
+            check(
+                collection && op.records.length === op.assignments.length && op.records.length <= 128 && op.images.length <= 32,
+                'Invalid layer copy scope or count',
+            );
+            check(l.kind === 'vector' || op.records.length === 0, 'Reference layers cannot contain splines');
+            const recordIds = new Set(op.records.map(r => r?.id));
+            const copiedIds = [l.id, ...op.records.map(r => r?.id), ...op.images.map(i => i?.id)];
+            const occupiedIds = new Set([
+                ...state.layers.map(x => x.id),
+                ...state.assignments.map(a => a.id),
+                ...state.images.map(i => i.id),
+            ]);
+            check(
+                copiedIds.every(id => token(id) && !occupiedIds.has(id)) && new Set(copiedIds).size === copiedIds.length,
+                'Duplicate or conflicting copied identity',
+            );
+            check(recordIds.size === op.records.length, 'Duplicate copied entity ID');
+            const oldIds = new Set(state.assignments.filter(a => a.collection === collection).map(a => a.id));
+            const seenIds = new Set();
+            for (const a of op.assignments) {
+                check(
+                    a.collection === collection &&
+                        a.areaId === undefined &&
+                        a.layerId === l.id &&
+                        recordIds.has(a.id) &&
+                        !oldIds.has(a.id) &&
+                        !seenIds.has(a.id),
+                    'Invalid or conflicting copied membership',
+                );
+                seenIds.add(a.id);
+            }
+            const imageIds = new Set(state.images.map(i => i.id));
+            for (const i of op.images) {
+                check(i.layerId === l.id && !imageIds.has(i.id) && i.asset !== undefined, 'Invalid or conflicting portable image');
+                imageIds.add(i.id);
+            }
+            state.layers.push(copy(l));
+            state.assignments.push(...copy(op.assignments));
+            state.images.push(...copy(op.images));
+            break;
+        }
         case 'remove':
             writable(op.id);
             check(
@@ -310,11 +366,19 @@ export function applyLayerOperation(input, op, context = {}) {
             if (i >= 0) {
                 const old = state.images[i];
                 writable(old.layerId);
+                check(
+                    JSON.stringify(image.asset ?? old.asset) === JSON.stringify(old.asset),
+                    'Embedded image bytes are immutable; import a new layer copy',
+                );
+                check(!old.asset || JSON.stringify(image.source) === JSON.stringify(old.source), 'Embedded image source is immutable');
                 state.images[i] = { ...old, ...image, source: { ...old.source, ...image.source } };
                 // Omitting the optional layer parameter deliberately selects
                 // the legacy source rather than retaining the previous image ID.
                 if (!Object.hasOwn(image.source, 'layer')) delete state.images[i].source.layer;
-            } else state.images.push(image);
+            } else {
+                check(image.asset === undefined, 'Embedded images must be added by whole-layer copy');
+                state.images.push(image);
+            }
             break;
         }
         case 'removeImage': {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 import { createAuthoringLayers, validateAuthoringLayers, layerFor, applyLayerOperation } from './authoring-layers.js';
 import { validateAnchors, filledOutline } from './paint-curve.js';
+import { areaLayerFrame, validateCopyTarget } from './layer-interchange.js';
 import {
     isTerrainKind,
     isWaterKind,
@@ -15,6 +16,7 @@ import {
     isAnalyticLakePreset,
     validCapDepth,
     validSeaSide,
+    validDrawProfile,
 } from './draw-tools.js';
 import { prepareAuthoringGeneration } from './authoring-generation.js';
 
@@ -90,6 +92,80 @@ export function prepareLayerEdit(doc, c) {
         if (Object.keys(c).some(k => !['type', 'layerOperation'].includes(k)) || !op || op.type === 'restore')
             throw new Error('Invalid layer command');
         let next;
+        if (op.type === 'importLayerCopy') {
+            if (doc.readOnly || a.readOnly || a.canvas) throw new Error('Import requires a writable single area');
+            validateCopyTarget(op, areaLayerFrame(a), a.paintCurves);
+            if (a.paintCurves.length + op.records.length > 128) throw new Error('Too many curves after layer import');
+            next = applyLayerOperation(state, op).state;
+            const imported = op.records.map(r => {
+                if (
+                    r.authoringOnly !== true ||
+                    !validToken(r.version) ||
+                    !featureKinds.includes(r.featureKind) ||
+                    !Array.isArray(r.runs) ||
+                    r.runs.length ||
+                    r.generation !== undefined ||
+                    (r.layerId !== undefined && r.layerId !== op.layer.id) ||
+                    (r.fill !== undefined && r.fill !== true) ||
+                    (r.closed !== undefined && r.closed !== true) ||
+                    !r.profile ||
+                    !validDrawProfile(r.profile) ||
+                    typeof r.texture !== 'string' ||
+                    !validPaintMaterial(r.texture)
+                )
+                    throw new Error('Invalid portable authoring curve');
+                const closed = r.fill === true || r.closed === true;
+                if ((closed && !isTerrainKind(r.featureKind) && r.featureKind !== 'lake') || (r.featureKind === 'lake' && !r.fill))
+                    throw new Error('Invalid copied curve closure');
+                if (
+                    isTerrainKind(r.featureKind) &&
+                    (!validPlacement(r.profile.paintPlacement) || !validPaintMaterial(r.profile.paintMaterial))
+                )
+                    throw new Error('Invalid copied terrain profile');
+                if (
+                    isWaterKind(r.featureKind) &&
+                    (!validWaterMode(r.profile.waterMode) ||
+                        !validPaintMaterial(r.profile.bedMaterial) ||
+                        (r.profile.waterLevel !== null &&
+                            (!Number.isFinite(r.profile.waterLevel) || Math.abs(r.profile.waterLevel) > 1000)))
+                )
+                    throw new Error('Invalid copied water profile');
+                if (
+                    r.featureKind === 'lake' &&
+                    (!Number.isFinite(r.profile.bankWidth) ||
+                        !validLakePreset(r.profile.depthPreset ?? 'bowl') ||
+                        (!isAnalyticLakePreset(r.profile.depthPreset ?? 'bowl') &&
+                            !validDepthPoints(r.profile.depthPoints ?? depthPointsFor(r.profile.depthPreset ?? 'bowl'))))
+                )
+                    throw new Error('Invalid copied lake profile');
+                if (
+                    r.featureKind === 'coastline' &&
+                    (!validSeaSide(r.profile.seaSide) ||
+                        r.profile.width < 1.25 ||
+                        !Number.isFinite(r.profile.bankWidth) ||
+                        r.profile.bankWidth > r.profile.width - 0.625 ||
+                        r.profile.bankWidth < 0.625 ||
+                        r.profile.height < 0.25 ||
+                        r.profile.height > 10)
+                )
+                    throw new Error('Invalid copied coastline profile');
+                boundedNumber(r.radius, 0.5, 50, 'radius');
+                boundedNumber(r.strength, 0, 1, 'strength');
+                const anchors = validateAnchors(a, r.anchors, closed);
+                if (closed) filledOutline(a, anchors);
+                // Keep compatible opaque metadata on the original controls.
+                // Validation above checks the geometry used by the renderer.
+                return structuredClone(r);
+            });
+            for (const i of op.images) {
+                if (i.areaId !== undefined || i.source.name !== a.name || i.source.layer !== i.id)
+                    throw new Error('Imported image must be local to the destination frame');
+            }
+            return () => {
+                a.paintCurves = [...a.paintCurves, ...imported];
+                a.authoringLayers = next;
+            };
+        }
         if (op.type === 'assign') {
             if (!assignmentExists(doc, op)) throw new Error('Unknown assignment entity');
             const curve = op.collection === 'paintCurves' ? a.paintCurves.find(x => x.id === op.id) : null;
@@ -112,6 +188,8 @@ export function prepareLayerEdit(doc, c) {
                     (old ? JSON.stringify(i.source) !== JSON.stringify(old.source) : i.source?.name !== a.name || i.source?.layer !== i.id)
                 )
                     throw new Error('Image must keep its stable scoped source');
+                if (JSON.stringify(i.asset) !== JSON.stringify(old?.asset))
+                    throw new Error('Embedded image bytes are immutable; import a new layer copy');
                 writable(state.layers.find(l => l.id === i.layerId));
                 if (old) writable(state.layers.find(l => l.id === old.layerId));
             }

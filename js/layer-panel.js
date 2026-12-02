@@ -2,7 +2,7 @@
 import { applyLayerOperation, layerOrderSnapshot, orderedLayers } from './authoring-layers.js';
 
 // DOM adapter; the caller owns document, history, and participant selection.
-export function mountLayerPanel(container, { getState, getActive, onOperation, onActive }) {
+export function mountLayerPanel(container, { getState, getActive, onOperation, onActive, onExport, onImport }) {
     const doc = container.ownerDocument;
     const root = doc.createElement('section');
     root.className = 'authoring-layer-panel';
@@ -135,6 +135,19 @@ export function mountLayerPanel(container, { getState, getActive, onOperation, o
             finish(error);
         }
     };
+    async function interchange(action) {
+        if (pending || destroyed) return;
+        pending = true;
+        try {
+            await action();
+            errorMessage = '';
+        } catch (error) {
+            errorMessage = String(error?.message ?? error);
+        } finally {
+            pending = false;
+            refresh();
+        }
+    }
     function move(id, beforeId, expected, focusId = null) {
         run({ type: 'reorder', id, beforeId, expected }, focusId);
     }
@@ -188,6 +201,20 @@ export function mountLayerPanel(container, { getState, getActive, onOperation, o
             },
             pending,
         );
+
+        if (onImport) {
+            const file = el('input', undefined, toolbar);
+            file.type = 'file';
+            file.accept = '.json,application/json';
+            file.hidden = true;
+            file.setAttribute('aria-label', 'Choose whole-layer bundle');
+            file.addEventListener('change', () => {
+                const selected = file.files?.[0];
+                file.value = '';
+                if (selected) void interchange(() => onImport(selected));
+            });
+            button(toolbar, 'Import layer', () => file.click(), pending);
+        }
 
         function openSettings(l, gear, row) {
             closeSettings();
@@ -244,6 +271,7 @@ export function mountLayerPanel(container, { getState, getActive, onOperation, o
             if (l.kind === 'seasonal' || l.properties.proceduralRole === 'seasonal') {
                 range('Seasonal weight', l.properties.weight ?? 0, weight => patch({ properties: { weight } }), l.locked);
             }
+            if (onExport) button(settings, 'Export layer', () => void interchange(() => onExport(l.id)), pending);
             const occupied = state.assignments.some(a => a.layerId === l.id) || state.images.some(i => i.layerId === l.id);
             const remove = button(
                 settings,

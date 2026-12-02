@@ -2,8 +2,19 @@
 // SPDX-License-Identifier: MIT
 import * as THREE from 'three';
 import { mountLayerPanel } from './layer-panel.js';
+import { assetBlob } from './layer-interchange-assets.js';
+import {
+    areaLayerFrame,
+    collectAreaLayer,
+    exportLayerBundle,
+    readLayerBundle,
+    planLayerCopy,
+    previewLayerCopy,
+    downloadLayerBundle,
+    assertSharedLayerSize,
+} from './layer-interchange.js';
 import { drawDestination, defaultDrawProfile } from './draw-tools.js';
-import { stateOf, curveLayer, featureColors, identityEditable } from './authoring-tools.js';
+import { stateOf, curveLayer, featureColors, identityEditable, prepareLayerEdit } from './authoring-tools.js';
 import { sampleCurve } from './paint-curve.js';
 import { api } from './api.js';
 import { shared } from './canvas-state.js';
@@ -22,6 +33,7 @@ const urlFor = source =>
 // The server resolves the exact image ID from its acknowledged snapshot; the
 // expected source layer is only a stale-reference check, never a path selector.
 export function referenceImageRequest(area, image, session = shared) {
+    if (image.asset) return { url: 'embedded:' + image.id, options: {}, asset: image.asset };
     if (!session.active || session.host) return { url: urlFor(image.source), options: {} };
     if (
         !session.session ||
@@ -50,6 +62,7 @@ export function referenceImageRequest(area, image, session = shared) {
 // request headers in memory, including the participant token on rejoin.
 export function sameReferenceRequest(a, b) {
     if (!a || !b || a.url !== b.url) return false;
+    if (a.asset || b.asset) return a.asset === b.asset || JSON.stringify(a.asset) === JSON.stringify(b.asset);
     const left = a.options.headers ?? {},
         right = b.options.headers ?? {};
     return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every(key => left[key] === right[key]);
@@ -109,6 +122,55 @@ export function initMainLayers(ctx) {
             renderControls();
         },
         onOperation: op => safe(() => send(op))(),
+        onExport: async id => {
+            const a = ctx.area();
+            const snapshot = a.authoringLayers;
+            const curves = a.paintCurves;
+            const session = shared.active ? shared.session : null;
+            const token = shared.active ? shared.token : null;
+            const bundle = await exportLayerBundle(collectAreaLayer(a, state(), id), image => {
+                const request = referenceImageRequest(a, image);
+                if (!request) throw new Error('Reference image source is unavailable');
+                return api(request.url, request.options);
+            });
+            if (
+                a !== ctx.area() ||
+                snapshot !== a.authoringLayers ||
+                curves !== a.paintCurves ||
+                session !== (shared.active ? shared.session : null) ||
+                token !== (shared.active ? shared.token : null)
+            )
+                throw new Error('Layer or session changed during export; retry');
+            downloadLayerBundle(bundle);
+        },
+        onImport: async file => {
+            const a = ctx.area();
+            const snapshot = a.authoringLayers;
+            const curves = a.paintCurves;
+            const session = shared.active ? shared.session : null;
+            const token = shared.active ? shared.token : null;
+            const currentTarget = () =>
+                a === ctx.area() &&
+                snapshot === a.authoringLayers &&
+                curves === a.paintCurves &&
+                !ctx.readOnly() &&
+                (!shared.active || shared.connected) &&
+                session === (shared.active ? shared.session : null) &&
+                token === (shared.active ? shared.token : null);
+            if (!currentTarget()) throw new Error('Open a writable connected area');
+            const bundle = await readLayerBundle(file);
+            if (!currentTarget()) throw new Error('Area changed; preview again');
+            const plan = planLayerCopy(bundle, areaLayerFrame(a), state(), a.paintCurves);
+            if (shared.active) assertSharedLayerSize(plan.op);
+            // Use the same authoritative preflight as Apply, without invoking
+            // its closure or changing the undo boundary.
+            prepareLayerEdit({ area: a }, { type: 'properties', layerOperation: plan.op });
+            // biome-ignore lint/suspicious/noAlert: explicit copy preview with native OK/Cancel
+            if (!previewLayerCopy(plan, message => window.confirm(message))) return;
+            if (!currentTarget()) throw new Error('Area changed; preview again');
+            const result = await send(plan.op);
+            if (result?.changed === false) throw new Error('Layer copy was not applied');
+        },
     });
     const toggle = document.getElementById('btnAuthoringLayers');
     const syncOpen = () => {
@@ -317,8 +379,10 @@ export function initMainLayers(ctx) {
                 entry = { mesh, request, loaded: false };
                 images.set(key, entry);
                 const captured = entry;
-                api(request.url, request.options)
-                    .then(r => {
+                Promise.resolve()
+                    .then(async () => {
+                        if (request.asset) return assetBlob(request.asset);
+                        const r = await api(request.url, request.options);
                         if (!r.ok) throw new Error('Image read failed');
                         return r.blob();
                     })

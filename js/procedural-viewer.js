@@ -27,6 +27,17 @@ import {
 import { RegionLoader, validateStreaming, openPackage, generationScope, generationSubset } from './region-loader.js';
 import { projectProceduralLayers } from './authoring-layers.js';
 import { mountLayerPanel } from './layer-panel.js';
+import { assetBlob } from './layer-interchange-assets.js';
+import {
+    regionLayerFrame,
+    collectRegionLayer,
+    exportLayerBundle,
+    readLayerBundle,
+    planLayerCopy,
+    prepareRegionalCopy,
+    previewLayerCopy,
+    downloadLayerBundle,
+} from './layer-interchange.js';
 import {
     imagePlacement,
     referenceImageURL,
@@ -562,6 +573,7 @@ function mountViewer() {
     function drawReferenceImages(visible) {
         const records = [];
         const issues = [];
+        const embedded = new Map();
         if (history && area) {
             for (const i of history.authoringLayers.images) {
                 const l = displayLayers.get(i.layerId);
@@ -573,7 +585,11 @@ function mountViewer() {
                     if (!Number.isFinite(radius)) throw new Error('Image size overflow');
                     if (!intersects({ west: p.x - radius, east: p.x + radius, south: p.y - radius, north: p.y + radius }, visible))
                         continue;
-                    records.push({ p, l, url: referenceImageURL(i.source, assetOrigin) });
+                    const url = i.asset
+                        ? 'embedded:' + JSON.stringify([i.id, i.areaId ?? null, i.asset.sha256])
+                        : referenceImageURL(i.source, assetOrigin);
+                    if (i.asset && !imageCache.entries.has(url) && !embedded.has(url)) embedded.set(url, assetBlob(i.asset));
+                    records.push({ p, l, url });
                 } catch (error) {
                     issues.push(i.id + ': ' + error.message);
                 }
@@ -586,7 +602,7 @@ function mountViewer() {
         }
         const urls = [...new Set(records.map(r => r.url))];
         const keep = new Set(urls.slice(0, MAX_REFERENCE_IMAGES));
-        imageCache.retain(keep);
+        imageCache.retain(keep, embedded);
         if (urls.length > keep.size)
             issues.push('Visible image cache limit: ' + (urls.length - keep.size) + ' assets omitted; zoom in or hide layers');
         for (const { p, l, url } of records) {
@@ -955,6 +971,45 @@ function mountViewer() {
                 getState: () => history.authoringLayers,
                 getActive: () => activeLayer,
                 onOperation: applyLayerEdit,
+                onExport: async id => {
+                    const h = history,
+                        snapshot = h.snapshot(),
+                        origin = assetOrigin;
+                    const bundle = await exportLayerBundle(collectRegionLayer(h, id), image => {
+                        // biome-ignore lint/plugin: standalone viewer reads only its resolved same-origin engine asset
+                        return fetch(referenceImageURL(image.source, origin), {
+                            headers: { 'X-Landscaper': '1' },
+                            credentials: 'same-origin',
+                            redirect: 'error',
+                        });
+                    });
+                    if (
+                        history !== h ||
+                        snapshot.routes !== h.routes ||
+                        snapshot.authoringLayers !== h.authoringLayers ||
+                        origin !== assetOrigin
+                    )
+                        throw new Error('Region changed during export; retry');
+                    downloadLayerBundle(bundle);
+                },
+                onImport: async file => {
+                    const h = history,
+                        snapshot = h.snapshot();
+                    const bundle = await readLayerBundle(file);
+                    const current = () => history === h && snapshot.routes === h.routes && snapshot.authoringLayers === h.authoringLayers;
+                    if (!current()) throw new Error('Region changed; preview again');
+                    const plan = planLayerCopy(bundle, regionLayerFrame(h.doc), h.authoringLayers, h.routes);
+                    const next = prepareRegionalCopy(h, plan.op);
+                    // biome-ignore lint/suspicious/noAlert: explicit copy preview with native OK/Cancel
+                    if (!previewLayerCopy(plan, message => window.confirm(message))) return;
+                    if (!current()) throw new Error('Region changed; preview again');
+                    cancelGesture();
+                    draft = [];
+                    if (!h.commit(next.routes, next.state, plan.op.layer.id)) throw new Error('Layer copy was not applied');
+                    syncLayers();
+                    resetPreview();
+                    refreshRoutes();
+                },
                 onActive: id => {
                     if (id === activeLayer) return;
                     cancelGesture();
