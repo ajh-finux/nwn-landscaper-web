@@ -124,6 +124,8 @@ test('the Share live button is Leave for an invitee in the session, and as befor
     assert.equal(g.shareButton(true).label, 'Sharing live');
     assert.equal(g.shareButton(false).label, 'Share live');
     assert.match(g.shareButton(true).title, /^Edit this area with others, live/);
+    assert.match(g.shareButton(false, true).title, /by invite: File, Invite…/, 'on a team server it says how others get in');
+    assert.doesNotMatch(g.shareButton(false).title, /Invite/);
     as('alice', 'meadow');
     const leave = g.shareButton(true);
     assert.equal(leave.label, 'Leave');

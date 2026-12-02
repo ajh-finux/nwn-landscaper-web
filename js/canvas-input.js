@@ -163,7 +163,14 @@ export function canvasInput(ctx, send, sendTimed = send) {
                     radius: tool === 'dig' ? Math.max(3, radius) : radius,
                     strength,
                     level,
-                    ...(tool === 'paint' ? { texture: ctx.paintTexture(), ...(Number(ctx.softnessIn?.value) > 0 ? { softness: Number(ctx.softnessIn.value) } : {}) } : tool === 'dig' ? { texture: floorTexture() } : {}),
+                    ...(tool === 'paint'
+                        ? {
+                              texture: ctx.paintTexture(),
+                              ...(Number(ctx.softnessIn?.value) > 0 ? { softness: Number(ctx.softnessIn.value) } : {}),
+                          }
+                        : tool === 'dig'
+                          ? { texture: floorTexture() }
+                          : {}),
                 };
                 if (tool === 'paint') {
                     paint = { points: [], extent: 0, last: null };
@@ -310,7 +317,7 @@ export function canvasInput(ctx, send, sendTimed = send) {
                     spacing: Math.sqrt(100 / +$('scatterDensity').value),
                     minScale: Math.min(+$('scatterMin').value, +$('scatterMax').value),
                     maxScale: Math.max(+$('scatterMin').value, +$('scatterMax').value),
-                    models: [...scatterMix].map(model => ({ model })),
+                    models: [...scatterMix].map(([model, share]) => ({ model, share })),
                     avoidSteep: $('scatterSteep').checked,
                     solid: $('scatterSolid').checked,
                 });

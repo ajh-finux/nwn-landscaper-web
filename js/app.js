@@ -14,7 +14,7 @@ import { CanvasDocument } from './canvas-document.js';
 import { shared } from './canvas-state.js';
 import { bindings, textFocus } from './keybindings.js';
 import { initKeybindingSettings } from './keybindings-ui.js';
-import { initBrushSettings } from './brush-settings.js';
+
 import { initEditorSettings } from './editor-settings.js';
 import { initCanvas as initSharedCanvas } from './shared-canvas.js';
 import { Area, DEFAULT_TEXTURE } from './area.js';
@@ -24,14 +24,26 @@ import { createToolbox } from './toolbox.js';
 import { selectionPanel } from './selection-panel.js';
 import { ICONS } from './icons.js';
 import { TextureLibrary } from './textures.js';
-import { COLLAPSED_KEY, allCollapsed, categoriesOf, opened, readCollapsed, swatchHidden, toggled, writeCollapsed } from './palette.js';
+import {
+    COLLAPSED_KEY,
+    allCollapsed,
+    categoriesOf,
+    opened,
+    readCollapsed,
+    swatchHidden,
+    textureMatches,
+    toggled,
+    writeCollapsed,
+} from './palette.js';
 import { stillThere } from './packs.js';
+import { cancelShape, shapeKey, resetShapeMode } from './shapetool.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
 import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
 import './thingprops.js'; // (adds the properties panel to ThingsTool)
 import './newbp.js'; // (adds the builder's own blueprints to ThingsTool)
 import { ask } from './ask.js';
+import { initBrushSettings } from './brush-settings.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
 import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
@@ -44,9 +56,11 @@ import { initLightTool, showLightTool, lightPair } from './lighttool.js';
 import { initMenus } from './menus.js';
 import { initDesktop } from './help.js';
 import { initWebDemo, linkedArea } from './webdemo.js';
+import { initAreaFile } from './areafile.js';
 import { web } from './web.js';
 import { initUpdate } from './update.js';
 import { showVersion } from './version.js';
+import { context as reportContext, watchErrors } from './problem.js';
 import { initActivity } from './activity.js';
 import { initHaks } from './haks.js';
 import { initPublish } from './publish.js';
@@ -102,6 +116,8 @@ for (const e of document.querySelectorAll('[data-icon]')) setIcon(e, e.dataset.i
 // A dialog's Close button names its dialog (`data-close`): the page's Content-Security-Policy runs no inline `onclick`.
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => $(b.dataset.close).close();
 
+// The errors Report a problem offers (problem.js), from here on.
+watchErrors();
 // The desktop app's items and words (help.js) and its updates (update.js), before anything below can stop the page.
 initDesktop();
 initUpdate();
@@ -116,6 +132,8 @@ if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) {
 
 const view = new View($('viewport'));
 let area = null;
+// (Report a problem tells the team which area was open.)
+reportContext.areaName = () => area?.name ?? null;
 let tool = 'raise';
 let keySettings = null;
 let brushSettings = null;
@@ -177,6 +195,7 @@ function selectTool(id, fromDraw = false) {
         shared.clearPull?.();
     }
     const switched = tool !== id;
+    if (switched) cancelShape();
     tool = id;
     if (switched) brushSettings?.select();
     // (Sky & fog lies over the tool's panel.)
@@ -211,6 +230,9 @@ function updatePanels() {
     const over = skyOpen || underlayOpen;
     toolbox.sync(tool, over);
     $('brushControls').hidden = !!shared.drawKind && shared.drawKind !== 'shape';
+    $('immediatePaintModes').hidden = shared.active || !!shared.drawKind || tool !== 'paint';
+    if (shared.active || shared.drawKind || editor.readOnly() || tool !== 'paint') resetShapeMode();
+    $('paintShapeMode').disabled = editor.readOnly();
     selectOptions.sync(!over && tool === 'select');
     $('palette').hidden = over || !!shared.drawKind || !['paint', 'pullRoad'].includes(tool);
     $('streamReshapePanel').hidden = over || !shared.active || !['water', 'pullStream'].includes(tool);
@@ -354,6 +376,7 @@ function buildPalette() {
             el('span', { className: 'count', textContent: String(textures.length), title: `${textures.length} textures` }),
         );
         head.dataset.category = category;
+        head.querySelector('.count').dataset.total = String(textures.length);
         head.setAttribute('aria-controls', grid.id);
         body.append(el('h4', {}, head), grid);
     });
@@ -366,6 +389,16 @@ function secondaryGrounds() {
 }
 
 /** Collapses the Paint panel's categories in `next` (a set of their names) and opens the others, and keeps that in this browser. */
+// The search box over the categories: matches show as you type; Escape empties it.
+$('paletteSearch').oninput = () => showCollapsed();
+$('paletteSearch').onkeydown = e => {
+    if (e.key === 'Escape' && $('paletteSearch').value) {
+        e.stopPropagation();
+        $('paletteSearch').value = '';
+        showCollapsed();
+    }
+};
+
 function setCollapsed(next) {
     collapsed = next;
     store.set(COLLAPSED_KEY, writeCollapsed(collapsed));
@@ -375,19 +408,32 @@ function setCollapsed(next) {
 /** Shows each category of the Paint panel open or collapsed as `collapsed` says. A collapsed one keeps the texture painted with. */
 function showCollapsed() {
     const categories = [];
+    // (While searching, every match shows, collapsed or not, and a category without one is left out.)
+    const query = $('paletteSearch').value.trim();
+    let found = 0;
     for (const grid of document.querySelectorAll('#paletteBody .swatches')) {
         const category = grid.dataset.category;
         categories.push(category);
         let shown = 0;
         for (const b of grid.querySelectorAll('.swatch')) {
+            const t = library.byId.get(b.dataset.texture);
             // (A mix's textures show in its strip, above the categories.)
-            b.hidden = swatchHidden(collapsed, category, b.dataset.texture, !shared.active && mixOn() ? null : paintTexture);
+            b.hidden = query
+                ? !textureMatches(t ?? { id: b.dataset.texture }, query)
+                : swatchHidden(collapsed, category, b.dataset.texture, !shared.active && mixOn() ? null : paintTexture);
             if (!b.hidden) shown++;
         }
+        found += shown;
         grid.hidden = shown === 0;
         const head = document.querySelector(`#paletteBody .category[aria-controls="${grid.id}"]`);
-        head.setAttribute('aria-expanded', String(!collapsed.has(category)));
+        head.setAttribute('aria-expanded', String(query ? true : !collapsed.has(category)));
+        head.parentElement.hidden = !!query && shown === 0;
+        const count = head.querySelector('.count');
+        count.textContent = query ? String(shown) : count.dataset.total;
     }
+    $('paletteNoMatch').hidden = !query || found > 0;
+    const all = document.querySelector('#paletteBody .palette-all');
+    if (all) all.hidden = !!query;
     if (!$('paletteCollapse')) return;
     $('paletteCollapse').disabled = categories.every(c => collapsed.has(c));
     $('paletteExpand').disabled = !categories.some(c => collapsed.has(c));
@@ -504,7 +550,7 @@ async function libraryChanged() {
     buildPalette();
     showMissing();
 }
-initPacks({ changed: libraryChanged });
+initPacks({ changed: libraryChanged, swatchUrl: id => library.swatchUrl(id) });
 
 initPlace(editor);
 initMissingModels({ area: () => area, models });
@@ -801,6 +847,7 @@ function showBlank() {
 /** Shows area `a`. `blank`: the area made when none was open, which the engine has never seen: nothing to look up or check
  *  until it is changed (saveSoon checks it then). */
 function setArea(a, blank = false) {
+    resetShapeMode();
     shared.resetPaint?.();
     // A stroke under way ends on the area it began on: it never carries on into this one (with that area's textures, and its
     // undo step left behind).
@@ -853,6 +900,12 @@ async function loadMe() {
     editorSettings?.load(me);
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
+    reportContext.team = !!me.team;
+    reportContext.reports = !!me.reports;
+    reportContext.project = me.project || null;
+    if (reportContext.reports)
+        $('helpReport').title = 'Tell the team what went wrong: a report box opens with a draft, which you check before it is sent';
+    reportContext.names = [me.user, me.name];
     showWho();
     showEngine();
     showNoGame(engine.up && me.game === false, !!me.stock);
@@ -877,6 +930,7 @@ function showButtons() {
     // (By invite, the page reaches the owner's area through its live session only: the engine refuses the rest.)
     const away = readOnly || !!guest.owner;
     for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase']) if ($(id)) $(id).disabled = away;
+    for (const id of ['btnOpenAreaFile', 'btnSaveFile']) if ($(id)) $(id).disabled = locked();
     if (guest.owner) for (const id of ['btnNew', 'btnNewCanvas', 'btnOpenCanvas', 'btnCanvasFromArea']) $(id).disabled = true;
     $('btnActivity').hidden = !(me.team && me.admin);
     $('sepFile').hidden = $('btnActivity').hidden;
@@ -1020,6 +1074,7 @@ $('btnCeiling').onclick = async () => {
 $('btnUndo').onclick = () => {
     if (shared.active) shared.command({ type: 'undo' });
     else if (area && edit(area, { type: 'undo' }).done) refreshAll();
+    if ($('statusMsg').textContent.includes('Ctrl+Z takes it back')) say('');
 };
 $('btnRedo').onclick = () => {
     if (shared.active) shared.command({ type: 'redo' });
@@ -1032,6 +1087,7 @@ initShowcase({ setArea });
 
 // The engine in this browser (webdemo.js): Download area, Open area from a file, Help's source link.
 initWebDemo({ area: () => area, setArea });
+initAreaFile({ area: () => area, setArea, readOnly: locked });
 
 // Import heightmap (heightmap.js): the whole ground changes, so all of it is redrawn and saved.
 initHeightmap({
@@ -1078,6 +1134,10 @@ window.addEventListener('keydown', e => {
     if (bindings.is('cancel', e) && skyOpen) {
         skyOpen = false;
         updatePanels();
+        return;
+    }
+    if (tool === 'paint' && !editor.readOnly() && !shared.drawKind && shapeKey(e)) {
+        e.preventDefault();
         return;
     }
     if (tool === 'things' && !editor.readOnly() && thingsTool.key(e)) {
@@ -1232,6 +1292,9 @@ mainLayers.refresh();
 await initSharedCanvas({
     refreshPaintMode: () => {
         $('mixPanelWrap').hidden = shared.active;
+        for (const id of ['btnOpenAreaFile', 'btnSaveFile']) if ($(id)) $(id).disabled = locked();
+        $('immediatePaintModes').hidden = shared.active || !!shared.drawKind || tool !== 'paint';
+        if (shared.active) resetShapeMode();
         markSwatches();
     },
     ...editor,

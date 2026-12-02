@@ -2,8 +2,21 @@
 // SPDX-License-Identifier: MIT
 
 import { validateDocument } from './model.js';
-import { sampleRoute, validateSpline, isTerrainRoute } from './route-spline.js';
-import { validateRouteSections, assertTerrainSectionsSupported } from './route-sections.js';
+import { sampleRoute, validateSpline } from './route-spline.js';
+import { validateRouteSections } from './route-sections.js';
+import {
+    supportsGeneration,
+    terrainSegments,
+    routeReach,
+    filledRoute,
+    projectTerrainSegment,
+    terrainSegmentBefore,
+    inFilledOutline,
+    insideTerrain,
+    cliffDelta,
+    forestRandom,
+    forestModels,
+} from './terrain-sections.js';
 import { createAuthoringLayers, layerFor, projectProceduralLayers } from '../js/authoring-layers.js';
 
 // Pure, bounded procedural preview. The original document is always the base.
@@ -343,7 +356,7 @@ export function generateRegion(doc, edits = null, options = {}) {
         .filter(r => {
             const l = routeLayers.get(r.layerId);
             // Design boundaries and authoring-only source records never reach a terrain kernel.
-            if (!isTerrainRoute(r)) {
+            if (!supportsGeneration(r)) {
                 report.routes.push({ id: r.id, status: 'unsupported' });
                 report.unsupportedFeatures.push({
                     routeId: r.id,
@@ -354,14 +367,35 @@ export function generateRegion(doc, edits = null, options = {}) {
             // Historic callers without canonical metadata keep their v1 behavior.
             // In canonical documents, visibility and opacity are never generation switches.
             if (r.enabled && (canonical ? l.enabled : (l.enabled ?? l.visible)) && l.weight > 0) {
-                assertTerrainSectionsSupported(r);
                 return true;
             }
             report.routes.push({ id: r.id, status: 'disabled' });
             return false;
         })
         .sort((a, b) => cmp(a.id, b.id));
-    const sampledRoutes = new Map(active.map(r => [r.id, sampleRoute(r)]));
+    const sampledRoutes = new Map(active.map(r => [r.id, terrainSegments(r)]));
+    const availableModels = forestModels(doc.areas);
+    // A split sibling shares the old station, not an independent round endcap.
+    // Keep unrelated same-kind crossing behavior unchanged.
+    const siblings = new Map(active.map(r => [r.id, []]));
+    for (let i = 0; i < active.length; i++)
+        for (let j = i + 1; j < active.length; j++) {
+            const a = active[i],
+                b = active[j];
+            if (a.kind !== b.kind || !['road', 'river'].includes(a.kind) || a.layerId !== b.layerId) continue;
+            const splitA = a.properties.topology?.split,
+                splitB = b.properties.topology?.split;
+            if (
+                ![splitA?.secondRouteId, splitA?.sourceRouteId].includes(b.id) &&
+                ![splitB?.secondRouteId, splitB?.sourceRouteId].includes(a.id)
+            )
+                continue;
+            const ac = sampledRoutes.get(a.id),
+                bc = sampledRoutes.get(b.id);
+            if (![ac[0].a, ac.at(-1).b].some(p => [bc[0].a, bc.at(-1).b].some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) <= eps))) continue;
+            siblings.get(a.id).push(b);
+            siblings.get(b.id).push(a);
+        }
     const rejected = new Map();
     function reject(r, reason) {
         if (!rejected.has(r.id)) rejected.set(r.id, new Set());
@@ -430,41 +464,100 @@ export function generateRegion(doc, edits = null, options = {}) {
         for (let j = i + 1; j < active.length; j++) {
             const a = active[i],
                 b = active[j];
-            if (a.kind === b.kind) continue;
+            if (a.kind === b.kind && ['road', 'river'].includes(a.kind)) continue;
             const ac = sampledRoutes.get(a.id),
                 bc = sampledRoutes.get(b.id);
             let crossing = false;
-            for (let m = 1; m < ac.length && !crossing; m++)
-                for (let n = 1; n < bc.length && !crossing; n++) {
+            const bounds = segments => ({
+                x: Math.min(...segments.map(s => Math.min(s.a[0], s.b[0]))),
+                y: Math.min(...segments.map(s => Math.min(s.a[1], s.b[1]))),
+                east: Math.max(...segments.map(s => Math.max(s.a[0], s.b[0]))),
+                north: Math.max(...segments.map(s => Math.max(s.a[1], s.b[1]))),
+            });
+            if (filledRoute(a) || filledRoute(b)) {
+                const ab = bounds(ac),
+                    bb = bounds(bc),
+                    pad = routeReach(a) + routeReach(b);
+                crossing = ab.x <= bb.east + pad && bb.x <= ab.east + pad && ab.y <= bb.north + pad && bb.y <= ab.north + pad;
+            }
+            for (const m of ac) {
+                if (crossing) break;
+                for (const n of bc) {
                     spend();
-                    crossing = segmentDistance(ac[m - 1], ac[m], bc[n - 1], bc[n]) <= (a.width + b.width) / 2 + eps;
+                    if (segmentDistance(m.a, m.b, n.a, n.b) <= m.reach + n.reach + eps) {
+                        crossing = true;
+                        break;
+                    }
                 }
+            }
             if (crossing) {
-                reject(a, `Road/river corridor overlap with ${b.id}; explicit bridge policy/adapter required (unsupported)`);
-                reject(b, `Road/river corridor overlap with ${a.id}; explicit bridge policy/adapter required (unsupported)`);
+                const reason = [a.kind, b.kind].every(k => ['road', 'river'].includes(k))
+                    ? 'Road/river corridor overlap'
+                    : 'Terrain feature corridor overlap';
+                reject(a, `${reason} with ${b.id}; explicit bridge policy/adapter required (unsupported)`);
+                reject(b, `${reason} with ${a.id}; explicit bridge policy/adapter required (unsupported)`);
             }
         }
+    // Bound polygon scans without spreading potentially large source arrays
+    // into function arguments. Preserve conservative outline clearance.
+    const placementBounds = geometry => {
+        if (geometry.type !== 'Point' && geometry.type !== 'Polygon') return null;
+        let west = Infinity,
+            east = -Infinity,
+            south = Infinity,
+            north = -Infinity;
+        for (const ring of geometry.type === 'Point' ? [[geometry.coordinates]] : geometry.coordinates) {
+            for (const p of ring) {
+                spend();
+                west = Math.min(west, p[0]);
+                east = Math.max(east, p[0]);
+                south = Math.min(south, p[1]);
+                north = Math.max(north, p[1]);
+            }
+        }
+        return { west, east, south, north };
+    };
+    const originalPlacementBounds = new Map(loaded.map(b => [b.id, b.a.features.map(f => placementBounds(f.geometry)).filter(Boolean)]));
     let rasterSamples = 0;
     for (const r of active) {
-        const coords = sampledRoutes.get(r.id),
-            radius = r.width / 2,
+        const segments = sampledRoutes.get(r.id),
+            radius = routeReach(r),
+            filled = filledRoute(r),
             weight = routeLayers.get(r.layerId).weight;
+        const forest = r.kind === 'forest-edge',
+            cliff = r.kind === 'cliff';
+        const config = r.properties.terrainGeneration;
+        const model = forest ? availableModels.find(m => m.key === config?.modelKey) : null;
+        if (
+            forest &&
+            (!model ||
+                !Number.isFinite(config.spacing) ||
+                config.spacing < 0.625 ||
+                config.spacing > 20 ||
+                (segments.some(s => s.profile.blocking) && !model.solid))
+        ) {
+            reject(
+                r,
+                'Choose a verified source placeable (explicit blueprint evidence or model with a recorded appearance row), spacing 0.625–20 m, and a compatible exemplar for blocking forest',
+            );
+            continue;
+        }
         const candidates = new Map();
-        for (let i = 1; i < coords.length; i++) {
-            const p = coords[i - 1],
-                q = coords[i],
+        for (const [i, segment] of segments.entries()) {
+            const p = segment.a,
+                q = segment.b,
                 intervals = [];
             for (const b of boxes) {
                 spend();
                 if (!touches(p, q, b, radius)) continue;
                 if (!b.a || b.z === null) {
-                    reject(r, `Missing base or assigned datum at ${b.id}`);
+                    if (touches(p, q, b, filled ? 0 : segment.reach)) reject(r, `Missing base or assigned datum at ${b.id}`);
                     continue;
                 }
                 const t = interval(p, q, b);
                 if (t) intervals.push(t);
                 if (!candidates.has(b.id)) candidates.set(b.id, []);
-                candidates.get(b.id).push(i - 1);
+                candidates.get(b.id).push(i);
             }
             intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
             let end = 0;
@@ -474,24 +567,55 @@ export function generateRegion(doc, edits = null, options = {}) {
             }
             if (end < 1 - eps) reject(r, 'Route centreline leaves available physical base');
         }
+        if (filled) {
+            const points = segments.map(s => s.a);
+            const minX = Math.min(...points.map(p => p[0])),
+                maxX = Math.max(...points.map(p => p[0]));
+            const minY = Math.min(...points.map(p => p[1])),
+                maxY = Math.max(...points.map(p => p[1]));
+            const xs = [...new Set([minX, maxX, ...boxes.flatMap(b => [b.x, b.east]).filter(x => x > minX && x < maxX)])].sort(
+                (a, b) => a - b,
+            );
+            const ys = [...new Set([minY, maxY, ...boxes.flatMap(b => [b.y, b.north]).filter(y => y > minY && y < maxY)])].sort(
+                (a, b) => a - b,
+            );
+            // Conservative complete rectangular binding, even for a concave fill.
+            for (let i = 1; i < xs.length; i++)
+                for (let j = 1; j < ys.length; j++) {
+                    spend(boxes.length);
+                    const x = (xs[i - 1] + xs[i]) / 2,
+                        y = (ys[j - 1] + ys[j]) / 2;
+                    const b = boxes.find(b => x >= b.x && x <= b.east && y >= b.y && y <= b.north);
+                    if (!b?.a || b.z === null) reject(r, 'Filled outline bounds contain missing base or unassigned datum');
+                    else
+                        candidates.set(
+                            b.id,
+                            segments.map((_, k) => k),
+                        );
+                }
+        }
         if (rejected.has(r.id)) continue;
-        const levels = coords.map(p => {
+        const levelAt = p => {
             const samples = loaded.filter(
                 b => b.z !== null && p[0] >= b.x - eps && p[0] <= b.east + eps && p[1] >= b.y - eps && p[1] <= b.north + eps,
             );
             fail(samples.length > 0, `Missing profile base: ${r.id}`);
             return p.length === 3 ? p[2] : samples.reduce((s, b) => s + sample(b, p[0], p[1]) / samples.length, 0);
-        });
+        };
+        const levels = forest || cliff ? [] : segments.map(s => [levelAt(s.a), levelAt(s.b)]);
         const pieces = [];
-        for (const [areaId, segments] of candidates) {
+        for (const [areaId, segmentIndices] of candidates) {
             const b = indexed.get(areaId),
                 g = b.a.elevation,
                 n = g.values.length;
-            rasterSamples += n;
+            // A river emits two grids: native-local surface and binary bed coverage.
+            rasterSamples += n * (r.kind === 'river' ? 2 : 1);
             fail(rasterSamples <= MAX_SAMPLES, 'Generated raster sample limit exceeded');
             const distances = new Float64Array(n).fill(Infinity),
-                profile = new Float64Array(n);
-            const hazards = b.a.rasters.filter(v => v.kind === 'chasm' || (r.kind === 'road' && v.kind === 'water'));
+                profile = new Float64Array(n),
+                chosen = new Int32Array(n).fill(-1),
+                signed = new Float64Array(n);
+            const hazards = b.a.rasters.filter(v => v.kind === 'chasm' || (r.kind !== 'river' && v.kind === 'water'));
             if (
                 hazards.some(
                     v =>
@@ -506,61 +630,236 @@ export function generateRegion(doc, edits = null, options = {}) {
                 reject(r, `Unsupported hazard grid alignment at ${areaId}`);
                 break;
             }
-            for (const segment of segments) {
-                const p = coords[segment],
-                    q = coords[segment + 1];
-                const i0 = clamp(Math.ceil((Math.min(p[0], q[0]) - radius - b.x - eps) / g.spacing), 0, g.width - 1);
-                const i1 = clamp(Math.floor((Math.max(p[0], q[0]) + radius - b.x + eps) / g.spacing), 0, g.width - 1);
-                const j0 = clamp(Math.ceil((Math.min(p[1], q[1]) - radius - b.y - eps) / g.spacing), 0, g.height - 1);
-                const j1 = clamp(Math.floor((Math.max(p[1], q[1]) + radius - b.y + eps) / g.spacing), 0, g.height - 1);
+            for (const segment of segmentIndices) {
+                const s = segments[segment];
+                const p = s.a,
+                    q = s.b;
+                const i0 = filled ? 0 : clamp(Math.ceil((Math.min(p[0], q[0]) - radius - b.x - eps) / g.spacing), 0, g.width - 1);
+                const i1 = filled
+                    ? g.width - 1
+                    : clamp(Math.floor((Math.max(p[0], q[0]) + radius - b.x + eps) / g.spacing), 0, g.width - 1);
+                const j0 = filled ? 0 : clamp(Math.ceil((Math.min(p[1], q[1]) - radius - b.y - eps) / g.spacing), 0, g.height - 1);
+                const j1 = filled
+                    ? g.height - 1
+                    : clamp(Math.floor((Math.max(p[1], q[1]) + radius - b.y + eps) / g.spacing), 0, g.height - 1);
                 for (let j = j0; j <= j1; j++)
                     for (let i = i0; i <= i1; i++) {
                         spend();
                         const k = j * g.width + i,
-                            h = project(b.x + i * g.spacing, b.y + j * g.spacing, p, q);
-                        if (h.d > radius + eps || h.d >= distances[k]) continue;
+                            h = projectTerrainSegment(b.x + i * g.spacing, b.y + j * g.spacing, s);
+                        if ((!filled && h.d > radius + eps) || h.d > distances[k] + eps) continue;
+                        if (chosen[k] >= 0 && Math.abs(h.d - distances[k]) <= eps && !terrainSegmentBefore(s, segments[chosen[k]]))
+                            continue;
                         distances[k] = h.d;
-                        profile[k] = levels[segment] * (1 - h.t) + levels[segment + 1] * h.t;
+                        signed[k] = h.signed;
+                        chosen[k] = segment;
+                        if (!forest && !cliff) profile[k] = levels[segment][0] * (1 - h.t) + levels[segment][1] * h.t;
                     }
             }
             let covered = 0;
             for (let k = 0; k < n; k++) {
                 spend();
                 if (!finite(distances[k])) continue;
+                const x = b.x + (k % g.width) * g.spacing,
+                    y = b.y + Math.floor(k / g.width) * g.spacing;
+                if (filled) spend(segments.length);
+                if (
+                    (filled && !inFilledOutline(x, y, segments) && distances[k] > eps) ||
+                    !insideTerrain(r, segments[chosen[k]], { d: distances[k], signed: signed[k] }, filled)
+                ) {
+                    distances[k] = Infinity;
+                    continue;
+                }
+                const currentSection = segments[chosen[k]];
+                let siblingOwns = false;
+                for (const other of siblings.get(r.id)) {
+                    if (rejected.has(other.id)) continue;
+                    for (const s of sampledRoutes.get(other.id)) {
+                        spend();
+                        const h = projectTerrainSegment(x, y, s);
+                        if (
+                            h.d < distances[k] - eps ||
+                            (Math.abs(h.d - distances[k]) <= eps &&
+                                (s.sectionId < currentSection.sectionId || (s.sectionId === currentSection.sectionId && other.id < r.id)))
+                        ) {
+                            siblingOwns = true;
+                            break;
+                        }
+                    }
+                    if (siblingOwns) break;
+                }
+                if (siblingOwns) {
+                    distances[k] = Infinity;
+                    continue;
+                }
                 covered++;
                 if (hazards.some(v => (v.kind === 'water' ? finite(v.values[k]) : v.values[k] > 0))) {
                     reject(r, `Route crosses original water/chasm at ${areaId}; no bridge/chasm adapter`);
                     break;
                 }
             }
-            if (covered) pieces.push({ b, g, distances, profile, covered });
+            if (cliff && covered && !rejected.has(r.id)) {
+                // Don't raise a terrain sample beneath an existing point
+                // placement (including doors), or a bounded source outline.
+                for (const bounds of originalPlacementBounds.get(b.id)) {
+                    const minX = Math.max(0, Math.floor(bounds.west / g.spacing));
+                    const maxX = Math.min(g.width - 1, Math.ceil(bounds.east / g.spacing));
+                    const minY = Math.max(0, Math.floor(bounds.south / g.spacing));
+                    const maxY = Math.min(g.height - 1, Math.ceil(bounds.north / g.spacing));
+                    for (let j = minY; j <= maxY && !rejected.has(r.id); j++)
+                        for (let i = minX; i <= maxX; i++) {
+                            spend();
+                            const k = j * g.width + i;
+                            if (finite(distances[k]) && cliffDelta(segments[chosen[k]], distances[k], filled) > eps) {
+                                reject(r, 'Cliff intersects an existing placement or outline at ' + areaId);
+                                break;
+                            }
+                        }
+                    if (rejected.has(r.id)) break;
+                }
+            }
+            if (covered || forest) pieces.push({ b, g, distances, profile, chosen, covered, hazards });
             if (rejected.has(r.id)) break;
         }
         if (rejected.has(r.id)) continue;
         const applied = [];
-        for (const { b, g, distances, profile, covered } of pieces) {
+        if (forest) {
+            const placements = [];
+            const spacing = config.spacing;
+            for (const { b, g, hazards } of pieces) {
+                const i0 = Math.ceil(b.x / spacing - 0.5),
+                    i1 = Math.ceil(b.east / spacing - 0.5);
+                const j0 = Math.ceil(b.y / spacing - 0.5),
+                    j1 = Math.ceil(b.north / spacing - 0.5);
+                fail(
+                    [i0, i1, j0, j1].every(Number.isSafeInteger) && (i1 - i0) * (j1 - j0) <= MAX_SAMPLES,
+                    'Forest lattice exceeds safe coordinate/work limits',
+                );
+                for (let j = j0; j < j1; j++)
+                    for (let i = i0; i < i1; i++) {
+                        spend(segments.length);
+                        const x = (i + 0.5) * spacing,
+                            y = (j + 0.5) * spacing;
+                        if (x < b.x || x >= b.east || y < b.y || y >= b.north) continue;
+                        let nearest = null,
+                            hit = null;
+                        for (const s of segments) {
+                            const h = projectTerrainSegment(x, y, s);
+                            if (!hit || h.d < hit.d - eps || (Math.abs(h.d - hit.d) <= eps && terrainSegmentBefore(s, nearest))) {
+                                nearest = s;
+                                hit = h;
+                            }
+                        }
+                        if (
+                            (filled && !inFilledOutline(x, y, segments)) ||
+                            !insideTerrain(r, nearest, hit, filled) ||
+                            forestRandom(r.id, i, j) >= nearest.profile.density * weight
+                        )
+                            continue;
+                        const k = Math.round((y - b.y) / g.spacing) * g.width + Math.round((x - b.x) / g.spacing);
+                        if (hazards.some(v => (v.kind === 'water' ? finite(v.values[k]) : v.values[k] > 0))) continue;
+                        // Exclude original and already generated point placements within
+                        // one spacing cell; never replace a manual object or door.
+                        const occupied = output.get(b.id).features;
+                        const conflicts = loaded.some(box => {
+                            if (x < box.x - spacing || x > box.east + spacing || y < box.y - spacing || y > box.north + spacing)
+                                return false;
+                            const original = originalPlacementBounds.get(box.id);
+                            spend(original.length);
+                            if (
+                                original.some(bounds => {
+                                    const dx = Math.max(box.x + bounds.west - x, x - (box.x + bounds.east), 0);
+                                    const dy = Math.max(box.y + bounds.south - y, y - (box.y + bounds.north), 0);
+                                    return Math.hypot(dx, dy) < spacing - eps;
+                                })
+                            )
+                                return true;
+                            const features = output.get(box.id).features;
+                            spend(features.length);
+                            return features.some(
+                                f =>
+                                    f.provenance?.owner === 'procedural-generation' &&
+                                    f.geometry.type === 'Point' &&
+                                    Math.hypot(box.x + f.geometry.coordinates[0] - x, box.y + f.geometry.coordinates[1] - y) <
+                                        spacing - eps,
+                            );
+                        });
+                        if (conflicts) continue;
+                        const id = 'generated:forest:' + r.id + ':' + i + ':' + j;
+                        fail(id.length <= 900 && !occupied.some(f => f.id === id), 'Generated forest identity collision');
+                        fail(placements.length < 8192, 'Forest placement limit exceeded; reduce footprint or increase spacing');
+                        placements.push({
+                            areaId: b.id,
+                            feature: {
+                                id,
+                                kind: 'placeable',
+                                layerId: r.layerId,
+                                geometry: { type: 'Point', coordinates: [x - b.x, y - b.y] },
+                                properties: {
+                                    ...(model.model === undefined ? {} : { model: model.model, appearance: model.appearance }),
+                                    ...(model.blueprint === undefined
+                                        ? {}
+                                        : { blueprint: model.blueprint, fields: { Static: 0, Useable: 1 } }),
+                                    x: x - b.x,
+                                    y: y - b.y,
+                                    z: sample(b, x, y) - b.z,
+                                    bearing: forestRandom(r.id, i, j, 1) * 2 * Math.PI,
+                                    scale: model.scale,
+                                    baked: false,
+                                    solid: nearest.profile.blocking,
+                                    placementIntent: true,
+                                },
+                                provenance: {
+                                    owner: 'procedural-generation',
+                                    revision: 1,
+                                    parentRouteId: r.id,
+                                    sectionId: nearest.sectionId,
+                                    modelSource: { ...model, convertedSha256: sourceHashes[model.areaId] },
+                                },
+                            },
+                        });
+                    }
+            }
+            for (const { areaId, feature } of placements) output.get(areaId).features.push(feature);
+            for (const areaId of new Set(placements.map(p => p.areaId)))
+                applied.push({ areaId, placements: placements.filter(p => p.areaId === areaId).length, samples: 0 });
+            if (applied.length) report.routes.push({ id: r.id, status: 'generated', areas: applied });
+            else reject(r, 'No forest placements within footprint after density and clearance checks');
+            continue;
+        }
+        for (const { b, g, distances, profile, chosen, covered } of pieces) {
             const a = output.get(b.id),
                 values = new Array(g.values.length).fill(null);
-            const kind = r.kind === 'road' ? 'road-coverage' : 'water';
+            const kind = cliff ? 'cliff-coverage' : r.kind === 'road' ? 'road-coverage' : 'water';
             const rasterId = `generated:${r.kind}:${r.id}`;
-            fail(![...a.features, ...a.rasters].some(v => v.id === rasterId), `Generated ID collision: ${rasterId}`);
+            const bedId = `generated:water-bed:${r.id}`;
+            const bed = r.kind === 'river' ? new Array(g.values.length).fill(null) : null;
+            fail(
+                ![...a.features, ...a.rasters].some(v => v.id === rasterId || (bed && v.id === bedId)),
+                `Generated ID collision: ${rasterId}`,
+            );
             for (let k = 0; k < values.length; k++) {
                 spend();
                 const d = distances[k];
                 if (!finite(d)) continue;
                 const level = profile[k];
-                const target =
-                    r.kind === 'road'
-                        ? level + (r.properties.crown ?? r.properties.crownM ?? 0.03) * (1 - clamp(d / radius, 0, 1))
-                        : level - (r.properties.depth ?? r.properties.depthM ?? 1);
+                const section = segments[chosen[k]];
+                const target = cliff
+                    ? g.values[k] + b.z + cliffDelta(section, d, filled)
+                    : r.kind === 'road'
+                      ? level + section.profile.crown * (1 - clamp(d / section.reach, 0, 1))
+                      : level - section.profile.depth;
                 const native = target - b.z;
                 // Stable ID order; each route blends against immutable source, never previous generated heights.
                 const height = g.values[k] * (1 - weight) + native * weight;
                 fail(finite(height) && finite(height + b.z) && finite(level - b.z), 'Non-finite generated height');
                 a.elevation.values[k] = height;
-                values[k] = r.kind === 'road' ? weight : height + b.z < level ? level - b.z : null;
+                // Coverage is independent of wetness or layer weight, and
+                // includes unchanged samples inside the accepted footprint.
+                if (bed) bed[k] = 1;
+                values[k] = cliff || r.kind === 'road' ? weight : height + b.z < level ? level - b.z : null;
             }
-            a.rasters.push({
+            const raster = {
                 id: rasterId,
                 kind,
                 layerId: r.layerId,
@@ -570,7 +869,18 @@ export function generateRegion(doc, edits = null, options = {}) {
                 origin: [...g.origin],
                 values,
                 provenance: { parentRouteId: r.id, owner: 'procedural-generation', revision: 1 },
-            });
+            };
+            a.rasters.push(raster);
+            if (bed) {
+                a.rasters.push({
+                    ...raster,
+                    id: bedId,
+                    kind: 'water-bed-coverage',
+                    origin: [...g.origin],
+                    values: bed,
+                    provenance: { ...raster.provenance },
+                });
+            }
             applied.push({ areaId: b.id, samples: covered });
         }
         if (!applied.length) reject(r, 'No grid samples within route width');
@@ -586,9 +896,15 @@ export function generateRegion(doc, edits = null, options = {}) {
         const g = b.a.elevation,
             out = output.get(b.id),
             generated = out.rasters.filter(r => r.provenance?.owner === 'procedural-generation');
-        if (!generated.length) continue;
-        const parentRouteIds = generated.map(r => r.provenance.parentRouteId);
-        out.elevation.generation = { owner: 'procedural-generation', revision: 1, parentRouteIds };
+        const generatedFeatures = out.features.filter(f => f.provenance?.owner === 'procedural-generation');
+        if (!generated.length && !generatedFeatures.length) continue;
+        const parentRouteIds = [...new Set([...generated, ...generatedFeatures].map(r => r.provenance.parentRouteId))];
+        if (generated.length)
+            out.elevation.generation = {
+                owner: 'procedural-generation',
+                revision: 1,
+                parentRouteIds: [...new Set(generated.map(r => r.provenance.parentRouteId))],
+            };
         let changed = 0,
             max = 0;
         let bounds = null;
@@ -619,7 +935,26 @@ export function generateRegion(doc, edits = null, options = {}) {
                     : { west: x, south: y, east: x, north: y };
             }
         }
-        report.affectedAreas.push({ areaId: b.id, parentRouteIds, changedSamples: changed, maxAbsDelta: max, bounds });
+        for (const f of generatedFeatures) {
+            const x = b.x + f.geometry.coordinates[0],
+                y = b.y + f.geometry.coordinates[1];
+            bounds = bounds
+                ? {
+                      west: Math.min(bounds.west, x),
+                      south: Math.min(bounds.south, y),
+                      east: Math.max(bounds.east, x),
+                      north: Math.max(bounds.north, y),
+                  }
+                : { west: x, south: y, east: x, north: y };
+        }
+        report.affectedAreas.push({
+            areaId: b.id,
+            parentRouteIds,
+            changedSamples: changed,
+            maxAbsDelta: max,
+            bounds,
+            ...(generatedFeatures.length ? { generatedPlacements: generatedFeatures.length } : {}),
+        });
         report.elevationChanges.samples += changed;
         report.elevationChanges.maxAbsDelta = Math.max(report.elevationChanges.maxAbsDelta, max);
         if (bounds) {

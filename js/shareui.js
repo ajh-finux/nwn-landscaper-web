@@ -132,7 +132,9 @@ async function join(name, a = ctx.area()) {
             say(
                 guest.owner
                     ? `Editing ${guest.owner}'s ${a.name} live, by invite.`
-                    : `Sharing ${a.name} live: others who open it edit with you.`,
+                    : ctx.me().team
+                      ? `Sharing ${a.name} live. Others get in by invite: File, Invite… lets them open it and edit with you.`
+                      : `Sharing ${a.name} live: others who open it edit with you.`,
             );
     } catch (err) {
         if (err.ended) ctx.ended?.(err.message);
@@ -171,7 +173,7 @@ function show() {
     // (By invite it is Leave, an action rather than a switch.)
     if (guest.owner) b.removeAttribute('aria-pressed');
     else b.setAttribute('aria-pressed', String(on));
-    const look = shareButton(on);
+    const look = shareButton(on, !!ctx.me().team);
     b.querySelector('.lbl').textContent = look.label;
     b.title = look.title;
     const who = $('shareWho');

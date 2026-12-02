@@ -7,9 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { COLLAPSED_KEY, allCollapsed, categoriesOf, opened, readCollapsed, swatchHidden, toggled, writeCollapsed } = await import(
-    '../js/palette.js'
-);
+const { COLLAPSED_KEY, allCollapsed, categoriesOf, opened, readCollapsed, swatchHidden, textureMatches, toggled, writeCollapsed } =
+    await import('../js/palette.js');
 
 test("the categories come in the starter library's order, each once, with any other after them", () => {
     const catalog = [
@@ -64,4 +63,18 @@ test('the collapsed categories survive the trip through storage, and bad or miss
     for (const bad of [null, undefined, '', 'not json', '{"Grass":true}', '42', 'null']) assert.equal(readCollapsed(bad).size, 0, bad);
     assert.deepEqual([...readCollapsed('["Rock", 7, null]')], ['Rock']);
     assert.equal(COLLAPSED_KEY, 'landscaper.paletteCollapsed');
+});
+
+test('the search finds a texture by any words of its name, id, category or source, in any case and without accents', () => {
+    const t = { id: 'grassDry', name: 'Dry grass', category: 'Grass', source: 'Starter' };
+    assert.equal(textureMatches(t, ''), true);
+    assert.equal(textureMatches(t, '   '), true);
+    assert.equal(textureMatches(t, 'dry'), true);
+    assert.equal(textureMatches(t, 'GRA dr'), true);
+    assert.equal(textureMatches(t, 'grassdry'), true);
+    assert.equal(textureMatches(t, 'starter'), true);
+    assert.equal(textureMatches(t, 'rock'), false);
+    assert.equal(textureMatches(t, 'dry rock'), false);
+    assert.equal(textureMatches({ id: 'x', name: 'Pavé', category: 'Stone' }, 'pave'), true);
+    assert.equal(textureMatches({ id: 'x' }, 'x'), true);
 });

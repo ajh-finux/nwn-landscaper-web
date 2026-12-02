@@ -14,6 +14,7 @@ const { stamp, chasmStamp, cutRoom } = await import('../js/tools.js');
 const { mixPlan } = await import('../js/mix.js');
 const { mixStamp } = await import('../js/mix.js');
 const { StrokePaint } = await import('../js/blend.js');
+const { fillShape } = await import('../js/shapefill.js');
 
 // --- The undo before (main 229eeb1): a whole snapshot before each step ---------------------------------------------------
 
@@ -145,6 +146,18 @@ const TOOLS = {
         const x = r() * a.sizeX,
             y = r() * a.sizeY;
         for (let k = 0; k < 6; k++) mixStamp(a, x + k * 1.5, y, 5, 1, plan);
+    },
+    shape(a, r, u) {
+        u.begin();
+        const x = r() * a.sizeX,
+            y = r() * a.sizeY,
+            s = 3 + r() * 8;
+        const points = [
+            { x, y },
+            { x: x + s, y: y + r() * 3 },
+            { x: x + s * 0.6, y: y + s },
+        ];
+        fillShape(a, points, r() < 0.5 ? { paintIndex: a.materialIndex('dirt'), fade: r() * 3 } : { paintIndex: a.materialIndex('rock') });
     },
     chasm(a, r, u) {
         u.begin();
@@ -307,7 +320,7 @@ function race(make, tools, steps, seed) {
     return undone;
 }
 
-const SURFACE = ['sculpt', 'paint', 'mix', 'chasm', 'water', 'entrance', 'place', 'scatter', 'transform', 'things'];
+const SURFACE = ['sculpt', 'paint', 'mix', 'shape', 'chasm', 'water', 'entrance', 'place', 'scatter', 'transform', 'things'];
 const MORE = ['settings', 'sky', 'heightmap', 'nothing', 'untracked'];
 
 test('every surface tool undoes and redoes as the whole snapshots did, strokes overlapping', () => {

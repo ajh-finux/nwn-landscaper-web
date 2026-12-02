@@ -7,6 +7,7 @@
 // changelog starts with `## Unreleased`.
 
 import { api, json } from './api.js';
+import { context } from './problem.js';
 
 const RELEASES = 'https://github.com/plenarius/nwn-landscaper/releases/tag/';
 
@@ -76,7 +77,11 @@ export const hasEntries = answer => Array.isArray(answer?.fragments) && answer.f
 
 /** Shows the versions beside the title; `engine` is /api/me's `version` (missing: an older engine, or none). */
 export async function showVersion(engine) {
-    const d = describe(engine || null, await editorVersion());
+    const editor = await editorVersion();
+    // (for Report a problem's draft)
+    context.engine = engine || null;
+    context.editor = editor;
+    const d = describe(engine || null, editor);
     const btn = document.getElementById('versionBtn');
     if (!d || !btn) return;
     // (an editor of another release after the engine's: `≠ 0.6.0`, the version itself left out where the bar is short of room)

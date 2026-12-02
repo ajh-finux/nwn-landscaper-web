@@ -96,6 +96,7 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'view_map',
         'inspect_region',
         'stroke',
+        'fill_shape',
         'place_objects',
         'scatter',
         'add_things',
@@ -165,6 +166,24 @@ test('undo takes back only the AI’s own last change', async () => {
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.notEqual(fingerprint(ctx.p.area), before, "Ann's paint stays");
     assert.equal(ctx.p.area.heightAt(25, 5).toFixed(3), '5.000');
+});
+
+test('fill_shape paints the inside of its outline for everyone', async () => {
+    const r = await call('fill_shape', {
+        points: [
+            { x: 2, y: 2 },
+            { x: 10, y: 2 },
+            { x: 10, y: 8 },
+            { x: 2, y: 8 },
+        ],
+        texture: 'sand',
+        fade: 1,
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.equal(human.share.area.textureAt(6, 5), 'sand');
+    assert.notEqual(human.share.area.textureAt(14, 5), 'sand');
 });
 
 test('view_map is a PNG of the size asked, of the area or a region', async () => {

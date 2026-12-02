@@ -303,7 +303,7 @@ test('property breaks are stable anchor references and move with their station',
     assert.equal(closestSplineLocation(moved, [6, 8]).distance < 1e-6, true);
 });
 
-test('section properties survive JSON roundtrip and generator rejects unsupported varying terrain profiles', () => {
+test('section properties survive JSON roundtrip and varying supported profiles pass generation preflight', () => {
     const r = route(
         'stream',
         [
@@ -320,7 +320,9 @@ test('section properties survive JSON roundtrip and generator rejects unsupporte
     const reopened = JSON.parse(JSON.stringify(changed));
     assert.equal(sectionProperties(reopened, sectionId).width, 8);
     assert.equal(sectionProperties(reopened, sectionId).depth, 4);
-    assert.throws(() => assertTerrainSectionsSupported(reopened), /varying section width/);
+    assert.equal(assertTerrainSectionsSupported(reopened), true);
+    const unsupported = setSectionProperties(reopened, sectionId, { unknownTerrainEffect: 3 });
+    assert.throws(() => assertTerrainSectionsSupported(unsupported), /unknownTerrainEffect/);
     assert.equal(sectionRoute(reopened, sectionId).width, 8);
     const uniform = setSectionProperties(changed, sectionId, { width: 6, depth: 2 });
     assert.equal(assertTerrainSectionsSupported(uniform), true);

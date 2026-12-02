@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +13,8 @@ import { convertArea } from '../procedural/model.js';
 import { composeRegion } from '../procedural/region.js';
 import { generateRegion } from '../procedural/generate.js';
 import { prepareNativeWriteback } from '../procedural/native-writeback.js';
+import './importmap.js';
+const { Area, WET_DEPTH } = await import('../js/area.js');
 
 const NX = 49;
 const NY = 49;
@@ -85,7 +87,16 @@ function savedArea(name, datum, height, blendAt = null) {
     };
 }
 
-function buildFixture({ blendAt = null, sourceKind = 'landscaper-area', layerWeight = 1 } = {}) {
+function buildFixture({
+    blendAt = null,
+    sourceKind = 'landscaper-area',
+    layerWeight = 1,
+    routeKind = 'road',
+    existingWater = false,
+    waterOverlap = false,
+    paintOwnership = false,
+    forestExemplar = false,
+} = {}) {
     const inputs = [
         { resref: 'a', name: 'native_a', coord: [0, 0], datum: 5, height: 10 },
         { resref: 'b', name: 'native_b', coord: [1, 0], datum: 12, height: 25 },
@@ -94,17 +105,61 @@ function buildFixture({ blendAt = null, sourceKind = 'landscaper-area', layerWei
     const bindings = [];
     for (const [i, input] of inputs.entries()) {
         const saved = savedArea(input.name, input.datum, input.height, blendAt === null ? null : (blendAt[i] ?? null));
+        if (existingWater || waterOverlap) {
+            const j = waterOverlap ? 24 : 3;
+            saved.water.push({ id: 20, i: 3, j, level: input.height + 0.75, bounds: [2, j, 4, j + 1], opaque: { source: 'manual' } });
+        }
+        if (paintOwnership) saved.paintCurves[0].runs = [[24 * NX + 10, 1, 0, 1]];
+        if (forestExemplar === true) Object.assign(saved.objects[0], { model: 'tree_oak', appearance: 42, solid: true, baked: false });
+        let originalBinding = {};
+        if (forestExemplar === 'original' && i === 0) {
+            saved.originals = { removed: [], moved: {}, edited: {} };
+            // Same schema as the coordinator's actual /api/originals projection.
+            // This isolated fixture does not assert custody of a real GIT/UTP.
+            const originals = {
+                originals: [
+                    {
+                        key: 'Placeable List:0:qa_editable_tree',
+                        kind: 'placeable',
+                        resref: 'plc_tree',
+                        model: 'plc_m08',
+                        preview: { model: 'plc_m08', appearance: 100, source: 'instance appearance in imported hak/TLK context' },
+                        x: 6,
+                        y: 6,
+                        z: 2,
+                        bearing: 0.5,
+                        fields: { Static: 0, Useable: 1 },
+                        vars: [],
+                    },
+                ],
+            };
+            const originalsText = JSON.stringify(originals);
+            originalBinding = {
+                originals,
+                originalsText,
+                originalsSource: { path: 'captured-a-originals.json', sha256: sha(originalsText) },
+            };
+        }
         const text = `${JSON.stringify(saved, null, 2)}\n`;
         const digest = sha(text);
-        const converted = convertArea(saved, { path: `${input.name}.json`, sha256: digest });
+        const converted = convertArea(saved, {
+            path: `${input.name}.json`,
+            sha256: digest,
+            ...(originalBinding.originals
+                ? { originals: originalBinding.originals, originalsSource: originalBinding.originalsSource }
+                : {}),
+        });
         if (sourceKind !== 'landscaper-area') converted.areas[0].source.kind = sourceKind;
-        sources.push({ resref: input.resref, doc: converted, sha256: digest, dataRef: `${input.name}.json` });
+        const convertedSha256 = forestExemplar === 'original' ? sha(JSON.stringify(converted)) : digest;
+        sources.push({ resref: input.resref, doc: converted, sha256: convertedSha256, dataRef: `${input.name}.json` });
         bindings.push({
             areaId: input.resref,
             path: `/source/${input.name}.json`,
             text,
             sha256: digest,
             byteLength: Buffer.byteLength(text),
+            convertedSha256,
+            ...originalBinding,
         });
     }
     const grid = {
@@ -119,9 +174,9 @@ function buildFixture({ blendAt = null, sourceKind = 'landscaper-area', layerWei
     };
     const region = composeRegion(grid, sources, { gridSha256: 'e'.repeat(64) });
     region.region.routes.push({
-        id: 'road-global',
-        kind: 'road',
-        layerId: 'roads',
+        id: routeKind === 'road' ? 'road-global' : 'river-global',
+        kind: routeKind,
+        layerId: routeKind === 'road' ? 'roads' : 'water',
         enabled: true,
         width: 2,
         geometry: {
@@ -131,10 +186,10 @@ function buildFixture({ blendAt = null, sourceKind = 'landscaper-area', layerWei
                 [58, 15, 30],
             ],
         },
-        properties: { crown: 0.03 },
+        properties: routeKind === 'road' ? { crown: 0.03 } : { depth: 1 },
         provenance: { authoring: 'test fixture' },
     });
-    region.layers.find(l => l.id === 'roads').weight = layerWeight;
+    region.layers.find(l => l.id === (routeKind === 'road' ? 'roads' : 'water')).weight = layerWeight;
     const generated = generateRegion(region);
     return { region, generated, bindings };
 }
@@ -257,7 +312,7 @@ test('missing, ambiguous or blended material mapping is refused rather than appr
     assert.throws(() => writeback(blended), /active blend ownership/i);
 });
 
-test('fractional road influence, out-of-corridor height changes and river outputs are refused', () => {
+test('fractional road influence and out-of-corridor height changes are refused', () => {
     const fractional = buildFixture({ layerWeight: 0.5 });
     assert.throws(() => writeback(fractional), /Fractional road coverage/i);
 
@@ -265,28 +320,6 @@ test('fractional road influence, out-of-corridor height changes and river output
     const outside = changed.generated.document.areas[0].elevation.values;
     outside[0] += 1;
     assert.throws(() => writeback(changed), /outside explicit road coverage/i);
-
-    const river = buildFixture();
-    river.region.region.routes = [
-        {
-            id: 'river-global',
-            kind: 'river',
-            layerId: 'water',
-            enabled: true,
-            width: 2,
-            geometry: {
-                type: 'LineString',
-                coordinates: [
-                    [2, 15, 30],
-                    [58, 15, 30],
-                ],
-            },
-            properties: { depth: 1 },
-            provenance: {},
-        },
-    ];
-    river.generated = generateRegion(river.region);
-    assert.throws(() => writeback(river, { 'river-global': 'cobble' }), /Only generated road routes/i);
 });
 
 test('native import descriptors, overview data and source hash mismatches are refused', () => {
@@ -367,6 +400,572 @@ test('CLI publishes the complete staged set atomically and refuses symlinks and 
         assert.notEqual(refused.status, 0);
         assert.equal(await readFile(sourceA, 'utf8'), fixture.bindings[0].text);
         assert.equal(await readFile(sourceB, 'utf8'), fixture.bindings[1].text);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+function writeWater(fixture, waterMaterials = { 'river-global': 'cobble' }) {
+    return prepareNativeWriteback(fixture.region, fixture.generated, fixture.bindings, { waterMaterials });
+}
+
+function surfaceAt(area, k) {
+    return Number.isFinite(area.surfaceLevel[k]) ? area.surfaceLevel[k] : null;
+}
+
+function assertNativeWater(fixture, result) {
+    for (const file of result.files) {
+        const original = JSON.parse(fixture.bindings.find(b => b.areaId === file.areaId).text);
+        const output = JSON.parse(file.text);
+        const sourceArea = Area.fromJSON(original),
+            native = Area.fromJSON(output);
+        const generated = fixture.generated.document.areas.find(a => a.id === file.areaId);
+        const raster = generated.rasters.find(r => r.provenance?.parentRouteId === 'river-global' && r.kind === 'water');
+        const summary = result.manifest.areas.find(a => a.areaId === file.areaId);
+        for (const key of Object.keys(original)) {
+            if (!['heights', 'materials', 'water'].includes(key)) assert.deepEqual(output[key], original[key], key);
+        }
+        assert.deepEqual(output.water.slice(0, original.water.length), original.water);
+        assert.deepEqual(native.water, output.water);
+        assert.deepEqual(Area.fromJSON(native.toJSON()).water, native.water);
+        for (let k = 0; k < COUNT; k++) {
+            const expected = raster.values[k] === null ? surfaceAt(sourceArea, k) : Math.fround(raster.values[k]);
+            assert.equal(surfaceAt(native, k), expected, file.areaId + ':' + k);
+            const wet = expected !== null && expected - native.heights[k] >= WET_DEPTH;
+            assert.equal(Number.isFinite(native.waterLevel[k]), wet, 'native walkable-water threshold');
+            assert.equal(native.heights[k], Math.fround(generated.elevation.values[k]));
+        }
+        const bodies = native.water.slice(original.water.length);
+        assert.equal(bodies.length, summary.water.generatedBodyCount);
+        assert.equal(new Set(native.water.map(b => b.id)).size, native.water.length);
+        for (const b of bodies) {
+            assert.equal(b.proceduralWater.routeId, 'river-global');
+            assert.equal(b.proceduralWater.areaId, file.areaId);
+            assert.equal(b.proceduralWater.sourceSha256, file.sourceSha256);
+            assert.equal(b.level + summary.datumM, 30);
+            assert.equal(b.level, Math.fround(b.level));
+            assert.ok(Array.isArray(b.bounds) && b.bounds.length === 4);
+        }
+    }
+}
+
+test('generated river writes native-local water exactly once across two physical datums and preserves manual water', () => {
+    const fixture = buildFixture({ routeKind: 'river', existingWater: true, blendAt: [0, 0] });
+    const original = fixture.bindings.map(b => b.text);
+    const result = writeWater(fixture);
+    assert.equal(result.files.length, 2);
+    assertNativeWater(fixture, result);
+    for (const summary of result.manifest.areas) {
+        assert.ok(summary.water.changed && summary.water.generatedSamples > 0 && summary.water.generatedBodyCount > 0);
+        assert.equal(summary.water.sourceBodyCount, 1);
+        assert.ok(summary.materialChanges.length > 0);
+    }
+    assert.deepEqual(writeWater(fixture), result);
+    assert.deepEqual(
+        fixture.bindings.map(b => b.text),
+        original,
+    );
+});
+
+test('legacy fractional river preview writes a dry bed where the blended bed remains above the flow level', () => {
+    const fixture = buildFixture({ routeKind: 'river', existingWater: true, layerWeight: 0.5 });
+    const result = writeWater(fixture);
+    assertNativeWater(fixture, result);
+    const dry = result.manifest.areas.find(a => a.areaId === 'b');
+    assert.ok(dry.water.bedSamples > 0);
+    assert.equal(dry.water.generatedSamples, 0);
+    assert.equal(dry.water.generatedBodyCount, 0);
+    assert.equal(dry.water.changed, false);
+    assert.ok(dry.elevationChanges.length && dry.materialChanges.length);
+    assert.deepEqual(JSON.parse(result.files.find(f => f.areaId === 'b').text).water, JSON.parse(fixture.bindings[1].text).water);
+});
+
+test('section-varying river stages the exact typed bed footprint, including dry samples', () => {
+    const fixture = buildFixture({ routeKind: 'river', existingWater: true, layerWeight: 0.5 });
+    const route = fixture.region.region.routes.find(r => r.id === 'river-global');
+    // The 4m-wide section must end clear of the unconverted cell at x=60.
+    route.geometry = {
+        type: 'LineString',
+        coordinates: [
+            [2, 15, 30],
+            [30, 15, 30],
+            [55, 15, 30],
+        ],
+    };
+    route.properties = {
+        ...route.properties,
+        spline: {
+            type: 'cubic-bezier',
+            anchors: [
+                { id: 'bed-a', x: 2, y: 15, z: 30, outgoing: { x: 9, y: 0 } },
+                { id: 'bed-b', x: 30, y: 15, z: 30, incoming: { x: -9, y: 0 }, outgoing: { x: 9, y: 0 } },
+                { id: 'bed-c', x: 55, y: 15, z: 30, incoming: { x: -8, y: 0 } },
+            ],
+        },
+        sections: [
+            { id: 'bed-section-a', startAnchorId: 'bed-a', endAnchorId: 'bed-b', properties: { width: 2, depth: 1 } },
+            { id: 'bed-section-b', startAnchorId: 'bed-b', endAnchorId: 'bed-c', properties: { width: 4, depth: 3 } },
+        ],
+    };
+    fixture.generated = generateRegion(fixture.region);
+    assert.deepEqual(fixture.generated.report.unsupportedFeatures, []);
+    assert.equal(fixture.generated.report.routes.find(r => r.id === route.id)?.status, 'generated');
+    const result = writeWater(fixture);
+    assertNativeWater(fixture, result);
+    let wet = 0,
+        dry = 0;
+    for (const file of result.files) {
+        const source = JSON.parse(fixture.bindings.find(b => b.areaId === file.areaId).text);
+        const staged = JSON.parse(file.text);
+        const preview = fixture.generated.document.areas.find(a => a.id === file.areaId);
+        const bed = preview.rasters.find(r => r.kind === 'water-bed-coverage' && r.provenance?.parentRouteId === route.id);
+        const surface = preview.rasters.find(r => r.kind === 'water' && r.provenance?.parentRouteId === route.id);
+        assert.ok(bed && surface);
+        const report = fixture.generated.report.routes.find(r => r.id === route.id).areas.find(a => a.areaId === file.areaId);
+        const summary = result.manifest.areas.find(a => a.areaId === file.areaId);
+        assert.equal(bed.values.filter(v => v === 1).length, report.samples);
+        assert.equal(summary.water.bedSamples, report.samples);
+        const oldMaterials = Buffer.from(source.materials, 'base64');
+        const newMaterials = Buffer.from(staged.materials, 'base64');
+        const oldHeights = readF32(source.heights);
+        const newHeights = readF32(staged.heights);
+        for (let k = 0; k < COUNT; k++) {
+            if (bed.values[k] === 1) {
+                assert.equal(newMaterials[k], source.palette.indexOf('cobble'));
+                if (surface.values[k] === null) dry++;
+                else wet++;
+            } else {
+                assert.equal(surface.values[k], null);
+                assert.equal(newHeights[k], oldHeights[k]);
+                assert.equal(newMaterials[k], oldMaterials[k]);
+            }
+        }
+    }
+    assert.ok(wet > 0 && dry > 0);
+    assert.deepEqual(writeWater(fixture), result);
+    // Corrupt an otherwise valid mask without altering the route report.
+    const bed = fixture.generated.document.areas[1].rasters.find(r => r.kind === 'water-bed-coverage');
+    const k = bed.values.findIndex(v => v === 1);
+    bed.values[k] = null;
+    assert.throws(() => writeWater(fixture), /coverage disagrees with generation report/i);
+});
+
+test('water mapping, ownership, conflicting water and invalid levels fail closed', () => {
+    const fixture = buildFixture({ routeKind: 'river' });
+    assert.throws(() => writeWater(fixture, {}), /material mapping/i);
+    assert.throws(() => writeWater(fixture, { 'river-global': 'missing' }), /existing palette/i);
+    assert.throws(() => writeWater(buildFixture({ routeKind: 'river', blendAt: [24 * NX + 10, null] })), /active blend ownership/i);
+    assert.throws(() => writeWater(buildFixture({ routeKind: 'river', paintOwnership: true })), /paint ownership/i);
+    assert.throws(() => writeWater(buildFixture({ routeKind: 'river', waterOverlap: true })), /existing water/i);
+    const raster = fixture.generated.document.areas[0].rasters.find(r => r.provenance?.parentRouteId === 'river-global');
+    const k = raster.values.findIndex(v => v !== null);
+    raster.values[k] = fixture.generated.document.areas[0].elevation.values[k];
+    assert.throws(() => writeWater(fixture), /water surface|water level/i);
+});
+
+test('water CLI atomically stages real two-area output, deterministic repeat, dry reset and refusal', async () => {
+    const fixture = buildFixture({ routeKind: 'river', existingWater: true });
+    const dir = await mkdtemp(join(tmpdir(), 'finux-water-writeback-'));
+    try {
+        const regionPath = join(dir, 'region.json'),
+            previewPath = join(dir, 'preview.json'),
+            reportPath = join(dir, 'report.json'),
+            materialsPath = join(dir, 'water-materials.json');
+        const sourceA = join(dir, 'native_a.json'),
+            sourceB = join(dir, 'native_b.json');
+        const cli = fileURLToPath(new URL('../procedural/native-writeback.mjs', import.meta.url));
+        await writeFile(sourceA, fixture.bindings[0].text);
+        await writeFile(sourceB, fixture.bindings[1].text);
+        async function inputs(f) {
+            await writeFile(regionPath, JSON.stringify(f.region));
+            await writeFile(previewPath, JSON.stringify(f.generated.document));
+            await writeFile(reportPath, JSON.stringify(f.generated.report));
+            await writeFile(materialsPath, JSON.stringify({ 'river-global': 'cobble' }));
+        }
+        const run = out =>
+            spawnSync(
+                process.execPath,
+                [
+                    cli,
+                    regionPath,
+                    previewPath,
+                    reportPath,
+                    '--source',
+                    'a=' + sourceA,
+                    '--source',
+                    'b=' + sourceB,
+                    '--water-materials',
+                    materialsPath,
+                    '--out',
+                    out,
+                ],
+                { encoding: 'utf8' },
+            );
+        await inputs(fixture);
+        const first = join(dir, 'wet'),
+            repeat = join(dir, 'repeat'),
+            reset = join(dir, 'reset'),
+            invalid = join(dir, 'invalid');
+        for (const out of [first, repeat]) {
+            const r = run(out);
+            assert.equal(r.status, 0, r.stderr);
+            assert.deepEqual((await readdir(out)).sort(), ['native_a.json', 'native_b.json', 'writeback.json']);
+        }
+        for (const name of ['native_a.json', 'native_b.json', 'writeback.json'])
+            assert.equal(await readFile(join(first, name), 'utf8'), await readFile(join(repeat, name), 'utf8'));
+        const pure = writeWater(fixture);
+        for (const file of pure.files) assert.equal(await readFile(join(first, file.fileName), 'utf8'), file.text);
+        assertNativeWater(fixture, pure);
+        assert.notEqual(run(first).status, 0);
+        const dry = buildFixture({ routeKind: 'river', existingWater: true, layerWeight: 0.5 });
+        await inputs(dry);
+        const r = run(reset);
+        assert.equal(r.status, 0, r.stderr);
+        assert.deepEqual(
+            JSON.parse(await readFile(join(reset, 'native_b.json'), 'utf8')).water,
+            JSON.parse(fixture.bindings[1].text).water,
+        );
+        await writeFile(materialsPath, JSON.stringify({ 'river-global': 'bad' }));
+        assert.notEqual(run(invalid).status, 0);
+        assert.ok(!(await readdir(dir)).includes('invalid'));
+        assert.ok(!(await readdir(dir)).some(n => n.includes('.staging-') || n.includes('.writeback-lock')));
+        assert.equal(await readFile(sourceA, 'utf8'), fixture.bindings[0].text);
+        assert.equal(await readFile(sourceB, 'utf8'), fixture.bindings[1].text);
+        assert.equal(await readFile(join(first, 'native_a.json'), 'utf8'), pure.files.find(f => f.areaId === 'a').text);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+function forestCliffFixture({ forest = true, cliff = true, importedOriginal = false } = {}) {
+    const fixture = buildFixture({ forestExemplar: importedOriginal ? 'original' : true, existingWater: true, blendAt: [0, 0] });
+    const exemplar = fixture.region.areas[0].features.find(f => f.provenance.collection === (importedOriginal ? 'original' : 'object'));
+    assert.ok(exemplar);
+    const config = { version: 1 };
+    fixture.region.region.routes = [
+        ...(cliff
+            ? [
+                  {
+                      id: 'cliff-global',
+                      kind: 'cliff',
+                      layerId: 'roads',
+                      enabled: true,
+                      width: 4,
+                      geometry: {
+                          type: 'LineString',
+                          coordinates: [
+                              [4, 13],
+                              [55, 13],
+                          ],
+                      },
+                      properties: { height: 3, falloff: 1, side: 'both', terrainGeneration: config },
+                      provenance: { authoring: 'cliff fixture' },
+                  },
+              ]
+            : []),
+        ...(forest
+            ? [
+                  {
+                      id: 'forest-global',
+                      kind: 'forest-edge',
+                      layerId: 'objects',
+                      enabled: true,
+                      width: 4,
+                      geometry: {
+                          type: 'LineString',
+                          coordinates: [
+                              [4, 24],
+                              [55, 24],
+                          ],
+                      },
+                      properties: {
+                          density: 1,
+                          blocking: true,
+                          side: 'both',
+                          terrainGeneration: {
+                              ...config,
+                              modelKey: JSON.stringify(['a', exemplar.id]),
+                              spacing: 3,
+                          },
+                      },
+                      provenance: { authoring: 'forest fixture' },
+                  },
+              ]
+            : []),
+    ];
+    // Actual peer generator, not a mocked raster or fabricated placement.
+    fixture.generated = generateRegion(fixture.region);
+    for (const route of fixture.region.region.routes)
+        assert.equal(
+            fixture.generated.report.routes.find(r => r.id === route.id)?.status,
+            'generated',
+            JSON.stringify(fixture.generated.report.unsupportedFeatures),
+        );
+    const modelKey = JSON.stringify(['a', exemplar.id]);
+    // Synthetic receipt for the test catalog; real receipts are captured from
+    // the target engine and blueprint resource by the networked coordinator.
+    const model = importedOriginal ? 'plc_m08' : 'tree_oak',
+        appearance = importedOriginal ? 100 : 42,
+        blueprint = importedOriginal ? 'plc_tree' : 'test_oak';
+    fixture.forestBlueprints = forest
+        ? {
+              [modelKey]: {
+                  version: 1,
+                  sourceSha256: fixture.region.region.sourceHashes.a,
+                  model,
+                  appearance,
+                  blueprint,
+                  evidence: {
+                      target: 'isolated-test-catalog',
+                      blueprint: { resref: blueprint, source: 'game' },
+                      blueprintModel: { resref: blueprint, kind: 'placeable', model },
+                      placeable: { model, row: appearance, source: 'game' },
+                      blueprintAppearance: appearance,
+                      blueprintSha256: 'c'.repeat(64),
+                  },
+              },
+          }
+        : {};
+    return fixture;
+}
+
+const writeForestCliff = fixture =>
+    prepareNativeWriteback(fixture.region, fixture.generated, fixture.bindings, { forestBlueprints: fixture.forestBlueprints });
+
+function checkForestCliff(fixture, result) {
+    assert.equal(result.files.length, 2);
+    for (const file of result.files) {
+        const original = JSON.parse(fixture.bindings.find(b => b.areaId === file.areaId).text);
+        const staged = JSON.parse(file.text);
+        const preview = fixture.generated.document.areas.find(a => a.id === file.areaId);
+        const summary = result.manifest.areas.find(a => a.areaId === file.areaId);
+        const cliff = preview.rasters.find(r => r.kind === 'cliff-coverage');
+        const points = preview.features.filter(f => f.provenance?.owner === 'procedural-generation');
+        assert.deepEqual(staged.objects, original.objects);
+        assert.equal(staged.nextObjectId, original.nextObjectId);
+        assert.deepEqual(staged.things.slice(0, original.things.length), original.things);
+        for (const key of Object.keys(original))
+            if (!['things', 'nextThingId', 'heights'].includes(key)) assert.deepEqual(staged[key], original[key], key);
+        const native = Area.fromJSON(staged);
+        assert.equal(native.nextThingId, original.nextThingId + points.length);
+        assert.equal(native.things.length, original.things.length + points.length);
+        const reopened = Area.fromJSON(native.toJSON());
+        assert.deepEqual(reopened.things, native.things);
+        assert.equal(reopened.nextThingId, native.nextThingId);
+        const ids = new Set(original.things.map(o => o.id));
+        for (const [i, thing] of native.things.slice(original.things.length).entries()) {
+            assert.equal(thing.id, original.nextThingId + i);
+            assert.ok(!ids.has(thing.id));
+            ids.add(thing.id);
+            assert.equal(thing.kind, 'placeable');
+            assert.equal(thing.blueprint, Object.values(fixture.forestBlueprints)[0].blueprint);
+            assert.deepEqual(thing.fields, { Static: 0, Useable: 1 });
+            assert.equal(thing.fields.Appearance, undefined);
+            assert.equal(thing.proceduralForest.blockingIntent, true);
+            assert.equal(thing.proceduralForest.sourceSha256, file.sourceSha256);
+            const feature = points.find(f => f.id === thing.proceduralForest.featureId);
+            assert.ok(feature);
+            for (const key of ['x', 'y', 'z', 'bearing']) assert.equal(thing[key], feature.properties[key]);
+            assert.equal(thing.proceduralForest.modelSource.convertedSha256, fixture.region.region.sourceHashes.a);
+            assert.equal(summary.forest.identityMap.find(v => v.featureId === feature.id).nativeThingId, thing.id);
+        }
+        if (points.length) assert.equal(summary.forest.generatedPlacements, points.length);
+        const before = readF32(original.heights);
+        for (let k = 0; k < COUNT; k++) {
+            assert.equal(native.heights[k], Math.fround(preview.elevation.values[k]));
+            if (!cliff || cliff.values[k] === null) assert.equal(native.heights[k], before[k]);
+        }
+        if (cliff) assert.ok(summary.cliff.changedSamples > 0);
+        assert.equal(staged.materials, original.materials);
+        assert.equal(staged.blend, original.blend);
+        assert.deepEqual(staged.water, original.water);
+    }
+}
+
+test('actual forest/cliff generator stages editable native things and explicit cliff terrain, preserving source arrays', () => {
+    const fixture = forestCliffFixture();
+    const original = fixture.bindings.map(b => b.text);
+    const result = writeForestCliff(fixture);
+    checkForestCliff(fixture, result);
+    assert.deepEqual(writeForestCliff(fixture), result);
+    assert.deepEqual(
+        fixture.bindings.map(b => b.text),
+        original,
+    );
+    const forestOnly = forestCliffFixture({ cliff: false });
+    checkForestCliff(forestOnly, writeForestCliff(forestOnly));
+    const cliffOnly = forestCliffFixture({ forest: false });
+    checkForestCliff(cliffOnly, writeForestCliff(cliffOnly));
+});
+
+test('forest/cliff provenance, appearance, collision evidence and out-of-mask changes are refused', () => {
+    const fixture = forestCliffFixture();
+    const points = fixture.generated.document.areas[0].features.filter(f => f.provenance?.owner === 'procedural-generation');
+    const f = points[0];
+    const p = f.properties;
+    const originalAppearance = p.appearance;
+    assert.throws(() => prepareNativeWriteback(fixture.region, fixture.generated, fixture.bindings), /blueprint mapping required/i);
+    const receipt = Object.values(fixture.forestBlueprints)[0];
+    receipt.evidence.blueprintAppearance = 99;
+    assert.throws(() => writeForestCliff(fixture), /blueprint appearance/i);
+    receipt.evidence.blueprintAppearance = 42;
+    p.appearance = 999;
+    assert.throws(() => writeForestCliff(fixture), /verified model|appearance/i);
+    p.appearance = originalAppearance;
+    f.provenance.modelSource.convertedSha256 = 'f'.repeat(64);
+    assert.throws(() => writeForestCliff(fixture), /stale forest model/i);
+    f.provenance.modelSource.convertedSha256 = fixture.region.region.sourceHashes.a;
+    p.baked = true;
+    assert.throws(() => writeForestCliff(fixture), /movable placement/i);
+    p.baked = false;
+    const oldPoint = { id: f.id, x: p.x, y: p.y, z: p.z, geometry: f.geometry };
+    // An exact lattice point within the source tree's 3m clearance, with a
+    // self-consistent stable ID and local Z, must still be refused.
+    f.id = 'generated:forest:forest-global:1:1';
+    p.x = 4.5;
+    p.y = 4.5;
+    p.z = fixture.region.areas[0].elevation.values[0];
+    f.geometry = { type: 'Point', coordinates: [p.x, p.y] };
+    assert.throws(() => writeForestCliff(fixture), /source point\/outline clearance/i);
+    Object.assign(p, { x: oldPoint.x, y: oldPoint.y, z: oldPoint.z });
+    f.id = oldPoint.id;
+    f.geometry = oldPoint.geometry;
+    const area = fixture.generated.document.areas[0];
+    const original = area.elevation.values[0];
+    area.elevation.values[0] += 1;
+    assert.throws(() => writeForestCliff(fixture), /outside explicit/i);
+    area.elevation.values[0] = original;
+    const originalFeature = area.features.find(f => f.provenance.collection === 'object');
+    originalFeature.properties.x += 1;
+    assert.throws(() => writeForestCliff(fixture), /original feature/i);
+    originalFeature.properties.x -= 1;
+    const stale = fixture.bindings.map(b => ({ ...b }));
+    stale[0].sha256 = 'f'.repeat(64);
+    assert.throws(
+        () => prepareNativeWriteback(fixture.region, fixture.generated, stale, { forestBlueprints: fixture.forestBlueprints }),
+        /stale/i,
+    );
+});
+
+test('imported original tree resref and captured instance preview produce actual native Thing blueprint intent', () => {
+    const fixture = forestCliffFixture({ importedOriginal: true });
+    const result = writeForestCliff(fixture);
+    checkForestCliff(fixture, result);
+    assert.notEqual(fixture.region.region.sourceHashes.a, fixture.bindings[0].sha256);
+    for (const file of result.files) {
+        const source = JSON.parse(fixture.bindings.find(b => b.areaId === file.areaId).text);
+        const staged = JSON.parse(file.text);
+        const generated = staged.things.slice(source.things.length);
+        assert.ok(generated.length > 0);
+        assert.deepEqual(staged.originals, source.originals);
+        for (const thing of generated) {
+            assert.equal(thing.blueprint, 'plc_tree');
+            assert.deepEqual(thing.fields, { Static: 0, Useable: 1 });
+            const exemplar = thing.proceduralForest.modelSource;
+            assert.equal(exemplar.collection, 'original');
+            assert.equal(exemplar.blueprintSource, 'original-template-resref');
+            assert.equal(exemplar.originalKey, 'Placeable List:0:qa_editable_tree');
+            assert.equal(exemplar.preview.model, 'plc_m08');
+            assert.equal(exemplar.preview.appearance, 100);
+            assert.equal(exemplar.originalsSha256, fixture.bindings[0].originalsSource.sha256);
+            assert.equal(exemplar.sourceSha256, fixture.bindings[0].sha256);
+            assert.equal(exemplar.convertedSha256, fixture.region.region.sourceHashes.a);
+        }
+    }
+    assert.deepEqual(writeForestCliff(fixture), result);
+    const withoutSidecar = fixture.bindings.map(b => {
+        const { originals: _o, originalsText: _t, originalsSource: _s, ...binding } = b;
+        return binding;
+    });
+    assert.throws(
+        () => prepareNativeWriteback(fixture.region, fixture.generated, withoutSidecar, { forestBlueprints: fixture.forestBlueprints }),
+        /original placement sidecar custody/i,
+    );
+    const receipt = Object.values(fixture.forestBlueprints)[0];
+    receipt.blueprint = 'unrelated_tree';
+    receipt.evidence.blueprint.resref = 'unrelated_tree';
+    receipt.evidence.blueprintModel.resref = 'unrelated_tree';
+    assert.throws(() => writeForestCliff(fixture), /blueprint mapping required/i);
+    receipt.blueprint = 'plc_tree';
+    receipt.evidence.blueprint.resref = 'plc_tree';
+    receipt.evidence.blueprintModel.resref = 'plc_tree';
+    const generated = fixture.generated.document.areas[0].features.find(f => f.provenance?.owner === 'procedural-generation');
+    generated.provenance.modelSource.originalsSha256 = 'f'.repeat(64);
+    assert.throws(() => writeForestCliff(fixture), /imported original forest blueprint\/preview evidence/i);
+});
+
+test('real forest/cliff CLI stages two areas, preserves originals, repeats deterministically and resets from originals', async () => {
+    const fixture = forestCliffFixture();
+    const pure = writeForestCliff(fixture);
+    const dir = await mkdtemp(join(tmpdir(), 'finux-forest-cliff-writeback-'));
+    try {
+        const regionPath = join(dir, 'region.json'),
+            previewPath = join(dir, 'preview.json'),
+            reportPath = join(dir, 'report.json');
+        const sourceA = join(dir, 'native_a.json'),
+            sourceB = join(dir, 'native_b.json'),
+            blueprintPath = join(dir, 'forest-blueprints.json');
+        const cli = fileURLToPath(new URL('../procedural/native-writeback.mjs', import.meta.url));
+        await writeFile(sourceA, fixture.bindings[0].text);
+        await writeFile(sourceB, fixture.bindings[1].text);
+        async function inputs(f) {
+            await writeFile(regionPath, JSON.stringify(f.region));
+            await writeFile(previewPath, JSON.stringify(f.generated.document));
+            await writeFile(reportPath, JSON.stringify(f.generated.report));
+            await writeFile(blueprintPath, JSON.stringify(f.forestBlueprints));
+        }
+        const run = out =>
+            spawnSync(
+                process.execPath,
+                [
+                    cli,
+                    regionPath,
+                    previewPath,
+                    reportPath,
+                    '--source',
+                    'a=' + sourceA,
+                    '--source',
+                    'b=' + sourceB,
+                    '--forest-blueprints',
+                    blueprintPath,
+                    '--out',
+                    out,
+                ],
+                { encoding: 'utf8' },
+            );
+        await inputs(fixture);
+        const first = join(dir, 'first'),
+            repeat = join(dir, 'repeat'),
+            reset = join(dir, 'reset'),
+            invalid = join(dir, 'invalid');
+        for (const out of [first, repeat]) {
+            const r = run(out);
+            assert.equal(r.status, 0, r.stderr);
+            assert.deepEqual((await readdir(out)).sort(), ['native_a.json', 'native_b.json', 'writeback.json']);
+        }
+        for (const name of ['native_a.json', 'native_b.json', 'writeback.json'])
+            assert.equal(await readFile(join(first, name), 'utf8'), await readFile(join(repeat, name), 'utf8'));
+        for (const file of pure.files) assert.equal(await readFile(join(first, file.fileName), 'utf8'), file.text);
+        const forestDisabled = forestCliffFixture({ forest: false });
+        await inputs(forestDisabled);
+        const r = run(reset);
+        assert.equal(r.status, 0, r.stderr);
+        const original = JSON.parse(fixture.bindings[0].text);
+        const resetArea = JSON.parse(await readFile(join(reset, 'native_a.json'), 'utf8'));
+        assert.deepEqual(resetArea.objects, original.objects);
+        assert.equal(resetArea.nextObjectId, original.nextObjectId);
+        assert.deepEqual(resetArea.things, original.things);
+        assert.equal(resetArea.nextThingId, original.nextThingId);
+        await inputs(fixture);
+        const bad = fixture.generated.document.areas[0].features.find(f => f.provenance?.owner === 'procedural-generation');
+        bad.provenance.modelSource.sourceSha256 = 'f'.repeat(64);
+        await writeFile(previewPath, JSON.stringify(fixture.generated.document));
+        assert.notEqual(run(invalid).status, 0);
+        assert.ok(!(await readdir(dir)).includes('invalid'));
+        assert.ok(!(await readdir(dir)).some(n => n.includes('.staging-') || n.includes('.writeback-lock')));
+        assert.equal(await readFile(sourceA, 'utf8'), fixture.bindings[0].text);
+        assert.equal(await readFile(sourceB, 'utf8'), fixture.bindings[1].text);
+        assert.equal(await readFile(join(first, 'native_a.json'), 'utf8'), pure.files[0].text);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

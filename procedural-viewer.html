@@ -226,14 +226,19 @@
                     <p id="topologyState" class="small" role="status">Select an anchor to split, or choose a map-point operation.</p>
                 </details>
                 <label><input id="routeEnabled" type="checkbox" disabled> Use in preview</label>
-                <p class="small">Dashed routes are excluded from regeneration. Forest edges, cliffs and custom splines are design linework only; no terrain or collision is generated.</p>
+                <p class="small">Dashed routes are excluded from regeneration. Enable forest or cliff generation explicitly; custom splines remain design linework.</p>
                 <label>Width (m) <input id="routeWidth" type="number" min="0.01" step="any" disabled></label>
                 <label>Stream depth (m) <input id="routeDepth" type="number" min="0.01" step="any" disabled></label>
                 <details>
-                    <summary>Design profile (metadata only)</summary>
+                    <summary>Section generation profile</summary>
+                    <label>Road crown (m) <input id="profile-crown" type="number" min="0" max="1" step="0.01" disabled></label>
+                    <label>Forest model <select id="forestModel" disabled></select></label>
+                    <label>Forest spacing (m) <input id="forestSpacing" type="number" min="0.625" max="20" step="any" disabled></label>
+                    <label><input id="terrainFilled" type="checkbox" disabled> Close and fill outline (forest/cliff)</label>
+                    <p class="small">Forest uses an explicit saved placeable blueprint or imported original template as exemplar. Model-only sources require a separate verified blueprint mapping. Load original area detail to find exemplars. Actual collision and walkmesh passability require native verification. Filled outlines use a straight closing edge.</p>
                     <label>Falloff (m) <input id="profile-falloff" type="number" min="0" step="any" disabled></label>
                     <label>Height (m) <input id="profile-height" type="number" min="0" step="any" disabled></label>
-                    <label>Density <input id="profile-density" type="number" min="0" step="any" disabled></label>
+                    <label>Density <input id="profile-density" type="number" min="0" max="1" step="any" disabled></label>
                     <label>Side <select id="profile-side" disabled><option value="">Unspecified</option><option value="left">Left</option><option value="right">Right</option><option value="both">Both</option></select></label>
                     <label><input id="profile-blocking" type="checkbox" disabled> Intended blocking</label>
                 </details>

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -33,6 +34,7 @@ test('each tool keeps independent size and strength; defaults stay untouched and
     assert.deepEqual(restored.get('new-tool'), { size: 6, strength: 0.5 });
     assert.throws(() => settings.save('raise', ' ', { size: 1, strength: 1 }));
     assert.ok(presetNameError('a'.repeat(41)));
+    assert.ok(presetNameError('tab\there'));
 });
 
 test('stored values are clamped to actual slider bounds and malformed data cannot affect other tools', () => {
@@ -120,7 +122,6 @@ test('slider/keyboard callbacks and programmatic values survive tool switches wi
     assert.equal(f.size.value, 6);
     assert.equal(f.strength.value, 0.5);
     f.size.value = 2;
-    f.show();
     f.settings.load({ team: true, user: 'alice' });
     assert.equal(f.size.value, 13);
     assert.equal(f.strength.value, 0.3);

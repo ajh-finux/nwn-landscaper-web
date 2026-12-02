@@ -1,10 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
+
+// Each tool remembers its own brush size and strength, and a builder can save named presets of the two per tool. Personal: kept
+// in this browser, one set for the local editor and one per signed-in user on a team server. No map command is involved, so
+// nothing here is shared in a live session. Written by ajh-finux (Finux contributors) for his fork; fitted to this editor.
 
 import { $, el } from './dom.js';
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
+
+/** Where this person's brush settings live in the browser's storage: one key for the local editor, one per team user. */
 export const brushStorageKey = me => `landscaper.brush.${me.team ? me.user : 'local'}`;
+
+/** What is wrong with a preset name, or nothing: 1 to 40 characters, no control characters. */
 export const presetNameError = name =>
     typeof name !== 'string' ||
     !name.trim() ||
@@ -13,6 +22,7 @@ export const presetNameError = name =>
         ? 'Use 1–40 characters for the preset name.'
         : undefined;
 
+/** The remembered size and strength of each tool, and its named presets: plain data, saved as one JSON text. */
 export class BrushSettings {
     constructor({ tools, defaults = { size: 6, strength: 0.5 }, limits = { size: [0.5, 50], strength: [0.05, 1] } }) {
         this.tools = new Set(tools);
@@ -58,6 +68,7 @@ export class BrushSettings {
         const value = this.presets.get(tool)?.get(name);
         return value ? { ...value } : null;
     }
+    /** Saves (or updates) the preset; returns its trimmed name. Throws on an unknown tool or a bad name. */
     save(tool, name, value) {
         if (!this.tools.has(tool)) throw new Error('Unknown tool.');
         if (presetNameError(name)) throw new Error(presetNameError(name));
@@ -70,6 +81,7 @@ export class BrushSettings {
     remove(tool, name) {
         return this.presets.get(tool)?.delete(name) || false;
     }
+    /** Reads what serialize() wrote (null: nothing saved yet). False, with everything cleared, when the text is not that. */
     load(text) {
         this.values.clear();
         this.presets.clear();

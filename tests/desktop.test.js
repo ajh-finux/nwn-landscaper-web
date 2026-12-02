@@ -39,13 +39,12 @@ test('the drawing buffer is kept only in the app on macOS, and only once the swi
     assert.equal(KEEP_BUFFER, false);
 });
 
-test("in a browser the page stays as it was: the engine's link, no Help menu, the browser's words", () => {
-    $('menuHelp').hidden = true;
-    $('btnFolders').hidden = true;
-    $('nowebglApp').hidden = true;
+test("in a browser the page stays as it was: the engine's link, no app items in Help, the browser's words", () => {
+    for (const id of ['helpData', 'helpLog', 'sepHelp', 'btnFolders', 'nowebglApp']) $(id).hidden = true;
     initDesktop();
     assert.equal($('noEngineHow').hidden, false);
-    assert.equal($('menuHelp').hidden, true);
+    assert.equal($('helpData').hidden, true);
+    assert.equal($('helpLog').hidden, true);
     assert.equal($('btnFolders').hidden, true);
     assert.equal($('nowebglBrowser').hidden, false);
     assert.equal($('nowebglApp').hidden, true);
@@ -53,12 +52,13 @@ test("in a browser the page stays as it was: the engine's link, no Help menu, th
     assert.match(NEEDS_ENGINE, /landscaper serve/);
 });
 
-test('in the app: no "How to start the engine", the Help menu and Game folders, and the app says restart it', () => {
+test('in the app: no "How to start the engine", Help\'s data folder and log, Game folders, and the app says restart it', () => {
     initDesktop(true);
     assert.equal($('noEngineHow').hidden, true);
     assert.match($('noEngineWhy').textContent, /inside the app.*Restart the app/);
     assert.doesNotMatch($('noEngineWhy').textContent, /landscaper serve/);
-    assert.equal($('menuHelp').hidden, false);
+    assert.equal($('helpData').hidden, false);
+    assert.equal($('helpLog').hidden, false);
     assert.equal($('btnFolders').hidden, false);
     assert.equal($('nowebglBrowser').hidden, true);
     assert.equal($('nowebglApp').hidden, false);

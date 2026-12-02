@@ -5,6 +5,7 @@
 
 import { $, el } from './dom.js';
 import { clickCount } from './routes.js';
+import { context, prepareLink, REPORT_PAGE, remember, sendTeamReport, TEAM_WORDS, teamDraft } from './problem.js';
 
 /** How many of `area`'s objects stand on its band, past its edge: scenery, not objects outside the area. */
 export const onBand = area => area?.objects.filter(o => area.beyond(o.x, o.y)).length ?? 0;
@@ -212,13 +213,100 @@ function updated(u, download = false) {
 
 /** A problem in the report box: `title` says what failed, `msg` why. */
 export function showError(msg, title) {
-    $('reportBody').replaceChildren(el('h3', { className: 'bad', textContent: title }), el('p', { textContent: msg }));
+    remember(`${title}: ${msg}`);
+    const p = el('p', { className: 'note' });
+    p.append(reportLink(p, 'Report this'));
+    $('reportBody').replaceChildren(el('h3', { className: 'bad', textContent: title }), el('p', { textContent: msg }), p);
     $('report').hidden = false;
 }
 
-/** Wires the report box's close button. */
+/**
+ * A link to the report page with a draft (problem.js); on a team server, a click opens the team's report dialog, or, without a
+ * reports hub there, puts TEAM_WORDS in `place`.
+ */
+function reportLink(place, text) {
+    const a = el('a', { href: REPORT_PAGE, target: '_blank', rel: 'noopener', textContent: text });
+    a.onclick = e => {
+        if (prepareLink(a, e)) return;
+        if (context.reports) openTeamReport();
+        else place.replaceChildren(TEAM_WORDS);
+    };
+    return a;
+}
+
+/** What the team dialog says of where a report goes. */
+export const teamNote = project =>
+    `Goes to the ${project ?? "server's"} team: it becomes a report you can follow on the website. Others can read the title and ` +
+    'what you write; what is under “For the team only” stays with the team.';
+
+/**
+ * Report a problem on a team server: the dialog with a fresh draft (problem.js `teamDraft`), editable; Send hands it to the engine
+ * and shows the report's number and link, or the engine's words for why it wasn't sent. Resolves once the dialog is open.
+ */
+export function openTeamReport(draft = teamDraft()) {
+    const dlg = $('problemDialog');
+    const facts = [
+        ['Editor', draft.context.editor],
+        ['Engine', draft.context.engine],
+        ['Runs as', draft.context.platform],
+        ['Area open', draft.context.area_name],
+    ].filter(([, v]) => v);
+    const errors = draft.context.errors ?? [];
+    $('problemNote').textContent = teamNote(context.project);
+    $('problemTitle').value = draft.title;
+    $('problemText').value = draft.text;
+    $('problemFacts').replaceChildren(...facts.map(([k, v]) => el('li', { textContent: `${k}: ${v}` })));
+    $('problemErrorsLabel').hidden = !errors.length;
+    $('problemErrors').checked = true;
+    $('problemErrorsText').textContent = `The last ${errors.length === 1 ? 'error' : `${errors.length} errors`} the editor met`;
+    $('problemErrorList').textContent = errors.join('\n');
+    $('problemForm').hidden = false;
+    $('problemError').hidden = true;
+    $('problemSent').hidden = true;
+    $('problemSend').hidden = false;
+    $('problemSend').disabled = false;
+    $('problemCancel').textContent = 'Cancel';
+    $('problemSend').onclick = async () => {
+        $('problemSend').disabled = true;
+        $('problemError').hidden = true;
+        const edited = { ...draft, title: $('problemTitle').value, text: $('problemText').value };
+        try {
+            const sent = await sendTeamReport(edited, $('problemErrors').checked);
+            const words = el('span', { textContent: `Sent: report #${sent.id}` });
+            $('problemSent').replaceChildren(words);
+            if (sent.url) {
+                words.textContent += '. ';
+                $('problemSent').append(
+                    el('a', { href: sent.url, target: '_blank', rel: 'noopener', textContent: 'Follow it on the website' }),
+                );
+            }
+            $('problemSent').hidden = false;
+            $('problemForm').hidden = true;
+            $('problemSend').hidden = true;
+            $('problemCancel').textContent = 'Close';
+        } catch (e) {
+            $('problemError').textContent = e.message;
+            $('problemError').hidden = false;
+            $('problemSend').disabled = false;
+        }
+    };
+    dlg.showModal();
+    $('problemTitle').focus();
+}
+
+/**
+ * Wires the report box's close button, and Help > Report a problem…, which on a team server opens the team's report dialog, or
+ * says where to report.
+ */
 export function initReport() {
     $('reportClose').onclick = () => {
         $('report').hidden = true;
+    };
+    const item = $('helpReport');
+    item.onclick = e => {
+        if (prepareLink(item, e)) return;
+        if (context.reports) return openTeamReport();
+        $('reportBody').replaceChildren(el('h3', { textContent: 'Report a problem' }), el('p', { textContent: TEAM_WORDS }));
+        $('report').hidden = false;
     };
 }

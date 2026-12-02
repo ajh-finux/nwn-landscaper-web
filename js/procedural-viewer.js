@@ -23,8 +23,8 @@ import {
     routeControls,
     routePath,
     translateRoute,
-    isTerrainRoute,
 } from '../procedural/route-spline.js';
+import { supportsGeneration, canConfigureGeneration, forestModels, filledRoute } from '../procedural/terrain-sections.js';
 import { RegionLoader, validateStreaming, openPackage, generationScope, generationSubset } from './region-loader.js';
 import { projectProceduralLayers } from './authoring-layers.js';
 import { routeSections, sectionProperties, sectionRoute, describeJoin, closestSplineLocation } from '../procedural/route-sections.js';
@@ -437,10 +437,10 @@ export function bindRouteDragEscape(target, isDragging, cancel) {
 // are changed. Only a supported road/stream reaches corridor calculation.
 export function regionalGenerationScope(source, edits, selectedRoute) {
     const selected = edits.routes.find(r => r.id === selectedRoute);
-    requireValue(isTerrainRoute(selected), 'Select a supported road/stream; design-only splines have no terrain adapter');
+    requireValue(supportsGeneration(selected), 'Select a supported enabled route; design-only splines have no terrain adapter');
     const projection = projectProceduralLayers(edits.authoringLayers);
     const scopeDoc = { ...source, layers: projection.map(l => ({ ...l, visible: l.enabled })) };
-    return generationScope(scopeDoc, edits.routes.filter(isTerrainRoute), selectedRoute);
+    return generationScope(scopeDoc, edits.routes.filter(supportsGeneration), selectedRoute);
 }
 export function regionalGenerationSubset(source, edits, scope, details) {
     const authoringLayers = {
@@ -1513,7 +1513,7 @@ function mountViewer() {
             const alpha = layerAlpha(displayLayers.get(route.layerId));
             if (alpha === 0) continue;
             const selected = route.id === selectedRoute;
-            const eligible = isTerrainRoute(route) && route.enabled && history.layer(route).enabled;
+            const eligible = supportsGeneration(route) && route.enabled && history.layer(route).enabled;
             let rendered = route;
             if (dragRoute?.id === route.id && (dragRoute.dx || dragRoute.dy)) {
                 rendered = translateRoute(route, dragRoute.dx, dragRoute.dy);
@@ -1532,7 +1532,7 @@ function mountViewer() {
                 role: 'button',
                 'aria-label': route.kind + ' ' + route.id + (route.enabled ? '' : '; excluded from preview'),
             });
-            const d = routePath(rendered);
+            const d = routePath(rendered) + (filledRoute(rendered) ? ' Z' : '');
             const colour = routeColour(route.kind);
             group.append(
                 svgElement('path', {
@@ -1778,7 +1778,7 @@ function mountViewer() {
                         ' · ' +
                         r.id +
                         (history.layer(r).locked ? ' · locked' : '') +
-                        (isTerrainRoute(r) && r.enabled && history.layer(r).enabled ? '' : ' · design / preview off'),
+                        (supportsGeneration(r) && r.enabled && history.layer(r).enabled ? '' : ' · design / preview off'),
                     r.id,
                 ),
             );
@@ -1817,13 +1817,38 @@ function mountViewer() {
         byId('activeRouteLayer').textContent =
             'Active drawing layer: ' + (activeDefinition()?.name ?? 'none') + (drawingLayer() ? '' : ' · unavailable for drawing');
         const properties = route && selectedSectionId ? sectionProperties(route, selectedSectionId) : {};
-        for (const k of ['falloff', 'height', 'density', 'side', 'blocking']) {
+        for (const k of ['falloff', 'height', 'density', 'side', 'blocking', 'crown']) {
             const input = byId('profile-' + k);
-            input.disabled = locked || !selectedSectionId;
+            input.disabled = locked || !selectedSectionId || (k === 'crown' && route?.kind !== 'road');
             if (k === 'blocking') input.checked = properties[k] ?? false;
             else input.value = properties[k] ?? '';
         }
-        byId('routeEnabled').disabled = locked || !isTerrainRoute(route);
+        byId('routeEnabled').disabled = locked || !canConfigureGeneration(route);
+        const forest = route?.kind === 'forest-edge',
+            terrain = forest || route?.kind === 'cliff';
+        const model = byId('forestModel');
+        model.replaceChildren(new Option('Choose verified source placeable…', ''));
+        for (const m of forestModels((doc?.areas ?? []).filter(a => a.extensions?.proceduralDetail?.level !== 'overview')))
+            model.append(
+                new Option(
+                    (m.blueprint ?? m.model) +
+                        (m.blueprint && m.model ? ' · ' + m.model : '') +
+                        (m.appearance === undefined ? '' : ' · row ' + m.appearance) +
+                        ' · ' +
+                        m.areaId +
+                        (m.blueprint ? ' · blueprint; verify native collision' : ' · model only; blueprint mapping required'),
+                    m.key,
+                ),
+            );
+        const selectedModel = route?.properties.terrainGeneration?.modelKey ?? '';
+        if (selectedModel && ![...model.options].some(o => o.value === selectedModel))
+            model.append(new Option('Previously selected model (detail not currently visible)', selectedModel));
+        model.value = selectedModel;
+        model.disabled = locked || !forest;
+        byId('forestSpacing').disabled = locked || !forest;
+        byId('forestSpacing').value = route?.properties.terrainGeneration?.spacing ?? 2;
+        byId('terrainFilled').disabled = locked || !terrain || ((route?.properties.spline?.anchors.length ?? 0) < 3 && !filledRoute(route));
+        byId('terrainFilled').checked = route?.properties.terrainGeneration?.filled === true;
         byId('routeEnabled').checked = route?.enabled ?? false;
         byId('routeWidth').disabled = locked || !selectedSectionId;
         byId('routeWidth').value = properties.width ?? route?.width ?? '';
@@ -2002,7 +2027,7 @@ function mountViewer() {
     byId('routeLayerSelect').addEventListener('change', event => {
         if (event.target.value) applyLayerEdit({ type: 'assign', collection: 'routes', id: selectedRoute, layerId: event.target.value });
     });
-    for (const k of ['falloff', 'height', 'density', 'side', 'blocking']) {
+    for (const k of ['falloff', 'height', 'density', 'side', 'blocking', 'crown']) {
         byId('profile-' + k).addEventListener('change', event => {
             try {
                 const route = history.get(selectedRoute);
@@ -2107,12 +2132,42 @@ function mountViewer() {
         if (!route) return;
         cancelGesture();
         try {
-            if (history.put({ ...route, enabled: event.target.checked })) changedRoutes();
+            const terrain = ['forest-edge', 'cliff'].includes(route.kind);
+            const properties =
+                terrain && event.target.checked
+                    ? { ...route.properties, terrainGeneration: { version: 1, spacing: 2, ...route.properties.terrainGeneration } }
+                    : route.properties;
+            if (history.put({ ...route, properties, enabled: event.target.checked })) changedRoutes();
         } catch (error) {
             status(error.message, true);
             refreshRoutes();
         }
     });
+    for (const [id, field] of [
+        ['forestModel', 'modelKey'],
+        ['forestSpacing', 'spacing'],
+        ['terrainFilled', 'filled'],
+    ]) {
+        byId(id).addEventListener('change', event => {
+            try {
+                const route = history?.get(selectedRoute);
+                requireValue(route && ['forest-edge', 'cliff'].includes(route.kind), 'Choose a forest or cliff');
+                const value =
+                    field === 'filled' ? event.target.checked : field === 'spacing' ? event.target.valueAsNumber : event.target.value;
+                if (field === 'spacing') requireValue(finite(value) && value >= 0.625 && value <= 20, 'Spacing must be 0.625–20 m');
+                if (field === 'filled' && value)
+                    requireValue(
+                        (route.properties.spline?.anchors.length ?? 0) >= 3 && routeSections(route).length === 1,
+                        'Fill requires at least three nodes and a single section',
+                    );
+                const terrainGeneration = { version: 1, spacing: 2, ...route.properties.terrainGeneration, [field]: value };
+                if (history.put({ ...route, properties: { ...route.properties, terrainGeneration } })) changedRoutes();
+            } catch (error) {
+                status(error.message, true);
+                refreshRoutes();
+            }
+        });
+    }
     byId('convertSpline').addEventListener('click', () => {
         try {
             cancelGesture();

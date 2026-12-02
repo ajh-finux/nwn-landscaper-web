@@ -14,12 +14,13 @@ import { UNDO_FIELDS, fromBase64 } from './area.js';
 import { stamp, chasmStamp, chasmEdge, roomRect, roomFloor, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { mixPlan, mixStamp } from './mix.js';
 import { StrokePaint } from './blend.js';
+import { fillShape, validateShapePaint } from './shapefill.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
 import { pointsOnBase, firmUnder } from './footing.js';
 import { carryChange, revert } from './revert.js';
-import { identityEditable, forgetLocalAssignment } from './authoring-tools.js';
+import { identityEditable, forgetLocalAssignment, localToolBlocked } from './authoring-tools.js';
 import { groupFor } from './persistent-groups.js';
 import { relinquishGeneratedHeights } from './authoring-generation.js';
 
@@ -60,6 +61,15 @@ export function applyCommand(area, cmd, env = {}) {
 export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
     const h = handler(cmd);
     const run = { cmd: copy(cmd), state: {}, env, before: null };
+    if (cmd.type === 'shapePaint') {
+        if (localToolBlocked(area, 'paint')) throw new Error('Layer is hidden or locked');
+        validateShapePaint(area, run.cmd);
+    }
+    if (cmd.type === 'stroke' && cmd.tool === 'scatter') {
+        if (localToolBlocked(area, 'scatter')) throw new Error('Layer is hidden or locked');
+        if (cmd.models?.some(m => m.share !== undefined && (!Number.isFinite(m.share) || m.share < 0 || m.share > 1000)))
+            throw new Error('invalid scatter share');
+    }
     if (defer) {
         if (cmd.type !== 'set') throw new Error('only a set can wait for its undo step');
         run.before = area.snapshot();
@@ -75,6 +85,7 @@ export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
 
 /** Adds `points` to a stroke under way and applies them. Returns what they changed. */
 export function extendStroke(area, run, points) {
+    if (run.cmd.tool === 'scatter' && localToolBlocked(area, 'scatter')) throw new Error('Layer is hidden or locked');
     const from = run.cmd.points.length;
     run.cmd.points.push(...copy(points));
     return applyStrokePoints(area, run.cmd, from, run.state);
@@ -245,6 +256,21 @@ function bandStamp(area, cmd, state, p, radius, strength) {
           ));
 }
 
+/** One of `mix` for `r` in [0, 1): by each one's `share` when any has one (a model without one counts 1), else evenly, as a
+ *  stroke made before shares picked, so it replays the same. */
+export function pickWeighted(mix, r) {
+    if (!mix.some(m => m.share != null)) return mix[Math.floor(r * mix.length)];
+    const shares = mix.map(m => Math.max(0, Number.isFinite(m.share) ? m.share : 1));
+    const total = shares.reduce((a, b) => a + b, 0);
+    if (!(total > 0)) return mix[Math.floor(r * mix.length)];
+    let left = r * total;
+    for (let k = 0; k < mix.length; k++) {
+        left -= shares[k];
+        if (left < 0 && shares[k] > 0) return mix[k];
+    }
+    return mix.findLast((_, k) => shares[k] > 0);
+}
+
 /** A scatter stroke's point: a few tries at a random point in the brush, each kept when no object is nearer than the density's
  *  spacing and the ground suits (Shift's `erase`: the objects under the brush go). */
 function scatterAt(area, cmd, p, radius, rand, out) {
@@ -271,7 +297,7 @@ function scatterAt(area, cmd, p, radius, rand, out) {
         // (On the band too, where it has one: scenery past the edge.)
         if (!area.onGround(x, y, 0.5)) continue;
         if (area.objects.some(o => Math.hypot(o.x - x, o.y - y) < spacing)) continue;
-        const m = mix[Math.floor(rand() * mix.length)];
+        const m = pickWeighted(mix, rand());
         const bearing = rand() * Math.PI * 2,
             scale = lo + rand() * (hi - lo);
         if (cmd.steep && !firmUnder(area, { x, y, bearing, scale }, m.base)) continue;
@@ -304,6 +330,28 @@ const HANDLERS = {
             return applyStrokePoints(area, cmd, 0, state);
         },
         end: (area, cmd) => ({ wet: MOVE_GROUND.has(cmd.tool) ? reflood(area) : null }),
+    },
+    /** `{ points: [{ x, y }, ...], fade, texture | mix, strength? }`: Paint's Fill a shape (shapefill.js), the ground inside the
+     *  outline `points` (area metres, closed back to the first) painted `texture`, fading in over `fade` metres inside the
+     *  outline (0: hard), or the `mix` (as a stroke's, its seed laying the patches out) covering `strength` (default 1) of its
+     *  patches. The band past the edge too, where the outline reaches it. */
+    shapePaint: {
+        apply(area, cmd) {
+            const opts = { fade: Math.max(0, cmd.fade ?? 0), strength: cmd.strength ?? 1 };
+            if (cmd.mix)
+                opts.plan = mixPlan(
+                    cmd.mix,
+                    cmd.mix.textures.map(t => area.materialIndex(t.id)),
+                );
+            else opts.paintIndex = area.materialIndex(cmd.texture);
+            const rect = fillShape(area, cmd.points, opts);
+            const band = area.band,
+                past = cmd.points.some(p => p.x < 0 || p.y < 0 || p.x > area.sizeX || p.y > area.sizeY);
+            if (!band || !past) return { rect, band: false };
+            // (its middle the area's as it is now, so the fill runs on across the edge)
+            band.sync(area);
+            return { rect, band: !!fillShape(band, cmd.points, { ...opts, origin: band.offset }) };
+        },
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */
     chasmEdge: {

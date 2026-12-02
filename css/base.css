@@ -263,6 +263,23 @@ button {
 .slider-group output {
     color: var(--text);
 }
+/* The preset row under the sliders: the list takes the width, Save… and Delete sit under it side by side. */
+.brush-presets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin-top: 6px;
+}
+.brush-presets select {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+.brush-presets .note {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 12px;
+    min-height: 1em;
+}
 input[type="range"] {
     width: 100%;
     accent-color: var(--accent);
@@ -383,6 +400,9 @@ input[type="radio"] {
 #report .note {
     color: var(--muted);
     font-size: 13px;
+}
+#report a {
+    color: var(--accent);
 }
 #report code {
     font-size: 12px;

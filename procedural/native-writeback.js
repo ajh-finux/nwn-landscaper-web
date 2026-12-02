@@ -5,6 +5,15 @@
 // It deliberately writes no ARE/GIT, import descriptor, HAK, MOD or workspace files.
 import { convertArea } from './model.js';
 import { validateRegion } from './region.js';
+import { waterKind, validGeneratedRaster, waterFootprint, prepareNativeWater } from './native-water.js';
+import {
+    forestKind,
+    cliffKind,
+    placementBounds,
+    forestEvidenceAreas,
+    validateForestPlacements,
+    prepareNativeForest,
+} from './native-forest.js';
 
 const EPS = 1e-7;
 const MAX_SAMPLES = 1048576;
@@ -224,7 +233,10 @@ function validateFrame(area, entry) {
     return datum;
 }
 
-function validateSourceArea(area, entry, sourceText, sourceHash, layers) {
+function validateSourceArea(area, entry, binding, layers) {
+    const sourceText = binding.text,
+        sourceHash = binding.sha256;
+    const convertedHash = entry.sha256;
     requireThat(
         area.source?.kind === 'landscaper-area' && !area.extensions?.nativeImport,
         'Only a saved Area.toJSON source is supported; native import descriptors require their original sidecar custody',
@@ -232,8 +244,9 @@ function validateSourceArea(area, entry, sourceText, sourceHash, layers) {
     requireThat(
         hash(sourceHash) &&
             sourceHash === area.source.sha256 &&
-            sourceHash === area.extensions.regionSource?.convertedSha256 &&
-            sourceHash === entry.sha256,
+            hash(convertedHash) &&
+            convertedHash === area.extensions.regionSource?.convertedSha256 &&
+            (convertedHash === sourceHash || convertedHash === binding.convertedSha256),
         'Stale or mismatched original source hash: ' + entry.areaId,
     );
     requireThat(
@@ -283,7 +296,29 @@ function validateSourceArea(area, entry, sourceText, sourceHash, layers) {
             area.height === (ny - 1) * area.elevation.spacing,
         'Region placement dimensions do not match saved grid: ' + entry.areaId,
     );
-    const converted = convertArea(saved, { path: area.source.path, sha256: sourceHash, layers }).areas[0];
+    const options = { path: area.source.path, sha256: sourceHash, layers };
+    // The import bridge verifies exact raw descriptor/GIT/sidecar bytes before
+    // canonicalizing the save. Consume its separately bound originals receipt,
+    // not a projection reconstructed from the editable overrides.
+    const originalSource = area.extensions.originalsSource;
+    if (area.extensions.originalPlacements !== undefined || originalSource !== undefined) {
+        requireThat(
+            object(originalSource) &&
+                hash(originalSource.sha256) &&
+                equal(originalSource, binding.originalsSource) &&
+                typeof binding.originalsText === 'string' &&
+                equal(JSON.parse(binding.originalsText), binding.originals) &&
+                equal(binding.originals, area.extensions.originalPlacements),
+            'Missing or mismatched verified original placement sidecar custody: ' + entry.areaId,
+        );
+        options.originals = binding.originals;
+        options.originalsSource = originalSource;
+    } else
+        requireThat(
+            binding.originals === undefined && binding.originalsSource === undefined && binding.originalsText === undefined,
+            'Unexpected original placement sidecar: ' + entry.areaId,
+        );
+    const converted = convertArea(saved, options).areas[0];
     requireThat(
         converted.width === area.width &&
             converted.height === area.height &&
@@ -291,7 +326,16 @@ function validateSourceArea(area, entry, sourceText, sourceHash, layers) {
             equal(converted.rasters, area.rasters),
         'Original converted elevation/material/blend/chasm/water grids do not match the saved-area source: ' + entry.areaId,
     );
-    for (const key of ['palette', 'water', 'sourceMetadata', 'originals', 'groups', 'unknownRecords']) {
+    for (const key of [
+        'palette',
+        'water',
+        'sourceMetadata',
+        'originals',
+        'groups',
+        'unknownRecords',
+        'originalPlacements',
+        'originalsSource',
+    ]) {
         requireThat(
             equal(converted.extensions[key], area.extensions[key]),
             'Original converted source metadata differs in ' + key + ': ' + entry.areaId,
@@ -344,15 +388,78 @@ function validateSourceArea(area, entry, sourceText, sourceHash, layers) {
         requireThat(blendBytes.length === count * 2, 'Blend grid length mismatch: ' + entry.areaId);
     }
     const blendView = new DataView(blendBytes.buffer, blendBytes.byteOffset, blendBytes.byteLength);
-    return { saved, datum, nx, ny, count, heightBytes, heightView, baseHeights, materialBytes, blendView };
+    const chasm = saved.chasm == null ? null : decodeBase64(saved.chasm, 'chasm');
+    requireThat(!chasm || chasm.length === count, 'Native chasm grid mismatch');
+    requireThat(Array.isArray(saved.water), 'Saved area requires a native water body list');
+    return {
+        saved,
+        datum,
+        nx,
+        ny,
+        count,
+        heightBytes,
+        heightView,
+        baseHeights,
+        materialBytes,
+        blendView,
+        chasm,
+        converted,
+        convertedSha256: convertedHash,
+        originals: options.originals,
+        originalsSource: options.originalsSource,
+    };
+}
+
+// Retain the existing raster guard for roads/water. Cliffs use a typed
+// coverage mask with no native material intent.
+function validateStageRaster(raster, route, nx, ny, layers) {
+    if (!cliffKind(route?.kind)) return validGeneratedRaster(raster, route, nx, ny);
+    const weight = layers.get(route.layerId)?.weight;
+    requireThat(
+        raster.kind === 'cliff-coverage' &&
+            raster.id === 'generated:cliff:' + route.id &&
+            raster.layerId === route.layerId &&
+            raster.provenance?.owner === 'procedural-generation' &&
+            raster.provenance.revision === 1 &&
+            raster.provenance.parentRouteId === route.id &&
+            raster.width === nx &&
+            raster.height === ny &&
+            raster.spacing === 0.625 &&
+            equal(raster.origin, [0, 0]) &&
+            Array.isArray(raster.values) &&
+            raster.values.length === nx * ny &&
+            Number.isFinite(weight) &&
+            weight > 0 &&
+            weight <= 1,
+        'Invalid generated cliff coverage: ' + raster.id,
+    );
+}
+
+// Ensure the point/outline evidence used for clearance is complete relative
+// to the verified native input, not just a mutable procedural preview.
+function verifyPlacementEvidence(base, source) {
+    const native = source.converted;
+    const originals = new Map(native.features.filter(f => placementBounds(f.geometry)).map(f => [f.id, f]));
+    for (const feature of base.features.filter(f => placementBounds(f.geometry))) {
+        const id = feature.properties.originalFeatureId;
+        const original = originals.get(id);
+        requireThat(
+            original && equal(original.geometry, feature.geometry) && equal(original.provenance, feature.provenance),
+            'Source point/outline evidence differs from saved area: ' + feature.id,
+        );
+        const { originalFeatureId: _id, parentRouteId: _route, ...properties } = feature.properties;
+        requireThat(equal(original.properties, properties), 'Source placement properties differ: ' + feature.id);
+        originals.delete(id);
+    }
+    requireThat(originals.size === 0, 'Region omits saved point/outline evidence: ' + base.id);
 }
 
 function areaFields(area) {
-    const { elevation, rasters, ...rest } = area;
+    const { elevation, rasters, features, ...rest } = area;
     return rest;
 }
 
-function makeAreaPatch(base, preview, entry, source, routes, materialByRoute) {
+function makeAreaPatch(base, preview, entry, source, routes, roadMaterials, waterMaterials, routeReports, regionId, placements, layers) {
     requireThat(equal(areaFields(base), areaFields(preview)), 'Preview changed non-terrain area data: ' + entry.areaId);
     requireThat(
         preview.elevation.width === base.elevation.width &&
@@ -365,82 +472,203 @@ function makeAreaPatch(base, preview, entry, source, routes, materialByRoute) {
         'Preview elevation metadata/samples invalid: ' + entry.areaId,
     );
     const originals = new Map(base.rasters.map(r => [r.id, r]));
-    const generated = [];
+    const rasterGroups = new Map();
     for (const raster of preview.rasters) {
         if (originals.has(raster.id)) {
             requireThat(equal(originals.get(raster.id), raster), 'Preview modified original raster: ' + entry.areaId + ':' + raster.id);
             originals.delete(raster.id);
             continue;
         }
-        requireThat(
-            raster.kind === 'road-coverage' &&
-                raster.provenance?.owner === 'procedural-generation' &&
-                raster.provenance.revision === 1 &&
-                typeof raster.provenance.parentRouteId === 'string',
-            'Unsupported generated raster in preview: ' + entry.areaId + ':' + raster.id,
-        );
-        const route = routes.get(raster.provenance.parentRouteId);
-        requireThat(
-            route &&
-                route.kind === 'road' &&
-                route.layerId === raster.layerId &&
-                raster.width === source.nx &&
-                raster.height === source.ny &&
-                raster.spacing === 0.625 &&
-                equal(raster.origin, [0, 0]) &&
-                raster.values?.length === source.count,
-            'Generated road raster does not match an authoritative road route: ' + raster.id,
-        );
-        requireThat(raster.id === 'generated:road:' + route.id, 'Unexpected generated raster identity: ' + raster.id);
-        generated.push({ raster, route });
+        const route = routes.get(raster.provenance?.parentRouteId);
+        validateStageRaster(raster, route, source.nx, source.ny, layers);
+        requireThat(routeReports.has(route.id), 'Generated raster without generated route report: ' + raster.id);
+        if (!rasterGroups.has(route.id)) rasterGroups.set(route.id, { route, rasters: [] });
+        rasterGroups.get(route.id).rasters.push(raster);
     }
     requireThat(originals.size === 0, 'Preview dropped an original raster: ' + entry.areaId);
-    requireThat(generated.length > 0, 'No generated road coverage for affected area: ' + entry.areaId);
-    if (preview.elevation.generation) {
+    requireThat(rasterGroups.size > 0 || placements.length > 0, 'No generated coverage or placements for affected area: ' + entry.areaId);
+    const generated = [...rasterGroups.values()].sort((a, b) => a.route.id.localeCompare(b.route.id));
+    const ownerIds = preview.elevation.generation?.parentRouteIds;
+    if (rasterGroups.size)
         requireThat(
-            preview.elevation.generation.owner === 'procedural-generation' &&
-                preview.elevation.generation.revision === 1 &&
-                generated.every(g => preview.elevation.generation.parentRouteIds?.includes(g.route.id)),
+            preview.elevation.generation?.owner === 'procedural-generation' &&
+                [1, 2].includes(preview.elevation.generation.revision) &&
+                Array.isArray(ownerIds) &&
+                equal([...new Set(ownerIds)].sort(), [...rasterGroups.keys()].sort()),
             'Generated elevation ownership metadata mismatch: ' + entry.areaId,
         );
-    } else throw new Error('Generated elevation ownership metadata missing: ' + entry.areaId);
 
     const heightBytes = source.heightBytes.slice();
     const heightView = new DataView(heightBytes.buffer, heightBytes.byteOffset, heightBytes.byteLength);
     const materialBytes = source.materialBytes.slice();
     const coverageRoutes = Array.from({ length: source.count }, () => []);
-    for (const { raster, route } of generated) {
-        for (let k = 0; k < source.count; k++) {
-            const v = raster.values[k];
-            if (v === null) continue;
-            requireThat(v === 1, 'Fractional road coverage cannot be represented as native material paint: ' + route.id);
-            coverageRoutes[k].push(route.id);
-        }
-    }
+    const covered = new Uint8Array(source.count);
+    const waterCovered = new Uint8Array(source.count);
+    const roadCovered = new Uint8Array(source.count);
+    const cliffCovered = new Uint8Array(source.count);
+    const footprints = [];
     const elevationChanges = [],
         materialChanges = [],
         changed = new Set();
     const targetMaterials = new Int16Array(source.count).fill(-1);
     const materialOwners = Array.from({ length: source.count }, () => []);
-    for (const { route } of generated) {
-        const texture = materialByRoute[route.id];
-        requireThat(typeof texture === 'string' && texture.length > 0, 'Explicit road material mapping required for route: ' + route.id);
-        const matches = source.saved.palette.map((name, index) => (name === texture ? index : -1)).filter(index => index >= 0);
+    for (const { route, rasters } of generated) {
+        const areaReport = routeReports.get(route.id).areas?.find(a => a.areaId === entry.areaId);
         requireThat(
-            matches.length === 1,
-            'Road material must match exactly one existing palette entry in ' + entry.areaId + ': ' + texture,
+            Number.isSafeInteger(areaReport?.samples) && areaReport.samples > 0,
+            'Missing route coverage report for ' + route.id + ' / ' + entry.areaId,
         );
-        const materialIndex = matches[0];
-        const raster = generated.find(g => g.route.id === route.id).raster;
+        let mask;
+        if (route.kind === 'road') {
+            requireThat(rasters.length === 1 && rasters[0].kind === 'road-coverage', 'Expected one road coverage raster');
+            mask = Uint8Array.from(rasters[0].values, v => {
+                requireThat(v === null || v === 1, 'Fractional road coverage cannot be represented as native material paint: ' + route.id);
+                return v === 1 ? 1 : 0;
+            });
+            requireThat(mask.reduce((n, v) => n + v, 0) === areaReport.samples, 'Road coverage disagrees with report: ' + route.id);
+        } else if (cliffKind(route.kind)) {
+            requireThat(rasters.length === 1 && rasters[0].kind === 'cliff-coverage', 'Expected one cliff coverage raster');
+            const weight = layers.get(route.layerId)?.weight;
+            mask = Uint8Array.from(rasters[0].values, v => {
+                requireThat(v === null || v === weight, 'Cliff coverage differs from layer weight: ' + route.id);
+                return v === null ? 0 : 1;
+            });
+            requireThat(mask.reduce((n, v) => n + v, 0) === areaReport.samples, 'Cliff coverage disagrees with report: ' + route.id);
+        } else {
+            const footprint = waterFootprint(route, rasters, entry, source.nx, source.ny, areaReport.samples);
+            footprints.push(footprint);
+            mask = footprint.mask;
+        }
+        const texture = cliffKind(route.kind) ? null : route.kind === 'road' ? roadMaterials[route.id] : waterMaterials[route.id];
+        requireThat(
+            (route.kind !== 'road' && texture === null) || (typeof texture === 'string' && texture.length > 0),
+            'Explicit ' + (route.kind === 'road' ? 'road' : 'water bed') + ' material mapping required for route: ' + route.id,
+        );
+        const materialIndex = texture === null ? -1 : source.saved.palette.indexOf(texture);
+        requireThat(
+            texture === null || materialIndex >= 0,
+            (route.kind === 'road' ? 'Road' : 'Water bed') +
+                ' material must match exactly one existing palette entry in ' +
+                entry.areaId +
+                ': ' +
+                texture,
+        );
         for (let k = 0; k < source.count; k++) {
-            if (raster.values[k] === null) continue;
-            if (targetMaterials[k] !== -1 && targetMaterials[k] !== materialIndex) {
-                throw new Error('Overlapping road routes request conflicting materials at ' + entry.areaId + ':' + k);
+            if (!mask[k]) continue;
+            requireThat(!source.chasm?.[k], 'Generated feature crosses a native chasm: ' + entry.areaId + ':' + k);
+            if (route.kind === 'road') {
+                requireThat(
+                    !waterCovered[k] && !cliffCovered[k],
+                    'Road/water or cliff overlap requires an explicit policy: ' + entry.areaId + ':' + k,
+                );
+                roadCovered[k] = 1;
+            } else if (cliffKind(route.kind)) {
+                requireThat(!covered[k], 'Cliff overlaps another generated terrain feature: ' + entry.areaId + ':' + k);
+                cliffCovered[k] = 1;
+                const delta = preview.elevation.values[k] - source.baseHeights[k];
+                const maxHeight = Math.max(
+                    route.properties.height ?? 4,
+                    ...(route.properties.sections ?? []).map(v => v.properties.height ?? 4),
+                );
+                requireThat(
+                    Number.isFinite(maxHeight) &&
+                        maxHeight >= 0 &&
+                        maxHeight <= 100 &&
+                        delta >= -EPS &&
+                        delta <= maxHeight * layers.get(route.layerId).weight + EPS,
+                    'Cliff elevation exceeds configured raise profile: ' + route.id + ':' + k,
+                );
+            } else {
+                requireThat(
+                    !roadCovered[k] && !waterCovered[k] && !cliffCovered[k],
+                    'Overlapping water/road or water courses require an explicit policy: ' + entry.areaId + ':' + k,
+                );
+                waterCovered[k] = 1;
             }
+            covered[k] = 1;
+            coverageRoutes[k].push(route.id);
+            if (materialIndex < 0) continue;
+            requireThat(
+                targetMaterials[k] < 0 || targetMaterials[k] === materialIndex,
+                'Overlapping routes request conflicting materials at ' + entry.areaId + ':' + k,
+            );
             targetMaterials[k] = materialIndex;
             materialOwners[k].push(route.id);
         }
     }
+    // Existing saved curves carry compare-and-restore paint/height ownership.
+    // Refuse a water stage that would silently steal or invalidate that ownership.
+    for (const curve of footprints.length || cliffCovered.some(Boolean) ? (source.saved.paintCurves ?? []) : []) {
+        for (const run of curve.runs ?? []) {
+            const [start, length, under] = run;
+            requireThat(
+                Number.isSafeInteger(start) && Number.isSafeInteger(length) && start >= 0 && length > 0 && start + length <= source.count,
+                'Invalid existing paint ownership range',
+            );
+            if (under === -1) continue;
+            for (let k = start; k < start + length; k++)
+                requireThat(!waterCovered[k], 'Generated water intersects existing paint ownership: ' + entry.areaId + ':' + k);
+        }
+        for (const [k] of curve.generation?.heights ?? [])
+            requireThat(
+                !waterCovered[k] && !cliffCovered[k],
+                'Generated terrain intersects existing generated height ownership: ' + entry.areaId + ':' + k,
+            );
+    }
+    // Cliffs cannot silently raise the ground beneath a source object, door,
+    // or trigger/encounter outline. Match the generator's conservative bounds.
+    if (cliffCovered.some(Boolean)) {
+        let work = 0;
+        for (const feature of base.features) {
+            const b = placementBounds(feature.geometry);
+            if (!b) continue;
+            for (let j = Math.max(0, Math.floor(b.south / 0.625)); j <= Math.min(source.ny - 1, Math.ceil(b.north / 0.625)); j++)
+                for (let i = Math.max(0, Math.floor(b.west / 0.625)); i <= Math.min(source.nx - 1, Math.ceil(b.east / 0.625)); i++) {
+                    requireThat(++work <= 32000000, 'Cliff placement verification exceeds work limit');
+                    const k = j * source.nx + i;
+                    requireThat(
+                        !cliffCovered[k] || Math.abs(preview.elevation.values[k] - source.baseHeights[k]) <= EPS,
+                        'Cliff intersects an existing placement or outline: ' + entry.areaId,
+                    );
+                }
+        }
+    }
+    for (const placement of placements) {
+        const p = placement.feature.properties;
+        const x = p.x / 0.625,
+            y = p.y / 0.625;
+        for (const j of [Math.floor(y), Math.ceil(y)])
+            for (const i of [Math.floor(x), Math.ceil(x)])
+                requireThat(!covered[j * source.nx + i], 'Forest placement overlaps generated terrain: ' + placement.feature.id);
+    }
+    requireThat(
+        ![...(source.saved.objects ?? []), ...(source.saved.things ?? [])].some(o => o.proceduralForest),
+        'Generated forest cannot be reused as an original source; reset to immutable original',
+    );
+    const forest = placements.length
+        ? prepareNativeForest({
+              saved: source.saved,
+              placements,
+              regionId,
+              areaId: entry.areaId,
+              sourceSha256: source.binding.sha256,
+          })
+        : null;
+    const nativeHeights = Float32Array.from(preview.elevation.values);
+    const water = prepareNativeWater({
+        regionId,
+        areaId: entry.areaId,
+        sourceSha256: source.binding.sha256,
+        datum: source.datum,
+        nx: source.nx,
+        ny: source.ny,
+        baseHeights: source.baseHeights,
+        heights: nativeHeights,
+        chasm: source.chasm,
+        sourceBodies: source.saved.water,
+        footprints,
+        covered,
+    });
     for (let k = 0; k < source.count; k++) {
         const beforeNative = source.baseHeights[k];
         const afterNative = Math.fround(preview.elevation.values[k]);
@@ -448,7 +676,7 @@ function makeAreaPatch(base, preview, entry, source, routes, materialByRoute) {
         if (!Object.is(beforeNative, afterNative)) {
             requireThat(
                 coverageRoutes[k].length > 0,
-                'Preview changed elevation outside explicit road coverage: ' + entry.areaId + ':' + k,
+                'Preview changed elevation outside explicit road coverage, water bed coverage or cliff coverage: ' + entry.areaId + ':' + k,
             );
             heightView.setFloat32(k * 4, afterNative, true);
             const x = entry.placement.x + (k % source.nx) * 0.625;
@@ -466,6 +694,12 @@ function makeAreaPatch(base, preview, entry, source, routes, materialByRoute) {
             changed.add(k);
         }
         const materialIndex = targetMaterials[k];
+        if (materialIndex >= 0 && waterCovered[k]) {
+            requireThat(
+                source.blendView.getUint16(k * 2, true) === 0,
+                'Cannot paint a water bed sample with active blend ownership: ' + entry.areaId + ':' + k,
+            );
+        }
         if (materialIndex >= 0 && materialBytes[k] !== materialIndex) {
             const blend = source.blendView.getUint16(k * 2, true);
             requireThat(blend === 0, 'Cannot replace a painted sample with active blend ownership: ' + entry.areaId + ':' + k);
@@ -486,12 +720,26 @@ function makeAreaPatch(base, preview, entry, source, routes, materialByRoute) {
             changed.add(k);
         }
     }
-    requireThat(changed.size > 0, 'No native height or material samples changed for ' + entry.areaId);
+    requireThat(
+        changed.size > 0 || water.summary.changed || forest,
+        'No native height, material, water or placement changes for ' + entry.areaId,
+    );
     const replacements = {};
     if (elevationChanges.length) replacements.heights = encodeBase64(heightBytes);
     if (materialChanges.length) replacements.materials = encodeBase64(materialBytes);
+    if (water.summary.changed) replacements.water = water.bodies;
+    if (forest) {
+        replacements.things = forest.things;
+        replacements.nextThingId = forest.nextThingId;
+    }
     const text = patchTopLevel(source.text, replacements);
     const reparsed = JSON.parse(text);
+    requireThat(equal(reparsed.water, water.bodies), 'Staged native water records differ: ' + entry.areaId);
+    if (forest)
+        requireThat(
+            equal(reparsed.things, forest.things) && reparsed.nextThingId === forest.nextThingId,
+            'Staged native forest things or allocation counter differ: ' + entry.areaId,
+        );
     const writtenHeights = decodeBase64(reparsed.heights, 'written heights');
     const writtenMaterials = decodeBase64(reparsed.materials, 'written materials');
     requireThat(
@@ -513,19 +761,20 @@ function makeAreaPatch(base, preview, entry, source, routes, materialByRoute) {
         sourceName: source.saved.name,
         sourcePath: source.binding.path,
         sourceSha256: source.binding.sha256,
+        convertedSha256: source.convertedSha256,
         fileName: source.saved.name + '.json',
         text,
         datumM: source.datum,
         frame: { source: entry.frame.source, confidence: entry.frame.confidence, nativeDatum: entry.frame.nativeDatum ?? null },
         dimensions: { width: base.elevation.width, height: base.elevation.height, spacing: base.elevation.spacing },
-        routeIds: generated.map(g => g.route.id).sort(),
+        routeIds: [...new Set([...generated.map(g => g.route.id), ...placements.map(p => p.route.id)])].sort(),
         elevationChanges,
         materialChanges,
-        water: {
-            sourceBodyCount: Array.isArray(source.saved.water) ? source.saved.water.length : 0,
-            changed: false,
-            generatedSamples: 0,
-            policy: 'preserved unchanged; generated water writeback is unsupported',
+        water: water.summary,
+        ...(forest ? { forest: forest.summary } : {}),
+        cliff: {
+            coveredSamples: cliffCovered.reduce((n, v) => n + v, 0),
+            changedSamples: elevationChanges.filter(c => cliffCovered[c.index]).length,
         },
         changedSampleCount: changed.size,
         sourceBytes: source.binding.byteLength ?? source.text.length,
@@ -538,8 +787,17 @@ function makeAreaPatch(base, preview, entry, source, routes, materialByRoute) {
  * bindings: [{ areaId, path, text, sha256 }], where sha256 is over the exact
  * UTF-8 source-file bytes. roadMaterials maps each generated route ID to an
  * exact texture name already present in each affected area's palette.
+ * Forest additionally requires original bindings for the model exemplar and
+ * neighboring clearance evidence, even when those areas receive no output.
+ * Forest/cliff have no material mapping: forest appends editable Things;
+ * cliff changes only covered heights. All outputs use this same transaction.
  */
-export function prepareNativeWriteback(regionDoc, generated, bindings, { roadMaterials } = {}) {
+export function prepareNativeWriteback(
+    regionDoc,
+    generated,
+    bindings,
+    { roadMaterials = {}, waterMaterials = {}, forestBlueprints = {} } = {},
+) {
     validateRegion(regionDoc);
     requireThat(
         !regionDoc.generation && !regionDoc.region.streaming,
@@ -547,7 +805,11 @@ export function prepareNativeWriteback(regionDoc, generated, bindings, { roadMat
     );
     const region = regionDoc.region;
     requireThat(
-        object(region.sourceHashes) && Array.isArray(bindings) && object(roadMaterials),
+        object(region.sourceHashes) &&
+            Array.isArray(bindings) &&
+            object(roadMaterials) &&
+            object(waterMaterials) &&
+            object(forestBlueprints),
         'Source bindings and explicit road material map are required',
     );
     const loadedIds = regionDoc.areas.map(a => a.id).sort();
@@ -579,22 +841,84 @@ export function prepareNativeWriteback(regionDoc, generated, bindings, { roadMat
     );
     requireThat(Array.isArray(report.routes) && Array.isArray(report.unsupportedFeatures), 'Generated report is incomplete');
     const routes = new Map(previewDoc.region.routes.map(r => [r.id, r]));
-    const generatedRoutes = new Set();
+    const layers = new Map(previewDoc.layers.map(layer => [layer.id, layer]));
+    const generatedRoutes = new Set(),
+        routeReports = new Map(),
+        reportedIds = new Set();
+    const roadIds = [],
+        waterIds = [];
     for (const item of report.routes) {
-        if (item.status === 'generated') {
-            const route = routes.get(item.id);
-            requireThat(route && route.kind === 'road', 'Only generated road routes can be written back: ' + item.id);
-            generatedRoutes.add(item.id);
+        requireThat(typeof item.id === 'string' && !reportedIds.has(item.id), 'Duplicate or invalid generation route report: ' + item.id);
+        reportedIds.add(item.id);
+        if (item.status !== 'generated') continue;
+        const route = routes.get(item.id);
+        requireThat(
+            route && route.enabled && (route.kind === 'road' || waterKind(route.kind) || cliffKind(route.kind) || forestKind(route.kind)),
+            'Only generated road, water, cliff and forest routes can be written back: ' + item.id,
+        );
+        requireThat(
+            Array.isArray(item.areas) && item.areas.length > 0 && new Set(item.areas.map(a => a.areaId)).size === item.areas.length,
+            'Invalid route area report: ' + item.id,
+        );
+        generatedRoutes.add(item.id);
+        routeReports.set(item.id, item);
+        if (route.kind === 'road') roadIds.push(item.id);
+        else if (waterKind(route.kind)) waterIds.push(item.id);
+        else {
+            const layer = layers.get(route.layerId);
+            requireThat(
+                route.properties.terrainGeneration?.version === 1 &&
+                    layer &&
+                    (previewDoc.authoringLayers ? layer.enabled : (layer.enabled ?? layer.visible)) &&
+                    layer.weight > 0,
+                'Forest/cliff route lacks explicit enabled generation configuration',
+            );
         }
     }
-    requireThat(generatedRoutes.size > 0, 'No generated road route to write back');
+    requireThat(generatedRoutes.size > 0, 'No generated road route, water, forest or cliff route to write back');
     for (const item of report.unsupportedFeatures) {
         requireThat(!generatedRoutes.has(item.routeId), 'Generated route also has unsupported output: ' + item.routeId);
+        // Never publish part of a crossing or otherwise failed water generation.
+        const unsupported = routes.get(item.routeId);
+        if (unsupported?.enabled && waterKind(unsupported.kind) && !unsupported.authoringOnly && !unsupported.properties?.authoringOnly)
+            throw new Error('Unsupported water flow or footprint: ' + item.reason);
+        if (
+            unsupported?.enabled &&
+            (cliffKind(unsupported.kind) || forestKind(unsupported.kind)) &&
+            unsupported.properties.terrainGeneration?.version === 1
+        )
+            throw new Error('Unsupported forest/cliff generation: ' + item.reason);
+        if (/bridge|road\/river corridor overlap|road\/water|terrain feature corridor overlap/i.test(item.reason ?? ''))
+            throw new Error('Unsafe road/water overlap: ' + item.reason);
     }
-    const mappingKeys = Object.keys(roadMaterials).sort();
-    requireThat(equal(mappingKeys, [...generatedRoutes].sort()), 'Road material map must specify exactly every generated road route');
-    const coverage = new Map();
-    const coverageRoutes = new Set();
+    requireThat(
+        equal(Object.keys(roadMaterials).sort(), roadIds.sort()),
+        'Road material map must specify exactly every generated road route',
+    );
+    requireThat(
+        Object.keys(waterMaterials).every(id => waterIds.includes(id)),
+        'Water material map names a non-generated water route',
+    );
+    const resolvedWaterMaterials = Object.create(null);
+    for (const id of waterIds) {
+        const route = routes.get(id),
+            props = route.properties;
+        const material = Object.hasOwn(waterMaterials, id) ? waterMaterials[id] : props.bedMaterial;
+        requireThat(
+            material === null || (typeof material === 'string' && material.length > 0),
+            'Explicit water bed material mapping (or null to keep source paint) required for route: ' + id,
+        );
+        const sectionMaterials = (props.sections ?? []).map(section => section.properties?.bedMaterial).filter(v => v !== undefined);
+        requireThat(
+            sectionMaterials.every(v => v === material),
+            'Varying section bed materials require an explicit material raster; refusing to flatten: ' + id,
+        );
+        resolvedWaterMaterials[id] = material;
+    }
+    requireThat(equal(previewDoc.areas.map(a => a.id).sort(), loadedIds), 'Generated preview changed loaded area identities');
+    const coverage = new Map(),
+        coverageRoutes = new Set(),
+        forestFeatures = [];
     for (const base of regionDoc.areas) {
         const preview = previewDoc.areas.find(a => a.id === base.id);
         requireThat(preview, 'Generated preview dropped area: ' + base.id);
@@ -602,22 +926,73 @@ export function prepareNativeWriteback(regionDoc, generated, bindings, { roadMat
         requireThat(entry?.availability === 'loaded', 'Missing loaded source area: ' + base.id);
         const generatedRasters = preview.rasters.filter(r => r.provenance?.owner === 'procedural-generation');
         for (const raster of generatedRasters) {
-            requireThat(raster.kind === 'road-coverage', 'Generated river/water or other raster cannot be written back: ' + base.id);
-            const routeId = raster.provenance?.parentRouteId;
-            requireThat(generatedRoutes.has(routeId), 'Generated raster has no supported route report: ' + raster.id);
+            const route = routes.get(raster.provenance?.parentRouteId);
+            requireThat(generatedRoutes.has(route?.id), 'Generated raster has no supported route report: ' + raster.id);
+            validateStageRaster(raster, route, base.elevation.width, base.elevation.height, layers);
         }
-        const routeIds = new Set(generatedRasters.map(r => r.provenance.parentRouteId));
+        const originalFeatures = new Map(base.features.map(f => [f.id, f]));
+        const generatedFeatures = [];
+        for (const feature of preview.features) {
+            if (originalFeatures.has(feature.id)) {
+                requireThat(equal(originalFeatures.get(feature.id), feature), 'Preview changed original feature: ' + feature.id);
+                originalFeatures.delete(feature.id);
+                continue;
+            }
+            const route = routes.get(feature.provenance?.parentRouteId);
+            requireThat(
+                feature.provenance?.owner === 'procedural-generation' && generatedRoutes.has(route?.id) && forestKind(route.kind),
+                'Unsupported generated feature: ' + feature.id,
+            );
+            generatedFeatures.push({ areaId: base.id, feature, route });
+        }
+        requireThat(originalFeatures.size === 0, 'Preview dropped original features: ' + base.id);
+        forestFeatures.push(...generatedFeatures);
+        const routeIds = new Set([...generatedRasters.map(r => r.provenance.parentRouteId), ...generatedFeatures.map(f => f.route.id)]);
+        for (const id of routeIds)
+            if (forestKind(routes.get(id).kind)) {
+                const expected = routeReports.get(id).areas.find(a => a.areaId === base.id);
+                requireThat(
+                    expected?.samples === 0 && expected.placements === generatedFeatures.filter(f => f.route.id === id).length,
+                    'Forest placement count disagrees with report: ' + id,
+                );
+            }
+        for (const id of routeIds)
+            requireThat(
+                routeReports.get(id).areas.some(a => a.areaId === base.id),
+                'Unexpected generated area: ' + id + ' / ' + base.id,
+            );
         if (routeIds.size) {
             coverage.set(base.id, routeIds);
             for (const routeId of routeIds) coverageRoutes.add(routeId);
-        }
+        } else requireThat(equal(base, preview), 'Preview changed an area without generated coverage: ' + base.id);
     }
-    requireThat(coverage.size > 0, 'No generated road raster coverage');
+    requireThat(coverage.size > 0, 'No generated terrain coverage or forest placements');
     requireThat(
         equal([...coverageRoutes].sort(), [...generatedRoutes].sort()),
-        'Generated route report and per-area road coverage do not agree',
+        'Generated route report and per-area coverage do not agree',
     );
-    requireThat(bindings.length === coverage.size, 'Provide one exact original saved-area binding for every affected area and no extras');
+    for (const [id, item] of routeReports)
+        for (const area of item.areas)
+            requireThat(coverage.get(area.areaId)?.has(id), 'Reported route area lacks generated raster coverage: ' + id);
+    if (Array.isArray(report.affectedAreas)) {
+        requireThat(
+            equal(report.affectedAreas.map(a => a.areaId).sort(), [...coverage.keys()].sort()),
+            'Affected-area report differs from generated coverage',
+        );
+        for (const a of report.affectedAreas) {
+            requireThat(
+                Array.isArray(a.parentRouteIds) && equal([...new Set(a.parentRouteIds)].sort(), [...coverage.get(a.areaId)].sort()),
+                'Affected-area route ownership mismatch: ' + a.areaId,
+            );
+            const placements = forestFeatures.filter(f => f.areaId === a.areaId).length;
+            requireThat((a.generatedPlacements ?? 0) === placements, 'Affected-area placement count mismatch: ' + a.areaId);
+        }
+    }
+    const required = new Set([...coverage.keys(), ...forestEvidenceAreas(regionDoc, forestFeatures)]);
+    requireThat(
+        bindings.length === required.size,
+        'Provide one exact original saved-area binding for every affected and forest evidence area and no extras',
+    );
     const bindingMap = new Map();
     for (const binding of bindings) {
         requireThat(
@@ -633,29 +1008,59 @@ export function prepareNativeWriteback(regionDoc, generated, bindings, { roadMat
         bindingMap.set(binding.areaId, binding);
     }
     requireThat(
-        equal([...bindingMap.keys()].sort(), [...coverage.keys()].sort()),
+        equal([...bindingMap.keys()].sort(), [...required].sort()),
         'Saved-area source bindings do not match generated affected areas',
     );
-    const files = [];
-    const manifestAreas = [];
+    const validatedSources = new Map();
+    for (const areaId of [...required].sort()) {
+        const base = baseAreas.get(areaId);
+        const entry = index.get(areaId),
+            binding = bindingMap.get(areaId);
+        requireThat(base.source?.kind === 'landscaper-area', 'Only saved-area JSON sources are supported: ' + areaId);
+        requireThat(
+            binding.sha256 === base.source.sha256 &&
+                (binding.sha256 === region.sourceHashes[areaId] || binding.convertedSha256 === region.sourceHashes[areaId]),
+            'Original saved-area or converted bytes are stale: ' + areaId,
+        );
+        const datum = validateFrame(base, entry);
+        const source = validateSourceArea(base, entry, binding, regionDoc.layers);
+        source.text = binding.text;
+        source.binding = binding;
+        source.datum = datum;
+        validatedSources.set(areaId, source);
+        if (forestFeatures.length || [...(coverage.get(areaId) ?? [])].some(id => cliffKind(routes.get(id).kind)))
+            verifyPlacementEvidence(base, source);
+    }
+    const forestByArea = validateForestPlacements(regionDoc, forestFeatures, validatedSources, forestBlueprints);
+    const files = [],
+        manifestAreas = [];
     for (const areaId of [...coverage.keys()].sort()) {
         const base = baseAreas.get(areaId),
             preview = previewDoc.areas.find(a => a.id === areaId);
         const entry = index.get(areaId),
-            binding = bindingMap.get(areaId);
-        requireThat(base.source?.kind === 'landscaper-area', 'Only saved-area JSON sources are supported: ' + areaId);
-        requireThat(binding.sha256 === region.sourceHashes[areaId], 'Original saved-area bytes are stale: ' + areaId);
-        const datum = validateFrame(base, entry);
-        const source = validateSourceArea(base, entry, binding.text, binding.sha256, regionDoc.layers);
-        source.text = binding.text;
-        source.binding = binding;
-        source.datum = datum;
-        const patch = makeAreaPatch(base, preview, entry, source, routes, roadMaterials);
+            source = validatedSources.get(areaId);
+        const patch = makeAreaPatch(
+            base,
+            preview,
+            entry,
+            source,
+            routes,
+            roadMaterials,
+            resolvedWaterMaterials,
+            routeReports,
+            region.id,
+            forestByArea.get(areaId) ?? [],
+            layers,
+        );
         files.push({ areaId, fileName: patch.fileName, text: patch.text, sourceSha256: patch.sourceSha256 });
         const { text: _text, ...summary } = patch;
         manifestAreas.push(summary);
     }
-    requireThat(files.length > 0 && manifestAreas.some(a => a.changedSampleCount > 0), 'No changed staged outputs');
+    requireThat(new Set(files.map(f => f.fileName)).size === files.length, 'Staged native filenames collide');
+    requireThat(
+        files.length > 0 && manifestAreas.some(a => a.changedSampleCount > 0 || a.water.changed || a.forest?.generatedPlacements > 0),
+        'No changed staged outputs',
+    );
     const manifest = {
         format: 'finux-native-writeback',
         version: 1,
@@ -667,7 +1072,12 @@ export function prepareNativeWriteback(regionDoc, generated, bindings, { roadMat
         frameRule:
             'PhysicalZ = nativeZ + datum; preview elevation values are already native-local and are copied without another datum adjustment',
         roadMaterials: { ...roadMaterials },
-        waterPolicy: 'Original water definitions and metadata are preserved byte-for-byte; generated river/water writeback is rejected',
+        waterMaterials: { ...resolvedWaterMaterials },
+        forestBlueprints: JSON.parse(JSON.stringify(forestBlueprints)),
+        forestEvidenceAreaIds: [...required].filter(id => !coverage.has(id)).sort(),
+        forestPolicy: 'Native editable Things placeables with verified blueprint receipts; no native collision or impassability guarantee',
+        cliffPolicy: 'Elevation changes confined to explicit coverage; source materials unchanged',
+        waterPolicy: 'Native-local bounded generated bodies; existing water flood preserved; regenerate from immutable original sources',
         unsupportedFeatures: report.unsupportedFeatures,
         sourceSeams: region.seams ?? [],
         previewSeamConflicts: report.seamConflicts ?? [],

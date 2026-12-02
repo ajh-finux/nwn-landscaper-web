@@ -286,7 +286,7 @@ test('default native fetch retains its global receiver for detail requests', asy
     assert.equal(called, 1);
 });
 
-test('streaming corridor refuses varying section width before requesting detail', async () => {
+test('streaming corridor includes neighbouring detail for the widest section', async () => {
     const { overview } = await fixture();
     const route = overview.region.routes[0];
     route.properties.spline = {
@@ -299,7 +299,19 @@ test('streaming corridor refuses varying section width before requesting detail'
     };
     route.properties.sections = [
         { id: 'scope-section-a', startAnchorId: 'scope-a', endAnchorId: 'scope-b', properties: { width: 0.5, crown: 0.03 }, sources: [] },
-        { id: 'scope-section-b', startAnchorId: 'scope-b', endAnchorId: 'scope-c', properties: { width: 0.75, crown: 0.03 }, sources: [] },
+        { id: 'scope-section-b', startAnchorId: 'scope-b', endAnchorId: 'scope-c', properties: { width: 2.5, crown: 0.03 }, sources: [] },
     ];
-    assert.throws(() => generationScope(overview, [route], route.id), /varying section width/);
+    const scope = generationScope(overview, [route], route.id);
+    assert.deepEqual(scope.ids, ['a0', 'a1', 'a2']);
+});
+
+test('streaming forest pins verified exemplar detail outside the placement corridor', async () => {
+    const { overview } = await fixture();
+    const route = overview.region.routes[0];
+    route.kind = 'forest-edge';
+    route.properties.terrainGeneration = { version: 1, modelKey: JSON.stringify(['a5', 'tree-source']), spacing: 2 };
+    const scope = generationScope(overview, [route], route.id);
+    assert.deepEqual(scope.ids, ['a0', 'a1', 'a5']);
+    route.properties.terrainGeneration.modelKey = JSON.stringify(['a7', 'missing']);
+    assert.throws(() => generationScope(overview, [route], route.id), /source detail is unavailable/);
 });

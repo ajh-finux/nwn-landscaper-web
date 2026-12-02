@@ -4,12 +4,12 @@
 // The app's updates in the version menu (update.js): what the item says for each answer of the app, the question before an
 // install, and nothing at all in a browser.
 
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engine } from './browser.js';
 import { questions } from './stubs/ask.js';
 
-const { describeUpdate, plainNotes, initUpdate, refresh } = await import('../js/update.js');
+const { describeUpdate, plainNotes, initUpdate, refresh, RECHECK_MS } = await import('../js/update.js');
 const $ = id => document.getElementById(id);
 
 test('the item: Update to X.Y.Z when the app installs it, a link to the release when it is a .deb or a bare program', () => {
@@ -71,4 +71,21 @@ test('in the app: the item shows, asks with the notes, and only a yes installs',
     state = { state: 'none' };
     await refresh();
     assert.equal($('appUpdate').hidden, true);
+});
+
+test('with nothing to offer, the menu asks the app again later, and shows a release it found since', async () => {
+    engine.reset();
+    let state = { state: 'none' };
+    engine.routes.set('GET /api/app/update', () => [state]);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        await refresh();
+        assert.equal($('appUpdate').hidden, true);
+        state = { state: 'available', version: '0.11.0', notes: '', how: 'install', error: null };
+        mock.timers.tick(RECHECK_MS);
+    } finally {
+        mock.timers.reset();
+    }
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal($('appUpdate').children[0].textContent, 'Update to 0.11.0');
 });

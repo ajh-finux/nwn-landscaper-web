@@ -3,183 +3,246 @@
 
 # Guarded offline regional native writeback
 
-This slice writes **new staged editable saved-area JSON files**. It does not
-write native ARE/GIT, import sidecars, HAK/MOD, a workspace, an NWN module or
-a live map. It never discovers or defaults to `NWN_HOME`.
+The adapter stages **new editable saved-area JSON files**, not live maps, a
+workspace update, an ARE/GIT export, or a deployed module. It does not discover
+or default to `NWN_HOME`. It consumes the section-aware procedural generator's
+road, river, cliff and forest outputs from the same immutable source region.
+The native-import roundtrip bridge separately verifies and retains the native
+import sidecars and invokes the normal exporter in an isolated workspace.
 
-Run from the `nwn-landscaper-web` component root with Node 24:
+## Invocation
+
+Run from the `nwn-landscaper-web` component root with Node 24, after integrating
+the matching section-terrain generator:
 
 ```sh
-# First make a fresh procedural preview (source region remains unchanged).
 node procedural/regenerate.mjs region.json --out preview-r01
-
-# Exact explicit material mapping: route ID -> existing palette texture name.
-# Example road-materials.json:
-# { "road-global": "cobble" }
-
-# Stage the two original saved areas touched by road-global.
 node procedural/native-writeback.mjs region.json \
   preview-r01/preview.json preview-r01/report.json \
-  --source hv_wg_4_5=/path/to/original/hv_wg_4_5.json \
-  --source hv_wg_5_5=/path/to/original/hv_wg_5_5.json \
+  --source a=/path/to/original/a.json \
+  --source b=/path/to/original/b.json \
   --road-materials road-materials.json \
+  --water-materials water-materials.json \
+  --forest-blueprints forest-blueprints.json \
   --out /path/to/new-writeback-r01
 
-node --test tests/procedural-native-writeback.test.js
+node --test tests/procedural-native-writeback.test.js tests/procedural-native-water.test.js
 ```
 
-The example assumes the composed region contains route ID `road-global` and
-both source JSON files are the exact saved-area files used to create the
-converted documents. Replace the route ID and paths with the actual
-`region.routes[].id` and source bindings. The output parent must already exist;
-the final output directory must not exist.
+Only supply material maps for the generated routes that need them. A road map
+is route ID to exact existing palette texture. A water map is route ID to
+exact existing palette texture or JSON null (retain the original paint).
+A water route can instead declare its bedMaterial property. Forest receipt
+keys are the JSON-encoded pair [areaId, featureId], not route IDs.
+No material map is required for cliff or forest. Forest alone requires its
+explicit blueprint receipts, and may need source bindings for otherwise
+untouched exemplar and neighboring clearance areas.
 
-## Supported source and output
+The direct CLI is for exact saved-area sources with the simple equal-hash
+binding contract. For captured imports and original-placement sidecars,
+use the separately owned native-import roundtrip bridge. The bridge supplies
+canonical saved-area inputs with separate saved/converted hashes and verified
+originals evidence to the pure adapter. Never supply a raw descriptor as an
+editable save or use fabricated source hashes to bypass verification.
 
-The supported source is the editor's saved `Area.toJSON()` format: a full
-saved-area JSON object with inline base64 Float32 heights, U8 material indices,
-palette, and optional U16 blend bytes. This is the format read by
-`Area.fromJSON()` and recognized by native `editor_area::is_editor_area()`
-(`heights` is a string and `spacing` is absent). Native `/api/save` also
-accepts this saved-area JSON, but this CLI does not call that endpoint.
+## Source custody and staging
 
-For each affected loaded area, supply its exact original saved-area JSON via
-a repeated `--source AREA_ID=PATH`. The CLI hashes the exact file bytes and
-requires equality with all three recorded identities:
-`region.sourceHashes[areaId]`, `area.source.sha256`, and
-`areaIndex.sha256` / `extensions.regionSource.convertedSha256`.
-It re-reads every source after preparing the patch and refuses if a source
-changed during the operation. The pure API accepts explicit source text and
-a caller-supplied SHA; the CLI is responsible for computing and rechecking it.
+The source is the editor's saved Area.toJSON format: inline base64 Float32
+heights, U8 material indices, palette, optional U16 blend and native water
+and placement lists. It is the format recognized by Area.fromJSON and native
+editor_area::is_editor_area. Native import descriptors are not this format.
 
-The adapter reconverts each bound saved-area source with the existing
-`convertArea()` implementation and requires exact equality of the source
-native-local elevation grid and all original rasters (materials, blend,
-chasm and water), plus the palette and relevant source metadata. It also
-checks sample dimensions, 0.625 m spacing, local origin, resref/name identity,
-and the explicit manifest vertical datum/frame provenance. A source that is
-not the exact converted input is refused.
+Each bound area has a finite assigned datum, verified dimensions, local origin
+and 0.625m spacing. The adapter reconstructs source grids/rasters and relevant
+metadata through convertArea and requires exact equality. It checks the
+source saved-area name, recorded hashes, datum evidence, original coverage
+and generation receipts. It never trusts generated content as source data.
+Captured originals additionally need the exact originals projection and its
+source descriptor from the verified import bridge. The bridge must verify raw
+descriptor, saved JSON, converted JSON, originals response, raw GIT and all
+required import-sidecar byte hashes before calling the adapter. The pure
+adapter compares their supplied identities and reconstructed data; it does
+not independently read or hash those files.
 
-Output files retain the original saved-area `name.json` identity (which can differ from the region resref) plus one `writeback.json` manifest. The manifest records both names. Only
-areas containing generated road coverage are staged. The source JSON text is
-patched at the top-level `heights` and `materials` value spans only; the
-scanner rejects duplicate top-level keys. All other source bytes and fields
-remain exactly as supplied: objects, things and doors/linkage, IDs, groups,
-originals/overrides, settings, module/resref, import texture/model references,
-paint curves, authoring layers, underlay provenance, water, chasm, lighting,
-band, and unknown metadata. Unchanged Float32 height samples and U8 material
-samples are copied from the original raw bytes; only changed sample bytes are
-written. No converted feature/placement approximation is copied back over
-original objects or native records.
+The direct CLI computes SHA-256 of the input bytes, refuses symlinks,
+traversal, duplicate paths and output/source overlap, and rechecks all inputs
+before publication. The final directory must be new and its parent must
+already exist. It writes a sibling staging directory under an exclusive
+cooperating lock, then publishes the complete output set with one same-
+filesystem rename. On failure before publication the temporary directory and
+lock are removed. The parent must be owner-controlled; this is not protection
+against a hostile process with write access to it.
 
-## Terrain frame and material policy
+Only affected loaded areas are output. Original fields outside the explicitly
+changed top-level value spans remain byte-for-byte unchanged. In changed
+arrays all original records retain their content and order; the new value
+span may have different JSON whitespace. The adapter preserves original
+objects, doors, IDs/counters unrelated to generated additions, original
+overrides, groups, settings, module and resref metadata, underlay, paint
+curves, layer records, lighting, chasm and import references. It never
+replaces existing placement arrays with approximate converted features.
 
-Physical Z = native Z + the area's explicitly assigned datum. The procedural
-generator has already converted physical route elevations to target
-native-local heights. The adapter writes preview elevation values directly
-after Float32 rounding; it **does not subtract the datum a second time**.
-The manifest records each changed sample's native before/after and physical
-before/after heights, local/world XY, and owning route IDs.
+## Terrain and material contract
 
-Only generated `road-coverage` rasters are supported. Every generated road
-route must have an explicit `roadMaterials` mapping to one exact, unique
-texture name already present in each affected area's palette. No new palette
-entry, texture inference or material-name normalization is attempted. Full
-coverage influence (`1`) is required; fractional influence cannot be mapped
-losslessly to the native primary material grid. If a sample has an active
-secondary blend, changing its primary material is refused rather than
-flattening or rewriting blend ownership. Existing blend bytes are otherwise
-preserved. Conflicting overlapping road material requests are refused.
+Physical Z = native Z + the assigned area's datum. Generated elevation and
+water levels are already native-local. The adapter rounds heights and levels
+to Float32 as the native renderer does and **never subtracts the datum a
+second time**. Source seams are reported; there is no implicit seam repair.
 
-Generated river/water rasters are rejected before staging. Original water
-bodies, water levels, chasm and their rasters are reconverted and checked,
-then preserved unchanged. No water carving, water-level ownership,
-drainage, bridge or native river-surface adapter is claimed. Unsupported
-generated raster kinds are refused. A disabled or unsupported route with no
-generated raster does not itself modify a saved area.
+- Road: generated road-coverage must contain null outside and 1 inside,
+  with explicit route-to-palette material mapping. Fractional road paint and
+  conflicting overlapping material assignments are refused.
+- River: generated water is a native-local level raster (null for no water).
+  The companion water-bed-coverage raster contains 1 inside the accepted
+  bed and null outside, including covered but unchanged or dry samples.
+  Its count must agree with the generation report. Width, depth and flow
+  decisions come from the generator's output, not recomputed hydrology.
+  Legacy wet-only rasters are accepted if the wet count accounts for the
+  entire reported footprint; a legacy constant-width river can reconstruct
+  its coverage with count verification. Variable-width dry beds require the
+  explicit typed mask. The adapter does not invent a lake or coastline
+  generator: those kinds require valid produced level/coverage evidence.
+- Cliff: generated cliff-coverage contains null outside, its exact layer
+  weight inside. Native-local elevation changes are bounded by the configured
+  raise profile and confined to that mask. Materials/blend are not repainted.
+  Cliff changes beneath original point/outline placements or overlapping
+  generated height ownership are refused.
+- Forest: generated local Point features with parent route, section and
+  model-source provenance are validated against the exact source exemplar,
+  stable world lattice, original placement clearance and affected-area
+  reports. Forest alone changes no elevation, material, blend or water.
 
-Unconverted placeholders elsewhere do not block a route wholly inside loaded,
-assigned-datum areas. Affected areas must be loaded and have a finite,
-provisional manifest datum; unknown/contradictory datums are refused. Source
-seam diagnostics are retained in the manifest. Existing 21–22 m seam
-differences are not smoothed or changed outside the road corridor.
+A water bed mapping paints its covered dry and wet samples. Null explicitly
+retains source paint. A requested water-bed texture must be an exact existing
+palette entry; varying per-section bed materials require an explicit material
+raster and are currently refused. Active blend or existing owned paint
+samples cannot be silently replaced. Palette extension belongs to the
+verified import bridge before generation and staging.
 
-## Refusal conditions
+Mixed overlapping water/road/cliff footprints, original chasm or water
+intersections, incompatible overlapping water courses and forest positions on
+generated terrain are refused. There is no supported bridge-policy or
+regional hydrology solver. Existing source water must retain its exact
+individual flood coverage on the changed terrain; refusal is preferable to
+silently enlarging or draining it.
 
-The adapter refuses, before creating an output directory, when any of these
-apply:
+## Native water
 
-- missing/extra/duplicate source bindings, stale source SHA or source changed
-  during preparation;
-- native import descriptor instead of saved-area JSON, missing original
-  sidecar custody, or approximate overview data;
-- unassigned or contradictory datum/frame, FX_WORLD_Z0 disagreement, invalid
-  native-local sample, non-finite value, or changed source grid/raster;
-- wrong resref/name, dimensions, sample count, 0.625 m spacing, origin,
-  palette, material grid, blend grid or converted-source identity;
-- generated route other than road, generated water/river raster, unsupported
-  generated raster, incomplete route coverage, or elevation changes outside
-  explicit road coverage;
-- missing/ambiguous palette texture, palette entry not already present,
-  fractional road influence, conflicting material assignments, or active
-  blend ownership at a material sample;
-- unsafe path component, symlink input/parent, source/output overlap, or
-  pre-existing output directory.
+The adapter stages the canonical native records {id,i,j,level,bounds} and
+proceduralWater ownership (regionId, areaId, routeId, sourceSha256, version).
+The bounds are inclusive native sample indices. Equal Float32 surface
+samples are represented by bounded row runs, combined vertically only when
+the horizontal interval and exact level match. Sloping flow is not flattened.
+Original water records remain first; legacy missing water IDs are assigned
+using the native editor's identity convention before additions.
 
-The CLI requires explicit input paths and `--out`. It writes a sibling
-temporary directory with exclusive files and restrictive permissions, then
-publishes the complete set with one same-filesystem directory rename. A
-sibling lock serializes cooperating invocations. The output parent must be
-owner-controlled; this is not protection against a concurrent hostile process
-with write access to that parent. A failed pre-publication operation removes
-its temporary directory and lock.
+Sparse four-connected flood verification uses shared generation-stamped
+scratch arrays and a bounded count of actual visited candidates. It checks
+each original body's exact old/new flood membership and compares the
+generated Float32 surface sample-by-sample. This replaces the prior
+full-grid-per-body work estimate; 198 original bodies and 1,022 distinct
+generated patches are covered by the 513 x 513 (32 x 32 tile) test. It is
+not a promise of arbitrary-size runtime performance: the native engine and
+editor still have their own flood costs. Excessive actual flood work or body
+count is refused. Dry beds can have zero additional water bodies while
+retaining explicit bed height and material changes.
 
-## Bounds
+## Native forest
 
-The adapter accepts at most 1,048,576 samples per area (the existing procedural-model grid limit), 64 MiB per original saved-area source, and 128 MiB per region, preview, report, material-map or staged JSON file. It validates and holds source bytes, converted grids, preview rasters and staged text in memory; it is not a streaming or all-region native exporter.
+The generator's non-baked placement intent is not by itself a native
+placeable. The observed native export of Area.objects with baked:false
+produced no native placeables on reimport. Therefore generated forest is
+materialized in Area.things, not objects. Each addition has a fresh numeric
+ID from nextThingId, kind:placeable, the verified blueprint resref, local
+x/y/z, radian bearing, a stable area/id-based tag, and fields Static:0 and
+Useable:1. The counter is advanced monotonically. Original objects, things
+and their IDs are preserved. No scale or Appearance instance override is
+invented: native Things require unit scale and the exact verified blueprint
+appearance. Blocking intent remains in ownership metadata, not a guarantee
+of impassable native collision or walkmesh.
 
-## Manifest
+Exemplars may be saved object model/appearance evidence, a saved Thing with
+an explicit blueprint, or a captured imported original with its actual
+TemplateResRef and preview appearance in the imported hak/TLK context.
+For an original or Thing, the selected blueprint must match its existing
+resref. An instance's actual appearance can differ from its UTP, so the
+target blueprint's actual appearance/model must be checked independently.
+Model-only exemplars need explicit mapping, never a guessed blueprint.
 
-`writeback.json` records the region and converted-source hashes, grid hash,
-generation revision, frame rule, exact route-to-palette mapping, original seam
-diagnostics, unsupported generator features, and per-area source/output hashes.
-Each changed elevation sample includes linear index, local/world XY, native
-and physical before/after heights, and route IDs. Each changed material sample
-includes index, local/world XY, old/new palette indices and names, and route
-IDs. Water is explicitly marked unchanged, with zero generated water samples.
+For each exemplar key, the verified target receipt has the following shape
+(the values below are schematic, not a usable receipt):
 
-## Explicit limitations and custody required for future expansion
+```text
+"[areaId,featureId] encoded as JSON": {
+  version: 1,
+  sourceSha256: <bound converted source hash>,
+  model: <verified model>,
+  appearance: <verified placeables.2da row>,
+  blueprint: <verified UTP resref>,
+  evidence: {
+    target: <target context identity>,
+    blueprint: {resref, source},
+    blueprintModel: {resref, kind: "placeable", model},
+    placeable: {model, row, source},
+    blueprintAppearance: <actual UTP appearance row>,
+    blueprintSha256: <actual UTP byte hash>
+  }
+}
+```
 
-- This slice supports saved-area JSON, not a raw native import descriptor.
-  `convert.mjs` can normalize a descriptor and hash its height/material/blend
-  sibling grids, but that is not complete custody of the import set. A safe
-  native-descriptor adapter additionally needs a verified immutable inventory
-  and hashes for the complete per-area `.import` sidecar (original ARE/GIT,
-  source image/texture/model references and any other required native files),
-  plus the matching source descriptor identity. Until that is available,
-  `landscaper-native-import` sources are refused.
-- Existing import references and underlay provenance in saved-area JSON are
-  preserved byte-for-byte, but the referenced `.import` directory and
-  underlay image files are not copied. Keep those original assets available
-  in the workspace when reopening the staged area; the staged directory alone
-  is not a self-contained asset package.
-- The exact `originals` override record is preserved. External originals
-  source files and original native object placements are not rewritten.
-- Generated water, secondary-blend authoring, palette extension, new placeables,
-  GFF editing, export settings, module resrefs, and native export are out of
-  scope.
-- The staged file is editable saved-area JSON, **not a native ARE/GIT export
-  and not a deployed NWN module**. The coordinator must run Node 24/Biome tests,
-  reopen the staged areas in an isolated editor profile, and verify native
-  engine import/export before any later integration decision.
+The blueprint search and blueprint-model resolution, actual UTP resource,
+and placeable catalog must refer to the same verified target context.
+The offline adapter checks the receipt's internal consistency and binding;
+it does not perform those live lookups. No generated native collision
+certification follows from matching a blueprint, model and appearance.
+The coordinator must run the normal engine export and reimport before
+accepting native placement/pathfinding behavior.
 
-## Pure API
+The generated proceduralForest record retains region/source identity,
+feature and route/section identity, exemplar and blueprint evidence and
+blocking intent. The manifest's forest.identityMap records featureId,
+nativeThingId, tag, routeId and sourceSha256. Source ownership checks
+reject reusing staged generated records as the immutable original.
 
-`prepareNativeWriteback(regionDoc, generated, bindings, {roadMaterials})`
-returns `{files, manifest}` without filesystem access or mutation. Each
-binding is `{areaId, path, text, sha256, byteLength?}`; SHA-256 must cover
-the exact UTF-8 saved-area file bytes. `roadMaterials` maps each generated
-road route ID to an existing palette texture name. The CLI computes and
-rechecks binding hashes, adds output hashes/byte counts, and publishes the
-result. This helper is Node-side source logic; no viewer, editor, or native
-engine behavior is changed.
+## Repetition, reset and limits
+
+Regeneration is from the same immutable original sources into a different
+new output directory. Identical inputs give deterministic bytes and generated
+IDs. Reset means discard the previous staged result and regenerate from the
+original with the changed routes; it is not allocator rewind or in-place
+replacement of an edited native area. Do not use a previous output as a new
+base. No original/source file is ever overwritten.
+
+The adapter accepts full-detail areas within the original 3–32 tile dimension
+guard and 1,048,576 sample grid ceiling. The direct CLI allows 64 MiB per
+source and 128 MiB per region, preview, report, mapping or staged file.
+Water is bounded by 65,535 body records and 32 million visited flood
+candidates; forest by 8,192 generated placements and 32 million clearance
+work units. These are adapter validation bounds, not native engine guarantees.
+Original import and underlay references require their separately retained
+sidecars. The output set alone is not a self-contained asset package.
+Native export, reimport, collision, blending, arbitrary palette extension,
+unconfigured terrain kinds and live module changes are outside this adapter.
+
+## Pure API and manifest
+
+`prepareNativeWriteback(regionDoc, {document, report}, bindings,
+{roadMaterials, waterMaterials, forestBlueprints})` returns
+`{files, manifest}` with no file access or mutation. Each saved binding
+contains areaId, path, text, sha256 and optional byteLength. The bridge can
+also provide convertedSha256 (distinct from the saved hash), originals,
+originalsText and originalsSource ({path, sha256}). Every supplied hash must
+have been verified against the actual bytes by the custody reader.
+
+The manifest contains the source and converted identities, exact material and
+blueprint maps, input/output hashes (CLI), datum rule, affected area receipts,
+source seams, unsupported generator diagnostics, changed elevation and
+material samples, water summaries, cliff coverage and forest identity maps.
+The original SHA remains the basis of generated ownership. The full native
+import receipt, including raw GIT and sidecars, is maintained by the import
+bridge, not by a second export store.
+
+`prepareNativeWater` and the native forest helpers are pure adapter
+components; the integrated writeback path should be used for the complete
+preflight and atomic staging. The native import bridge consumes the same
+adapter rather than creating a separate materialization implementation.

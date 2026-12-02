@@ -261,6 +261,23 @@ export const TOOLS = {
             return editing(ctx, cmd);
         },
     },
+    fill_shape: {
+        title: 'Fill a shape with paint',
+        description:
+            'Paints the ground inside the outline `points` (at least 3 corners, closed back to the first), as the Paint tool’s ' +
+            'Fill a shape does: `texture`, fading in over `fade` metres inside the outline (0, the default, is a hard edge). ' +
+            'Past the area’s edge it paints the scenery band too.',
+        input: {
+            points: z.array(point).min(3).max(LIMITS.points),
+            texture,
+            fade: z.number().min(0).max(50).optional().describe('Metres the paint fades in from the outline (default 0)'),
+        },
+        async run(ctx, { points, texture: t, fade = 0 }) {
+            const a = areaOf(ctx);
+            onArea(a, points, a.band?.offset ?? 0);
+            return editing(ctx, { type: 'shapePaint', points, texture: t, fade });
+        },
+    },
     room: {
         title: 'Cut a room',
         description: 'In a cave or an interior: the room a drag from `from` to `to` cuts out of the rock, its floor painted `texture`.',

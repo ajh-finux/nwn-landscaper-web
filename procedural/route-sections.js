@@ -26,8 +26,8 @@ function sectionId(routeId, index) {
 function routeAttributes(route) {
     const p = { width: route.width };
     for (const key of attrs.slice(1)) if (route.properties?.[key] !== undefined) p[key] = clone(route.properties[key]);
-    if (route.kind === 'river' && p.depth === undefined) p.depth = 1;
-    if (route.kind === 'road' && p.crown === undefined) p.crown = 0.03;
+    if (route.kind === 'river' && p.depth === undefined) p.depth = route.properties?.depthM ?? 1;
+    if (route.kind === 'road' && p.crown === undefined) p.crown = route.properties?.crownM ?? 0.03;
     return p;
 }
 function sourceRecord(route) {
@@ -491,6 +491,15 @@ function orient(route, reverse) {
 export function describeJoin(routeA, routeB, options = {}) {
     fail(routeA && routeB && routeA.id !== routeB.id, 'Choose two different routes');
     fail(routeA.kind === routeB.kind, 'Only routes of the same kind can be joined');
+    fail(
+        !routeA.properties?.terrainGeneration?.filled && !routeB.properties?.terrainGeneration?.filled,
+        'Unfill closed terrain outlines before joining',
+    );
+    if (['forest-edge', 'cliff'].includes(routeA.kind))
+        fail(
+            JSON.stringify(routeA.properties?.terrainGeneration ?? null) === JSON.stringify(routeB.properties?.terrainGeneration ?? null),
+            'Align forest/cliff generation configuration before joining',
+        );
     fail(routeA.enabled === routeB.enabled, 'Align preview enabled/disabled state before joining routes');
     const aEnd = options.aEnd ?? 'end',
         bEnd = options.bEnd ?? 'start';
@@ -662,6 +671,7 @@ function clipSections(route, splitIndex, prefix) {
 }
 
 function splitAtIndex(route, index, secondId) {
+    fail(!route.properties?.terrainGeneration?.filled, 'Unfill closed terrain outlines before splitting');
     const next = canonicalRoute(route),
         anchors = next.properties.spline.anchors;
     fail(Number.isInteger(index) && index > 0 && index < anchors.length - 1, 'Split requires an interior anchor');
@@ -718,13 +728,17 @@ export function splitRouteAtPoint(route, worldXY, secondId) {
 export function assertTerrainSectionsSupported(route) {
     const sections = routeSections(route);
     if (route.properties?.sections === undefined) return true;
-    const base = routeAttributes(route);
     const supported =
-        route.kind === 'river' ? new Set(['width', 'depth']) : route.kind === 'road' ? new Set(['width', 'crown']) : new Set();
+        route.kind === 'river'
+            ? new Set(['width', 'depth'])
+            : route.kind === 'road'
+              ? new Set(['width', 'crown'])
+              : route.kind === 'forest-edge' || route.kind === 'cliff'
+                ? new Set(['width', 'falloff', 'height', 'density', 'side', 'blocking'])
+                : new Set();
     for (const section of sections) {
-        for (const [key, value] of Object.entries(section.properties)) {
+        for (const key of Object.keys(section.properties)) {
             fail(supported.has(key), 'Terrain preview does not support section property "' + key + '"; route retained for authoring');
-            fail(value === base[key], 'Terrain preview does not yet support varying section ' + key + '; route retained for authoring');
         }
     }
     return true;

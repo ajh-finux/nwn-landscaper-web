@@ -10,9 +10,8 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area, toBase64 } = await import('../js/area.js');
-const { applyCommand, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, recordChanges, COMMAND_TYPES } = await import(
-    '../js/commands.js'
-);
+const { applyCommand, pickWeighted, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, recordChanges, COMMAND_TYPES } =
+    await import('../js/commands.js');
 const { editsFor, edit, editLive, editLog, finishEdit, replayEdits } = await import('../js/edits.js');
 
 /** An area as a save opens it, made once (`start`: Area.create's) and the same each time after. */
@@ -76,6 +75,126 @@ test('a paint stroke paints its texture, a mix its textures, and a stroke past t
     assert.ok(['sand', 'rock'].includes(a.textureAt(20, 30)));
 });
 
+const square = (x0, y0, x1, y1) => [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+];
+const sandRock = {
+    textures: [
+        { id: 'sand', weight: 1 },
+        { id: 'rock', weight: 1 },
+    ],
+    patch: 3,
+    soft: true,
+    seed: 5,
+};
+/** Each sample's [paint, blend] inside rectangle (x0..x1, y0..y1), metres. */
+const paintIn = (a, x0, y0, x1, y1) => {
+    const out = [];
+    for (let j = Math.ceil(y0 / 0.625); j <= Math.floor(y1 / 0.625); j++)
+        for (let i = Math.ceil(x0 / 0.625); i <= Math.floor(x1 / 0.625); i++) out.push([a.materials[j * a.nx + i], a.blend[j * a.nx + i]]);
+    return out;
+};
+
+test('a shape paints inside its outline and nothing outside it, the same each time, one undo step', () => {
+    const a = flat();
+    const before = json(a);
+    const tri = [
+        { x: 5, y: 5 },
+        { x: 30, y: 8 },
+        { x: 12, y: 30 },
+    ];
+    const r = applyCommand(a, { type: 'shapePaint', points: tri, texture: 'dirt', fade: 0 });
+    assert.ok(r.rect);
+    assert.equal(r.band, false, 'inside the area: the band is left alone');
+    assert.equal(a.textureAt(14, 12), 'dirt', 'inside');
+    for (const [x, y] of [
+        [3, 3],
+        [30, 25],
+        [2, 30],
+        [38, 38],
+    ])
+        assert.notEqual(a.textureAt(x, y), 'dirt', `outside at ${x}, ${y}`);
+    assert.equal(a.undoStack.length, 1);
+    const b = flat();
+    applyCommand(b, { type: 'shapePaint', points: tri, texture: 'dirt', fade: 0 });
+    assert.equal(json(b), json(a), 'the same shape paints the same');
+    a.undo();
+    assert.equal(json(a), before, 'undone');
+    a.redo();
+    assert.equal(json(a), json(b), 'redone');
+});
+
+test("a shape's soft edge fades in from its outline; a hard one doesn't", () => {
+    const a = flat();
+    applyCommand(a, { type: 'shapePaint', points: square(5, 5, 35, 35), texture: 'dirt', fade: 4 });
+    const dirt = a.materialIndex('dirt');
+    // A sample's share of dirt: all of it as its paint with no weight or pinned, else its share of the two.
+    const share = (x, y) => {
+        const k = Math.round(y / 0.625) * a.nx + Math.round(x / 0.625),
+            m = a.materials[k],
+            v = a.blend[k],
+            w = (v >>> 8) / 255,
+            s = v & 255;
+        if (!w || s === m) return m === dirt ? 1 : 0;
+        return (m === dirt ? 1 - w : 0) + (s === dirt ? w : 0);
+    };
+    assert.equal(share(20, 20), 1, 'the middle wholly');
+    assert.equal(share(20, 10), 1, 'past the fade');
+    const near = share(20, 5.625),
+        mid = share(20, 6.875),
+        far = share(20, 8.125);
+    assert.ok(near < mid && mid < far && far < 1, `fades in: ${near}, ${mid}, ${far}`);
+    assert.equal(share(20, 4.375), 0, 'outside');
+    const h = flat();
+    applyCommand(h, { type: 'shapePaint', points: square(5, 5, 35, 35), texture: 'dirt', fade: 0 });
+    assert.equal(h.textureAt(20, 5.625), 'dirt', 'hard: the edge sample wholly');
+});
+
+test('a shape paints a mix in its patches, the same for the same seed, and runs on into the band past the edge', () => {
+    const a = flat(),
+        b = flat();
+    const cmd = { type: 'shapePaint', points: square(-10, 10, 25, 30), mix: sandRock, fade: 2 };
+    const r = applyCommand(a, cmd);
+    applyCommand(b, cmd);
+    assert.equal(json(a), json(b), 'the same seed, the same patches');
+    assert.equal(r.band, true, 'the band past the west edge');
+    const inside = paintIn(a, 3, 13, 22, 27).map(([m]) => a.palette[m]);
+    assert.ok(inside.includes('sand') && inside.includes('rock'), 'both textures');
+    assert.ok(
+        inside.every(t => t === 'sand' || t === 'rock'),
+        'nothing else inside',
+    );
+    const o = a.band.offset / 0.625;
+    const bandInside = [];
+    for (let j = Math.ceil(13 / 0.625); j <= Math.floor(27 / 0.625); j++)
+        for (let i = Math.ceil(-8 / 0.625); i < 0; i++) bandInside.push(a.palette[a.band.materials[(j + o) * a.band.nx + i + o]]);
+    assert.ok(
+        bandInside.every(t => t === 'sand' || t === 'rock'),
+        'the band inside the shape',
+    );
+    const c = flat();
+    applyCommand(c, { ...cmd, mix: { ...sandRock, seed: 6 } });
+    assert.notEqual(json(c), json(a), 'another seed, other patches');
+    a.undo();
+    assert.equal(json(a), json(flat()), 'undone, the band too');
+});
+
+test('a shape of fewer than three points is refused', () => {
+    assert.throws(() =>
+        applyCommand(flat(), {
+            type: 'shapePaint',
+            points: [
+                { x: 1, y: 1 },
+                { x: 5, y: 5 },
+            ],
+            texture: 'dirt',
+        }),
+    );
+});
+
 test('dig cuts a cave down to its floor; a chasm opens and fills in; light paints tiles', () => {
     const c = cave();
     applyCommand(c, stroke('dig', line(15, 25, 20), { texture: 'dirt', flattenTo: 0 }));
@@ -89,6 +208,61 @@ test('dig cuts a cave down to its floor; a chasm opens and fills in; light paint
     const r = applyCommand(a, stroke('light', [{ x: 15, y: 15 }], { pair: [17, 2] }));
     assert.ok(r.changed);
     assert.deepEqual(a.lightAt(1, 1), [17, 2]);
+});
+
+test("a scatter mix picks by each model's share, and evenly for a stroke made before shares", () => {
+    const even = [{ model: 'a' }, { model: 'b' }, { model: 'c' }, { model: 'd' }];
+    for (const r of [0, 0.1, 0.3, 0.5, 0.74, 0.99]) assert.equal(pickWeighted(even, r), even[Math.floor(r * 4)]);
+    const mix = [
+        { model: 'willow', share: 5 },
+        { model: 'birch', share: 20 },
+        { model: 'oak', share: 0 },
+    ];
+    const counts = { willow: 0, birch: 0, oak: 0 };
+    for (let k = 0; k < 1000; k++) counts[pickWeighted(mix, (k + 0.5) / 1000).model]++;
+    assert.deepEqual(counts, { willow: 200, birch: 800, oak: 0 });
+    assert.equal(pickWeighted(mix, 0.999999).model, 'birch');
+    assert.equal(
+        pickWeighted(
+            [
+                { model: 'a', share: 0 },
+                { model: 'b', share: 0 },
+            ],
+            0.7,
+        ).model,
+        'b',
+        'all at 0: evenly',
+    );
+    assert.equal(pickWeighted([{ model: 'a', share: 3 }, { model: 'b' }], 0.8).model, 'b', 'no share counts 1');
+});
+
+test('a scatter stroke with shares places by them, the same for the same seed', () => {
+    const base = { min: [-0.2, -0.2], max: [0.2, 0.2] };
+    const models = [
+        { model: 'willow', appearance: 1, base, share: 1 },
+        { model: 'birch', appearance: 2, base, share: 9 },
+    ];
+    const pts = [];
+    for (let y = 5; y <= 35; y += 3) pts.push(...line(5, 35, y, 12));
+    const cmd = stroke('scatter', pts, {
+        erase: false,
+        seed: 3,
+        density: 40,
+        min: 1,
+        max: 1,
+        steep: false,
+        solid: true,
+        models,
+        radius: 6,
+    });
+    const a = flat(),
+        b = flat();
+    applyCommand(a, cmd);
+    applyCommand(b, cmd);
+    assert.deepEqual(a.objects, b.objects);
+    const birch = a.objects.filter(o => o.model === 'birch').length;
+    assert.ok(a.objects.length > 50, `${a.objects.length} placed`);
+    assert.ok(birch / a.objects.length > 0.8, `${birch} of ${a.objects.length} are birch`);
 });
 
 test('scatter places the same objects for the same seed, on their ground, and Shift erases them', () => {
@@ -434,6 +608,7 @@ test('every command type is covered here', () => {
         new Set(COMMAND_TYPES),
         new Set([
             'stroke',
+            'shapePaint',
             'chasmEdge',
             'room',
             'ramp',
@@ -455,4 +630,53 @@ test('every command type is covered here', () => {
             'redo',
         ]),
     );
+});
+
+test('immediate polygon fill relinquishes paint ownership without deleting saved curves', () => {
+    const a = flat();
+    const x = 10,
+        y = 10,
+        k = Math.round(y / 0.625) * a.nx + Math.round(x / 0.625);
+    const texture = a.palette[a.materials[k]];
+    a.paintCurves = [{ id: 'saved-outline', points: [{ x, y }], runs: [[k, 1, 0]] }];
+    const before = structuredClone(a.paintCurves);
+    applyCommand(a, {
+        type: 'shapePaint',
+        points: [
+            { x: 8, y: 8 },
+            { x: 12, y: 8 },
+            { x: 12, y: 12 },
+            { x: 8, y: 12 },
+        ],
+        texture,
+    });
+    assert.equal(a.paintCurves.length, 1);
+    assert.equal(a.paintCurves[0].id, 'saved-outline');
+    assert.deepEqual(a.paintCurves[0].runs, [[k, 1, -1]]);
+    a.undo();
+    assert.deepEqual(a.paintCurves, before);
+});
+
+test('invalid immediate polygon is rejected before changing history or palette', () => {
+    const a = flat(),
+        before = json(a),
+        steps = a.undoStack.length;
+    const c = {
+        type: 'shapePaint',
+        points: [
+            { x: 2, y: 2 },
+            { x: 4, y: 2 },
+            { x: 4, y: 4 },
+        ],
+        texture: 'grass',
+    };
+    for (const bad of [
+        { ...c, fade: -1 },
+        { ...c, points: [{ x: 2, y: 2 }] },
+        { ...c, points: Array(129).fill(c.points[0]) },
+    ]) {
+        assert.throws(() => applyCommand(a, bad));
+        assert.equal(json(a), before);
+        assert.equal(a.undoStack.length, steps);
+    }
 });

@@ -4,6 +4,7 @@ import { validateDocument } from '../procedural/model.js';
 import { datumWarnings, placementBounds } from './region-editor.js';
 import { sampleRoute } from '../procedural/route-spline.js';
 import { assertTerrainSectionsSupported } from '../procedural/route-sections.js';
+import { routeReach, supportsGeneration, filledRoute, terrainSegments } from '../procedural/terrain-sections.js';
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_PIN_BYTES = 128 * 1024 * 1024;
@@ -304,7 +305,7 @@ function segmentInterval(p, q, b, pad = 0) {
     }
     return [lo, hi];
 }
-const radius = route => route.width / 2 + (route.properties?.spline ? 0.025 : 0) + 1e-7;
+const radius = route => (filledRoute(route) ? 0 : routeReach(route)) + (route.properties?.spline ? 0.025 : 0) + 1e-7;
 
 function routeBounds(points, pad) {
     const b = { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity };
@@ -325,6 +326,7 @@ export function corridorAreas(doc, route, points = sampleRoute(route)) {
     return doc.region.areaIndex.filter(e => {
         const b = placementBounds(e);
         if (!overlaps(bounds, b)) return false;
+        if (filledRoute(route)) return true;
         for (let i = 1; i < points.length; i++) if (segmentInterval(points[i - 1], points[i], b, pad)) return true;
         return false;
     });
@@ -372,17 +374,36 @@ function coversCenterline(points, entries) {
 export function generationScope(doc, routes, selectedId) {
     const active = routes.filter(r => {
         const l = doc.layers.find(l => l.id === r.layerId);
-        return r.enabled && l?.visible && l.weight > 0;
+        return supportsGeneration(r) && r.enabled && l?.visible && l.weight > 0;
     });
     fail(active.length <= 4096, 'Regional route scope exceeds route limit');
     const route = active.find(r => r.id === selectedId);
-    fail(route, 'Select an enabled road or river for regional preview');
+    fail(route, 'Select an enabled road, river or configured terrain feature for regional preview');
     assertTerrainSectionsSupported(route);
-    const points = sampleRoute(route),
+    const course = terrainSegments(route);
+    const points = [course[0].a, ...course.map(s => s.b)],
         pad = radius(route),
         bounds = routeBounds(points, pad);
     const entries = corridorAreas(doc, route, points),
         ids = new Set(entries.map(e => e.areaId));
+    if (route.kind === 'forest-edge') {
+        let modelKey;
+        try {
+            modelKey = JSON.parse(route.properties.terrainGeneration.modelKey);
+        } catch {
+            throw new Error('Choose a verified source placeable model before preview');
+        }
+        fail(
+            Array.isArray(modelKey) && modelKey.length === 2 && modelKey.every(x => typeof x === 'string'),
+            'Invalid forest model source identity',
+        );
+        const exemplar = doc.region.areaIndex.find(e => e.areaId === modelKey[0]);
+        fail(exemplar?.availability === 'loaded' && exemplar.placement.z !== null, 'Forest model source detail is unavailable');
+        if (!ids.has(exemplar.areaId)) {
+            entries.push(exemplar);
+            ids.add(exemplar.areaId);
+        }
+    }
     fail(entries.length > 0 && entries.length <= MAX_PIN_AREAS, 'Selected route has no indexed corridor or exceeds 16-area preview limit');
     for (const e of entries)
         fail(e.availability === 'loaded' && e.placement.z !== null, 'Missing original terrain or assigned datum: ' + e.areaId);
@@ -395,11 +416,13 @@ export function generationScope(doc, routes, selectedId) {
     const segments = points.slice(1).map((q, i) => [points[i], q, routeBounds([points[i], q], pad)]);
     for (const other of active) {
         if (other.id === selectedId) continue;
-        const coords = sampleRoute(other),
+        const otherCourse = terrainSegments(other);
+        const coords = [otherCourse[0].a, ...otherCourse.map(s => s.b)],
             otherPad = radius(other);
         sampledVertices += coords.length;
         fail(sampledVertices <= 262144, 'Regional route comparison exceeds sample limit');
         if (!overlaps(bounds, routeBounds(coords, otherPad))) continue;
+        fail(!filledRoute(route) && !filledRoute(other), 'Cannot isolate selected filled route: overlapping bounds');
         const others = coords.slice(1).map((q, i) => [coords[i], q, routeBounds([coords[i], q], otherPad)]);
         for (const [a, b, ab] of segments) {
             for (const [c, d, cd] of others) {

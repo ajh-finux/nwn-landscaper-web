@@ -11,6 +11,7 @@ import { prepareRoadConversion } from './road-conversion.js';
 import { TILE, setWalkTop } from './area.js';
 import { preparePull } from './reshape.js';
 import { StrokePaint } from './blend.js';
+import { pickWeighted } from './commands.js';
 const clone = x => structuredClone(x);
 export function number(x, lo, hi, label) {
     if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${label}: expected ${lo} to ${hi}`);
@@ -115,6 +116,7 @@ function fields(a, raw, kind) {
     return o;
 }
 export function prepareEdit(doc, c) {
+    if (c.type === 'shapePaint') throw new Error('Immediate polygon fill is local-only; use Draw Shape in a shared session');
     const a = doc.area;
     if (c.type === 'brush' && ['delete', 'repaint'].includes(c.curve?.action)) {
         if (
@@ -253,7 +255,11 @@ export function prepareEdit(doc, c) {
         number(c.minScale, 0.1, 5, 'minimum scale');
         number(c.maxScale, c.minScale, 5, 'maximum scale');
         if (!Array.isArray(c.models) || !c.models.length || c.models.length > 32) throw new Error('scatter needs 1–32 models');
-        const mix = c.models.map(o => fields(a, o, 'object'));
+        const mix = c.models.map(raw => {
+            const { share, ...properties } = data(raw, 'scatter model');
+            const model = fields(a, properties, 'object');
+            return share === undefined ? model : { ...model, share: number(share, 0, 1000, 'scatter share') };
+        });
         if (mix.some(o => !o.model)) throw new Error('scatter model required');
         let seed = c.seed >>> 0;
         const random = () => {
@@ -270,7 +276,8 @@ export function prepareEdit(doc, c) {
             if ([...a.objects, ...added].some(o => Math.hypot(o.x - x, o.y - y) < c.spacing)) continue;
             const sample = a.sampleAt(x, y);
             if (c.avoidSteep !== false && (!a.walkable(sample.i, sample.j) || a.depth(sample.i, sample.j) > 0)) continue;
-            const model = mix[Math.floor(random() * mix.length)];
+            const model = { ...pickWeighted(mix, random()) };
+            delete model.share;
             added.push({
                 ...model,
                 x,

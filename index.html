@@ -51,6 +51,7 @@
         <div class="menu" id="menuFile">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">File</button>
             <div class="menu-list" hidden>
+                <p class="menu-note" data-stay>Every change saves itself a moment after you make it (Ctrl+S or ⌘S saves at once).</p>
                 <button type="button" class="menu-item" id="btnNew" title="New area (N)"><span class="icon" data-icon="newArea"></span><span>New area</span><kbd>N</kbd></button>
                 <button type="button" class="menu-item" id="btnOpen" title="Open another area (O)"><span class="icon" data-icon="open"></span><span>Open…</span><kbd>O</kbd></button>
                 <button type="button" class="menu-item" id="btnModuleOverview"><span>Module overview…</span></button>
@@ -66,6 +67,9 @@
                 <button type="button" class="menu-item" id="btnDownloadArea" hidden title="Save the area open as a file on your computer: the browser's storage is no backup"><span>Download area</span></button>
                 <button type="button" class="menu-item" id="btnOpenFile" hidden title="Open an area from a file you downloaded"><span>Open area from a file…</span></button>
                 <input type="file" id="areaFile" accept=".json,application/json" hidden>
+                <button type="button" class="menu-item" id="btnSaveFile" hidden title="Save the area open as a file with its textures, to open on the Forge or another Landscaper"><span>Save area file</span></button>
+                <button type="button" class="menu-item" id="btnOpenAreaFile" hidden title="Open an area saved as a file, from the Landscaper on your computer or the Forge"><span>Open area file…</span></button>
+                <input type="file" id="areaFileIn" accept=".lsarea,.json,.zip" hidden>
                 <hr class="menu-sep" id="sepFile" hidden>
                 <button type="button" class="menu-item" id="btnActivity" hidden title="Who searched, imported and exported what (admins)"><span>Activity (admins)</span></button>
             </div>
@@ -136,14 +140,15 @@
                 <button type="button" class="menu-item" id="btnPublish" hidden title="Send your last export to the team for review as pull requests (or, where there is no review service, build a package of its files to download)"><span>Publish to the team…</span></button>
             </div>
         </div>
-        <div class="menu menu-right" id="menuHelp" hidden>
+        <div class="menu menu-right" id="menuHelp">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Help</button>
             <div class="menu-list" hidden>
                 <a class="menu-item" href="https://landscaper.layonara.com/" target="_blank" rel="noopener">Handbook</a>
                 <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
-                <hr class="menu-sep" id="sepHelp">
-                <button type="button" class="menu-item" id="helpData" title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
-                <button type="button" class="menu-item" id="helpLog" title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
+                <a class="menu-item" id="helpReport" href="https://landscaper.layonara.com/report/" target="_blank" rel="noopener" title="Tell us what went wrong: the handbook's report page opens with a draft, which you check before it becomes a public issue">Report a problem…</a>
+                <hr class="menu-sep" id="sepHelp" hidden>
+                <button type="button" class="menu-item" id="helpData" hidden title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
+                <button type="button" class="menu-item" id="helpLog" hidden title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
             </div>
         </div>
     </header>
@@ -297,6 +302,8 @@
                 <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
             <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>
                 <input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25"></div>
+            <p class="note" id="scatterSharesNote" hidden>Each model's share: how often it is picked against the others. 5 and 20 make one in five and four in five.</p>
+            <div id="scatterShares" class="shares" hidden></div>
             <label class="check"><input type="checkbox" id="scatterSolid" checked> Blocks walking</label>
             <label class="check"><input type="checkbox" id="scatterSteep" checked> Not on steep ground or water</label>
             <p class="note">Drag past the area's edge to scatter on the band: scenery the game shows beyond the edge, never in the way.</p>
@@ -379,6 +386,8 @@
         <section id="palette" class="side-panel" hidden>
             <h3>Textures</h3>
             <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
+            <div class="chips" id="immediatePaintModes" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag">Brush</button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes">Fill polygon (one edit)</button></div>
+            <p id="shapeNote" class="note" hidden>Immediate paint only, no saved outline. For an editable filled shape use Draw → Shape. Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
             <div id="mixPanelWrap" class="mix">
                 <div class="chips" role="group" aria-label="What the brush paints"><button id="paintOne" type="button" title="The brush paints the texture you click">One texture</button><button id="paintMix" type="button" title="The brush paints a blend of several textures in patches (Shift-click a texture to start one)">Mix</button></div>
                 <div id="mixPanel" hidden>
@@ -401,7 +410,9 @@
                         <button type="button" id="pullRoad" aria-pressed="false">Pull painted strip</button>
                         <p class="note">Click-drag a painted strip to show its pull handle. Vacated samples take nearby ground. For persistent nodes, open Road options and choose a saved road. Imported paving needs conversion first.</p>
                     </div>
-                    <div id="paletteBody"></div>
+            <input id="paletteSearch" type="search" placeholder="Search textures…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false">
+            <p id="paletteNoMatch" class="note" hidden>No texture matches.</p>
+            <div id="paletteBody"></div>
         </section>
         
 
@@ -948,6 +959,28 @@
         </form>
     </dialog>
 
+    <dialog id="problemDialog" aria-labelledby="problemHead">
+        <form method="dialog">
+            <h2 id="problemHead">Report a problem</h2>
+            <p class="note" id="problemNote"></p>
+            <div id="problemForm">
+                <label for="problemTitle">Title</label>
+                <input type="text" id="problemTitle" maxlength="200" autocomplete="off" placeholder="What went wrong, in a few words">
+                <label for="problemText">Your report</label>
+                <textarea id="problemText" rows="9" maxlength="8000" autocomplete="off"></textarea>
+                <details id="problemMore">
+                    <summary>For the team only</summary>
+                    <ul id="problemFacts" class="note"></ul>
+                    <label class="check" id="problemErrorsLabel"><input type="checkbox" id="problemErrors" checked> <span id="problemErrorsText"></span></label>
+                    <pre id="problemErrorList"></pre>
+                </details>
+            </div>
+            <p id="problemError" class="note err" hidden></p>
+            <p id="problemSent" class="note good" hidden></p>
+            <div class="dialog-buttons"><button type="button" id="problemSend">Send</button><button type="submit" value="cancel" id="problemCancel">Cancel</button></div>
+        </form>
+    </dialog>
+
     <dialog id="heightmapDialog" aria-labelledby="heightmapTitle">
         <form method="dialog">
             <h2 id="heightmapTitle">Import a heightmap</h2>
@@ -1015,7 +1048,7 @@
             <label>Radius ceiling (m) <input id="editorPref-ceiling" type="number" min="0.5" max="50" step="0.5"></label>
             <label>Current tool radius (m) <input id="editorBrushRadius" type="number" min="0.5" max="50" step="0.5"></label>
             <label>Current tool strength (0.05–1) <input id="editorBrushStrength" type="number" min="0.05" max="1" step="0.05"></label>
-            <p class="note">Size and strength are remembered per tool. The 50 m ceiling is a UI preference; road and stream tools may retain smaller limits. Brush shape painting is not supported.</p>
+            <p class="note">Size and strength are remembered per tool. The 50 m ceiling is a UI preference; road and stream tools may retain smaller limits. Immediate polygon fill is available in local Paint; persistent shapes use Draw.</p>
             <button type="button" id="editorSettingsPresets">Go to current tool’s brush presets</button>
         </fieldset>
         <fieldset>

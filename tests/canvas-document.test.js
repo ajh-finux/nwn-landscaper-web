@@ -252,18 +252,26 @@ test('local stamp at 50 m has the same edge result as shared terrain and rejects
     }
 });
 
-
 test('shared atmosphere edits preserve upstream sky and ground fields and clear only explicit options', () => {
-    const host = setup(), guest = setup();
+    const host = setup(),
+        guest = setup();
     const before = structuredClone(host.area.toJSON());
     const originalRow = host.area.atmosphere.skyRow;
     assert.ok(Number.isInteger(originalRow));
     synced(host, guest, { type: 'properties', properties: { atmosphere: { sun: { ambient: '#112233' } } } });
     assert.equal(host.area.atmosphere.skyRow, originalRow);
-    synced(host, guest, { type: 'properties', properties: { atmosphere: {
-        sky: 'dusk', water: { texture: 'trm02_water01', tint: '#a09880' },
-        grass: { on: true, density: 6, height: 0.7 }, ground: 'blended', download: 'smaller',
-    } } });
+    synced(host, guest, {
+        type: 'properties',
+        properties: {
+            atmosphere: {
+                sky: 'dusk',
+                water: { texture: 'trm02_water01', tint: '#a09880' },
+                grass: { on: true, density: 6, height: 0.7 },
+                ground: 'blended',
+                download: 'smaller',
+            },
+        },
+    });
     assert.equal(host.area.atmosphere.sky, 'dusk');
     assert.equal(host.area.atmosphere.skyRow, undefined);
     const full = structuredClone(host.area.toJSON());
@@ -286,4 +294,74 @@ test('shared atmosphere edits preserve upstream sky and ground fields and clear 
     assert.deepEqual(host.area.toJSON(), after);
     for (let i = 0; i < 3; i++) synced(host, guest, { type: 'undo' });
     assert.deepEqual(host.area.toJSON(), before);
+});
+
+test('weighted shared scatter validates weights and preserves legacy equal-weight replay', () => {
+    const host = setup(),
+        guest = setup(),
+        legacy = setup(),
+        equal = setup();
+    const c = {
+        type: 'scatter',
+        action: 'add',
+        x: 10,
+        y: 10,
+        radius: 7,
+        count: 12,
+        seed: 17,
+        spacing: 0.5,
+        minScale: 1,
+        maxScale: 1,
+        avoidSteep: false,
+        models: [
+            { model: 'oak', share: 0 },
+            { model: 'pine', share: 100 },
+        ],
+    };
+    const before = structuredClone(host.area.toJSON());
+    synced(host, guest, c);
+    assert.equal(host.area.objects.length, 13);
+    assert(host.area.objects.slice(1).every(o => o.model === 'pine' && !Object.hasOwn(o, 'share')));
+    const after = structuredClone(host.area.toJSON());
+    assert.ok(after.nextObjectId > before.nextObjectId);
+    assert.ok(host.area.objects.every(o => o.id < after.nextObjectId));
+    synced(host, guest, { type: 'undo' });
+    const undone = host.area.toJSON();
+    // Undo restores content, but must never make allocated identities reusable.
+    assert.equal(undone.nextObjectId, after.nextObjectId);
+    assert.deepEqual(undone, { ...before, nextObjectId: after.nextObjectId });
+    assert.deepEqual(guest.area.toJSON(), undone);
+    synced(host, guest, { type: 'redo' });
+    assert.equal(host.area.toJSON().nextObjectId, after.nextObjectId);
+    assert.deepEqual(host.area.toJSON(), after);
+    assert.deepEqual(guest.area.toJSON(), after);
+    const steps = host.area.undoStack.length;
+    for (const share of [-1, Infinity, NaN, 1001, '2']) {
+        assert.throws(() => host.apply({ ...c, models: [{ model: 'oak', share }] }));
+        assert.deepEqual(host.area.toJSON(), after);
+        assert.equal(host.area.undoStack.length, steps);
+    }
+    legacy.apply({ ...c, models: [{ model: 'oak' }, { model: 'pine' }] });
+    equal.apply({
+        ...c,
+        models: [
+            { model: 'oak', share: 1 },
+            { model: 'pine', share: 1 },
+        ],
+    });
+    assert.deepEqual(legacy.area.objects, equal.area.objects);
+    assert.throws(
+        () =>
+            host.apply({
+                type: 'shapePaint',
+                points: [
+                    { x: 2, y: 2 },
+                    { x: 4, y: 2 },
+                    { x: 4, y: 4 },
+                ],
+                texture: 'grass',
+            }),
+        /local-only|unknown|unsupported/i,
+    );
+    assert.deepEqual(host.area.toJSON(), after);
 });
