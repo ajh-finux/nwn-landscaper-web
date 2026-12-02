@@ -131,7 +131,8 @@ export function prepareEdit(doc, c) {
                 { i, j } = a.sampleAt(p.x, p.y);
             const owner = a.bodyAt(i, j)?.authoringCurveId;
             if (owner) {
-                const label = a.paintCurves.find(curve => curve.id === owner)?.featureKind === 'lake' ? 'lake outline' : 'stream spline';
+                const kind = a.paintCurves.find(curve => curve.id === owner)?.featureKind;
+                const label = kind === 'lake' ? 'lake outline' : kind === 'coastline' ? 'coastline spline' : 'stream spline';
                 throw new Error('Use the saved ' + label + ' anchors to move its generated water.');
             }
         }
@@ -143,11 +144,12 @@ export function prepareEdit(doc, c) {
             body = a.bodyAt(i, j);
         const owner = a.paintCurves.find(
             curve =>
-                ['stream', 'lake'].includes(curve.generation?.kind) &&
+                ['stream', 'lake', 'coastline'].includes(curve.generation?.kind) &&
                 (curve.id === body?.authoringCurveId || curve.generation.heights.some(([k]) => k === j * a.nx + i)),
         );
         if (body?.authoringCurveId || owner) {
-            const label = owner?.featureKind === 'lake' ? 'lake outline' : 'stream spline';
+            const label =
+                owner?.featureKind === 'lake' ? 'lake outline' : owner?.featureKind === 'coastline' ? 'coastline spline' : 'stream spline';
             throw new Error('Edit or delete the saved ' + label + ' to change its generated water.');
         }
         if (c.action === 'remove') {

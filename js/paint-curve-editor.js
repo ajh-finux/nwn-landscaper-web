@@ -12,7 +12,10 @@ import {
     isWaterKind,
     TERRAIN_LAYER,
     depthPointsFor,
+    isAnalyticLakePreset,
 } from './draw-tools.js';
+import { SPACING } from './area.js';
+import { lakeDepthPlan, validCoastProfile, waterDepthSection } from './terrain-paint.js';
 import { prepareAuthoringGeneration } from './authoring-generation.js';
 import { bindings, textFocus } from './keybindings.js';
 import * as THREE from 'three';
@@ -56,10 +59,16 @@ export function paintCurveEditor(ctx, submit) {
         waterMode = $('drawWaterMode'),
         waterLevel = $('drawWaterLevel'),
         bankWidth = $('drawBankWidth'),
-        depthPreset = $('drawDepthPreset');
+        depthPreset = $('drawDepthPreset'),
+        capDepth = $('drawCapDepth'),
+        seaSide = $('drawSeaSide');
+    let profileReach = null,
+        previewCut = null;
     const terrainDesign = () => isTerrainKind(design?.featureKind);
     const waterDesign = () => isWaterKind(design?.featureKind);
     const lakeDesign = () => design?.featureKind === 'lake';
+    const coastDesign = () => design?.featureKind === 'coastline';
+    const sectionDesign = () => lakeDesign() || coastDesign();
     const designMaterial = () => (terrainDesign() ? design.profile.paintMaterial : waterDesign() ? design.profile.bedMaterial : null);
     const drawMode = () => ctx.drawKind?.();
     const shapePrefs = { kind: 'freeform', filled: true, radius: null, strength: null };
@@ -192,7 +201,13 @@ export function paintCurveEditor(ctx, submit) {
             else input.value = design.profile[key];
         }
         const p = design.profile;
-        $('drawHeightLabel').textContent = lakeDesign() ? 'Maximum depth (m)' : waterDesign() ? 'Depth (m)' : 'Height (m)';
+        $('drawHeightLabel').textContent = coastDesign()
+            ? 'Seaward maximum depth (m)'
+            : lakeDesign()
+              ? 'Natural maximum depth (m)'
+              : waterDesign()
+                ? 'Depth (m)'
+                : 'Height (m)';
         paintPlacement.value = p.paintPlacement ?? 'centre';
         if (terrainDesign() || waterDesign()) {
             const texture = designMaterial() ?? '';
@@ -203,7 +218,9 @@ export function paintCurveEditor(ctx, submit) {
         waterMode.value = p.waterMode ?? 'dry';
         waterLevel.value = p.waterLevel ?? '';
         bankWidth.value = p.bankWidth ?? 4;
-        depthPreset.value = p.depthPreset ?? 'bowl';
+        depthPreset.value = p.depthPreset ?? 'bell-v1';
+        capDepth.value = p.capDepth ?? Math.min(1, p.height);
+        seaSide.value = p.seaSide ?? 'left';
     }
     function changeProfile(final, changingControl) {
         if (!design || pending || ctx.readOnly?.() || layerBlocked() || (ctx.connected && !ctx.connected())) return;
@@ -230,11 +247,17 @@ export function paintCurveEditor(ctx, submit) {
                 waterLevel.value = profile.waterLevel;
             }
         }
+        if (sectionDesign()) profile.bankWidth = bankWidth.value === '' ? NaN : Number(bankWidth.value);
         if (lakeDesign()) {
-            profile.bankWidth = bankWidth.value === '' ? NaN : Number(bankWidth.value);
             profile.depthPreset = depthPreset.value;
-            if (profile.depthPreset !== design.profile.depthPreset) profile.depthPoints = depthPointsFor(profile.depthPreset);
+            if (profile.depthPreset !== design.profile.depthPreset) {
+                if (isAnalyticLakePreset(profile.depthPreset)) delete profile.depthPoints;
+                else profile.depthPoints = depthPointsFor(profile.depthPreset);
+            }
+            if (profile.depthPreset === 'capped-bell-v1') profile.capDepth = capDepth.value === '' ? NaN : Number(capDepth.value);
+            else delete profile.capDepth;
         }
+        if (coastDesign()) profile.seaSide = seaSide.value;
         if (!validDrawProfile(profile) || ['width', 'height', 'density'].some(k => profileFields[k].value === '')) {
             // An input event can contain a temporary empty or out-of-range
             // number while typing. Keep the last valid profile until change.
@@ -257,6 +280,8 @@ export function paintCurveEditor(ctx, submit) {
             waterLevel,
             bankWidth,
             depthPreset,
+            capDepth,
+            seaSide,
         ]) {
             // Capture valid edits immediately, not just on focus loss: a Draw
             // switch reuses these same DOM controls for a different profile.
@@ -305,8 +330,13 @@ export function paintCurveEditor(ctx, submit) {
                     : generates === 'stream'
                       ? 'Apply cuts a stream bed. Width at least 1.25 m, depth 0.25–10 m. ' + waterHelp + ' ' + limits
                       : lakeDesign()
-                        ? 'Choose a closed freeform, rectangle or ellipse. Maximum depth is reached where the bank width fits. ' + waterHelp
-                        : (designMaterial() === null ? 'Design only: No paint selected. ' : 'Apply paints native ground. ') + terrainHelp);
+                        ? 'Choose a closed freeform, rectangle or ellipse. New profiles fit narrow interiors; legacy profiles keep the original bank width. ' +
+                          waterHelp
+                        : coastDesign()
+                          ? 'Draw an open shoreline from start to end. Only the selected sea side is cut. A shallow shelf descends to the seaward limit; dry edges may be clipped, wet edge or spill constraints reject Apply. ' +
+                            waterHelp
+                          : (designMaterial() === null ? 'Design only: No paint selected. ' : 'Apply paints native ground. ') +
+                            terrainHelp);
             if (generates && id && !savedGeneration()) help.textContent += ' This saved design remains linework until Apply.';
             if (waterDesign() && id && savedGeneration() && !sheet().paintCurves.find(c => c.id === id)?.profile?.waterMode)
                 help.textContent += ' Legacy water is retained until Apply; select an explicit source to keep water when editing.';
@@ -314,16 +344,21 @@ export function paintCurveEditor(ctx, submit) {
             $('drawHeightField').hidden = generates === 'road';
             $('drawDensityField').hidden = !terrainDesign();
             $('drawBlockingField').hidden = !terrainDesign();
-            $('drawSideField').hidden = lakeDesign();
+            $('drawSideField').hidden = sectionDesign();
+            $('drawWidthLabel').textContent = coastDesign() ? 'Seaward width (m)' : 'Width (m)';
+            $('drawBankWidthLabel').textContent = coastDesign() ? 'Shore / shelf width (m)' : 'Bank width (m)';
             $('drawPlacementField').hidden = !terrainDesign();
             $('drawPlacementHint').hidden = !terrainDesign() || !fill();
             $('drawMaterialField').hidden = !terrainDesign() && !waterDesign();
             $('drawMaterialLabel').textContent = waterDesign() ? 'Bed material' : 'Ground material';
             $('drawWaterModeField').hidden = !waterDesign();
             $('drawWaterLevelField').hidden = !waterDesign();
-            $('drawBankWidthField').hidden = !lakeDesign();
+            $('drawBankWidthField').hidden = !sectionDesign();
             $('drawDepthPresetField').hidden = !lakeDesign();
-            profileFields.width.min = generates === 'stream' ? '1.25' : '0.1';
+            $('drawCapDepthField').hidden = !lakeDesign() || design?.profile.depthPreset !== 'capped-bell-v1';
+            $('drawSeaSideField').hidden = !coastDesign();
+            bankWidth.min = coastDesign() ? '0.625' : '0.1';
+            profileFields.width.min = generates === 'stream' || coastDesign() ? '1.25' : '0.1';
             profileFields.height.min = waterDesign() ? '0.25' : '0';
             profileFields.height.max = waterDesign() ? '10' : '100';
             for (const option of Array.from(profileFields.side.options ?? []))
@@ -347,10 +382,15 @@ export function paintCurveEditor(ctx, submit) {
                 waterLevel,
                 bankWidth,
                 depthPreset,
+                capDepth,
+                seaSide,
             ])
                 input.disabled = disabled;
             paintPlacement.disabled = disabled || !terrainDesign() || fill();
             waterLevel.disabled = disabled || !waterDesign() || design.profile.waterMode !== 'source';
+            capDepth.disabled = disabled || !lakeDesign() || design.profile.depthPreset !== 'capped-bell-v1';
+            seaSide.disabled = disabled || !coastDesign();
+            renderWaterSection();
             const roadOption = kind.querySelector?.('option[value="road"]');
             if (roadOption) roadOption.disabled = drawMode() === 'shape' || lakeDesign();
         }
@@ -456,6 +496,7 @@ export function paintCurveEditor(ctx, submit) {
         }
     };
     function clearPreview(clearFill = true) {
+        profileReach = previewCut = null;
         clearGhost();
         if (clearFill) view.clearCurveFillPreview?.();
         group.removeFromParent();
@@ -481,6 +522,71 @@ export function paintCurveEditor(ctx, submit) {
             : new THREE.Line(g, new THREE.LineBasicMaterial({ color, depthTest: false }));
         item.material.depthWrite = false;
         item.renderOrder = size ? 9 : 8;
+        group.add(item);
+    }
+    function renderWaterSection() {
+        const panel = $('drawDepthSection');
+        panel.hidden = !sectionDesign();
+        if (panel.hidden) return;
+        const p = design.profile;
+        try {
+            if (coastDesign() && !validCoastProfile(p)) throw new Error('Invalid coastline width or shelf.');
+            const section = waterDepthSection(design.featureKind, p, profileReach ?? undefined);
+            const depth = Math.max(p.height, 0.25);
+            const points = section.samples.map(([x, d]) => [34 + (226 * x) / section.width, 13 + (62 * d) / depth]);
+            const line = points.map(([x, y], i) => (i ? 'L' : 'M') + x.toFixed(2) + ' ' + y.toFixed(2)).join(' ');
+            $('drawDepthLine').setAttribute('d', line);
+            $('drawDepthArea').setAttribute('d', points.length ? line + ' L260 13 L34 13 Z' : '');
+            $('drawDepthMax').textContent = depth.toFixed(2) + ' m';
+            $('drawDepthSpan').textContent = section.width.toFixed(2) + ' m';
+            $('drawDepthOrientation').textContent = coastDesign()
+                ? p.seaSide === 'left'
+                    ? 'Sea ← shoreline / land'
+                    : 'Land / shoreline → sea'
+                : 'Shore → basin centre → shore';
+            const fitted = lakeDesign() && profileReach !== null && isAnalyticLakePreset(p.depthPreset) && profileReach < p.bankWidth;
+            const note =
+                (profileReach === null && lakeDesign() ? 'Nominal section; draw an outline to fit the reach. ' : '') +
+                (fitted ? 'Bank width fitted to ' + profileReach.toFixed(2) + ' m interior reach. ' : '') +
+                (previewCut === null ? '' : 'Map dots: pale to deep blue, planned cut scale 0–' + previewCut.toFixed(2) + ' m. ') +
+                'Section shows target depth, not existing ground elevation.';
+            $('drawDepthNote').textContent = note;
+        } catch (err) {
+            $('drawDepthLine').setAttribute('d', '');
+            $('drawDepthArea').setAttribute('d', '');
+            $('drawDepthNote').textContent = err.message;
+        }
+    }
+    function drawBedPreview(samples) {
+        if (!samples?.length) return;
+        const a = sheet(),
+            positions = [],
+            colors = [];
+        previewCut = Math.max(design.profile.height, ...samples.map(([, under, owned]) => under - owned));
+        const shallow = new THREE.Color(0x9ae6ff),
+            deep = new THREE.Color(0x164acb);
+        for (const [k, under, owned] of samples) {
+            const point = ground({ x: (k % a.nx) * SPACING, y: Math.floor(k / a.nx) * SPACING });
+            positions.push(point.x, point.y + 0.04, point.z);
+            const c = shallow.clone().lerp(deep, Math.max(0, Math.min(1, (under - owned) / previewCut)));
+            colors.push(c.r, c.g, c.b);
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        const item = new THREE.Points(
+            geometry,
+            new THREE.PointsMaterial({
+                size: 4,
+                sizeAttenuation: false,
+                vertexColors: true,
+                depthTest: false,
+                depthWrite: false,
+                transparent: true,
+                opacity: 0.85,
+            }),
+        );
+        item.renderOrder = 7;
         group.add(item);
     }
     function redraw() {
@@ -515,7 +621,8 @@ export function paintCurveEditor(ctx, submit) {
             }
         }
         if (!design && (!closed() || anchors.length < 3)) view.clearCurveFillPreview?.();
-        if (design && anchors.length >= minimum() && valid && designMaterial() !== null && (!id || draftSignature() !== loadedDraft)) {
+        const dirty = !id || draftSignature() !== loadedDraft;
+        if (design && anchors.length >= minimum() && valid && (designMaterial() !== null || sectionDesign()) && dirty) {
             try {
                 const old = a.paintCurves.find(c => c.id === id);
                 const plan = prepareAuthoringGeneration(a, old, {
@@ -525,13 +632,29 @@ export function paintCurveEditor(ctx, submit) {
                     anchors,
                     ...(fill() ? { fill: true } : closed() ? { closed: true } : {}),
                 });
-                view.setCurveFillPreview?.(plan.paintSamples, designMaterial());
+                if (designMaterial() !== null) view.setCurveFillPreview?.(plan.paintSamples, designMaterial());
+                else view.clearCurveFillPreview?.();
+                if (sectionDesign()) {
+                    profileReach = plan.profileReach ?? null;
+                    drawBedPreview(plan.record?.generation?.heights);
+                }
             } catch (err) {
                 valid = false;
                 view.clearCurveFillPreview?.();
                 say(err.message);
             }
-        } else if (design) view.clearCurveFillPreview?.();
+        } else if (design) {
+            view.clearCurveFillPreview?.();
+            if (lakeDesign() && !dirty && anchors.length >= minimum() && valid) {
+                try {
+                    profileReach = lakeDepthPlan(a, { anchors, profile: design.profile }).reach;
+                } catch {
+                    // An already-saved curve remains inspectable even if its
+                    // geometry no longer fits the current generation limits.
+                }
+            }
+        }
+        renderWaterSection();
         if (!path.length) {
             try {
                 path = sampleCurve(anchors, spacing, a, closed() && anchors.length >= 3);
@@ -706,7 +829,11 @@ export function paintCurveEditor(ctx, submit) {
             return;
         }
         const next = kind.value;
-        if (!['road', 'freeform', 'rectangle', 'ellipse'].includes(next) || ((drawMode() === 'shape' || lakeDesign()) && next === 'road')) {
+        if (
+            !['road', 'freeform', 'rectangle', 'ellipse'].includes(next) ||
+            ((drawMode() === 'shape' || lakeDesign()) && next === 'road') ||
+            (coastDesign() && next !== 'road')
+        ) {
             refreshDelete();
             return;
         }
@@ -763,7 +890,11 @@ export function paintCurveEditor(ctx, submit) {
             design = {
                 featureKind: c.featureKind,
                 layerId: curveLayer(sheet(), c).id,
-                profile: { ...defaultDrawProfile(c.featureKind), ...c.profile },
+                profile: {
+                    ...defaultDrawProfile(c.featureKind),
+                    ...c.profile,
+                    ...(c.featureKind === 'lake' && c.profile?.depthPreset === undefined ? { depthPreset: 'bowl' } : {}),
+                },
             };
             showProfile();
         }
@@ -1071,6 +1202,12 @@ export function paintCurveEditor(ctx, submit) {
             say('Streams need width at least 1.25 m and depth 0.25–10 m. Adjust the profile and Apply again.');
             return;
         }
+        if (coastDesign() && !validCoastProfile(design.profile)) {
+            say(
+                'Coastline requires a left/right sea side, 1.25–100 m width, a shelf at least 0.625 m narrower than width, and depth 0.25–10 m.',
+            );
+            return;
+        }
         if (lakeDesign() && (design.profile.height < 0.25 || design.profile.height > 10)) {
             say('Lake maximum depth must be 0.25–10 m.');
             return;
@@ -1132,7 +1269,7 @@ export function paintCurveEditor(ctx, submit) {
                           ? generates === 'road'
                               ? 'Road applied: cobblestone generated.'
                               : isWaterKind(generates)
-                                ? (generates === 'lake' ? 'Lake' : 'Stream') +
+                                ? (drawChoice(generates)?.label ?? 'Water bed') +
                                   ' applied: ' +
                                   (savedDesign.profile.waterMode === 'source' ? 'bed and bounded water generated.' : 'dry bed generated.')
                                 : 'Terrain paint applied; design intent retained.'
@@ -1156,7 +1293,18 @@ export function paintCurveEditor(ctx, submit) {
     return {
         startDesign(featureKind, layerId, profile) {
             mode(true);
-            design = { featureKind, layerId, profile: { ...defaultDrawProfile(featureKind), ...profiles.get(featureKind, profile) } };
+            const local = profiles.get(featureKind, profile);
+            design = {
+                featureKind,
+                layerId,
+                profile: {
+                    ...defaultDrawProfile(featureKind),
+                    ...local,
+                    ...(featureKind === 'lake' && local.depthPreset === undefined && local.depthPoints !== undefined
+                        ? { depthPreset: 'bowl' }
+                        : {}),
+                },
+            };
             if (lakeDesign()) shapeKind = 'freeform';
             showProfile();
             refreshDelete();

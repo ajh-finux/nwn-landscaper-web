@@ -11,15 +11,19 @@ import {
     validWaterMode,
     validDepthPoints,
     depthPointsFor,
-    DEPTH_PROFILES,
+    validLakePreset,
+    isAnalyticLakePreset,
+    validCapDepth,
+    validSeaSide,
 } from './draw-tools.js';
 import { prepareAuthoringGeneration } from './authoring-generation.js';
 
-export const featureKinds = ['road', 'stream', 'lake', 'forest-edge', 'cliff', 'custom'];
+export const featureKinds = ['road', 'stream', 'lake', 'coastline', 'forest-edge', 'cliff', 'custom'];
 export const featureColors = {
     road: 0xf4b76b,
     stream: 0x5bc8ff,
     lake: 0x5bc8ff,
+    coastline: 0x5bc8ff,
     'forest-edge': 0x76dc85,
     cliff: 0xe390f0,
     custom: 0xffffff,
@@ -166,7 +170,7 @@ export function prepareLayerEdit(doc, c) {
     const fill = q.fill === true,
         closed = fill || q.closed === true;
     if ((closed && !terrain && q.featureKind !== 'lake') || (q.featureKind === 'lake' && !fill))
-        throw new Error('Lake requires a filled closed outline; roads and streams remain open.');
+        throw new Error('Lake requires a filled closed outline; roads, streams and coastlines remain open.');
     if (old && (!!old.fill !== fill || !!(old.fill || old.closed) !== closed))
         throw new Error('Cannot change a saved design between open, closed outline and filled region.');
     if (!old && a.paintCurves.length >= 128) throw new Error('Too many curves');
@@ -214,14 +218,30 @@ export function prepareLayerEdit(doc, c) {
     }
     if (q.featureKind === 'lake') {
         profile.bankWidth = boundedNumber(value('bankWidth', 4), 0.1, 100, 'bank width');
-        profile.depthPreset = value('depthPreset', 'bowl');
-        if (!Object.hasOwn(DEPTH_PROFILES, profile.depthPreset)) throw new Error('Invalid lake depth preset');
-        profile.depthPoints = Object.hasOwn(p, 'depthPoints')
-            ? p.depthPoints
-            : ((old?.profile?.depthPreset === profile.depthPreset ? old.profile.depthPoints : undefined) ??
-              depthPointsFor(profile.depthPreset));
-        if (!validDepthPoints(profile.depthPoints)) throw new Error('Invalid lake depth control points');
-        profile.depthPoints = structuredClone(profile.depthPoints);
+        profile.depthPreset = value('depthPreset', old || Object.hasOwn(p, 'depthPoints') ? 'bowl' : 'bell-v1');
+        if (!validLakePreset(profile.depthPreset)) throw new Error('Invalid lake depth preset');
+        if (Object.hasOwn(p, 'depthPoints') && !validDepthPoints(p.depthPoints)) throw new Error('Invalid lake depth control points');
+        if (!isAnalyticLakePreset(profile.depthPreset)) {
+            const points = Object.hasOwn(p, 'depthPoints')
+                ? p.depthPoints
+                : ((old && (old.profile?.depthPreset ?? 'bowl') === profile.depthPreset ? old.profile?.depthPoints : undefined) ??
+                  depthPointsFor(profile.depthPreset));
+            if (!validDepthPoints(points)) throw new Error('Invalid lake depth control points');
+            profile.depthPoints = structuredClone(points);
+        }
+        if (profile.depthPreset === 'capped-bell-v1') {
+            profile.capDepth = value('capDepth', Math.min(1, profile.height));
+            if (!validCapDepth(profile.capDepth)) throw new Error('Invalid capped basin depth (0.25–10 m)');
+        } else if (Object.hasOwn(p, 'capDepth') && !validCapDepth(p.capDepth)) {
+            throw new Error('Invalid capped basin depth (0.25–10 m)');
+        }
+    }
+    if (q.featureKind === 'coastline') {
+        profile.seaSide = value('seaSide', 'left');
+        profile.bankWidth = boundedNumber(value('bankWidth', 4), 0.625, 100, 'shelf width');
+        if (!validSeaSide(profile.seaSide) || profile.width < 1.25 || profile.bankWidth > profile.width - 0.625)
+            throw new Error('Coastline needs left/right sea side and a shelf at least 0.625 m narrower than seaward width.');
+        boundedNumber(profile.height, 0.25, 10, 'seaward depth');
     }
     const record = {
         ...(old ?? {}),

@@ -98,7 +98,7 @@
         <span class="group-sep"></span>
         <button type="button" class="top-btn" id="btnDetail" hidden aria-pressed="true" title="A canvas is drawn at full detail round what the camera looks at, the rest at a quarter: off draws all of it at a quarter, for broad shaping"><span class="lbl">Full detail near</span></button>
         <button type="button" class="top-btn" id="btnCheck" title="Check how NWN will path this area (nothing is exported)"><span class="icon" data-icon="check"></span><span class="lbl">Check paths</span></button>
-        <button type="button" class="top-btn live" id="btnLive" title="Check paths after each edit (click to turn off or on)"><span class="dot"></span><span id="liveText">Live</span></button>
+        <button type="button" class="top-btn live" id="btnLive" title="Check paths after each edit (click to turn off or on)"><span class="dot"></span><span id="liveText">Paths</span></button>
         <button type="button" class="top-btn active" id="btnWalk" title="Show where NWN won't let creatures walk (W)"><span class="icon" data-icon="walk"></span><span class="lbl">Walkable</span></button>
         <button type="button" class="top-btn" id="btnMarkers" title="Show or hide the path check's markers on the map (M); the checks go on"><span class="icon" data-icon="markers"></span><span class="lbl">Markers hidden</span></button>
         <div class="menu" id="menuShow">
@@ -462,7 +462,7 @@
                     <h3 id="paintCurveHeading">Road / closed shape</h3>
                     <p id="drawDestination" class="note" hidden></p>
                     <div id="drawProfile" hidden>
-                        <label id="drawWidthField">Width (m) <input id="drawWidth" type="number" min="0.1" max="100" step="any"></label>
+                        <label id="drawWidthField"><span id="drawWidthLabel">Width (m)</span> <input id="drawWidth" type="number" min="0.1" max="100" step="any"></label>
                         <label id="drawHeightField"><span id="drawHeightLabel">Height (m)</span> <input id="drawHeight" type="number" min="0" max="100" step="any"></label>
                         <label id="drawDensityField">Density (sparse → impassable; generation intent, 0–1) <input id="drawDensity" type="number" min="0" max="1" step="any"></label>
                         <label id="drawSideField">Physical side <select id="drawSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label>
@@ -472,8 +472,27 @@
                         <label id="drawMaterialField"><span id="drawMaterialLabel">Ground material</span> <select id="drawMaterial"><option value="">No paint</option></select></label>
                         <label id="drawWaterModeField">Water <select id="drawWaterMode"><option value="dry">Dry bed (no source)</option><option value="source">Explicit water source</option></select></label>
                         <label id="drawWaterLevelField">Water source level (m) <input id="drawWaterLevel" type="number" min="-1000" max="1000" step="any"></label>
-                        <label id="drawBankWidthField">Bank width (m) <input id="drawBankWidth" type="number" min="0.1" max="100" step="any"></label>
-                        <label id="drawDepthPresetField">Depth profile <select id="drawDepthPreset"><option value="bowl">Smooth bowl</option><option value="shelf">Shallow shelf</option><option value="flat">Flat bottom</option></select></label>
+                        <label id="drawBankWidthField"><span id="drawBankWidthLabel">Bank width (m)</span> <input id="drawBankWidth" type="number" min="0.1" max="100" step="any"></label>
+                        <label id="drawDepthPresetField">Depth profile <select id="drawDepthPreset">
+                            <option value="steep-bank-v1">Steep bank / deep flat bed</option>
+                            <option value="bell-v1">Smooth bell basin</option>
+                            <option value="capped-bell-v1">Capped bell / flat central floor</option>
+                            <optgroup label="Legacy profiles (unchanged)"><option value="bowl">Legacy smooth bowl</option><option value="shelf">Legacy shallow shelf</option><option value="flat">Legacy flat bottom</option></optgroup>
+                        </select></label>
+                        <label id="drawCapDepthField" hidden>Floor depth cap (m) <input id="drawCapDepth" type="number" min="0.25" max="10" step="any"></label>
+                        <label id="drawSeaSideField" hidden>Sea side (start → end) <select id="drawSeaSide"><option value="left">Sea to left</option><option value="right">Sea to right</option></select></label>
+                        <div id="drawDepthSection" hidden>
+                            <svg viewBox="0 0 280 93" width="100%" role="img" aria-label="Target depth cross-section in metres">
+                                <path d="M34 13 H260 M34 13 V75 H260" stroke="currentColor" stroke-width="0.6" fill="none"/>
+                                <path id="drawDepthArea" fill="#397bcc" opacity="0.25"/>
+                                <path id="drawDepthLine" stroke="#58b7ef" stroke-width="2" fill="none"/>
+                                <text x="31" y="12" text-anchor="end" font-size="9" fill="currentColor">0 m</text>
+                                <text id="drawDepthMax" x="31" y="76" text-anchor="end" font-size="9" fill="currentColor"></text>
+                                <text id="drawDepthSpan" x="147" y="89" text-anchor="middle" font-size="10" fill="currentColor"></text>
+                            </svg>
+                            <p id="drawDepthOrientation" class="note"></p>
+                            <p id="drawDepthNote" class="note"></p>
+                        </div>
                     </div>
                     <p id="drawDesignHelp" class="note" hidden>Click to place points; drag handles to curve; Enter applies; Escape cancels.</p>
                     <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply</button><button id="paintCurveCancel" type="button">Cancel</button><button id="paintCurveRepaint" type="button" disabled>Repaint</button><button id="paintCurveDelete" type="button" class="danger" disabled>Delete</button><button id="paintCurveClose" type="button">Close</button></div>

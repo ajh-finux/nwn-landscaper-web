@@ -10,7 +10,7 @@ const layers = [base, vector('roads', 'Roads'), vector('water', 'Streams'), vect
 test('Draw chooses named design destinations, custom vector overrides, never Base for designs', () => {
     assert.deepEqual(
         DRAW_TOOLS.map(x => x.id),
-        ['road', 'stream', 'lake', 'forest-edge', 'cliff', 'shape'],
+        ['road', 'stream', 'lake', 'coastline', 'forest-edge', 'cliff', 'shape'],
     );
     assert.equal(drawDestination(layers, 'road', 'base').id, 'roads');
     assert.equal(drawDestination(layers, 'stream', 'roads').id, 'water');
@@ -22,6 +22,7 @@ test('Draw chooses named design destinations, custom vector overrides, never Bas
     assert.deepEqual(drawDestination(layers, 'cliff', 'base'), target);
     assert.deepEqual(drawDestination([...layers, vector('terrain-features', 'Terrain features')], 'cliff', 'base'), target);
     assert.equal(drawDestination(layers, 'lake', 'base').id, 'water');
+    assert.equal(drawDestination(layers, 'coastline', 'base').id, 'water');
     assert.equal(drawDestination(layers, 'cliff', 'custom').id, 'custom');
 });
 

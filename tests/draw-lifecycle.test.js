@@ -12,7 +12,7 @@ const { curveLayer } = await import('../js/authoring-tools.js');
 const THREE = await import('three');
 const $ = id => document.getElementById(id);
 
-test('actual shared-canvas Draw lifecycle generates roads and streams, preserves failures and reopens saved lines', async t => {
+test('shared-canvas Draw lifecycle: roads, streams, terrain, lake profile controls and coastline', async t => {
     const previous = { ...shared };
     Object.assign(shared, { active: false, host: false, connected: false, drawKind: null });
     sessionStorage.removeItem('landscaper.canvas');
@@ -342,4 +342,85 @@ test('actual shared-canvas Draw lifecycle generates roads and streams, preserves
     assert.equal(a.paintCurves.at(-1).profile.waterMode, 'dry');
     assert.deepEqual(a.water, waterBeforeLake);
     assert.equal(a.palette[a.materials[at(30, 23)]], 'cobble');
+
+    // Reopen the saved lake so the section reflects its actual interior.
+    // Distinct profile controls must update the draft without touching the map.
+    const savedLake = structuredClone(a.paintCurves.at(-1));
+    const beforeProfile = snapshot();
+    assert.equal(shared.editDesignCurve(savedLake.id, savedLake.profile), true);
+    assert.equal($('drawDepthPreset').value, 'bell-v1');
+    $('drawDepthPreset').value = 'steep-bank-v1';
+    $('drawDepthPreset').onchange();
+    const steep = $('drawDepthLine').d;
+    $('drawDepthPreset').value = 'bell-v1';
+    $('drawDepthPreset').onchange();
+    assert.notEqual($('drawDepthLine').d, steep);
+    const bell = $('drawDepthLine').d;
+    $('drawDepthPreset').value = 'capped-bell-v1';
+    $('drawDepthPreset').onchange();
+    assert.equal($('drawCapDepthField').hidden, false);
+    $('drawCapDepth').value = '0.5';
+    $('drawCapDepth').onchange();
+    assert.notEqual($('drawDepthLine').d, bell);
+    assert.deepEqual(snapshot(), beforeProfile);
+    $('paintCurveCancel').onclick();
+    exited();
+    assert.deepEqual(snapshot(), beforeProfile);
+    assert.equal(shared.editDesignCurve(savedLake.id, savedLake.profile), true);
+    assert.equal($('drawDepthPreset').value, 'bell-v1');
+    $('drawDepthPreset').value = 'capped-bell-v1';
+    $('drawDepthPreset').onchange();
+    $('drawCapDepth').value = '0.5';
+    $('drawCapDepth').onchange();
+    await $('paintCurveApply').onclick();
+    exited();
+    const capped = a.paintCurves.find(c => c.id === savedLake.id);
+    assert.equal(capped.profile.depthPreset, 'capped-bell-v1');
+    assert.equal(capped.profile.capDepth, 0.5);
+    assert.equal(a.heights[at(30, 23)], 4.5);
+    assert.equal(capped.profile.bedMaterial, savedLake.profile.bedMaterial);
+    assert.equal(shared.editDesignCurve(capped.id, capped.profile), true);
+    assert.equal($('drawDepthPreset').value, 'capped-bell-v1');
+    assert.equal(+$('drawCapDepth').value, 0.5);
+    $('paintCurveCancel').onclick();
+    exited();
+    const beforeCoast = snapshot();
+
+    // Draw a short shoreline in the unoccupied NE corner. No bed material
+    // is required for the actual planned-depth dots, which are draft-only.
+    assert.equal(shared.startDesignCurve('coastline', 'water', defaultDrawProfile('coastline')), true);
+    $('drawWidth').value = '5';
+    $('drawWidth').onchange();
+    $('drawBankWidth').value = '2';
+    $('drawBankWidth').onchange();
+    $('drawSeaSide').value = 'right';
+    $('drawSeaSide').onchange();
+    click(28, 33);
+    click(28, 38);
+    assert.match($('drawDepthOrientation').textContent, /shoreline → sea/);
+    assert.match($('drawDepthNote').textContent, /planned cut scale/);
+    const eastSection = $('drawDepthLine').d;
+    $('drawSeaSide').value = 'left';
+    $('drawSeaSide').onchange();
+    assert.match($('drawDepthOrientation').textContent, /Sea ← shoreline/);
+    assert.notEqual($('drawDepthLine').d, eastSection);
+    $('drawSeaSide').value = 'right';
+    $('drawSeaSide').onchange();
+    assert.equal($('drawDepthLine').d, eastSection);
+    assert.deepEqual(snapshot(), beforeCoast);
+    $('paintCurveCancel').onclick();
+    exited();
+    assert.deepEqual(snapshot(), beforeCoast);
+    assert.equal($('drawDepthSection').hidden, true);
+    assert.equal(shared.startDesignCurve('coastline', 'water', defaultDrawProfile('coastline')), true);
+    assert.equal($('drawSeaSide').value, 'right');
+    click(28, 33);
+    click(28, 38);
+    await $('paintCurveApply').onclick();
+    exited();
+    assert.equal(a.paintCurves.at(-1).featureKind, 'coastline');
+    assert.equal(a.paintCurves.at(-1).profile.seaSide, 'right');
+    assert.equal(a.heights[at(27.5, 35)], beforeCoast.heights[at(27.5, 35)]);
+    assert(a.heights[at(32.5, 35)] < beforeCoast.heights[at(32.5, 35)]);
+    assert.deepEqual(a.water, beforeCoast.water);
 });

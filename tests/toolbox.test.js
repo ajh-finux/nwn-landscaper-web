@@ -174,7 +174,7 @@ test('Draw is second, opens without switching tools, and keeps the real key regi
     const options = panel.children.find(e => e.className === 'tool-group-options').children;
     assert.deepEqual(
         options.map(b => b.dataset.draw),
-        ['road', 'stream', 'lake', 'forest-edge', 'cliff', 'shape'],
+        ['road', 'stream', 'lake', 'coastline', 'forest-edge', 'cliff', 'shape'],
     );
     draw.onclick();
     assert.equal(panel.hidden, false);
@@ -206,7 +206,7 @@ test('Draw is second, opens without switching tools, and keeps the real key regi
     assert.equal(options[1].children[1].textContent, 'Stream');
     blocked = true;
     draw.onclick();
-    await options[5].onclick();
+    await options[6].onclick();
     assert.equal(active, 'stream');
     assert.equal(draw.children.find(e => e.className === 'key').textContent, 'Stream');
     assert.equal(panel.hidden, false);

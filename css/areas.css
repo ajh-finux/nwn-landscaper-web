@@ -219,7 +219,6 @@ dialog button.busy:disabled {
     color: var(--accent);
 }
 #shareWho {
-    margin-right: 14px;
     color: var(--accent);
 }
 #shareWho.offline {
@@ -227,7 +226,6 @@ dialog button.busy:disabled {
     font-weight: 600;
 }
 #chatOpen {
-    margin-right: 14px;
     padding: 1px 8px;
     font-size: 12px;
 }
@@ -289,7 +287,6 @@ dialog button.busy:disabled {
     min-width: 0;
 }
 #who {
-    margin-right: 14px;
     color: var(--muted);
 }
 #who.viewing {

@@ -8,7 +8,7 @@ import { roadSamples, sampleCurve } from './paint-curve.js';
 import { visitPaintSamples } from './tools.js';
 import { appendPaintRun, validRunBlend } from './paint-ownership.js';
 import { isTerrainKind, isWaterKind, validPaintMaterial } from './draw-tools.js';
-import { terrainSamples, lakeDepths, MAX_FEATURE_SAMPLES } from './terrain-paint.js';
+import { terrainSamples, lakeDepthPlan, coastDepths, MAX_FEATURE_SAMPLES } from './terrain-paint.js';
 
 export const ROAD_MATERIAL = 'floorCobble';
 const MAX_SAMPLES = MAX_FEATURE_SAMPLES;
@@ -172,8 +172,9 @@ function boundedBodies(a, levels) {
 }
 function waterFootprint(a, record, ground) {
     const p = record.profile;
-    if (p.height < 0.25 || p.height > 10) fail('Bed depth must be 0.25–10 m.');
-    const depths = record.featureKind === 'lake' ? lakeDepths(a, record) : streamDepths(a, record, ground);
+    if (!Number.isFinite(p.height) || p.height < 0.25 || p.height > 10) fail('Bed depth must be 0.25–10 m.');
+    const lake = record.featureKind === 'lake' ? lakeDepthPlan(a, record) : null;
+    const depths = lake?.depths ?? (record.featureKind === 'coastline' ? coastDepths(a, record) : streamDepths(a, record, ground));
     const wet = p.waterMode === 'source';
     const level = wet ? Math.fround(p.waterLevel) : null;
     if (wet && !validHeight(level)) fail('Invalid explicit water source level.');
@@ -202,7 +203,7 @@ function waterFootprint(a, record, ground) {
                     fail('Explicit source would spill outside the bed; lower the source or use a dry bed.');
         }
     }
-    return { beds, bodies: boundedBodies(a, levels) };
+    return { beds, bodies: boundedBodies(a, levels), profileReach: lake?.reach };
 }
 
 function checkOtherFeatures(a, old, covered) {
@@ -307,7 +308,7 @@ export function prepareAuthoringGeneration(a, old, record) {
             shadow.heights[k] = p.under;
             writes.set(k, p.under);
         }
-    const { beds, bodies } = record ? waterFootprint(a, record, shadow) : { beds: new Map(), bodies: [] };
+    const { beds, bodies, profileReach } = record ? waterFootprint(a, record, shadow) : { beds: new Map(), bodies: [] };
     const covered = new Set(beds.keys());
     const previousPaint = oldPaint(a, old);
     checkOtherFeatures(a, old, new Set([...previous.keys(), ...previousPaint.keys(), ...covered]));
@@ -342,6 +343,7 @@ export function prepareAuthoringGeneration(a, old, record) {
     const paint = paintPlan(a, previousPaint, texture === null ? new Set() : covered, texture);
     return {
         paintSamples: paint.paintSamples,
+        profileReach,
         record: record && {
             ...record,
             ...(texture !== null ? { texture } : {}),

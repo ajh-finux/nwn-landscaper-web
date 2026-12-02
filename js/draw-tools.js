@@ -4,6 +4,7 @@ export const DRAW_TOOLS = [
     { id: 'road', label: 'Road', shortLabel: 'Road', icon: 'draw-road', layer: 'roads', name: 'Roads' },
     { id: 'stream', label: 'Stream', shortLabel: 'Stream', icon: 'draw-stream', layer: 'water', name: 'Streams' },
     { id: 'lake', label: 'Lake', shortLabel: 'Lake', icon: 'draw-shape', layer: 'water', name: 'Streams' },
+    { id: 'coastline', label: 'Coastline', shortLabel: 'Coast', icon: 'draw-stream', layer: 'water', name: 'Streams' },
     {
         id: 'forest-edge',
         label: 'Forest edge',
@@ -17,7 +18,7 @@ export const DRAW_TOOLS = [
 ];
 export const drawChoice = kind => DRAW_TOOLS.find(x => x.id === kind);
 export const isTerrainKind = kind => ['forest-edge', 'cliff', 'custom'].includes(kind);
-export const isWaterKind = kind => kind === 'stream' || kind === 'lake';
+export const isWaterKind = kind => ['stream', 'lake', 'coastline'].includes(kind);
 export const drawGenerates = kind => kind === 'road' || isWaterKind(kind);
 export const TERRAIN_LAYER = { id: 'terrain-features', name: 'Terrain features', kind: 'vector' };
 export const DEPTH_PROFILES = {
@@ -40,7 +41,15 @@ export const DEPTH_PROFILES = {
         [1, 1],
     ],
 };
-export const depthPointsFor = preset => DEPTH_PROFILES[preset]?.map(p => [...p]);
+// Legacy identifiers and their explicit control points remain authoritative.
+// New identifiers select versioned analytic functions, not replacement points.
+export const ANALYTIC_LAKE_PRESETS = ['steep-bank-v1', 'bell-v1', 'capped-bell-v1'];
+export const isAnalyticLakePreset = preset => ANALYTIC_LAKE_PRESETS.includes(preset);
+export const validLakePreset = preset =>
+    typeof preset === 'string' && (isAnalyticLakePreset(preset) || Object.hasOwn(DEPTH_PROFILES, preset));
+export const validCapDepth = value => Number.isFinite(value) && value >= 0.25 && value <= 10;
+export const validSeaSide = value => value === 'left' || value === 'right';
+export const depthPointsFor = preset => (Object.hasOwn(DEPTH_PROFILES, preset) ? DEPTH_PROFILES[preset].map(p => [...p]) : undefined);
 export function validDepthPoints(points) {
     return (
         Array.isArray(points) &&
@@ -63,14 +72,15 @@ export const validPaintMaterial = v => v === null || (typeof v === 'string' && /
 export const validPlacement = v => ['centre', 'left', 'right'].includes(v);
 export const validWaterMode = v => ['dry', 'source'].includes(v);
 export const defaultDrawProfile = kind => ({
-    width: kind === 'stream' ? 3 : 4,
+    width: kind === 'coastline' ? 12 : kind === 'stream' ? 3 : 4,
     height: kind === 'road' ? 0 : 2,
     density: 0.5,
     side: 'both',
     blocking: false,
     ...(isTerrainKind(kind) ? { paintPlacement: 'centre', paintMaterial: null } : {}),
     ...(isWaterKind(kind) ? { waterMode: 'dry', waterLevel: null, bedMaterial: null } : {}),
-    ...(kind === 'lake' ? { bankWidth: 4, depthPreset: 'bowl', depthPoints: depthPointsFor('bowl') } : {}),
+    ...(kind === 'lake' ? { bankWidth: 4, depthPreset: 'bell-v1' } : {}),
+    ...(kind === 'coastline' ? { bankWidth: 4, seaSide: 'left' } : {}),
 });
 export function validDrawProfile(p) {
     return (
@@ -92,8 +102,11 @@ export function validDrawProfile(p) {
         (p.waterLevel == null || (Number.isFinite(p.waterLevel) && Math.abs(p.waterLevel) <= 1000)) &&
         (p.waterMode !== 'source' || Number.isFinite(p.waterLevel)) &&
         (p.bankWidth === undefined || (Number.isFinite(p.bankWidth) && p.bankWidth >= 0.1 && p.bankWidth <= 100)) &&
-        (p.depthPreset === undefined || Object.hasOwn(DEPTH_PROFILES, p.depthPreset)) &&
-        (p.depthPoints === undefined || validDepthPoints(p.depthPoints))
+        (p.depthPreset === undefined || validLakePreset(p.depthPreset)) &&
+        (p.depthPoints === undefined || validDepthPoints(p.depthPoints)) &&
+        (p.capDepth === undefined || validCapDepth(p.capDepth)) &&
+        (p.depthPreset !== 'capped-bell-v1' || validCapDepth(p.capDepth)) &&
+        (p.seaSide === undefined || validSeaSide(p.seaSide))
     );
 }
 export function createDrawProfiles() {

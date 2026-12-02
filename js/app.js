@@ -83,6 +83,7 @@ import {
     rememberOpen,
 } from './save.js';
 import { guest } from './guest.js';
+import { emptyText } from './openlist.js';
 import { backToMine } from './inviteui.js';
 import { canvasShown, initCanvas } from './canvasui.js';
 import { initPieces, piecesShown } from './piecesui.js';
@@ -606,7 +607,15 @@ $('btnOpen').onclick = async () => {
         }
         list.appendChild(row);
     }
-    if (!areas.length) list.textContent = engine.up ? 'No areas yet: export one first.' : NEEDS_ENGINE;
+    if (!areas.length)
+        list.textContent = emptyText({
+            up: engine.up,
+            web: web.on,
+            team: me.team,
+            viewing: readOnly ? me.viewing : null,
+            owner: guest.owner,
+            needsEngine: NEEDS_ENGINE,
+        });
     list.append(...unlistedRows(unlisted));
 };
 

@@ -332,7 +332,7 @@ export function prepareCurve(a, c, textureIndex) {
     // Legacy paint curves must not claim native authoring-generation footprints.
     for (const curve of a.paintCurves) {
         if (!curve.generation || curve === old) continue;
-        const crosses = ['stream', 'lake'].includes(curve.generation.kind)
+        const crosses = ['stream', 'lake', 'coastline'].includes(curve.generation.kind)
             ? curve.generation.heights.some(([k]) => covered.has(k))
             : curve.runs.some(([start, count]) => {
                   for (let k = start; k < start + count; k++) if (covered.has(k)) return true;

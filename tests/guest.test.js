@@ -118,3 +118,16 @@ test('an invite revoked or run out mid-session is said plainly', () => {
     assert.ok(g.lapsed({ ended: true }) && !g.lapsed({ error: 'x' }) && !g.lapsed(null));
     as(null, null);
 });
+
+test('the Share live button is Leave for an invitee in the session, and as before for the owner', () => {
+    as(null, null);
+    assert.equal(g.shareButton(true).label, 'Sharing live');
+    assert.equal(g.shareButton(false).label, 'Share live');
+    assert.match(g.shareButton(true).title, /^Edit this area with others, live/);
+    as('alice', 'meadow');
+    const leave = g.shareButton(true);
+    assert.equal(leave.label, 'Leave');
+    assert.match(leave.title, /^Leave alice's meadow and go back to your own areas \(as Back to mine does\)/);
+    assert.equal(g.shareButton(false).label, 'Join live');
+    as(null, null);
+});

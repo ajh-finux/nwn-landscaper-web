@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clickCount, liveState } from '../js/routes.js';
+import { clickCount, liveButton, liveState } from '../js/routes.js';
 
 const failed = { kind: 'failed_route', from: [1, 1], to: [9, 9], stops_at: [2, 2] };
 
@@ -38,4 +38,30 @@ test('click counts in words', () => {
     assert.equal(clickCount([2, 3, 2]), '2 or 3');
     assert.equal(clickCount([4, 2]), '2 to 4');
     assert.equal(clickCount([]), 'a few');
+});
+
+test('the Live button shows its label before the first check, and why it is off', () => {
+    assert.deepEqual(liveButton({ on: true, up: true }).text, 'Paths', 'on, nothing checked yet: never an empty button');
+    assert.equal(liveButton({ on: false, up: true }).text, 'Paths off');
+    assert.match(liveButton({ on: true, up: false }).title, /needs the Landscaper engine/);
+    const ok = liveButton({ on: true, up: true, state: 'ok', text: 'Paths OK', title: 'All 40 test routes work.' });
+    assert.deepEqual(ok, {
+        state: 'ok',
+        text: 'Paths OK',
+        title: 'All 40 test routes work.\nClick to stop checking after each edit.',
+        off: false,
+    });
+});
+
+test("an invitee's Live button says who can check paths, and why not them", () => {
+    for (const [on, up] of [
+        [true, true],
+        [false, true],
+        [true, false],
+    ]) {
+        const b = liveButton({ on, up, state: 'ok', text: 'Paths OK', title: 'x', owner: 'alice', area: 'meadow' });
+        assert.equal(b.off, true);
+        assert.equal(b.text, 'Owner only');
+        assert.match(b.title, /^Only alice can check paths in meadow: the check reads alice's other areas too/);
+    }
 });

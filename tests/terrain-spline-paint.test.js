@@ -187,18 +187,35 @@ test('unknown placement, locked base and destination, stale or overlapping edits
     p.host.readOnly = true;
     rejected(p, remove(), /read-only/);
 });
-for (const kind of ['stream', 'lake'])
-    test(kind + ' dry and explicit source, painted bed, host/guest, undo and save/reopen', () => {
+for (const fixture of ['stream', 'legacy lake', 'default bell lake'])
+    test(fixture + ' dry and explicit source, painted bed, host/guest, undo and save/reopen', () => {
+        const kind = fixture === 'stream' ? 'stream' : 'lake';
+        const legacy = fixture === 'legacy lake',
+            bell = fixture === 'default bell lake';
         const p = pair(),
             anchors = kind === 'lake' ? rectangle(p.a) : north;
         const shape = kind === 'lake' ? { fill: true } : {};
-        const c = command(kind, anchors, { height: 2, bankWidth: 2, bedMaterial: 'dirt' }, { ...shape, generate: true });
+        const c = command(
+            kind,
+            anchors,
+            { height: 2, bankWidth: 2, bedMaterial: 'dirt', ...(legacy ? { depthPreset: 'bowl' } : {}) },
+            { ...shape, generate: true },
+        );
         const initial = save(p.a),
-            point = sample(p.a, 15, 12.5);
+            point = sample(p.a, bell ? 12.5 : 15, 12.5);
         p.apply(c);
         assert.equal(p.a.water.length, 0);
         assert(Number.isNaN(p.a.waterLevel[point]));
-        assert(p.a.heights[point] < 3.1);
+        // Legacy bowl reaches its full depth by 2 m from shore. The new
+        // default bell reaches full depth at the deepest sampled interior
+        // (12.5, 12.5), not the old sample (15, 12.5).
+        if (kind === 'lake') {
+            assert.equal(p.a.paintCurves[0].profile.depthPreset, legacy ? 'bowl' : 'bell-v1');
+            assert.equal(p.a.heights[point], 3);
+            // R=7.5 m, d=5 m, B=2 m; t=2/3 and the bell's u=101/135.
+            const shoulder = bell ? Math.fround(4 + Math.cos((Math.PI * 101) / 135)) : 3;
+            assert.equal(p.a.heights[sample(p.a, 15, 12.5)], shoulder);
+        } else assert(p.a.heights[point] < 3.1);
         assert.equal(at(p.a, 15, 12.5), 'dirt');
         const dry = save(p.a);
         p.apply({ type: 'undo' });
@@ -212,6 +229,10 @@ for (const kind of ['stream', 'lake'])
         q.apply(command(kind, anchors, profile, { ...shape, base: 'v1', version: 'v2', generate: true }));
         assert(q.a.water.length > 0 && q.a.water.every(b => b.level === 5 && b.authoringCurveId === 'feature' && b.bounds));
         assert.equal(q.a.waterLevel[point], 5);
+        if (bell) {
+            assert.equal(q.a.heights[point], 3);
+            assert.equal(q.a.heights[sample(q.a, 15, 12.5)], Math.fround(4 + Math.cos((Math.PI * 101) / 135)));
+        }
         const wet = save(q.a);
         q.apply({ type: 'undo' });
         assert.equal(q.a.water.length, 0);
@@ -240,7 +261,7 @@ test('lake presets, shoreline distance, source spill rejection and legacy owners
         assert.equal(depths.get(sample(a, 12.5, 12.5)), 3);
     }
     const prefs = createDrawProfiles(),
-        profile = defaultDrawProfile('lake');
+        profile = { ...defaultDrawProfile('lake'), depthPreset: 'bowl', depthPoints: depthPointsFor('bowl') };
     prefs.remember('lake', profile);
     const copy = prefs.get('lake');
     copy.depthPoints[1][1] = 1;

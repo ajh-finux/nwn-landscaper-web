@@ -58,10 +58,10 @@ export function roadSpines(ctx, editor) {
 export function waterHandles(ctx) {
     return () => {
         const area = ctx.area();
-        // Generated stream and lake patches are implementation details of the saved spline.
+        // Generated stream, lake and coastline patches belong to the saved spline or outline.
         // Keep the spline or outline selectable through roadSpines, even when its layer is hidden or locked.
         const ownedWater = new Set(
-            area.paintCurves.filter(c => c.authoringOnly && ['stream', 'lake'].includes(c.generation?.kind)).map(c => c.id),
+            area.paintCurves.filter(c => c.authoringOnly && ['stream', 'lake', 'coastline'].includes(c.generation?.kind)).map(c => c.id),
         );
         return area.water.flatMap((body, index) => {
             if (ownedWater.has(body.authoringCurveId)) return [];

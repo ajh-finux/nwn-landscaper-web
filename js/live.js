@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The live path check: Check paths again a moment after each edit, its result on the Live button and as markers on the map.
+// The live path check: Check paths again a moment after each edit, its result on the Paths button and as markers on the map.
 
 import { shared } from './canvas-state.js';
 import { api, engine, NEEDS_ENGINE } from './api.js';
-import { $, store } from './dom.js';
+import { $, say, store } from './dom.js';
 import { rememberKept } from './exportsettings.js';
 import { showError } from './report.js';
 import { sendArea } from './export.js';
-import { liveState } from './routes.js';
+import { liveButton, liveState } from './routes.js';
+import { guest } from './guest.js';
 
 /** What app.js gives this file (initLive): `area()`, `readOnly()`, `view`, `stroke()` (the stroke under way, if any) and
  *  `showEngine()` (the banner when the engine is not running). */
@@ -24,32 +25,29 @@ export const live = { on: store.get('landscaper.live') !== 'off', timer: null, r
 const LIVE_DELAY = 1500;
 
 /** Shows the live check on its button: `state` is 'ok', 'warn', 'bad', 'busy' or 'off', `text` its label and `title` its
- *  tooltip. Off (or no engine) shows "Live off" whatever is asked. */
+ *  tooltip (routes.js liveButton). Off, no engine, or a page opened by invite shows that whatever is asked. */
 export function showLive(state, text, title) {
-    const b = $('btnLive'),
-        on = live.on && engine.up;
-    b.className = `top-btn live ${on ? state : 'off'}`;
-    $('liveText').textContent = on ? text : 'Live off';
-    b.title = on
-        ? `${title}\nClick to stop checking after each edit.`
-        : engine.up
-          ? 'Check paths after each edit (click to turn on)'
-          : 'The live path check needs the Landscaper engine, which is not running.';
+    const b = $('btnLive');
+    const s = liveButton({ on: live.on, up: engine.up, state, text, title, owner: guest.owner, area: guest.area });
+    b.className = `top-btn live ${s.state}`;
+    b.setAttribute('aria-disabled', String(s.off));
+    $('liveText').textContent = s.text;
+    b.title = s.title;
 }
 
-/** Counts an edit and checks paths again a moment after the last one, when Live is on and the engine is there. */
+/** Counts an edit and checks paths again a moment after the last one, when Paths is on and the engine is there. */
 export function checkSoon() {
-    if (shared.active || ctx.readOnly()) return;
+    if (shared.active || ctx.readOnly() || guest.owner) return;
     live.edits++;
     clearTimeout(live.timer);
     // (a canvas is checked by its pieces, which come with cutting)
     if (shared.active || !live.on || !ctx.area() || ctx.area().canvas || !engine.up) return;
-    showLive('busy', 'Live …', 'Waiting for you to stop editing.');
+    showLive('busy', 'Paths…', 'Waiting for you to stop editing.');
     live.timer = setTimeout(liveCheck, LIVE_DELAY);
 }
 
 async function liveCheck() {
-    if (shared.active || !live.on || !ctx.area() || !engine.up) return;
+    if (shared.active || guest.owner || ctx.readOnly() || !live.on || !ctx.area() || !engine.up) return;
     if (ctx.stroke()) return; // its end schedules one
     if (live.running) {
         live.again = true;
@@ -58,7 +56,7 @@ async function liveCheck() {
     live.running = true;
     const edits = live.edits,
         checked = ctx.area();
-    showLive('busy', 'Checking…', 'Checking how NWN will path this area.');
+    showLive('busy', 'Paths…', 'Checking how NWN will path this area.');
     let report = null,
         error = null;
     try {
@@ -74,8 +72,8 @@ async function liveCheck() {
         return;
     }
     if (error) {
-        if (engine.up) showLive('bad', 'Live: error', error.message);
-        else ctx.showEngine(); // (the engine stopped: Live goes off rather than red)
+        if (engine.up) showLive('bad', 'Paths error', error.message);
+        else ctx.showEngine(); // (the engine stopped: Paths goes off rather than red)
         return;
     }
     ctx.view.setMarkers(report.warnings || []);
@@ -95,7 +93,7 @@ function showMarkers(on) {
         : "The path check's markers are hidden (M): click to show them on the map";
 }
 
-/** Sets up the Live and Markers buttons. */
+/** Sets up the Paths and Markers buttons. */
 export function initLive(c) {
     ctx = c;
     $('btnMarkers').onclick = () => {
@@ -106,6 +104,10 @@ export function initLive(c) {
     showMarkers(store.get(MARKERS_KEY) === 'on');
 
     $('btnLive').onclick = async () => {
+        if (shared.active || guest.owner) {
+            say(guest.owner ? $('btnLive').title : 'Use Check paths through the shared session.');
+            return;
+        }
         // Off for want of the engine: started since? (Asking again sets engine.up when it answers.) Then the click turns it on.
         const wasDown = !engine.up;
         if (wasDown) {
@@ -114,7 +116,7 @@ export function initLive(c) {
             if (engine.up) ctx.showEngine();
         }
         if (!engine.up) {
-            showError(NEEDS_ENGINE, 'Live check needs the engine');
+            showError(NEEDS_ENGINE, 'Path check needs the engine');
             return;
         }
         live.on = wasDown || !live.on;
