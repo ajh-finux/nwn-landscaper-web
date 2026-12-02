@@ -373,7 +373,13 @@ input[type="color"] {
 }
 /* (the Draw tool shows Paint's panel without its Brush and Fill a shape, and a new road without Keep its texture) */
 #paintModes[hidden],
-#drawOwnRow[hidden] {
+#drawOwnRow[hidden],
+#drawFadeRow[hidden],
+#drawStreamRow[hidden] {
+    display: none;
+}
+/* (a stream that paints nothing: Draw shows its box alone) */
+#palette.draw-stream > :not(h3, #drawBox) {
     display: none;
 }
 .chips button {
