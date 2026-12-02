@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { creditsText, packRows, progressOf, rowFacts, sizeText, stillThere } = await import('../js/packs.js');
+const { broughtRows, creditsText, packRows, progressOf, rowFacts, sizeText, stillThere } = await import('../js/packs.js');
 
 const offered = (over = {}) => ({
     id: 'team-art',
@@ -118,4 +118,21 @@ test('the texture painted with gives way to the default when its pack is removed
     assert.equal(stillThere(catalog, 'taMoss'), true);
     assert.equal(stillThere([{ id: 'grassMedium' }], 'taMoss'), false);
     assert.equal(stillThere(undefined, 'x'), false);
+});
+
+test('textures areas brought in say who brought them, and an admin may remove them', () => {
+    const answer = {
+        brought: [
+            { id: 'moss', name: 'Moss', swatch: 'moss_128.png', brought: { by: 'ann', area: 'glade', at: 1796212800 } },
+            { id: 'x1', swatch: 'x1.png' },
+        ],
+        manage: true,
+    };
+    const [moss, bare] = broughtRows(answer);
+    assert.match(moss.by, /^Brought in by ann with glade, \d+ \w+ 2026$/);
+    assert.equal(moss.remove, true);
+    assert.equal(bare.name, 'x1');
+    assert.equal(bare.by, 'Brought in');
+    assert.equal(broughtRows({ ...answer, manage: false })[0].remove, false);
+    assert.deepEqual(broughtRows({}), []);
 });
