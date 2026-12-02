@@ -5,6 +5,26 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.10.2
+
+- **Report a problem on a team server** opens a report box in the editor: a title, the three questions and, for the team only, the
+  versions, the open area and the last errors (which can be left out). **Send** gives it to the team through the engine (nwn-landscaper's
+  `POST /api/report`), and the box says the report's number and links its page. A team server without a reports hub, or with an
+  older engine, still says to report to the team.
+- **Help > Report a problem…** opens the handbook's report page in your browser with a draft: the editor's and engine's
+  versions, where it runs, and the last errors the page met, with your home folder and name taken out. You check and edit it
+  there before it becomes a public issue. An error in the report box has a **Report this** link that does the same. Help now
+  shows in a browser too. On a team server it says to report to your team instead.
+- The File menu says at its top that every change saves itself, and Ctrl+S (⌘S) saves at once and says so instead of the
+  browser saving the page. A builder looked for a Save button and didn't find out that there is none to press.
+- **Paint: Fill a shape.** Beside the brush, Paint can now fill an outline: click corners on the ground (or Shift-drag a
+  rectangle), then click the first corner or press Enter, and its inside is painted with the texture, its edge faded in by
+  Softness, or with the mix. One undo step; it reaches into the scenery band past the area's edge, works in a live session, and
+  the AI tools have it as `fill_shape`. Asked for by Hellblazer, to turn a part of the map into grass or rock in one go.
+- Undoing a Fill a shape clears its "Filled … m². Ctrl+Z takes it back." line from the status bar.
+- On a team server, **Share live** says that others get in by invite (**File > Invite…**), in its tooltip and once sharing
+  starts: nobody else can open an area in your workspace, so "others who open it" left people waiting.
+
 ## 0.10.1
 
 - Scatter's mix gives each model a share: type 5 for willows and 20 for birches and one in five of what the brush strews is a
