@@ -24,7 +24,7 @@ export const presetNameError = name =>
 
 /** The remembered size and strength of each tool, and its named presets: plain data, saved as one JSON text. */
 export class BrushSettings {
-    constructor({ tools, defaults = { size: 6, strength: 0.5 }, limits = { size: [1, 30], strength: [0.05, 1] } }) {
+    constructor({ tools, defaults = { size: 6, strength: 0.5 }, limits = { size: [0.5, 50], strength: [0.05, 1] } }) {
         this.tools = new Set(tools);
         this.defaults = defaults;
         this.limits = limits;

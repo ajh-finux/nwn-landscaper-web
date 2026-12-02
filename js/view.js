@@ -825,7 +825,8 @@ export class View {
         const mid = this.area.heightAt(sx / 2, sy / 2);
         this.controls.target.set(sx / 2, mid, sy / 2);
         this.camera.position.set(sx / 2, mid + s * 0.95, sy / 2 + s * 1.15);
-        this.controls.minDistance = 5;
+        // (1 m: close enough to place a small thing by eye)
+        this.controls.minDistance = 1;
         this.controls.maxDistance = s * 3 + 100;
         this.controls.update();
     }
