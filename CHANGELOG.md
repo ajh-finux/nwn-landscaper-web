@@ -5,6 +5,17 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.10.0
+
+- File, Save area file and Open area file… carry an area to the Forge from the Landscaper on your computer, or back. A name
+  taken offers a free one or Replace mine…, and what didn't come along is listed after the open. Get more textures lists the
+  textures areas brought in, with Remove for an admin.
+- The brush goes from 0.5 m to 50 m (it was 1 m to 30 m), as the AI tools already allowed, and the camera comes in to 1 m from
+  what it looks at (it stopped at 5 m). From ajh-finux's fork.
+- Each tool remembers its own brush size and strength, kept in your browser (one set for each person on a team server), and
+  the brush row has presets: Save… names the current size and strength for that tool, the list brings one back, Delete removes
+  it. Brush settings and presets come from ajh-finux's fork.
+
 ## 0.9.0
 
 - **An AI in the session, and a chat.** While an area is shared, a chat panel at the lower right talks to everyone in the
