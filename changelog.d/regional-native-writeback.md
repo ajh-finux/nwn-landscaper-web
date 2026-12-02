@@ -1,0 +1,1 @@
+- Add guarded offline [regional saved-area writeback](../procedural/NATIVE-WRITEBACK.md) for explicit road height/material changes. It patches only verified saved-area grids into new staged JSON outputs, preserves all other source bytes, and refuses unsupported native import descriptors and generated water. No native module export or deployment.

@@ -47,7 +47,7 @@ encodeURIComponent(originalId); properties.originalFeatureId keeps the exact
 original feature identity. Raw feature properties, provenance, raster IDs,
 group records, original overrides and extension data remain local evidence;
 group member references remain original source IDs and can be resolved through
-originalFeatureId. Regional editing is not implemented here.
+originalFeatureId. Regional route editing is implemented in the standalone composite viewer; see [regional spline editing](../docs/procedural-region-viewer.md) for stable anchor-attached sections, explicit Join/Split/Property break, source-bound edits and bounded local preview. The region package itself remains an immutable source interchange and does not write native area data.
 
 Only explicit road/river LineString features with an explicit positive width
 (or twice the saved curve radius) are lifted. Their local records remain for

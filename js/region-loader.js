@@ -3,6 +3,7 @@
 import { validateDocument } from '../procedural/model.js';
 import { datumWarnings, placementBounds } from './region-editor.js';
 import { sampleRoute } from '../procedural/route-spline.js';
+import { assertTerrainSectionsSupported } from '../procedural/route-sections.js';
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_PIN_BYTES = 128 * 1024 * 1024;
@@ -376,6 +377,7 @@ export function generationScope(doc, routes, selectedId) {
     fail(active.length <= 4096, 'Regional route scope exceeds route limit');
     const route = active.find(r => r.id === selectedId);
     fail(route, 'Select an enabled road or river for regional preview');
+    assertTerrainSectionsSupported(route);
     const points = sampleRoute(route),
         pad = radius(route),
         bounds = routeBounds(points, pad);

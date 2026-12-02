@@ -285,3 +285,21 @@ test('default native fetch retains its global receiver for detail requests', asy
     assert.equal((await loader.load('a0')).id, 'a0');
     assert.equal(called, 1);
 });
+
+test('streaming corridor refuses varying section width before requesting detail', async () => {
+    const { overview } = await fixture();
+    const route = overview.region.routes[0];
+    route.properties.spline = {
+        type: 'cubic-bezier',
+        anchors: [
+            { id: 'scope-a', x: 1, y: 2, z: 13, outgoing: { x: 1, y: 0 } },
+            { id: 'scope-b', x: 4, y: 2, z: 13, incoming: { x: -1, y: 0 }, outgoing: { x: 1, y: 0 } },
+            { id: 'scope-c', x: 7, y: 2, z: 13, incoming: { x: -1, y: 0 } },
+        ],
+    };
+    route.properties.sections = [
+        { id: 'scope-section-a', startAnchorId: 'scope-a', endAnchorId: 'scope-b', properties: { width: 0.5, crown: 0.03 }, sources: [] },
+        { id: 'scope-section-b', startAnchorId: 'scope-b', endAnchorId: 'scope-c', properties: { width: 0.75, crown: 0.03 }, sources: [] },
+    ];
+    assert.throws(() => generationScope(overview, [route], route.id), /varying section width/);
+});

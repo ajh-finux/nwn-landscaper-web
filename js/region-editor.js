@@ -1,7 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 // Browser-independent regional viewer and route editing helpers.
-import { validateSpline, moveRouteControl, convertRoute } from '../procedural/route-spline.js';
+import { validateSpline, moveRouteControl, convertRoute, translateRoute } from '../procedural/route-spline.js';
+import {
+    validateRouteSections,
+    joinRoutes,
+    splitRouteAtAnchor,
+    splitRouteAtPoint,
+    addPropertyBreakAtAnchor,
+    addPropertyBreakAtPoint,
+    setSectionProperties,
+} from '../procedural/route-sections.js';
 import {
     createAuthoringLayers,
     validateAuthoringLayers,
@@ -42,6 +51,7 @@ export function validateRoutes(doc, routes) {
             'Invalid route ' + r.id,
         );
         if (r.properties.spline !== undefined) validateSpline(r.properties.spline);
+        validateRouteSections(r);
         const p = r.properties;
         for (const k of ['falloff', 'height', 'density']) {
             if (p[k] !== undefined) check(finite(p[k]) && p[k] >= 0, 'Invalid route profile: ' + k);
@@ -406,10 +416,56 @@ export class RouteHistory {
         }
         return this.commit(this.routes, applyLayerOperation(this.authoringLayers, op).state, op.id);
     }
+    join(idA, idB, options = {}) {
+        check(idA !== idB, 'Choose two different routes');
+        const a = this.get(idA),
+            b = this.get(idB);
+        this.writable(a);
+        this.writable(b);
+        check(a.kind === b.kind, 'Only routes of the same kind can be joined');
+        check(a.layerId === b.layerId, 'Move both routes to the same unlocked layer before joining');
+        const joined = joinRoutes(a, b, options).route;
+        const routes = this.routes.filter(r => r.id !== idB).map(r => (r.id === idA ? joined : r));
+        const authoring = copy(this.authoringLayers);
+        authoring.assignments = authoring.assignments.filter(a => !(a.collection === 'routes' && a.id === idB && a.areaId === undefined));
+        return this.commit(routes, authoring, idA);
+    }
+    split(id, { anchorIndex, worldXY } = {}, secondId) {
+        const route = this.get(id);
+        this.writable(route);
+        check(typeof secondId === 'string' && secondId.length > 0 && !this.get(secondId), 'Missing or duplicate split route identity');
+        const result = Number.isInteger(anchorIndex)
+            ? splitRouteAtAnchor(route, anchorIndex, secondId)
+            : splitRouteAtPoint(route, worldXY, secondId);
+        const routes = this.routes.flatMap(r => (r.id === id ? [result.first, result.second] : [r]));
+        const authoring = copy(this.authoringLayers);
+        authoring.assignments.push({ collection: 'routes', id: secondId, layerId: route.layerId });
+        this.commit(routes, authoring, id);
+        return result;
+    }
+    propertyBreak(id, { anchorIndex, worldXY } = {}) {
+        const route = this.get(id);
+        this.writable(route);
+        const result = Number.isInteger(anchorIndex)
+            ? addPropertyBreakAtAnchor(route, anchorIndex)
+            : addPropertyBreakAtPoint(route, worldXY);
+        if (result.created) this.put(result.route);
+        return result;
+    }
+    setSectionProperties(id, sectionId, patch, remove = []) {
+        const route = this.get(id);
+        this.writable(route);
+        return this.put(setSectionProperties(route, sectionId, patch, remove));
+    }
     move(id, index, xy, key = 'anchor') {
         const route = this.get(id);
         this.writable(route);
         return this.put(moveRouteControl(route, index, xy, key));
+    }
+    translate(id, dx, dy) {
+        const route = this.get(id);
+        this.writable(route);
+        return this.put(translateRoute(route, dx, dy));
     }
     convert(id) {
         const route = this.get(id);

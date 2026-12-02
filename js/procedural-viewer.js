@@ -22,10 +22,12 @@ import {
     nearestRouteControl,
     routeControls,
     routePath,
+    translateRoute,
     isTerrainRoute,
 } from '../procedural/route-spline.js';
 import { RegionLoader, validateStreaming, openPackage, generationScope, generationSubset } from './region-loader.js';
 import { projectProceduralLayers } from './authoring-layers.js';
+import { routeSections, sectionProperties, sectionRoute, describeJoin, closestSplineLocation } from '../procedural/route-sections.js';
 import { mountLayerPanel } from './layer-panel.js';
 import { assetBlob } from './layer-interchange-assets.js';
 import {
@@ -636,6 +638,10 @@ function mountViewer() {
         notice.hidden = !notice.textContent;
     }
     let selectedRoute = null;
+    let selectedSectionId = null;
+    let selectedControl = null;
+    let routeOperationMode = null;
+    let joinPreview = null;
     let draft = [];
     let preview = false;
     let previewRequest = 0;
@@ -643,6 +649,7 @@ function mountViewer() {
     let allBounds = null;
     let routeHandles = [];
     let dragNode = null;
+    let dragRoute = null;
     let regionCache = null;
     let loader = null;
     let detailRefreshPending = false;
@@ -1193,6 +1200,10 @@ function mountViewer() {
     function selectArea(index) {
         cancelGesture();
         draft = [];
+        routeOperationMode = null;
+        selectedControl = null;
+        selectedSectionId = null;
+        joinPreview = null;
         byId('routeMode').value = 'select';
         if (index === -1 && doc.region) {
             buildComposite();
@@ -1297,6 +1308,10 @@ function mountViewer() {
         preview = false;
         previewRequest++;
         selectedRoute = null;
+        selectedControl = null;
+        selectedSectionId = null;
+        routeOperationMode = null;
+        joinPreview = null;
         draft = [];
         byId('routeMode').value = 'select';
         byId('previewReport').textContent = '';
@@ -1500,7 +1515,9 @@ function mountViewer() {
             const selected = route.id === selectedRoute;
             const eligible = isTerrainRoute(route) && route.enabled && history.layer(route).enabled;
             let rendered = route;
-            if (dragNode?.id === route.id && dragNode.xy) {
+            if (dragRoute?.id === route.id && (dragRoute.dx || dragRoute.dy)) {
+                rendered = translateRoute(route, dragRoute.dx, dragRoute.dy);
+            } else if (dragNode?.id === route.id && dragNode.xy) {
                 try {
                     rendered = moveRouteControl(route, dragNode.index, dragNode.xy, dragNode.key, false);
                 } catch {
@@ -1522,7 +1539,7 @@ function mountViewer() {
                     d,
                     fill: 'none',
                     stroke: colour,
-                    'stroke-width': route.width,
+                    'stroke-width': Array.isArray(route.properties.sections) ? 0 : route.width,
                     'stroke-opacity': eligible ? 0.55 : 0.15,
                     'pointer-events': 'none',
                     'stroke-linejoin': 'round',
@@ -1540,6 +1557,24 @@ function mountViewer() {
                     'pointer-events': 'none',
                 }),
             );
+            if (Array.isArray(rendered.properties.sections)) {
+                for (const section of routeSections(rendered)) {
+                    const part = sectionRoute(rendered, section.id);
+                    group.append(
+                        svgElement('path', {
+                            d: routePath(part),
+                            fill: 'none',
+                            stroke: selected && section.id === selectedSectionId ? '#d05a22' : colour,
+                            'stroke-width': section.properties.width ?? route.width,
+                            'stroke-opacity': eligible ? 0.72 : 0.18,
+                            'stroke-linecap': 'round',
+                            'stroke-linejoin': 'round',
+                            'vector-effect': 'non-scaling-stroke',
+                            'pointer-events': 'none',
+                        }),
+                    );
+                }
+            }
             group.append(
                 svgElement('path', {
                     d,
@@ -1595,7 +1630,14 @@ function mountViewer() {
                         cx: p[0],
                         cy: -p[1],
                         r: 6 / view.scale,
-                        fill: '#fff',
+                        fill:
+                            selectedControl?.id === route.id && selectedControl.index === i && selectedControl.key === 'anchor'
+                                ? '#ffcf58'
+                                : i === 0
+                                  ? '#8acb9b'
+                                  : i === coordinates.length - 1
+                                    ? '#e5a06b'
+                                    : '#fff',
                         stroke: colour,
                         'stroke-width': 2,
                         'vector-effect': 'non-scaling-stroke',
@@ -1606,8 +1648,42 @@ function mountViewer() {
                     routeHandles.push(node);
                     group.append(node);
                 });
+                if (Array.isArray(rendered.properties.sections)) {
+                    const anchors = rendered.properties.spline.anchors;
+                    const index = new Map(anchors.map((p, i) => [p.id, i]));
+                    for (const section of routeSections(rendered).slice(1)) {
+                        const i = index.get(section.startAnchorId),
+                            p = anchors[i];
+                        if (!p) continue;
+                        const marker = svgElement('circle', {
+                            cx: p.x,
+                            cy: -p.y,
+                            r: 8 / view.scale,
+                            fill: '#f1bd42',
+                            stroke: '#543d10',
+                            'stroke-width': 2,
+                            'vector-effect': 'non-scaling-stroke',
+                            'pointer-events': 'none',
+                        });
+                        routeHandles.push(marker);
+                        group.append(marker);
+                    }
+                }
             }
             routeRoot.append(group);
+        }
+        if (joinPreview?.from && joinPreview?.to && joinPreview.xyGap > 1e-7) {
+            routeRoot.append(
+                svgElement('path', {
+                    d: 'M' + joinPreview.from[0] + ' ' + -joinPreview.from[1] + ' L' + joinPreview.to[0] + ' ' + -joinPreview.to[1],
+                    fill: 'none',
+                    stroke: '#d28a19',
+                    'stroke-width': 2.5,
+                    'stroke-dasharray': '5 3',
+                    'vector-effect': 'non-scaling-stroke',
+                    'pointer-events': 'none',
+                }),
+            );
         }
         if (draft.length) {
             let path = geometryPath({ type: 'LineString', coordinates: draft });
@@ -1643,10 +1719,56 @@ function mountViewer() {
         schedule();
     }
 
+    function refreshJoinPreview() {
+        const select = byId('joinRouteSelect');
+        const selected = history?.get(selectedRoute);
+        const other = history?.get(select.value);
+        const locked = !selected || !other || history.layer(selected)?.locked || history.layer(other)?.locked;
+        const sameKind = selected && other && selected.kind === other.kind;
+        const sameLayer = selected && other && selected.layerId === other.layerId;
+        let valid = false;
+        joinPreview = null;
+        if (!selected || !other) byId('joinPreview').textContent = 'Choose a second route to preview a join.';
+        else if (!sameKind) byId('joinPreview').textContent = 'Join requires routes of the same kind.';
+        else if (!sameLayer) byId('joinPreview').textContent = 'Move both routes to the same layer before joining.';
+        else if (locked) byId('joinPreview').textContent = 'Both route layers must be unlocked.';
+        else {
+            try {
+                const [aEnd, bEnd] = byId('joinOrientation').value.split('-');
+                const description = describeJoin(selected, other, { aEnd, bEnd });
+                joinPreview = description;
+                const gap = fmt(description.xyGap) + ' m';
+                if (!description.zCompatible) byId('joinPreview').textContent = 'Cannot join: endpoint physical-Z availability differs.';
+                else if (description.touching) {
+                    byId('joinPreview').textContent = 'Preview: exact endpoint join; no connector or endpoint movement.';
+                    valid = true;
+                } else if (byId('joinGapMode').value === 'touch') {
+                    byId('joinPreview').textContent =
+                        'Endpoint gap ' + gap + '. Choose Add straight connector or Snap other endpoint; no silent join.';
+                } else if (byId('joinGapMode').value === 'connector') {
+                    byId('joinPreview').textContent =
+                        'Preview: add a straight ' + gap + ' connector. Existing route shapes and endpoints remain fixed.';
+                    valid = description.xyGap > 1e-7;
+                } else {
+                    byId('joinPreview').textContent =
+                        'Preview: move the other route endpoint by ' + gap + ' to meet the selected endpoint.';
+                    valid = true;
+                }
+            } catch (error) {
+                byId('joinPreview').textContent = 'Cannot preview join: ' + error.message;
+            }
+        }
+        byId('joinRoutes').disabled = !valid || locked;
+    }
+
     function refreshRoutes() {
         if (!history || !composite) return;
         const route = history.get(selectedRoute);
-        if (!route) selectedRoute = null;
+        if (!route) {
+            selectedRoute = null;
+            selectedControl = null;
+            selectedSectionId = null;
+        } else if (selectedControl?.id !== route.id) selectedControl = null;
         const list = byId('routeSelect');
         list.replaceChildren(new Option('Choose route…', ''));
         for (const r of history.routes)
@@ -1661,8 +1783,28 @@ function mountViewer() {
                 ),
             );
         list.value = selectedRoute ?? '';
-        const locked = !route || routeLayer()?.locked;
-        byId('convertSpline').disabled = locked || route.properties.spline !== undefined;
+        const locked = !route || history.layer(route)?.locked;
+        const sections = route ? routeSections(route) : [];
+        if (!sections.some(s => s.id === selectedSectionId)) selectedSectionId = sections[0]?.id ?? null;
+        const sectionSelect = byId('routeSectionSelect');
+        sectionSelect.replaceChildren();
+        for (const [i, section] of sections.entries()) {
+            const properties = section.properties;
+            sectionSelect.append(
+                new Option(
+                    'Section ' +
+                        (i + 1) +
+                        ' · ' +
+                        fmt(properties.width ?? route.width) +
+                        ' m' +
+                        (route.kind === 'river' ? ' · depth ' + fmt(properties.depth ?? 1) + ' m' : ''),
+                    section.id,
+                ),
+            );
+        }
+        sectionSelect.value = selectedSectionId ?? '';
+        sectionSelect.disabled = locked || !sections.length;
+        byId('convertSpline').disabled = locked || route?.properties.spline !== undefined;
         const target = byId('routeLayerSelect');
         target.replaceChildren(new Option('Choose layer…', ''));
         for (const l of history.authoringLayers.layers) {
@@ -1674,32 +1816,78 @@ function mountViewer() {
         target.disabled = locked;
         byId('activeRouteLayer').textContent =
             'Active drawing layer: ' + (activeDefinition()?.name ?? 'none') + (drawingLayer() ? '' : ' · unavailable for drawing');
+        const properties = route && selectedSectionId ? sectionProperties(route, selectedSectionId) : {};
         for (const k of ['falloff', 'height', 'density', 'side', 'blocking']) {
             const input = byId('profile-' + k);
-            input.disabled = locked;
-            if (k === 'blocking') input.checked = route?.properties[k] ?? false;
-            else input.value = route?.properties[k] ?? '';
+            input.disabled = locked || !selectedSectionId;
+            if (k === 'blocking') input.checked = properties[k] ?? false;
+            else input.value = properties[k] ?? '';
         }
         byId('routeEnabled').disabled = locked || !isTerrainRoute(route);
         byId('routeEnabled').checked = route?.enabled ?? false;
-        byId('routeWidth').disabled = locked;
-        byId('routeWidth').value = route?.width ?? '';
-        byId('routeDepth').disabled = locked || route?.kind !== 'river';
-        byId('routeDepth').value = route?.kind === 'river' ? (route.properties.depth ?? 1) : '';
+        byId('routeWidth').disabled = locked || !selectedSectionId;
+        byId('routeWidth').value = properties.width ?? route?.width ?? '';
+        byId('routeDepth').disabled = locked || route?.kind !== 'river' || !selectedSectionId;
+        byId('routeDepth').value = route?.kind === 'river' ? (properties.depth ?? 1) : '';
+        const joinSelect = byId('joinRouteSelect');
+        const priorJoinSelection = joinSelect.value;
+        joinSelect.replaceChildren(new Option('Choose another route…', ''));
+        for (const candidate of history.routes) {
+            if (candidate.id === selectedRoute) continue;
+            const compatible =
+                candidate.kind === route?.kind &&
+                candidate.layerId === route?.layerId &&
+                candidate.enabled === route?.enabled &&
+                !history.layer(candidate).locked &&
+                !locked;
+            const reason = history.layer(candidate).locked
+                ? ' · locked'
+                : candidate.kind !== route?.kind
+                  ? ' · different kind'
+                  : candidate.layerId !== route?.layerId
+                    ? ' · different layer'
+                    : candidate.enabled !== route?.enabled
+                      ? ' · different preview state'
+                      : '';
+            const option = new Option(candidate.id + reason, candidate.id);
+            option.disabled = !compatible;
+            joinSelect.append(option);
+        }
+        joinSelect.value = priorJoinSelection !== selectedRoute && history.get(priorJoinSelection) ? priorJoinSelection : '';
+        joinSelect.disabled = locked || !route;
+        byId('splitSelectedAnchor').disabled =
+            locked ||
+            !selectedControl ||
+            selectedControl.id !== route?.id ||
+            selectedControl.key !== 'anchor' ||
+            selectedControl.index <= 0 ||
+            selectedControl.index >= (route?.properties.spline?.anchors.length ?? route?.geometry.coordinates.length ?? 0) - 1;
+        byId('splitAtPoint').disabled = locked || !route;
+        byId('propertyBreakAtPoint').disabled = locked || !route;
         byId('finishRoute').disabled = draft.length < 2 || !drawingLayer();
         byId('undoRoute').disabled = !history.undoStack.length;
         byId('redoRoute').disabled = !history.redoStack.length;
         byId('resetPreview').disabled = !preview && !generationJob;
+        byId('topologyState').textContent =
+            routeOperationMode === 'split-point'
+                ? 'Click near the selected route to split it at that curve position.'
+                : routeOperationMode === 'property-break'
+                  ? 'Click near the selected route to insert a movable property-break station.'
+                  : selectedControl?.id === route?.id && selectedControl.key === 'anchor'
+                    ? 'Selected anchor ' + (selectedControl.index + 1) + (byId('splitSelectedAnchor').disabled ? '' : ' · ready to split')
+                    : 'Source area boundaries do not split routes. Section breaks are attached to stable anchors.';
         byId('routeState').textContent =
             (history.dirty ? 'Unsaved edits' : history.exported ? 'Edits download requested' : 'Original routes') +
             ' · ' +
             (preview ? 'Generated preview (not saved)' : 'Original terrain') +
             (draft.length ? ' · ' + draft.length + ' unfinished nodes' : '');
+        refreshJoinPreview();
         drawRoutes();
     }
 
     function cancelGesture() {
         dragNode = null;
+        dragRoute = null;
         if (pointer) {
             const id = pointer.id;
             pointer = null;
@@ -1727,6 +1915,90 @@ function mountViewer() {
         resetPreview();
         refreshRoutes();
     }
+    function newSplitRouteId(route, index) {
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(6)), v => v.toString(16).padStart(2, '0')).join('');
+        return route.id.slice(0, 700) + ':split:' + index + ':' + token;
+    }
+    function performMapTopology(mode, worldXY) {
+        const route = history?.get(selectedRoute);
+        requireValue(route && !history.layer(route).locked, 'Select a route on an unlocked layer');
+        const location = closestSplineLocation(route, worldXY);
+        requireValue(location.distance * view.scale <= 18, 'Click within 18 screen pixels of the selected route');
+        if (mode === 'split-point') {
+            const result = history.split(route.id, { worldXY }, newSplitRouteId(route, location.segmentIndex));
+            selectedRoute = route.id;
+            selectedControl = null;
+            selectedSectionId = routeSections(result.first)[0]?.id ?? null;
+            status('Route split at a shape-preserving curve station. New route: ' + result.second.id);
+        } else if (mode === 'property-break') {
+            const result = history.propertyBreak(route.id, { worldXY });
+            const sections = routeSections(result.route);
+            selectedSectionId = sections.find(s => s.startAnchorId === result.anchorId)?.id ?? sections.at(-1)?.id ?? null;
+            selectedControl = { id: route.id, index: result.anchorIndex, key: 'anchor' };
+            status(
+                result.created
+                    ? 'Property break inserted; its station moves with the route.'
+                    : 'A property break already exists at that station.',
+            );
+        }
+        routeOperationMode = null;
+        changedRoutes();
+    }
+    byId('routeSectionSelect').addEventListener('change', event => {
+        selectedSectionId = event.target.value || null;
+        refreshRoutes();
+    });
+    byId('joinRouteSelect').addEventListener('change', refreshJoinPreview);
+    byId('joinOrientation').addEventListener('change', refreshJoinPreview);
+    byId('joinGapMode').addEventListener('change', refreshJoinPreview);
+    byId('joinRoutes').addEventListener('click', () => {
+        try {
+            const otherId = byId('joinRouteSelect').value;
+            const [aEnd, bEnd] = byId('joinOrientation').value.split('-');
+            const mode = byId('joinGapMode').value;
+            history.join(selectedRoute, otherId, { aEnd, bEnd, gapMode: mode });
+            selectedControl = null;
+            selectedSectionId = routeSections(history.get(selectedRoute))[0]?.id ?? null;
+            byId('joinRouteSelect').value = '';
+            changedRoutes();
+            status('Routes joined as one movable route. Source identities and section properties retained.');
+        } catch (error) {
+            status('Cannot join routes: ' + error.message, true);
+            refreshRoutes();
+        }
+    });
+    byId('splitSelectedAnchor').addEventListener('click', () => {
+        try {
+            const route = history.get(selectedRoute);
+            requireValue(
+                selectedControl?.id === selectedRoute && selectedControl.key === 'anchor',
+                'Select an interior route anchor first',
+            );
+            const result = history.split(route.id, { anchorIndex: selectedControl.index }, newSplitRouteId(route, selectedControl.index));
+            selectedControl = null;
+            selectedSectionId = routeSections(result.first)[0]?.id ?? null;
+            changedRoutes();
+            status('Route split at the selected anchor. New route: ' + result.second.id);
+        } catch (error) {
+            status('Cannot split route: ' + error.message, true);
+        }
+    });
+    byId('splitAtPoint').addEventListener('click', () => {
+        routeOperationMode = routeOperationMode === 'split-point' ? null : 'split-point';
+        byId('topologyState').textContent = routeOperationMode
+            ? 'Click within 18 screen pixels of the selected route to split it.'
+            : 'Map-point split cancelled.';
+        map.focus({ preventScroll: true });
+        refreshRoutes();
+    });
+    byId('propertyBreakAtPoint').addEventListener('click', () => {
+        routeOperationMode = routeOperationMode === 'property-break' ? null : 'property-break';
+        byId('topologyState').textContent = routeOperationMode
+            ? 'Click within 18 screen pixels of the selected route to add a property break.'
+            : 'Property-break placement cancelled.';
+        map.focus({ preventScroll: true });
+        refreshRoutes();
+    });
     byId('routeLayerSelect').addEventListener('change', event => {
         if (event.target.value) applyLayerEdit({ type: 'assign', collection: 'routes', id: selectedRoute, layerId: event.target.value });
     });
@@ -1734,11 +2006,12 @@ function mountViewer() {
         byId('profile-' + k).addEventListener('change', event => {
             try {
                 const route = history.get(selectedRoute);
-                const properties = { ...route.properties };
-                if (k === 'blocking') properties[k] = event.target.checked;
-                else if (event.target.value === '') delete properties[k];
-                else properties[k] = k === 'side' ? event.target.value : event.target.valueAsNumber;
-                if (history.put({ ...route, properties })) changedRoutes();
+                const patch = {},
+                    remove = [];
+                if (k === 'blocking') patch[k] = event.target.checked;
+                else if (event.target.value === '') remove.push(k);
+                else patch[k] = k === 'side' ? event.target.value : event.target.valueAsNumber;
+                if (history.setSectionProperties(route.id, selectedSectionId, patch, remove)) changedRoutes();
             } catch (error) {
                 status(error.message, true);
                 refreshRoutes();
@@ -1851,6 +2124,7 @@ function mountViewer() {
     byId('routeMode').addEventListener('change', () => {
         cancelGesture();
         draft = [];
+        routeOperationMode = null;
         if (['roads', 'water'].includes(activeLayer) || !drawingLayer()) {
             if (routeMode() === 'road') activeLayer = 'roads';
             else if (routeMode() === 'river') activeLayer = 'water';
@@ -1863,13 +2137,18 @@ function mountViewer() {
     byId('routeSelect').addEventListener('change', event => {
         cancelGesture();
         draft = [];
+        routeOperationMode = null;
         byId('routeMode').value = 'select';
         selectedRoute = event.target.value || null;
+        byId('joinRouteSelect').value = '';
+        selectedControl = null;
+        selectedSectionId = null;
         refreshRoutes();
     });
     byId('cancelRoute').addEventListener('click', () => {
         cancelGesture();
         draft = [];
+        routeOperationMode = null;
         byId('routeMode').value = 'select';
         refreshRoutes();
     });
@@ -1896,6 +2175,9 @@ function mountViewer() {
                 ),
             );
             selectedRoute = id;
+            selectedControl = null;
+            selectedSectionId = null;
+            routeOperationMode = null;
             draft = [];
             byId('routeMode').value = 'select';
             changedRoutes();
@@ -1913,7 +2195,7 @@ function mountViewer() {
                 if (!r) return;
                 const v = event.target.valueAsNumber;
                 requireValue(finite(v) && v > 0, 'Enter a positive finite metre value');
-                history.put(property === 'width' ? { ...r, width: v } : { ...r, properties: { ...r.properties, depth: v } });
+                history.setSectionProperties(r.id, selectedSectionId, { [property]: v });
                 changedRoutes();
             } catch (error) {
                 status(error.message, true);
@@ -2181,11 +2463,25 @@ function mountViewer() {
         if (!area || pointer || event.button !== 0) return;
         const feature = event.target.closest('[data-feature]');
         const route = event.target.closest('[data-route]');
-        const chosen = composite && routeMode() === 'select' ? history.get(selectedRoute) : null;
+        const operationMode = routeOperationMode;
+        const chosen =
+            composite && routeMode() === 'select' && !operationMode && route?.getAttribute('data-route') === selectedRoute
+                ? history.get(selectedRoute)
+                : null;
         const control =
             chosen && !history.layer(chosen).locked && layerAlpha(displayLayers.get(chosen.layerId)) > 0
                 ? nearestRouteControl(chosen, screenToWorld(view, ...localPosition(event)), view.scale)
                 : null;
+        const dragWholeRoute = Boolean(
+            chosen &&
+                !history.layer(chosen).locked &&
+                layerAlpha(displayLayers.get(chosen.layerId)) > 0 &&
+                !control &&
+                route?.getAttribute('data-route') === chosen.id &&
+                !operationMode &&
+                routeMode() === 'select',
+        );
+        if (dragWholeRoute) dragRoute = { id: chosen.id, dx: 0, dy: 0 };
         if (control) {
             dragNode = { id: chosen.id, ...control, xy: null };
             // Suppress the browser's subsequent default focus on the transient SVG node.
@@ -2199,7 +2495,8 @@ function mountViewer() {
             view,
             moved: false,
             index: feature ? Number(feature.getAttribute('data-feature')) : null,
-            routeId: control ? chosen.id : (route?.getAttribute('data-route') ?? null),
+            routeId: control || dragWholeRoute ? chosen.id : (route?.getAttribute('data-route') ?? null),
+            operationMode,
         };
         map.setPointerCapture(event.pointerId);
     });
@@ -2210,6 +2507,12 @@ function mountViewer() {
         if (Math.hypot(dx, dy) > 4) pointer.moved = true;
         if (pointer.moved && dragNode) {
             dragNode.xy = screenToWorld(view, ...localPosition(event));
+            drawRoutes();
+            return;
+        }
+        if (pointer.moved && dragRoute) {
+            dragRoute.dx = dx / pointer.view.scale;
+            dragRoute.dy = -dy / pointer.view.scale;
             drawRoutes();
             return;
         }
@@ -2227,23 +2530,53 @@ function mountViewer() {
             if (select && pointer.moved) {
                 try {
                     history.move(drag.id, drag.index, screenToWorld(view, ...localPosition(event)), drag.key);
+                    selectedControl = { id: drag.id, index: drag.index, key: drag.key };
                     changedRoutes();
                 } catch (error) {
                     status(error.message, true);
                 }
+            } else if (select && !pointer.moved) selectedControl = { id: drag.id, index: drag.index, key: drag.key };
+            drawRoutes();
+            refreshRoutes();
+        } else if (dragRoute) {
+            const drag = dragRoute;
+            dragRoute = null;
+            if (select && pointer.moved) {
+                try {
+                    drag.dx = (event.clientX - pointer.x) / pointer.view.scale;
+                    drag.dy = -(event.clientY - pointer.y) / pointer.view.scale;
+                    history.translate(drag.id, drag.dx, drag.dy);
+                    changedRoutes();
+                } catch (error) {
+                    status('Cannot move route: ' + error.message, true);
+                }
             }
             drawRoutes();
+            refreshRoutes();
         } else if (select && !pointer.moved) {
-            if (composite && routeMode() !== 'select') {
+            if (composite && pointer.operationMode) {
+                try {
+                    performMapTopology(pointer.operationMode, screenToWorld(view, ...localPosition(event)));
+                } catch (error) {
+                    routeOperationMode = null;
+                    status('Cannot complete route operation: ' + error.message, true);
+                    refreshRoutes();
+                }
+            } else if (composite && routeMode() !== 'select') {
                 if (!drawingLayer()) status('Choose an unlocked active vector/design layer before drawing', true);
                 else draft.push(screenToWorld(view, ...localPosition(event)));
                 refreshRoutes();
             } else if (composite && pointer.routeId) {
                 selectedRoute = pointer.routeId;
+                byId('joinRouteSelect').value = '';
+                selectedControl = null;
+                selectedSectionId = null;
                 refreshRoutes();
             } else {
                 if (composite) {
                     selectedRoute = null;
+                    selectedControl = null;
+                    selectedSectionId = null;
                     refreshRoutes();
                 }
                 inspect(pointer.index);
@@ -2261,7 +2594,7 @@ function mountViewer() {
     map.addEventListener('lostpointercapture', event => finishPointer(event, false));
     bindRouteDragEscape(
         document,
-        () => composite && pointer !== null && dragNode !== null,
+        () => composite && pointer !== null && (dragNode !== null || dragRoute !== null),
         () => {
             cancelGesture();
             drawRoutes();
@@ -2272,6 +2605,7 @@ function mountViewer() {
         if (composite && event.key === 'Escape') {
             event.preventDefault();
             cancelGesture();
+            routeOperationMode = null;
             draft = [];
             byId('routeMode').value = 'select';
             refreshRoutes();

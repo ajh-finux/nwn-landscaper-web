@@ -258,12 +258,22 @@ test('regional route copies retain source hash, geometry and opaque sections in 
             ],
         },
         properties: {
-            sections: [{ routeId: 'route:area:road%3A1', note: 'keep' }],
+            sections: [
+                {
+                    id: 'section-1',
+                    startAnchorId: 'anchor-1',
+                    endAnchorId: 'anchor-2',
+                    properties: { width: 2 },
+                    routeId: 'route:area:road%3A1',
+                    note: 'keep',
+                    reference: { routeIds: ['route:area:road%3A1'], opaque: { label: 'survey', values: [1, 2] } },
+                },
+            ],
             spline: {
                 type: 'cubic-bezier',
                 anchors: [
-                    { x: 1, y: 1 },
-                    { x: 8, y: 8 },
+                    { id: 'anchor-1', x: 1, y: 1 },
+                    { id: 'anchor-2', x: 8, y: 8 },
                 ],
             },
         },
@@ -274,7 +284,17 @@ test('regional route copies retain source hash, geometry and opaque sections in 
         steps = history.undoStack.length;
     const plan = planLayerCopy(bundle, regionLayerFrame(doc), history.authoringLayers, history.routes, ids());
     assert.ok(plan.conflicts.includes('route:area:road%3A1'));
-    assert.equal(plan.op.records[0].properties.sections[0].routeId, plan.op.records[0].id);
+    const copiedRoute = plan.op.records[0],
+        originalSection = history.routes[0].properties.sections[0],
+        copiedSection = copiedRoute.properties.sections[0];
+    assert.equal(copiedSection.routeId, copiedRoute.id);
+    assert.deepEqual(copiedSection.reference.routeIds, [copiedRoute.id]);
+    assert.deepEqual(copiedSection, {
+        ...originalSection,
+        routeId: copiedRoute.id,
+        reference: { ...originalSection.reference, routeIds: [copiedRoute.id] },
+    });
+    assert.deepEqual(copiedRoute.properties.spline.anchors, history.routes[0].properties.spline.anchors);
     const next = prepareRegionalCopy(history, plan.op);
     assert.equal(history.commit(next.routes, next.state, plan.op.layer.id), true);
     assert.equal(history.undoStack.length, steps + 1);

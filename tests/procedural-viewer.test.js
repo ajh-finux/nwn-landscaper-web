@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createAuthoringLayers } from '../js/authoring-layers.js';
 import {
     bindRouteDragEscape,
     conversionWarningNotice,
@@ -601,4 +602,111 @@ test('regional warning banner also summarizes computed seams and handles empty d
     assert.ok(notice.includes('1 >0.01 m: a/b 0.02 m'));
     assert.ok(notice.includes('2 ≤0.01 m'));
     assert.ok(notice.includes('1 not comparable'));
+});
+
+test('regional route join and split are atomic, undoable and retain section provenance', () => {
+    const doc = regionFixture();
+    const first = doc.region.routes[0];
+    first.enabled = false;
+    const second = {
+        id: 'stable-road-extension',
+        kind: 'road',
+        layerId: first.layerId,
+        enabled: false,
+        width: 6,
+        geometry: {
+            type: 'LineString',
+            coordinates: [
+                [30, 45],
+                [40, 45],
+            ],
+        },
+        properties: { material: 'gravel' },
+        provenance: { source: 'second-source' },
+    };
+    doc.region.routes.push(second);
+    const history = new RouteHistory(doc);
+    const before = JSON.stringify(history.edits());
+    assert.equal(history.join(first.id, second.id, { gapMode: 'touch' }), true);
+    assert.equal(history.routes.length, 1);
+    const joined = history.get(first.id);
+    assert.equal(joined.properties.sections.length, 2);
+    assert.deepEqual(
+        joined.properties.sections.map(s => s.properties.width),
+        [4, 6],
+    );
+    assert.deepEqual(
+        joined.properties.topology.sources.map(s => s.routeId),
+        [first.id, second.id],
+    );
+    assert.equal(joined.enabled, false);
+    const breakResult = history.propertyBreak(first.id, { anchorIndex: 1 });
+    const markerId = breakResult.anchorId;
+    assert.equal(history.get(first.id).properties.sections[1].startAnchorId, markerId);
+    history.translate(first.id, 12, -8);
+    assert.equal(history.get(first.id).properties.sections[1].startAnchorId, markerId);
+    assert.equal(history.get(first.id).properties.spline.anchors[1].x, 11);
+    assert.equal(history.undo(), true);
+    assert.equal(history.get(first.id).properties.spline.anchors[1].x, -1);
+    assert.equal(history.redo(), true);
+    assert.equal(history.undo(), true);
+    assert.equal(history.get(first.id).properties.spline.anchors[1].x, -1);
+    assert.equal(history.undo(), true);
+    assert.equal(history.undo(), true);
+    assert.equal(history.routes.length, 2);
+    assert.equal(JSON.stringify(history.edits()), before);
+    assert.equal(history.redo(), true);
+    const split = history.split(first.id, { anchorIndex: 2 }, 'stable-road-extension-split');
+    assert.equal(history.routes.length, 2);
+    assert.equal(split.first.properties.spline.anchors.at(-1).id, split.second.properties.spline.anchors[0].id);
+    assert.equal(history.undo(), true);
+    assert.equal(history.routes.length, 1);
+    assert.equal(history.redo(), true);
+    assert.equal(history.routes.length, 2);
+    const edits = JSON.parse(JSON.stringify(history.edits()));
+    const restored = new RouteHistory(doc);
+    restored.importEdits(edits);
+    assert.deepEqual(restored.edits(), edits);
+    assert.equal(restored.routes.length, 2);
+});
+
+test('route topology operations refuse locked or incompatible layers without changing state', () => {
+    const doc = regionFixture();
+    const a = doc.region.routes[0];
+    doc.region.routes.push({
+        id: 'other-kind',
+        kind: 'river',
+        layerId: 'roads',
+        enabled: true,
+        width: 4,
+        geometry: {
+            type: 'LineString',
+            coordinates: [
+                [30, 45],
+                [40, 45],
+            ],
+        },
+        properties: { depth: 1 },
+        provenance: {},
+    });
+    const history = new RouteHistory(doc);
+    const before = JSON.stringify(history.snapshot());
+    assert.throws(() => history.join(a.id, 'other-kind', { gapMode: 'touch' }), /same kind/);
+    const layerDoc = regionFixture();
+    const otherLayer = { ...layerDoc.region.routes[0], id: 'other-layer', layerId: 'water' };
+    layerDoc.region.routes.push(otherLayer);
+    layerDoc.authoringLayers = createAuthoringLayers(undefined, { proceduralLayers: layerDoc.layers });
+    layerDoc.authoringLayers.assignments.push({ collection: 'routes', id: otherLayer.id, layerId: otherLayer.layerId });
+    const differentLayerHistory = new RouteHistory(layerDoc);
+    assert.equal(differentLayerHistory.layer(differentLayerHistory.get(otherLayer.id)).id, 'water');
+    const differentLayerBefore = JSON.stringify(differentLayerHistory.snapshot());
+    assert.throws(() => differentLayerHistory.join(a.id, 'other-layer', { gapMode: 'touch' }), /same unlocked layer/);
+    assert.equal(JSON.stringify(differentLayerHistory.snapshot()), differentLayerBefore);
+    assert.equal(JSON.stringify(history.snapshot()), before);
+    const layer = history.authoringLayers.layers.find(l => l.id === 'roads');
+    layer.locked = true;
+    const locked = JSON.stringify(history.snapshot());
+    assert.throws(() => history.split(a.id, { anchorIndex: 1 }, 'locked-split'), /Locked/);
+    assert.throws(() => history.propertyBreak(a.id, { anchorIndex: 1 }), /Locked/);
+    assert.equal(JSON.stringify(history.snapshot()), locked);
 });

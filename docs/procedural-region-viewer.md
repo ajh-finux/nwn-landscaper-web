@@ -124,6 +124,160 @@ Original local lines linked by parentRouteId are suppressed in composite
 display to avoid duplicate authoritative route geometry; local inspection
 remains available in single-area mode.
 
+### Join, split and property sections
+
+A selected route can be moved as one object by dragging its line away from
+the anchor/handle hit targets. Its anchors, relative handles and section
+stations translate together. Drag individual anchors or handles to reshape
+the continuous route. This is one route record, not a second group or delta
+store; all changes use the same RouteHistory Undo/Redo and source-bound
+edits export/import.
+
+**Join routes** selects a second route, one of the four endpoint orientations
+(selected start/end to other start/end), and an explicit gap policy. Same-kind
+routes must also share the same unlocked authoring layer and preview-enabled
+state. Exact touching endpoints join without moving either route: their
+shared endpoint is represented by one anchor whose incoming handle comes
+from the first route and outgoing handle from the second. Opposite endpoint
+orientations reverse anchor order and swap incoming/outgoing handles;
+left/right directional properties are reversed too. A differing section
+profile creates a property boundary at the join; equal adjacent profiles
+coalesce. Original route IDs, provenance and original properties remain in
+`properties.topology.sources` and section source records.
+
+A nonzero endpoint gap is never joined implicitly. The live join preview shows
+the selected endpoints and gap. **Add straight connector** inserts a linear
+cubic segment while retaining both source endpoints and their existing
+adjacent curves. **Snap other endpoint** explicitly relocates the second
+route's chosen endpoint to the selected route's endpoint. Routes with
+incompatible physical-Z availability, kind, layer, lock or preview-enabled
+state are refused; align them explicitly first.
+
+**Split** is the true route separation operation. It can split at a selected
+interior anchor or at a chosen point on the curve. A point split uses
+de Casteljau subdivision of the cubic segment, so both resulting curves
+reproduce the original shape. The split station ID is shared by the two
+new route endpoints; each route receives the correctly clipped section
+ranges and retained source provenance. The original route ID stays with the
+first half and the second half receives a new stable route ID/layer assignment.
+The operation is one atomic history action.
+
+**Property break** does not split the route. It inserts a station on the
+curve (or uses a selected existing interior anchor) and divides the current
+section into two independently configurable sections. The gold break marker
+is attached to that stable anchor ID, not a world coordinate or array offset,
+so it follows anchor edits and whole-route translation. Select a section in
+the Route inspector to edit its width, river depth and available design
+properties (falloff, height, density, side and blocking). Section records
+store `id`, `startAnchorId`, `endAnchorId`, effective `properties` and
+source records. The sections cover the entire route contiguously; regional
+area boundaries do not create property breaks.
+
+The persistent schema is `route.properties.sections` plus stable IDs on
+`route.properties.spline.anchors`. Joined source history is retained under
+`route.properties.topology.sources`. Existing routes without this schema
+remain byte/geometry unchanged until an explicit topology or section
+operation canonicalizes them. Legacy LineStrings are converted to straight
+cubic segments with linear handles for that operation; they are not silently
+smoothed. Export/import JSON preserves anchor IDs, handles, section ranges,
+properties, topology provenance and route enable state. Undo/Redo treats
+each Join, Split, Property break, section edit and whole-route move as one
+atomic route-history change.
+
+Terrain preview deliberately does not flatten section profiles. The current
+terrain kernel supports route-wide uniform width, river depth and road crown,
+but not differing per-section widths/depths/crowns or section-specific
+falloff, height, density, side or blocking. The streaming scope check refuses
+an unsupported selected profile before requesting full-detail chunks; the
+generator repeats the guard before generating terrain. The route and its
+sections remain editable/exportable. A regional section-aware road/river
+kernel, blending between profiles and a regional hydrology solver are
+deferred; no native deployment adapter is implied.
+
+Topology operations are bounded to 256 anchors and 256 sections per route.
+Joined source history is limited to 128 source routes; each section retains
+at most 64 source records. Map-point station selection samples each cubic
+segment at 128 bounded intervals and requires a click within 18 screen pixels.
+Over-limit, stale, locked, incompatible or unsupported operations fail without
+mutating the authoring snapshot.
+
+### Join, split and property sections
+
+A selected route can be moved as one object by dragging its line away from
+the anchor/handle hit targets. Its anchors, relative handles and section
+stations translate together. Drag individual anchors or handles to reshape
+the continuous route. This is one route record, not a second group or delta
+store; all changes use the same RouteHistory Undo/Redo and source-bound
+edits export/import.
+
+**Join routes** selects a second route, one of the four endpoint orientations
+(selected start/end to other start/end), and an explicit gap policy. Same-kind
+routes must also share the same unlocked authoring layer and preview-enabled
+state. Exact touching endpoints join without moving either route: their
+shared endpoint is represented by one anchor whose incoming handle comes
+from the first route and outgoing handle from the second. Opposite endpoint
+orientations reverse anchor order and swap incoming/outgoing handles;
+left/right directional properties are reversed too. A differing section
+profile creates a property boundary at the join; equal adjacent profiles
+coalesce. Original route IDs, provenance and original properties remain in
+`properties.topology.sources` and section source records.
+
+A nonzero endpoint gap is never joined implicitly. The live join preview shows
+the selected endpoints and gap. **Add straight connector** inserts a linear
+cubic segment while retaining both source endpoints and their existing
+adjacent curves. **Snap other endpoint** explicitly relocates the second
+route's chosen endpoint to the selected route's endpoint. Routes with
+incompatible physical-Z availability, kind, layer, lock or preview-enabled
+state are refused; align them explicitly first.
+
+**Split** is the true route separation operation. It can split at a selected
+interior anchor or at a chosen point on the curve. A point split uses
+de Casteljau subdivision of the cubic segment, so both resulting curves
+reproduce the original shape. The split station ID is shared by the two
+new route endpoints; each route receives the correctly clipped section
+ranges and retained source provenance. The original route ID stays with the
+first half and the second half receives a new stable route ID/layer assignment.
+The operation is one atomic history action.
+
+**Property break** does not split the route. It inserts a station on the
+curve (or uses a selected existing interior anchor) and divides the current
+section into two independently configurable sections. The gold break marker
+is attached to that stable anchor ID, not a world coordinate or array offset,
+so it follows anchor edits and whole-route translation. Select a section in
+the Route inspector to edit its width, river depth and available design
+properties (falloff, height, density, side and blocking). Section records
+store `id`, `startAnchorId`, `endAnchorId`, effective `properties` and
+source records. The sections cover the entire route contiguously; regional
+area boundaries do not create property breaks.
+
+The persistent schema is `route.properties.sections` plus stable IDs on
+`route.properties.spline.anchors`. Joined source history is retained under
+`route.properties.topology.sources`. Existing routes without this schema
+remain byte/geometry unchanged until an explicit topology or section
+operation canonicalizes them. Legacy LineStrings are converted to straight
+cubic segments with linear handles for that operation; they are not silently
+smoothed. Export/import JSON preserves anchor IDs, handles, section ranges,
+properties, topology provenance and route enable state. Undo/Redo treats
+each Join, Split, Property break, section edit and whole-route move as one
+atomic route-history change.
+
+Terrain preview deliberately does not flatten section profiles. The current
+terrain kernel supports route-wide uniform width, river depth and road crown,
+but not differing per-section widths/depths/crowns or section-specific
+falloff, height, density, side or blocking. The streaming scope check refuses
+an unsupported selected profile before requesting full-detail chunks; the
+generator repeats the guard before generating terrain. The route and its
+sections remain editable/exportable. A regional section-aware road/river
+kernel, blending between profiles and a regional hydrology solver are
+deferred; no native deployment adapter is implied.
+
+Topology operations are bounded to 256 anchors and 256 sections per route.
+Joined source history is limited to 128 source routes; each section retains
+at most 64 source records. Map-point station selection samples each cubic
+segment at 128 bounded intervals and requires a click within 18 screen pixels.
+Over-limit, stale, locked, incompatible or unsupported operations fail without
+mutating the authoring snapshot.
+
 ## Save and restore authoring edits
 
 **Export edits JSON** downloads a separate `finux-region-edits` v1

@@ -79,7 +79,9 @@ export function sampleRoute(route) {
     if (spline === undefined) return route.geometry.coordinates;
     const segments = splineSegments(spline),
         a = spline.anchors;
-    const tolerance = Math.min(0.025, (route.width ?? 4) / 20);
+    const sectionWidths = (route.properties?.sections ?? []).map(s => s.properties?.width).filter(v => finite(v) && v > 0);
+    const minimumWidth = sectionWidths.length ? Math.min(route.width ?? 4, ...sectionWidths) : (route.width ?? 4);
+    const tolerance = Math.min(0.025, minimumWidth / 20);
     fail(finite(tolerance) && tolerance > 0, 'Invalid spline width');
     const point = (p, i, t) => {
         const z0 = a[i].z,
@@ -245,4 +247,23 @@ export function nearestRouteControl(route, worldXY, scale, radius = 8) {
 // road/river features can enter the existing terrain preview kernels.
 export function isTerrainRoute(route) {
     return !!route && ['road', 'river'].includes(route.kind) && route.properties?.authoringOnly !== true && route.authoringOnly !== true;
+}
+
+export function translateRoute(route, dx, dy) {
+    fail(route && finite(dx) && finite(dy) && Math.abs(dx) <= 10000000 && Math.abs(dy) <= 10000000, 'Invalid route translation');
+    if (route.properties?.spline === undefined) {
+        const coordinates = route.geometry.coordinates.map(p => [p[0] + dx, p[1] + dy, ...p.slice(2)]);
+        fail(
+            coordinates.every(p => p.every(finite)),
+            'Route translation overflow',
+        );
+        return { ...route, geometry: { ...route.geometry, coordinates } };
+    }
+    const anchors = validateSpline(route.properties.spline).anchors.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
+    fail(
+        anchors.every(p => coordinate(p.x) && coordinate(p.y)),
+        'Route translation overflow',
+    );
+    const next = { ...route, properties: { ...route.properties, spline: { ...route.properties.spline, anchors } } };
+    return { ...next, geometry: { type: 'LineString', coordinates: sampleRoute(next) } };
 }

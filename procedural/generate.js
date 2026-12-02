@@ -3,6 +3,7 @@
 
 import { validateDocument } from './model.js';
 import { sampleRoute, validateSpline, isTerrainRoute } from './route-spline.js';
+import { validateRouteSections, assertTerrainSectionsSupported } from './route-sections.js';
 import { createAuthoringLayers, layerFor, projectProceduralLayers } from '../js/authoring-layers.js';
 
 // Pure, bounded procedural preview. The original document is always the base.
@@ -273,6 +274,7 @@ export function generateRegion(doc, edits = null, options = {}) {
                 );
             }
             if (r.properties.spline !== undefined) validateSpline(r.properties.spline);
+            validateRouteSections(r);
             const sampled = sampleRoute(r);
             seen.add(r.id);
             vertices += sampled.length;
@@ -351,7 +353,10 @@ export function generateRegion(doc, edits = null, options = {}) {
             }
             // Historic callers without canonical metadata keep their v1 behavior.
             // In canonical documents, visibility and opacity are never generation switches.
-            if (r.enabled && (canonical ? l.enabled : (l.enabled ?? l.visible)) && l.weight > 0) return true;
+            if (r.enabled && (canonical ? l.enabled : (l.enabled ?? l.visible)) && l.weight > 0) {
+                assertTerrainSectionsSupported(r);
+                return true;
+            }
             report.routes.push({ id: r.id, status: 'disabled' });
             return false;
         })

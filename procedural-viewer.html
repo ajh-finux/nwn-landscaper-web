@@ -194,8 +194,37 @@
                 <label>Mode <select id="routeMode"><option value="select">Select</option><option value="road">Add road spline</option><option value="river">Add stream spline</option><option value="forest-edge">Add forest edge</option><option value="cliff">Add cliff boundary</option><option value="custom">Add custom spline</option></select></label>
                 <p id="activeRouteLayer" class="small"></p>
                 <label>Route <select id="routeSelect"></select></label>
+                <p class="small">Drag a selected route line to move the whole joined route; drag anchors or handles to reshape it.</p>
+                <label>Section <select id="routeSectionSelect" disabled></select></label>
                 <label>Move to layer <select id="routeLayerSelect" disabled></select></label>
                 <button id="convertSpline" type="button" disabled>Convert to spline</button>
+                <details>
+                    <summary>Join / split / property breaks</summary>
+                    <label>Join with <select id="joinRouteSelect" disabled><option value="">Choose another route…</option></select></label>
+                    <label>Endpoint orientation
+                        <select id="joinOrientation">
+                            <option value="end-start">Selected end → other start</option>
+                            <option value="start-start">Selected start → other start</option>
+                            <option value="end-end">Selected end → other end</option>
+                            <option value="start-end">Selected start → other end</option>
+                        </select>
+                    </label>
+                    <label>Gap handling
+                        <select id="joinGapMode">
+                            <option value="touch">Require touching endpoints</option>
+                            <option value="connector">Add straight connector</option>
+                            <option value="snap">Snap other endpoint to selected</option>
+                        </select>
+                    </label>
+                    <p id="joinPreview" class="small" role="status">Choose a second route to preview a join.</p>
+                    <button id="joinRoutes" type="button" disabled>Join routes</button>
+                    <div class="toolbar">
+                        <button id="splitSelectedAnchor" type="button" disabled>Split at selected anchor</button>
+                        <button id="splitAtPoint" type="button" disabled>Split at map point…</button>
+                        <button id="propertyBreakAtPoint" type="button" disabled>Property break at map point…</button>
+                    </div>
+                    <p id="topologyState" class="small" role="status">Select an anchor to split, or choose a map-point operation.</p>
+                </details>
                 <label><input id="routeEnabled" type="checkbox" disabled> Use in preview</label>
                 <p class="small">Dashed routes are excluded from regeneration. Forest edges, cliffs and custom splines are design linework only; no terrain or collision is generated.</p>
                 <label>Width (m) <input id="routeWidth" type="number" min="0.01" step="any" disabled></label>

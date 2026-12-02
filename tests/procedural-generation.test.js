@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateRegion } from '../procedural/generate.js';
+import { sampleRoute } from '../procedural/route-spline.js';
 
 const H = 'a'.repeat(64);
 const K = 'b'.repeat(64);
@@ -281,4 +282,51 @@ test('route order does not change generated terrain or derived raster order', ()
     const second = generateRegion(d);
     assert.deepEqual(first.document.areas, second.document.areas);
     assert.deepEqual(first.report, second.report);
+});
+
+test('generation refuses varying section width or depth before changing original terrain', () => {
+    const d = fixture();
+    const road = d.region.routes[0];
+    road.properties.spline = {
+        type: 'cubic-bezier',
+        anchors: [
+            { id: 'road-a', x: -3, y: 1, z: 20, outgoing: { x: 1, y: 0 } },
+            { id: 'road-b', x: 0, y: 1, z: 20, incoming: { x: -1, y: 0 }, outgoing: { x: 1, y: 0 } },
+            { id: 'road-c', x: 3, y: 1, z: 20, incoming: { x: -1, y: 0 } },
+        ],
+    };
+    road.properties.sections = [
+        { id: 'road-section-a', startAnchorId: 'road-a', endAnchorId: 'road-b', properties: { width: 1, crown: 0.03 }, sources: [] },
+        { id: 'road-section-b', startAnchorId: 'road-b', endAnchorId: 'road-c', properties: { width: 2, crown: 0.03 }, sources: [] },
+    ];
+    road.geometry = { type: 'LineString', coordinates: sampleRoute(road) };
+    const beforeRoad = copy(d);
+    assert.throws(() => generateRegion(d), /varying section width/);
+    assert.deepEqual(d, beforeRoad);
+
+    d.region.routes = [
+        route('river', 'river', [
+            [-3, 1, 20],
+            [0, 1, 20],
+            [3, 1, 20],
+        ]),
+    ];
+    const river = d.region.routes[0];
+    river.properties.depth = 2;
+    river.properties.spline = {
+        type: 'cubic-bezier',
+        anchors: [
+            { id: 'river-a', x: -3, y: 1, z: 20, outgoing: { x: 1, y: 0 } },
+            { id: 'river-b', x: 0, y: 1, z: 20, incoming: { x: -1, y: 0 }, outgoing: { x: 1, y: 0 } },
+            { id: 'river-c', x: 3, y: 1, z: 20, incoming: { x: -1, y: 0 } },
+        ],
+    };
+    river.properties.sections = [
+        { id: 'river-section-a', startAnchorId: 'river-a', endAnchorId: 'river-b', properties: { width: 1, depth: 2 }, sources: [] },
+        { id: 'river-section-b', startAnchorId: 'river-b', endAnchorId: 'river-c', properties: { width: 1, depth: 3 }, sources: [] },
+    ];
+    river.geometry = { type: 'LineString', coordinates: sampleRoute(river) };
+    const beforeRiver = copy(d);
+    assert.throws(() => generateRegion(d), /varying section depth/);
+    assert.deepEqual(d, beforeRiver);
 });
