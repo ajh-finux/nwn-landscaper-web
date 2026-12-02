@@ -171,6 +171,11 @@ export class ModelLibrary {
         return out;
     }
 
+    /** The name a placeable of `model` shows in the panels (its model's when none has one, or the list isn't loaded). */
+    nameOf(model) {
+        return this.index?.find(e => e.p.model === model)?.p.name || model;
+    }
+
     /** Where the models come from, the game first, then each hak by how many it gives: [{ source, count }]. */
     sources() {
         const count = new Map();

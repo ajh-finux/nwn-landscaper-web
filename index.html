@@ -281,6 +281,8 @@
                 <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
             <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>
                 <input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25"></div>
+            <p class="note" id="scatterSharesNote" hidden>Each model's share: how often it is picked against the others. 5 and 20 make one in five and four in five.</p>
+            <div id="scatterShares" class="shares" hidden></div>
             <label class="check"><input type="checkbox" id="scatterSolid" checked> Blocks walking</label>
             <label class="check"><input type="checkbox" id="scatterSteep" checked> Not on steep ground or water</label>
             <p class="note">Drag past the area's edge to scatter on the band: scenery the game shows beyond the edge, never in the way.</p>

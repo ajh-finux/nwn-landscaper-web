@@ -519,3 +519,37 @@ input[type="color"] {
 #lightPresets .preset.suits:not(.active) {
     border-color: #6d7a8c;
 }
+
+/* The Scatter mix's shares: a row a model, its name cut short, its share and what that makes of the whole. */
+.shares {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 2px 0 8px;
+}
+.share-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4.5em 3em auto;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+}
+.share-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.share-row input[type="number"] {
+    width: 100%;
+    padding: 3px 6px;
+}
+.share-row output {
+    color: var(--muted);
+    text-align: right;
+}
+.share-remove {
+    padding: 0 6px;
+    color: var(--muted);
+    background: none;
+    border-color: transparent;
+}

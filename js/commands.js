@@ -235,6 +235,21 @@ function bandStamp(area, cmd, state, p, radius, strength) {
           ));
 }
 
+/** One of `mix` for `r` in [0, 1): by each one's `share` when any has one (a model without one counts 1), else evenly, as a
+ *  stroke made before shares picked, so it replays the same. */
+export function pickWeighted(mix, r) {
+    if (!mix.some(m => m.share != null)) return mix[Math.floor(r * mix.length)];
+    const shares = mix.map(m => Math.max(0, Number.isFinite(m.share) ? m.share : 1));
+    const total = shares.reduce((a, b) => a + b, 0);
+    if (!(total > 0)) return mix[Math.floor(r * mix.length)];
+    let left = r * total;
+    for (let k = 0; k < mix.length; k++) {
+        left -= shares[k];
+        if (left < 0 && shares[k] > 0) return mix[k];
+    }
+    return mix.findLast((_, k) => shares[k] > 0);
+}
+
 /** A scatter stroke's point: a few tries at a random point in the brush, each kept when no object is nearer than the density's
  *  spacing and the ground suits (Shift's `erase`: the objects under the brush go). */
 function scatterAt(area, cmd, p, radius, rand, out) {
@@ -259,7 +274,7 @@ function scatterAt(area, cmd, p, radius, rand, out) {
         // (On the band too, where it has one: scenery past the edge.)
         if (!area.onGround(x, y, 0.5)) continue;
         if (area.objects.some(o => Math.hypot(o.x - x, o.y - y) < spacing)) continue;
-        const m = mix[Math.floor(rand() * mix.length)];
+        const m = pickWeighted(mix, rand());
         const bearing = rand() * Math.PI * 2,
             scale = lo + rand() * (hi - lo);
         if (cmd.steep && !firmUnder(area, { x, y, bearing, scale }, m.base)) continue;
