@@ -5,6 +5,16 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.10.1
+
+- Scatter's mix gives each model a share: type 5 for willows and 20 for birches and one in five of what the brush strews is a
+  willow. The list under the sliders shows each model's share and the percentage it makes; × takes one out. A stroke keeps the
+  shares it was made with, and strokes made before shares replay as they did. Asked for by Hellblazer.
+- The Paint panel has a search box: type part of a texture's name, id, category or pack (`dry gra`, `rock`) and only the
+  matches show, in every category; Escape empties it.
+- In the desktop app, the version menu asks the app about updates every 30 minutes, so a release it finds while the editor is
+  open shows as **Update to X.Y.Z** without a reload.
+
 ## 0.10.0
 
 - File, Save area file and Open area file… carry an area to the Forge from the Landscaper on your computer, or back. A name
