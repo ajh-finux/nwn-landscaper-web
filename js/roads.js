@@ -3,17 +3,20 @@
 // SPDX-License-Identifier: MIT
 
 // The Draw tool's curves (drawtool.js), each a record the area keeps (`area.curves`) and the commands `curve` and `curveRemove`
-// (commands.js) change. Its first kind is a road: a smooth line through anchors, the ground within half its width of the line
-// painted its texture or mix. Ported from ajh-finux's spline work (paint-curve.js, paint-ownership.js), re-expressed here
-// without three.js so commands.js stays plain.
+// (commands.js) change. A road: a smooth line through anchors, the ground within half its width of the line painted its
+// texture or mix, fading in over its outer `fade` metres, and with `level` the ground under it levelled. (A stream, streams.js,
+// cuts its own bed; its bed's paint, if any, is laid and owned here as a road's is, on the area only and never levelled.) Ported
+// from ajh-finux's spline work (paint-curve.js, paint-ownership.js, and authoring-generation.js's sparse heights), re-expressed
+// here without three.js so commands.js stays plain.
 //
-// A road owns the samples it painted: each run of its `runs` is [first sample, count, paint under it, blend under it, its own
-// paint, its own blend (left out when 0: a hard edge)]. With `fade`, its paint fades into the ground over its outer `fade`
-// metres (a stream's bed paint is laid the same way, streams.js). Moving, re-texturing or removing it puts back the ground under it, but only on samples it still owns and that still
-// show its paint. Paint brushed or filled over a road (the same texture too) takes those samples from it (releaseCurves), so a
-// later move keeps the builder's paint. Roads over roads: the one drawn last lies on top; lifting it shows the one below.
+// A road owns what it changed, sample by sample, in four layers (LAYERS): the area's paint (`runs`), the band's paint past the
+// edge (`bandRuns`), and with `level` the area's and the band's heights (`heights`, `bandHeights`). For each sample it keeps what
+// was under it and what it put there. Moving, re-texturing or removing it puts back what was under it, but only on samples it
+// still owns and that still show what it put there. Another tool that writes paint or heights over a road takes those samples
+// from it (releaseCurves, watchCurves), so a later move keeps the builder's work. Roads over roads: the one drawn last lies on
+// top; lifting it shows the one below. A stream's bed paint is one more road's in this: in the stack, and taken by other tools.
 
-import { SPACING } from './area.js';
+import { SPACING, toBase64, fromBase64 } from './area.js';
 import { mixPlan, patchAt, patchChoice } from './mix.js';
 import { paintOver } from './blend.js';
 import { validStream } from './streams.js';
@@ -30,6 +33,8 @@ export const ROAD_WIDTH_MAX = 30;
 export const CURVES_MAX = 256;
 /** Metres between the points a curve is drawn through (its line, and the footprint's). */
 const STEP = 0.25;
+/** A saved band's heights are whole centimetres (band.js): a band height within this still shows what a road put there. */
+const BAND_CM = 0.006;
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -76,27 +81,44 @@ export function handlesOf(anchors, k) {
     return { in: at('in', -a / 3), out: at('out', b / 3) };
 }
 
+/** The piece of the curve from anchor `k` to the next, as points STEP metres or less apart, without its first. */
+function piece(anchors, k) {
+    const p0 = anchors[k],
+        p1 = handlesOf(anchors, k).out,
+        p2 = handlesOf(anchors, k + 1).in,
+        p3 = anchors[k + 1];
+    const reach = Math.hypot(p1.x - p0.x, p1.y - p0.y) + Math.hypot(p2.x - p1.x, p2.y - p1.y) + Math.hypot(p3.x - p2.x, p3.y - p2.y);
+    const n = Math.max(1, Math.ceil(reach / STEP)),
+        out = [];
+    for (let s = 1; s <= n; s++) {
+        const t = s / n,
+            u = 1 - t;
+        const a = u * u * u,
+            b = 3 * u * u * t,
+            c = 3 * u * t * t,
+            d = t * t * t;
+        out.push({ x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y });
+    }
+    return out;
+}
+
 /** The curve through `anchors` as points `STEP` metres or less apart, first anchor to last. */
 export function curvePath(anchors) {
     const out = [{ x: anchors[0].x, y: anchors[0].y }];
-    for (let k = 0; k + 1 < anchors.length; k++) {
-        const p0 = anchors[k],
-            p1 = handlesOf(anchors, k).out,
-            p2 = handlesOf(anchors, k + 1).in,
-            p3 = anchors[k + 1];
-        const reach = Math.hypot(p1.x - p0.x, p1.y - p0.y) + Math.hypot(p2.x - p1.x, p2.y - p1.y) + Math.hypot(p3.x - p2.x, p3.y - p2.y);
-        const n = Math.max(1, Math.ceil(reach / STEP));
-        for (let s = 1; s <= n; s++) {
-            const t = s / n,
-                u = 1 - t;
-            const a = u * u * u,
-                b = 3 * u * u * t,
-                c = 3 * u * t * t,
-                d = t * t * t;
-            out.push({ x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y });
-        }
-    }
+    for (let k = 0; k + 1 < anchors.length; k++) out.push(...piece(anchors, k));
     return out;
+}
+
+/** Where on the curve through `anchors` point `p` is nearest: `{ k, distance, at }`, `k` the anchor its piece starts from
+ *  (a new anchor at `at` goes after it). */
+export function nearestOnCurve(anchors, p) {
+    let best = { k: 0, distance: Infinity, at: null };
+    for (let k = 0; k + 1 < anchors.length; k++)
+        for (const q of piece(anchors, k)) {
+            const d = Math.hypot(q.x - p.x, q.y - p.y);
+            if (d < best.distance) best = { k, distance: d, at: q };
+        }
+    return best;
 }
 
 /** The path's length in metres. */
@@ -119,106 +141,208 @@ export function roadEdges(path, width) {
     return [left, right];
 }
 
-/** The samples of `area` (ascending) within `width / 2` metres of `path`: the road's footprint. */
-export const roadSamples = (area, path, width) => roadReach(area, path, width).keys;
-
-/** The road's footprint (roadSamples) as `{ keys, d }`, each sample's distance from `path` (m) beside it. */
-export function roadReach(area, path, width) {
-    const r = width / 2,
-        r2 = r * r,
-        n = area.nx,
-        hit = new Float64Array(area.nx * area.ny).fill(Infinity);
-    const seg = (a, b) => {
-        const i0 = Math.max(0, Math.ceil((Math.min(a.x, b.x) - r) / SPACING)),
-            i1 = Math.min(area.nx - 1, Math.floor((Math.max(a.x, b.x) + r) / SPACING));
-        const j0 = Math.max(0, Math.ceil((Math.min(a.y, b.y) - r) / SPACING)),
-            j1 = Math.min(area.ny - 1, Math.floor((Math.max(a.y, b.y) + r) / SPACING));
+/**
+ * The samples of `grid` (an area or its band: `nx`, `ny`) within `reach` metres of `path` (area metres; `origin`: metres from
+ * the grid's first sample to the area's, the band's offset), ascending: `{ keys, d, s }`, each one's distance from the path and
+ * how far along the path (metres) its nearest point is.
+ */
+export function pathReach(grid, path, reach, origin = 0) {
+    const r2 = reach * reach,
+        n = grid.nx;
+    const xs = path.map(p => p.x),
+        ys = path.map(p => p.y);
+    const bi0 = Math.max(0, Math.ceil((Math.min(...xs) - reach + origin) / SPACING)),
+        bi1 = Math.min(grid.nx - 1, Math.floor((Math.max(...xs) + reach + origin) / SPACING));
+    const bj0 = Math.max(0, Math.ceil((Math.min(...ys) - reach + origin) / SPACING)),
+        bj1 = Math.min(grid.ny - 1, Math.floor((Math.max(...ys) + reach + origin) / SPACING));
+    if (bi0 > bi1 || bj0 > bj1) return { keys: [], d: [], s: [] };
+    const w = bi1 - bi0 + 1,
+        best = new Float64Array(w * (bj1 - bj0 + 1)).fill(Infinity),
+        along = new Float64Array(best.length);
+    const seg = (a, b, s0) => {
+        const i0 = Math.max(bi0, Math.ceil((Math.min(a.x, b.x) - reach + origin) / SPACING)),
+            i1 = Math.min(bi1, Math.floor((Math.max(a.x, b.x) + reach + origin) / SPACING));
+        const j0 = Math.max(bj0, Math.ceil((Math.min(a.y, b.y) - reach + origin) / SPACING)),
+            j1 = Math.min(bj1, Math.floor((Math.max(a.y, b.y) + reach + origin) / SPACING));
         const dx = b.x - a.x,
             dy = b.y - a.y,
-            len = dx * dx + dy * dy;
+            len = dx * dx + dy * dy,
+            l = Math.sqrt(len);
         for (let j = j0; j <= j1; j++)
             for (let i = i0; i <= i1; i++) {
-                const k = j * n + i;
-                const x = i * SPACING,
-                    y = j * SPACING;
+                const x = i * SPACING - origin,
+                    y = j * SPACING - origin;
                 const t = len > 0 ? Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / len)) : 0;
                 const ex = x - a.x - t * dx,
-                    ey = y - a.y - t * dy;
-                const d2 = ex * ex + ey * ey;
-                if (d2 <= r2 && d2 < hit[k]) hit[k] = d2;
+                    ey = y - a.y - t * dy,
+                    d2 = ex * ex + ey * ey,
+                    c = (j - bj0) * w + (i - bi0);
+                if (d2 <= r2 && d2 < best[c]) {
+                    best[c] = d2;
+                    along[c] = s0 + t * l;
+                }
             }
+        return s0 + l;
     };
-    if (path.length === 1) seg(path[0], path[0]);
-    for (let k = 0; k + 1 < path.length; k++) seg(path[k], path[k + 1]);
+    if (path.length === 1) seg(path[0], path[0], 0);
+    let s = 0;
+    for (let k = 0; k + 1 < path.length; k++) s = seg(path[k], path[k + 1], s);
     const keys = [],
-        d = [];
-    for (let k = 0; k < hit.length; k++)
-        if (hit[k] !== Infinity) {
-            keys.push(k);
-            d.push(Math.sqrt(hit[k]));
+        d = [],
+        at = [];
+    for (let c = 0; c < best.length; c++)
+        if (best[c] !== Infinity) {
+            keys.push((bj0 + Math.floor(c / w)) * n + bi0 + (c % w));
+            d.push(Math.sqrt(best[c]));
+            at.push(along[c]);
         }
-    return { keys, d };
+    return { keys, d, s: at };
 }
 
-/** The most a curve's paint fades over: half its width (all of it soft). */
-export const fadeMax = width => width / 2;
-
-/** How much of a curve's paint `fade` metres soft shows `d` metres from its line (`r` its half width): 1 inside the fade. */
-function edgeWeight(d, r, fade) {
-    const t = Math.min(1, Math.max(0, (r - d) / fade));
-    return t * t * (3 - 2 * t);
-}
+/** The samples of `area` (ascending) within `width / 2` metres of `path`: the road's footprint. */
+export const roadSamples = (area, path, width) => pathReach(area, path, width / 2).keys;
 
 // --- Ownership ---------------------------------------------------------------------------------------------------------------
 
-/** Adds sample `k` (after the run's last) to `runs`, as [first, count, under paint, under blend, own paint, own blend (left
- *  out when 0)]. */
-function addRun(runs, k, um, ub, own, ob) {
-    const t = runs.at(-1);
-    if (t && t[0] + t[1] === k && t[2] === um && t[3] === ub && t[4] === own && (t[5] ?? 0) === ob) t[1]++;
-    else runs.push(ob ? [k, 1, um, ub, own, ob] : [k, 1, um, ub, own]);
+/** A sample's paint and blend as one number (paint + 256 × blend), so paint and heights are owned alike. */
+const paintOf = (g, k) => g.materials[k] + 256 * g.blend[k];
+const setPaint = (g, k, v) => {
+    g.materials[k] = v % 256;
+    g.blend[k] = Math.floor(v / 256);
+};
+
+/** Paint runs as a road keeps them: [first sample, count, paint under it, blend under it, its own paint, its own blend (left
+ *  out when 0, as roads drawn before soft edges have it)]. */
+const paintRuns = {
+    decode(runs) {
+        const out = { keys: [], under: [], own: [] };
+        for (const [first, count, um, ub, own, ob = 0] of runs)
+            for (let k = first; k < first + count; k++) {
+                out.keys.push(k);
+                out.under.push(um + 256 * ub);
+                out.own.push(own + 256 * ob);
+            }
+        return out;
+    },
+    encode({ keys, under, own }) {
+        const runs = [];
+        for (let n = 0; n < keys.length; n++) {
+            const k = keys[n],
+                t = runs.at(-1),
+                um = under[n] % 256,
+                ub = Math.floor(under[n] / 256),
+                om = own[n] % 256,
+                ob = Math.floor(own[n] / 256);
+            if (t && t[0] + t[1] === k && t[2] === um && t[3] === ub && t[4] === om && (t[5] ?? 0) === ob) t[1]++;
+            else runs.push(ob ? [k, 1, um, ub, om, ob] : [k, 1, um, ub, om]);
+        }
+        return runs;
+    },
+    empty: () => [],
+};
+
+/** Heights a road keeps: `{ runs: [[first, count], ...], under, applied }`, the two base64 of Float32 heights in the runs'
+ *  order (as the area file keeps its own heights, a tenth of the size of numbers in JSON). */
+const heightRuns = {
+    decode(o) {
+        const under = Array.from(new Float32Array(fromBase64(o.under).buffer)),
+            own = Array.from(new Float32Array(fromBase64(o.applied).buffer)),
+            keys = [];
+        for (const [first, count] of o.runs) for (let k = first; k < first + count; k++) keys.push(k);
+        return { keys, under, own };
+    },
+    encode({ keys, under, own }) {
+        if (!keys.length) return undefined;
+        const runs = [];
+        for (const k of keys) {
+            const t = runs.at(-1);
+            if (t && t[0] + t[1] === k) t[1]++;
+            else runs.push([k, 1]);
+        }
+        const b64 = v => toBase64(new Uint8Array(new Float32Array(v).buffer));
+        return { runs, under: b64(under), applied: b64(own) };
+    },
+    empty: () => undefined,
+};
+
+/** The layers a road owns: the curve's field, the grid it is of, how a sample reads and is written, and how near what shows
+ *  must be to what the road put there to be still its. */
+const LAYERS = {
+    paint: { key: 'runs', grid: a => a, read: paintOf, write: setPaint, near: 0, store: paintRuns },
+    bandPaint: { key: 'bandRuns', grid: a => a.band, read: paintOf, write: setPaint, near: 0, store: paintRuns },
+    heights: {
+        key: 'heights',
+        grid: a => a,
+        read: (g, k) => g.heights[k],
+        write: (g, k, v) => (g.heights[k] = v),
+        near: 0,
+        store: heightRuns,
+    },
+    bandHeights: {
+        key: 'bandHeights',
+        grid: a => a.band,
+        read: (g, k) => g.heights[k],
+        write: (g, k, v) => (g.heights[k] = v),
+        near: BAND_CM,
+        store: heightRuns,
+    },
+};
+const same = (L, a, b) => (L.near ? Math.abs(a - b) <= L.near : a === b);
+
+/** What `curve` owns in layer `L`: `{ keys, under, own }` (ascending keys), or null. Decoded once for each record. */
+const decoded = new WeakMap();
+function owned(curve, L) {
+    const v = curve[L.key];
+    if (v == null || (Array.isArray(v) && !v.length)) return null;
+    if (!decoded.has(v)) decoded.set(v, L.store.decode(v));
+    return decoded.get(v);
 }
 
-/** Each sample `curve` owns, with what lies under it and its own paint: calls `f(k, underPaint, underBlend, ownPaint,
- *  ownBlend)`. (A stream with no bed paint owns none.) */
-function eachOwned(curve, f) {
-    for (const [first, count, um, ub, own, ob = 0] of curve.runs ?? []) for (let k = first; k < first + count; k++) f(k, um, ub, own, ob);
+/** Sets `curve`'s layer `L` to `o` (`{ keys, under, own }`), in place; a layer owning nothing is left out of the record (but
+ *  `runs`, which every road has). */
+function put(curve, L, o) {
+    const v = L.store.encode(o);
+    if (v === undefined || (L.key !== 'runs' && !v.length && Array.isArray(v))) delete curve[L.key];
+    else {
+        curve[L.key] = v;
+        decoded.set(v, o);
+    }
+    return curve;
 }
 
-/** For samples `keys` (a Set): each one's owners among `curves` but `except`, bottom first (the list's order), as a Map from
- *  sample to [{ curve, under paint, under blend, own paint, own blend }]. */
-function ownersOf(curves, keys, except) {
+/** `curve` with layer `L` set to `o`, a new record. */
+const stored = (curve, L, o) => put({ ...curve }, L, o);
+
+/** For samples `keys` (a Set): each one's owners in layer `L` among `curves` but `except`, bottom first (the list's order), as
+ *  a Map from sample to [{ curve, under, own }]. */
+function ownersOf(curves, L, keys, except) {
     const out = new Map();
     for (const c of curves) {
         if (c === except) continue;
-        eachOwned(c, (k, um, ub, own, ob) => {
-            if (!keys.has(k)) return;
+        const o = owned(c, L);
+        if (!o) continue;
+        for (let n = 0; n < o.keys.length; n++) {
+            const k = o.keys[n];
+            if (!keys.has(k)) continue;
             if (!out.has(k)) out.set(k, []);
-            out.get(k).push({ curve: c, um, ub, own, ob });
-        });
+            out.get(k).push({ curve: c, under: o.under[n], own: o.own[n] });
+        }
     }
     return out;
 }
 
-/** Takes samples `drop` (k => bool) from `curve`'s runs. Returns the curve as it is now (the same one when none went). */
-function without(curve, drop) {
-    if (!curve.runs) return curve;
-    let changed = false;
-    const runs = [];
-    for (const [first, count, ...rest] of curve.runs) {
-        let k = first;
-        while (k < first + count) {
-            if (drop(k)) {
-                changed = true;
-                k++;
-                continue;
-            }
-            const from = k;
-            while (k < first + count && !drop(k)) k++;
-            runs.push([from, k - from, ...rest]);
-        }
+/** `curve` without its samples `drop` (k => bool) in layer `L` (the same record when none went). */
+function without(curve, L, drop) {
+    const o = owned(curve, L);
+    if (!o) return curve;
+    const keep = { keys: [], under: [], own: [] };
+    for (let n = 0; n < o.keys.length; n++) {
+        if (drop(o.keys[n])) continue;
+        keep.keys.push(o.keys[n]);
+        keep.under.push(o.under[n]);
+        keep.own.push(o.own[n]);
     }
-    return changed ? { ...curve, runs } : curve;
+    return keep.keys.length === o.keys.length ? curve : stored(curve, L, keep);
 }
 
 /** Grows `rect` (sample i0..i1, j0..j1, or null) to take in sample `k`. */
@@ -229,112 +353,338 @@ function grow(rect, k, nx) {
     return { i0: Math.min(rect.i0, i), i1: Math.max(rect.i1, i), j0: Math.min(rect.j0, j), j1: Math.max(rect.j1, j) };
 }
 
-/**
- * Lifts curve `curve` (one of area.curves) off the ground: each sample it owns where its paint is what shows goes back to the
- * road below it (the topmost other one that owns it), else to the ground under it. A sample whose paint changed since, or
- * that a later road covers, is left as it is. Returns the changed sample rectangle, or null. Doesn't take it off the list.
- */
-export function liftCurve(area, curve) {
-    const keys = new Set();
-    eachOwned(curve, k => keys.add(k));
-    const owners = ownersOf(area.curves, keys, curve),
+/** Lifts `curve` off layer `L`: each sample it owns that still shows what it put there goes back to the road below it (the
+ *  topmost other one that owns it), else to what was under it. A sample a later road covers is left. The changed rectangle. */
+function liftLayer(area, L, curve) {
+    const g = L.grid(area),
+        mine = owned(curve, L);
+    if (!g || !mine) return null;
+    const owners = ownersOf(area.curves, L, new Set(mine.keys), curve),
         place = new Map(area.curves.map((c, k) => [c, k])),
-        mine = place.get(curve);
+        at = place.get(curve);
     let rect = null;
-    eachOwned(curve, (k, um, ub, own, ob) => {
-        const below = (owners.get(k) ?? []).filter(o => place.get(o.curve) < mine);
+    for (let n = 0; n < mine.keys.length; n++) {
+        const k = mine.keys[n],
+            all = owners.get(k) ?? [],
+            below = all.filter(o => place.get(o.curve) < at);
         // (a road drawn later lies over this one here: it stays)
-        if ((owners.get(k) ?? []).length > below.length) return;
-        if (area.materials[k] !== own || area.blend[k] !== ob) return;
-        const next = below.at(-1);
-        const m = next ? next.own : um,
-            b = next ? next.ob : ub;
-        if (m === area.materials[k] && b === area.blend[k]) return;
-        area.materials[k] = m;
-        area.blend[k] = b;
-        rect = grow(rect, k, area.nx);
-    });
+        if (all.length > below.length) continue;
+        const cur = L.read(g, k);
+        if (!same(L, cur, mine.own[n])) continue;
+        const v = below.length ? below.at(-1).own : mine.under[n];
+        if (v === cur) continue;
+        L.write(g, k, v);
+        rect = grow(rect, k, g.nx);
+    }
     return rect;
 }
 
+/** Lays `curve` on layer `L` at samples `keys` (ascending), each given `value(n, now)` (n its place in `keys`, `now` what the
+ *  sample shows), and makes them its own. Where another road owns a sample and what it put there shows, what is under this one
+ *  is what was under that one (so lifting both brings it back); where it no longer shows, the other loses it. The changed
+ *  rectangle. */
+function layLayer(area, L, curve, keys, value) {
+    const g = L.grid(area);
+    const owners = ownersOf(area.curves, L, new Set(keys), curve),
+        mine = { keys: [], under: [], own: [] },
+        stale = new Set();
+    let rect = null;
+    for (let n = 0; n < keys.length; n++) {
+        const k = keys[n],
+            top = owners.get(k)?.at(-1),
+            cur = L.read(g, k);
+        let under = cur;
+        if (top && same(L, cur, top.own)) under = top.under;
+        else if (top) stale.add(k);
+        const v = value(n, cur);
+        mine.keys.push(k);
+        mine.under.push(under);
+        mine.own.push(v);
+        if (v !== cur) {
+            L.write(g, k, v);
+            rect = grow(rect, k, g.nx);
+        }
+    }
+    put(curve, L, mine);
+    if (stale.size) area.curves = area.curves.map(c => (c === curve ? c : without(c, L, k => stale.has(k))));
+    return rect;
+}
+
+// --- Roads -------------------------------------------------------------------------------------------------------------------
+
+/** The most a road's edge fades over: half its width (the whole road soft). */
+export const fadeMax = width => width / 2;
+/** Metres beyond a levelled road's edge over which it eases into the ground beside it, at least: half its width, 2 to 8 m. */
+export const shoulderOf = width => Math.min(8, Math.max(2, width / 2));
+/** A deeper cut or a higher bank eases out further, so its side is no steeper than this (rise over run, about 27 degrees, well
+ *  walkable), as far as SHOULDER_MAX metres out. */
+const SHOULDER_GRADE = 0.5;
+const SHOULDER_MAX = 16;
+/** Metres along a levelled road over which its level is averaged, so it rises and falls smoothly with the ground. */
+const smoothOf = width => Math.min(40, Math.max(8, 2 * width));
+
+/** The height a levelled road keeps along `path`, as a function of metres along it: the ground across its width, averaged
+ *  over smoothOf(width) along it. Read from the area (and the band past its edge) as it is now. */
+function levelProfile(area, path, width) {
+    const r = width / 2,
+        at = [0];
+    for (let k = 1; k < path.length; k++) at.push(at[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y));
+    const across = path.map((p, k) => {
+        const a = path[Math.max(0, k - 1)],
+            b = path[Math.min(path.length - 1, k + 1)];
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1,
+            nx = -(b.y - a.y) / len,
+            ny = (b.x - a.x) / len;
+        let sum = 0;
+        for (const u of [-1, -0.5, 0, 0.5, 1]) sum += area.groundAt(p.x + nx * u * r, p.y + ny * u * r);
+        return sum / 5;
+    });
+    const total = at.at(-1),
+        n = Math.max(2, Math.ceil(total / STEP) + 1),
+        step = total / (n - 1);
+    // Evenly along the path, then a box average twice (a triangle), the window shortened at the ends.
+    let h = new Float64Array(n);
+    for (let q = 0, k = 0; q < n; q++) {
+        const s = q * step;
+        while (k + 1 < at.length - 1 && at[k + 1] < s) k++;
+        const span = at[k + 1] - at[k];
+        h[q] = span > 0 ? across[k] + (across[k + 1] - across[k]) * Math.min(1, (s - at[k]) / span) : across[k];
+    }
+    const half = step > 0 ? Math.round(smoothOf(width) / 4 / step) : 0;
+    for (let pass = 0; pass < 2 && half > 0; pass++) {
+        const sum = new Float64Array(n + 1);
+        for (let q = 0; q < n; q++) sum[q + 1] = sum[q] + h[q];
+        const out = new Float64Array(n);
+        for (let q = 0; q < n; q++) {
+            const a = Math.max(0, q - half),
+                b = Math.min(n - 1, q + half);
+            out[q] = (sum[b + 1] - sum[a]) / (b - a + 1);
+        }
+        h = out;
+    }
+    return s => {
+        if (!(step > 0)) return h[0];
+        const f = Math.min(n - 1, Math.max(0, s / step)),
+            q = Math.min(n - 2, Math.floor(f));
+        return h[q] + (h[q + 1] - h[q]) * (f - q);
+    };
+}
+
+/** How much of a road `fade` metres soft shows at `d` metres from its middle line (`r` its half width): 1 inside the fade. */
+function edgeWeight(d, r, fade) {
+    if (!(fade > 0)) return 1;
+    const t = Math.min(1, Math.max(0, (r - d) / fade));
+    return t * t * (3 - 2 * t);
+}
+
+/** The grids `curve` lays on: the area, and for a road past its edge the band's samples (theirs only, not the area's copy in
+ *  its middle). A stream's bed ends at the area's edge, so its paint does too. */
+function grids(area, curve) {
+    const out = [{ grid: area, origin: 0, paint: LAYERS.paint, heights: LAYERS.heights, keep: () => true }];
+    const b = area.band;
+    if (b && curve.featureKind === 'road') {
+        const n = b.n;
+        out.push({
+            grid: b,
+            origin: b.offset,
+            paint: LAYERS.bandPaint,
+            heights: LAYERS.bandHeights,
+            keep: k => {
+                const i = k % b.nx,
+                    j = (k - i) / b.nx;
+                return i < n || j < n || i >= n + area.nx || j >= n + area.ny;
+            },
+        });
+    }
+    return out;
+}
+
 /**
- * Paints road `curve` (its `anchors`, `width`, `texture` or `mix`, and `fade`; a stream's bed paint too) on `area` and gives it
- * its runs. Where another road owns a sample and its paint shows, the ground under this one is that road's ground (so lifting
- * both brings it back); where the other's paint no longer shows, it loses the sample. Returns the changed sample rectangle, or
- * null. Paint only: a stream's heights are streams.js's.
+ * Lays road `curve` (its `anchors`, `width`, `texture` or `mix`, `fade` and `level`; on area.curves, last) on `area` and its
+ * band, and makes what it changed its own; a stream's bed paint likewise, on the area alone (its `level` is its water's, not
+ * this: streams.js owns its heights). Returns `{ rect, band, heights }`: the area's changed samples (or null), whether
+ * the band changed, and whether any height did.
  */
 export function paintRoad(area, curve) {
-    const { keys, d } = roadReach(area, curvePath(curve.anchors), curve.width);
-    const r = curve.width / 2,
-        fade = Math.min(curve.fade ?? 0, fadeMax(curve.width));
-    const set = new Set(keys);
-    const owners = ownersOf(area.curves, set, curve);
+    const path = curvePath(curve.anchors),
+        r = curve.width / 2,
+        fade = Math.min(curve.fade ?? 0, r);
     let pick;
     if (curve.mix) {
         const plan = mixPlan(
             curve.mix,
             curve.mix.textures.map(t => area.materialIndex(t.id)),
         );
-        pick = k => {
-            const i = k % area.nx,
-                j = (k - i) / area.nx;
-            const { ci, cj } = patchAt(i * SPACING, j * SPACING, plan.patch, plan.seed);
+        pick = (x, y) => {
+            const { ci, cj } = patchAt(x, y, plan.patch, plan.seed);
             return plan.indices[patchChoice(plan, ci, cj).k];
         };
     } else {
         const m = area.materialIndex(curve.texture);
         pick = () => m;
     }
-    const runs = [],
-        stale = new Set();
-    let rect = null;
-    for (let q = 0; q < keys.length; q++) {
-        const k = keys[q],
-            under = owners.get(k) ?? [],
-            top = under.at(-1);
-        let um = area.materials[k],
-            ub = area.blend[k];
-        if (top && um === top.own && ub === top.ob) {
-            um = top.um;
-            ub = top.ub;
-        } else if (top) stale.add(k);
-        // (soft: over what shows now, the road below's paint too, as a soft brush would; a texture's core pinned, as a brush's)
-        let own = pick(k),
-            ob = 0;
-        if (fade > 0) [own, ob] = paintOver(area.materials[k], area.blend[k], own, edgeWeight(d[q], r, fade), !curve.mix);
-        addRun(runs, k, um, ub, own, ob);
-        if (area.materials[k] !== own || area.blend[k] !== ob) {
-            area.materials[k] = own;
-            area.blend[k] = ob;
-            rect = grow(rect, k, area.nx);
+    const out = { rect: null, band: false, heights: false };
+    // The ground first, read before any of it changes, so the level is the ground's and not the road's own.
+    const profile = curve.featureKind === 'road' && curve.level ? levelProfile(area, path, curve.width) : null;
+    for (const G of grids(area, curve)) {
+        const { grid, origin, keep } = G;
+        let changed = null;
+        if (profile) {
+            const least = shoulderOf(curve.width),
+                near = pathReach(grid, path, r + SHOULDER_MAX, origin),
+                L = G.heights;
+            // Each sample's shoulder, from how far the ground there is off the road's level.
+            const idx = [],
+                reach = [];
+            for (let n = 0; n < near.keys.length; n++) {
+                if (!keep(near.keys[n])) continue;
+                const off = Math.abs(profile(near.s[n]) - L.read(grid, near.keys[n])),
+                    shoulder = Math.min(SHOULDER_MAX, Math.max(least, off / SHOULDER_GRADE));
+                if (near.d[n] < r + shoulder) {
+                    idx.push(n);
+                    reach.push(shoulder);
+                }
+            }
+            const rect = layLayer(
+                area,
+                G.heights,
+                curve,
+                idx.map(n => near.keys[n]),
+                (q, now) => {
+                    const n = idx[q],
+                        level = profile(near.s[n]),
+                        t = Math.max(0, (near.d[n] - r) / reach[q]),
+                        w = 1 - t * t * (3 - 2 * t);
+                    return Math.fround(now + (level - now) * w);
+                },
+            );
+            if (rect) out.heights = true;
+            changed = rect;
         }
+        const foot = pathReach(grid, path, r, origin),
+            idx = [];
+        for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n])) idx.push(n);
+        const rect = layLayer(
+            area,
+            G.paint,
+            curve,
+            idx.map(n => foot.keys[n]),
+            (q, now) => {
+                const n = idx[q],
+                    k = foot.keys[n],
+                    i = k % grid.nx,
+                    j = (k - i) / grid.nx;
+                const p = pick(i * SPACING - origin, j * SPACING - origin);
+                if (!(fade > 0)) return p;
+                const [m, b] = paintOver(now % 256, Math.floor(now / 256), p, edgeWeight(foot.d[n], r, fade), !curve.mix);
+                return m + 256 * b;
+            },
+        );
+        changed = union(changed, rect);
+        if (grid === area) out.rect = changed;
+        else out.band = !!changed;
     }
-    curve.runs = runs;
-    if (stale.size) area.curves = area.curves.map(c => (c === curve ? c : without(c, k => stale.has(k))));
-    return rect;
+    return out;
 }
 
-/**
- * Paint laid by hand on samples `covers(i, j)` says (a brush, a filled shape) takes them from every curve: moving or removing
- * a road later leaves them as painted, even painted the road's own texture. `box`: the samples it may cover (i0..i1, j0..j1),
- * so a curve elsewhere is passed over. Whether any curve lost a sample.
- */
-export function releaseCurves(area, box, covers) {
-    if (!area.curves.length || !box) return false;
-    const n = area.nx;
+/** Lifts road `curve` (one of area.curves) off the ground, its paint and heights, as liftLayer. Doesn't take it off the list.
+ *  Returns paintRoad's `{ rect, band, heights }`. */
+export function liftRoad(area, curve) {
+    const out = { rect: null, band: false, heights: false };
+    for (const G of grids(area, curve)) {
+        const h = liftLayer(area, G.heights, curve),
+            p = liftLayer(area, G.paint, curve);
+        if (h) out.heights = true;
+        if (G.grid === area) out.rect = union(h, p);
+        else out.band = !!(h || p);
+    }
+    return out;
+}
+
+/** Lifts curve `curve`'s paint and heights (a stream's bed paint: streams.js lifts its cut); the changed sample rectangle of the
+ *  area, or null (liftRoad). */
+export const liftCurve = (area, curve) => liftRoad(area, curve).rect;
+
+function union(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return { i0: Math.min(a.i0, b.i0), i1: Math.max(a.i1, b.i1), j0: Math.min(a.j0, b.j0), j1: Math.max(a.j1, b.j1) };
+}
+
+/** The topmost road whose levelled ground still shows at area sample `k`, or null. */
+export function roadLevelAt(area, k) {
+    let top = null;
+    for (const c of area.curves) {
+        const o = owned(c, LAYERS.heights);
+        if (!o) continue;
+        let lo = 0,
+            hi = o.keys.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (o.keys[mid] < k) lo = mid + 1;
+            else hi = mid;
+        }
+        if (o.keys[lo] === k && area.heights[k] === o.own[lo]) top = c;
+    }
+    return top;
+}
+
+// --- Taken from the roads ----------------------------------------------------------------------------------------------------
+
+/** Takes samples `drop` (k => bool) of layer `L` from every curve. Whether any curve lost one. */
+function release(area, L, drop) {
     let changed = false;
-    const drop = k => {
-        const i = k % n,
-            j = (k - i) / n;
-        return i >= box.i0 && i <= box.i1 && j >= box.j0 && j <= box.j1 && covers(i, j);
-    };
     const next = area.curves.map(c => {
-        const d = without(c, drop);
+        const d = without(c, L, drop);
         if (d !== c) changed = true;
         return d;
     });
     if (changed) area.curves = next;
     return changed;
+}
+
+/**
+ * Paint laid by hand on samples `covers(i, j)` says (a brush, a filled shape) takes them from every curve: moving or removing
+ * a road later leaves them as painted, even painted the road's own texture. `box`: the samples it may cover (i0..i1, j0..j1),
+ * so a curve elsewhere is passed over. `band`: the samples are the band's (i, j its own). Whether any curve lost a sample.
+ */
+export function releaseCurves(area, box, covers, band = false) {
+    if (!area.curves.length || !box) return false;
+    const n = band ? area.band.nx : area.nx;
+    return release(area, band ? LAYERS.bandPaint : LAYERS.paint, k => {
+        const i = k % n,
+            j = (k - i) / n;
+        return i >= box.i0 && i <= box.i1 && j >= box.j0 && j <= box.j1 && covers(i, j);
+    });
+}
+
+/**
+ * Watches what a command other than a curve's own does to the roads' ground, until `done()`: every sample of the area or the
+ * band its tools paint (the same texture too: they note it in the grid's `paintLog`), and every height a road levelled that
+ * it changes, is taken from the roads. Nothing to watch (no roads): a no-op.
+ */
+export function watchCurves(area) {
+    if (!area.curves.length) return { done() {} };
+    const gs = [area, area.band].filter(Boolean),
+        kept = [];
+    for (const g of gs) g.paintLog = new Set();
+    for (const L of [LAYERS.heights, LAYERS.bandHeights]) {
+        const g = L.grid(area);
+        if (!g) continue;
+        const before = new Map();
+        for (const c of area.curves) for (const k of owned(c, L)?.keys ?? []) before.set(k, g.heights[k]);
+        if (before.size) kept.push({ L, g, before });
+    }
+    return {
+        done() {
+            for (const g of gs) {
+                const log = g.paintLog;
+                g.paintLog = null;
+                if (log?.size) release(area, g === area ? LAYERS.paint : LAYERS.bandPaint, k => log.has(k));
+            }
+            for (const { L, g, before } of kept) release(area, L, k => before.has(k) && g.heights[k] !== before.get(k));
+        },
+    };
 }
 
 /** The samples a brush of `radius` metres at the points `points` covers, as releaseCurves takes them: its box and test. */
@@ -353,7 +703,9 @@ export function brushCover(points, radius) {
     return { box, covers };
 }
 
-/** Whether `runs` are a curve's paint runs (addRun's) as an area file keeps them, for an area of `samples` samples. */
+// --- The area file -----------------------------------------------------------------------------------------------------------
+
+/** Whether `runs` are a curve's paint runs (paintRuns) as an area file keeps them, for an area of `samples` samples. */
 export const validRuns = (runs, samples) =>
     Array.isArray(runs) &&
     runs.every(
@@ -366,19 +718,85 @@ export const validRuns = (runs, samples) =>
             r[0] + r[1] <= samples,
     );
 
-/** Whether `v` is the list of curves as an area file keeps them (anything else is left out when the file opens). */
-export function validCurves(v, samples) {
+function validHeights(h, samples) {
+    if (h === undefined) return true;
+    if (typeof h?.under !== 'string' || typeof h.applied !== 'string' || !Array.isArray(h.runs)) return false;
+    let count = 0;
+    for (const r of h.runs) {
+        if (!Array.isArray(r) || r.length !== 2 || !r.every(Number.isInteger) || r[0] < 0 || r[1] <= 0 || r[0] + r[1] > samples)
+            return false;
+        count += r[1];
+    }
+    // (4 bytes a height: base64 of 4 × count bytes)
+    const len = 4 * Math.ceil((4 * count) / 3);
+    return h.under.length === len && h.applied.length === len;
+}
+
+/** Whether `v` is the list of curves as an area file keeps them (anything else is left out when the file opens): `samples`
+ *  the area's, `bandSamples` its band's. */
+export function validCurves(v, samples, bandSamples = 0) {
     if (!Array.isArray(v) || v.length > CURVES_MAX) return false;
     return v.every(
         c =>
             (c?.featureKind === 'stream' && validStream(c, samples)) ||
-            (Number.isInteger(c?.id) &&
+            (c?.featureKind === 'road' &&
+                Number.isInteger(c.id) &&
                 c.id > 0 &&
-                CURVE_KINDS.includes(c.featureKind) &&
                 Array.isArray(c.anchors) &&
                 finite(c.width) &&
-                (typeof c.texture === 'string' || Array.isArray(c.mix?.textures)) &&
                 (c.fade === undefined || finite(c.fade)) &&
-                validRuns(c.runs, samples)),
+                (c.level === undefined || typeof c.level === 'boolean') &&
+                (typeof c.texture === 'string' || Array.isArray(c.mix?.textures)) &&
+                validRuns(c.runs, samples) &&
+                (c.bandRuns === undefined || validRuns(c.bandRuns, bandSamples)) &&
+                validHeights(c.heights, samples) &&
+                validHeights(c.bandHeights, bandSamples)),
     );
+}
+
+/**
+ * The curves of an area moved onto a larger grid (a canvas made from it, canvas.js fromArea): each sample (i, j) of the area's
+ * grid is (i + off, j + off) on the new one, `nx` samples a row; a band sample (i, j) is (i - band.n + off, j - band.n + off),
+ * kept where it lands on the new grid (`ny` rows); anchors move `off` samples. The band's samples become the grid's own.
+ */
+export function curvesOnto(area, nx, ny, off) {
+    const metres = off * SPACING;
+    const onto = (from, di, k) => {
+        const i = (k % from) + di,
+            j = Math.floor(k / from) + di;
+        return i >= 0 && j >= 0 && i < nx && j < ny ? j * nx + i : -1;
+    };
+    return area.curves.map(c => {
+        const out = {
+            ...c,
+            anchors: c.anchors.map(p => ({ ...p, x: p.x + metres, y: p.y + metres })),
+        };
+        delete out.bandRuns;
+        delete out.bandHeights;
+        // (a stream's bed lies in the area, so it all lands)
+        if (c.bed) out.bed = c.bed.map(([k, ...rest]) => [onto(area.nx, off, k), ...rest]);
+        for (const [L, B] of [
+            [LAYERS.paint, LAYERS.bandPaint],
+            [LAYERS.heights, LAYERS.bandHeights],
+        ]) {
+            // (a layer the curve has none of stays out: a stream with no bed paint has no runs)
+            if (c[L.key] === undefined && c[B.key] === undefined) continue;
+            const all = [];
+            const add = (o, from, di) => {
+                if (!o) return;
+                for (let n = 0; n < o.keys.length; n++) {
+                    const k = onto(from, di, o.keys[n]);
+                    if (k >= 0) all.push([k, o.under[n], o.own[n]]);
+                }
+            };
+            add(owned(c, L), area.nx, off);
+            if (area.band) add(owned(c, B), area.band.nx, off - area.band.n);
+            all.sort((p, q) => p[0] - q[0]);
+            const o = { keys: all.map(e => e[0]), under: all.map(e => e[1]), own: all.map(e => e[2]) };
+            const v = L.store.encode(o);
+            if (v === undefined) delete out[L.key];
+            else out[L.key] = v;
+        }
+        return out;
+    });
 }

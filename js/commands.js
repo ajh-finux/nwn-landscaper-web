@@ -21,11 +21,13 @@ import {
     ROAD_WIDTH_MIN,
     ROAD_WIDTH_MAX,
     checkAnchors,
+    fadeMax,
     paintRoad,
     liftCurve,
-    fadeMax,
+    liftRoad,
     releaseCurves,
     brushCover,
+    watchCurves,
 } from './roads.js';
 import { planStream, applyStream, liftStream, releaseStreams, streamWater } from './streams.js';
 import { carve } from './entrance.js';
@@ -40,8 +42,10 @@ const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
 const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chasm']);
 /** What a `set` may change: the fields undo brings back, and the underlay (which undo leaves alone, as before). */
 const SETTABLE = new Set([...UNDO_FIELDS, 'underlay']);
+/** The commands that leave the roads' ground to the roads (roads.js watchCurves): theirs, and those that put a state back. */
+const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'undo', 'redo', 'revert', 'set']);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
-const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'undo', 'redo']);
+const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'undo', 'redo']);
 /** The lists `add` and `remove` work on, with the counter that gives their ids. */
 const LISTS = { objects: 'nextObjectId', things: 'nextThingId' };
 
@@ -79,7 +83,7 @@ export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
         if (cmd.type !== 'set') throw new Error('only a set can wait for its undo step');
         run.before = area.snapshot();
     } else if (takesStep(cmd)) area.beginStroke();
-    run.result = h.apply(area, run.cmd, run.state, env);
+    run.result = watched(area, run.cmd, () => h.apply(area, run.cmd, run.state, env));
     return run;
 }
 
@@ -87,7 +91,7 @@ export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
 export function extendStroke(area, run, points) {
     const from = run.cmd.points.length;
     run.cmd.points.push(...copy(points));
-    return applyStrokePoints(area, run.cmd, from, run.state);
+    return watched(area, run.cmd, () => applyStrokePoints(area, run.cmd, from, run.state));
 }
 
 /** Makes `cmd` (of the same type, and the same records) the run's command, as if it had been applied in its place. */
@@ -95,15 +99,26 @@ export function updateCommand(area, run, cmd) {
     const h = handler(run.cmd);
     if (!h.update || cmd.type !== run.cmd.type) throw new Error(`a ${run.cmd.type} can't change into a ${cmd.type}`);
     run.cmd = copy(cmd);
-    run.result = h.update(area, run.cmd, run.state, run.env);
+    run.result = watched(area, run.cmd, () => h.update(area, run.cmd, run.state, run.env));
     return run.result;
+}
+
+/** Runs `f`, a part of command `cmd`, taking from the roads the ground it paints or reshapes under them (watchCurves). */
+function watched(area, cmd, f) {
+    if (!area.curves.length || KEEPS_CURVES.has(cmd.type)) return f();
+    const watch = watchCurves(area);
+    try {
+        return f();
+    } finally {
+        watch.done();
+    }
 }
 
 /** Ends a run: what its end changes (a stroke's water), and a deferred one's undo step. */
 export function endCommand(area, run) {
     const out = handler(run.cmd).end?.(area, run.cmd, run.state) ?? {};
     // A height changed by any other edit is the builder's: a stream no longer owns it (streams.js).
-    if (!KEEPS_CURVES.has(run.cmd.type)) releaseStreams(area);
+    if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area);
     if (run.before) area.beginStroke(run.before);
     return out;
 }
@@ -366,9 +381,11 @@ const HANDLERS = {
     },
     /** `{ featureKind, id?, anchors: [{ x, y, in?, out? }, ...], ... }`: a Draw tool curve through `anchors` (area metres;
      *  handles `in` and `out` offsets from their anchor). With `id`, that curve (of the same kind) changed: what it still owns
-     *  put back, then made anew. Without, a new one with the next id.
-     *  - `road` (roads.js), `{ width, texture | mix }`: its ground within `width / 2` metres of the curve painted `texture`, or
-     *    the `mix`'s patches, on top of the other roads.
+     *  put back, then made anew, on top of the others. Without, a new one with the next id.
+     *  - `road` (roads.js), `{ width, texture | mix, fade?, level? }`: its ground within `width / 2` metres of the curve painted
+     *    `texture`, or the `mix`'s patches, on past the area's edge into its band. `fade`: metres the paint fades in over from
+     *    its edge (0 or none: hard; at most half its width). `level`: the ground under it levelled across its width, its level
+     *    averaged along it, easing into the ground beside it.
      *  - `stream` (streams.js), `{ width, depth, level?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
      *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
      *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made. */
@@ -389,6 +406,9 @@ const HANDLERS = {
                 if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
                     throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
                 if (cmd.mix ? !cmd.mix.textures?.length : typeof cmd.texture !== 'string') throw new Error('a road has a texture or a mix');
+                if (cmd.fade != null && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
+                    throw new Error(`a road's edge fades over 0 to ${fadeMax(cmd.width)} m (half its width)`);
+                if (cmd.level != null && typeof cmd.level !== 'boolean') throw new Error('level is true or false');
             }
         },
         apply(area, cmd, state) {
@@ -408,34 +428,40 @@ const HANDLERS = {
                     curve.runs = [];
                 }
                 area.curves = [...area.curves.filter(c => c !== old), curve];
-                if (curve.runs) paint = union(paint, paintRoad(area, curve));
+                if (curve.runs) paint = union(paint, paintRoad(area, curve).rect);
                 return { rect: union(rect, paint), curve: id, wet: reflood(area, true) };
             }
-            let rect = null;
+            let out = { rect: null, band: false, heights: false };
             if (old) {
-                rect = liftCurve(area, old);
-                area.curves = area.curves.filter(c => c !== old);
+                out = liftRoad(area, old);
+                area.curves = area.curves.filter(c => c.id !== old.id);
             }
             const curve = { id, featureKind: cmd.featureKind, anchors: state.anchors, width: cmd.width, runs: [] };
             if (cmd.mix) curve.mix = cmd.mix;
             else curve.texture = cmd.texture;
+            if (cmd.fade > 0) curve.fade = cmd.fade;
+            if (cmd.level) curve.level = true;
             area.curves = [...area.curves, curve];
-            rect = union(rect, paintRoad(area, curve));
-            return { rect, curve: id };
+            const laid = paintRoad(area, curve);
+            return roadResult(area, out, laid, { curve: id });
         },
     },
-    /** `{ id }`: curve `id` taken away, what it still owns put back (a stream's water gone too). */
+    /** `{ id }`: curve `id` taken away, what it still owns (paint and heights) put back (a stream's water gone too). */
     curveRemove: {
         check(area, cmd) {
             if (!area.curves.some(c => c.id === cmd.id)) throw new Error(`no curve ${cmd.id}`);
         },
         apply(area, cmd) {
             const old = area.curves.find(c => c.id === cmd.id);
-            const stream = old.featureKind === 'stream',
-                paint = liftCurve(area, old),
-                rect = stream ? union(liftStream(area, old), paint) : paint;
+            if (old.featureKind === 'stream') {
+                const paint = liftCurve(area, old),
+                    rect = union(liftStream(area, old), paint);
+                area.curves = area.curves.filter(c => c !== old);
+                return { rect, wet: reflood(area, true) };
+            }
+            const out = liftRoad(area, old);
             area.curves = area.curves.filter(c => c !== old);
-            return stream ? { rect, wet: reflood(area, true) } : { rect };
+            return roadResult(area, out, { rect: null, band: false, heights: false });
         },
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */
@@ -659,6 +685,14 @@ function reflood(area, always = false) {
         r = union(r, { i0: k % nx, i1: k % nx, j0: Math.floor(k / nx), j1: Math.floor(k / nx) });
     }
     return r;
+}
+
+/** What a road's lifting `a` and laying `b` changed, as a command returns it: `heights` the rectangle when any height did (the
+ *  view redraws the shadows there, and the water floods again). */
+function roadResult(area, a, b, more = {}) {
+    const rect = union(a.rect, b.rect),
+        moved = a.heights || b.heights;
+    return { rect, band: a.band || b.band, heights: moved ? rect : null, wet: moved ? reflood(area) : null, ...more };
 }
 
 /** Rectangles `a` and `b` (either may be null) as one. */

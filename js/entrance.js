@@ -108,12 +108,14 @@ export function carve(area, e, rock) {
                     if (rock !== undefined) {
                         area.materials[k] = rock;
                         area.blend[k] = 0;
+                        area.paintLog?.add(k);
                     }
                 }
                 // The cut faces beside and behind the floor: rock whatever the hill is painted.
                 if (rock !== undefined && Math.abs(v) <= half + FACE && u >= r.u0 && u <= e.depth + FACE) {
                     area.materials[k] = rock;
                     area.blend[k] = 0;
+                    area.paintLog?.add(k);
                 }
             }
         }

@@ -254,6 +254,27 @@ test('draw_stream cuts a stream for everyone, and remove_stream gives the ground
     assert.equal(human.share.area.textureAt(18, 20), grass);
 });
 
+test('draw_road takes a soft edge and levels the ground, the same for everyone', async () => {
+    const r = await call('draw_road', {
+        anchors: [
+            { x: 4, y: 24 },
+            { x: 28, y: 26 },
+        ],
+        width: 4,
+        texture: 'dirt',
+        fade: 1.5,
+        level: true,
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    const road = (await call('session_info', {})).roads.at(-1);
+    assert.deepEqual([road.fade, road.level], [1.5, true]);
+    assert.equal((await call('remove_road', { id: road.id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+});
+
 test('view_map is a PNG of the size asked, of the area or a region', async () => {
     const m = await call('view_map', { size: 300 });
     assert.equal(m.images.length, 1);
