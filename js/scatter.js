@@ -4,7 +4,7 @@
 // The Scatter tool: a mix of placeables, picked in its panel, strewn under the brush at a density and a range of sizes (Shift
 // clears them). The stroke itself is strokes.js's; this file makes its edit, which commands.js applies.
 
-import { $, say } from './dom.js';
+import { $, el, say } from './dom.js';
 import { QUICK, models, modelResults, fillSources, searchSoon, appearanceOf } from './place.js';
 import { GROUPS } from './models.js';
 import { baseOf, firmUnder } from './footing.js';
@@ -15,8 +15,15 @@ import { saveSoon } from './save.js';
 /** What app.js gives this file (initScatter): `area()`, `readOnly()`, `busy()` (a stroke under way) and `view`. */
 let ctx = null;
 
-/** The models in the mix (their names). */
-export const scatterMix = new Set();
+/** The models in the mix: name → its share (how often it is picked against the others'; DEFAULT_SHARE when added). */
+export const scatterMix = new Map();
+export const DEFAULT_SHARE = 10;
+
+/** Each share as a whole percentage of the mix's total (0 when the total is 0), for the panel. */
+export function sharePercents(shares) {
+    const total = shares.reduce((a, b) => a + b, 0);
+    return shares.map(v => (total > 0 ? Math.round((100 * v) / total) : 0));
+}
 
 let scatterShown = null;
 /** Fills the Scatter panel with the models matching its search box (rocks when empty), unless they already show. */
@@ -27,7 +34,7 @@ export async function showScatterables() {
     scatterShown = { query, source };
     const pick = model => {
         if (scatterMix.has(model)) scatterMix.delete(model);
-        else scatterMix.add(model);
+        else scatterMix.set(model, DEFAULT_SHARE);
         markMix();
     };
     await modelResults($('scatterResults'), query, pick, { source, count: $('scatterCount'), shown: markMix, first: scatterMix });
@@ -36,6 +43,42 @@ export async function showScatterables() {
 }
 function markMix() {
     for (const b of $('scatterResults').children) b.classList.toggle('active', scatterMix.has(b.dataset.model));
+    showShares();
+}
+
+/** The mix's list under the sliders: each model with its share, and the share as a percentage of them all. */
+function showShares() {
+    const list = $('scatterShares');
+    const names = [...scatterMix.keys()];
+    list.hidden = names.length < 2;
+    $('scatterSharesNote').hidden = names.length < 2;
+    const percents = sharePercents(names.map(n => scatterMix.get(n)));
+    list.replaceChildren(
+        ...names.map((name, k) => {
+            const box = el('input', { type: 'number', min: '0', max: '1000', step: '1', value: String(scatterMix.get(name)) });
+            box.setAttribute('aria-label', `${models.nameOf(name)}'s share`);
+            box.oninput = () => {
+                const v = Number(box.value);
+                if (!Number.isFinite(v) || v < 0) return;
+                scatterMix.set(name, v);
+                const now = sharePercents([...scatterMix.values()]);
+                for (const [j, out] of [...list.querySelectorAll('output')].entries()) out.textContent = `${now[j]}%`;
+            };
+            const remove = el('button', { type: 'button', className: 'share-remove', textContent: '×', title: 'Take it out of the mix' });
+            remove.onclick = () => {
+                scatterMix.delete(name);
+                markMix();
+            };
+            return el(
+                'div',
+                { className: 'share-row' },
+                el('span', { className: 'share-name', textContent: models.nameOf(name), title: `${models.nameOf(name)} (${name})` }),
+                box,
+                el('output', { textContent: `${percents[k]}%` }),
+                remove,
+            );
+        }),
+    );
 }
 
 /** Whether the ground under object `o`'s base suits it (footing.js firmUnder), from its model's `flat`. */
@@ -57,7 +100,12 @@ export function scatterCommand(erase, flats, radius) {
         max: +$('scatterMax').value,
         steep: $('scatterSteep').checked,
         solid: $('scatterSolid').checked,
-        models: flats.map(([model, flat]) => ({ model, appearance: appearanceOf(model), base: baseOf(flat) })),
+        models: flats.map(([model, flat]) => ({
+            model,
+            appearance: appearanceOf(model),
+            base: baseOf(flat),
+            share: scatterMix.get(model) ?? DEFAULT_SHARE,
+        })),
         points: [],
     };
 }
@@ -77,7 +125,7 @@ function mixGroup(chip) {
     const mix = models.groupMix(GROUPS[chip], $('scatterFrom').value);
     if (!mix.length) return;
     scatterMix.clear();
-    for (const m of mix) scatterMix.add(m);
+    for (const m of mix) scatterMix.set(m, DEFAULT_SHARE);
     say(
         `The mix: ${mix.length} ${chip}, a few of each kind (no cacti or reeds: their own chip or a search finds them). Click one to take it out or add another.`,
     );

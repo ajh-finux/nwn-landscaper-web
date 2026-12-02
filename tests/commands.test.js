@@ -10,9 +10,8 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area, toBase64 } = await import('../js/area.js');
-const { applyCommand, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, recordChanges, COMMAND_TYPES } = await import(
-    '../js/commands.js'
-);
+const { applyCommand, pickWeighted, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, recordChanges, COMMAND_TYPES } =
+    await import('../js/commands.js');
 const { editsFor, edit, editLive, editLog, finishEdit, replayEdits } = await import('../js/edits.js');
 
 /** An area as a save opens it, made once (`start`: Area.create's) and the same each time after. */
@@ -89,6 +88,61 @@ test('dig cuts a cave down to its floor; a chasm opens and fills in; light paint
     const r = applyCommand(a, stroke('light', [{ x: 15, y: 15 }], { pair: [17, 2] }));
     assert.ok(r.changed);
     assert.deepEqual(a.lightAt(1, 1), [17, 2]);
+});
+
+test("a scatter mix picks by each model's share, and evenly for a stroke made before shares", () => {
+    const even = [{ model: 'a' }, { model: 'b' }, { model: 'c' }, { model: 'd' }];
+    for (const r of [0, 0.1, 0.3, 0.5, 0.74, 0.99]) assert.equal(pickWeighted(even, r), even[Math.floor(r * 4)]);
+    const mix = [
+        { model: 'willow', share: 5 },
+        { model: 'birch', share: 20 },
+        { model: 'oak', share: 0 },
+    ];
+    const counts = { willow: 0, birch: 0, oak: 0 };
+    for (let k = 0; k < 1000; k++) counts[pickWeighted(mix, (k + 0.5) / 1000).model]++;
+    assert.deepEqual(counts, { willow: 200, birch: 800, oak: 0 });
+    assert.equal(pickWeighted(mix, 0.999999).model, 'birch');
+    assert.equal(
+        pickWeighted(
+            [
+                { model: 'a', share: 0 },
+                { model: 'b', share: 0 },
+            ],
+            0.7,
+        ).model,
+        'b',
+        'all at 0: evenly',
+    );
+    assert.equal(pickWeighted([{ model: 'a', share: 3 }, { model: 'b' }], 0.8).model, 'b', 'no share counts 1');
+});
+
+test('a scatter stroke with shares places by them, the same for the same seed', () => {
+    const base = { min: [-0.2, -0.2], max: [0.2, 0.2] };
+    const models = [
+        { model: 'willow', appearance: 1, base, share: 1 },
+        { model: 'birch', appearance: 2, base, share: 9 },
+    ];
+    const pts = [];
+    for (let y = 5; y <= 35; y += 3) pts.push(...line(5, 35, y, 12));
+    const cmd = stroke('scatter', pts, {
+        erase: false,
+        seed: 3,
+        density: 40,
+        min: 1,
+        max: 1,
+        steep: false,
+        solid: true,
+        models,
+        radius: 6,
+    });
+    const a = flat(),
+        b = flat();
+    applyCommand(a, cmd);
+    applyCommand(b, cmd);
+    assert.deepEqual(a.objects, b.objects);
+    const birch = a.objects.filter(o => o.model === 'birch').length;
+    assert.ok(a.objects.length > 50, `${a.objects.length} placed`);
+    assert.ok(birch / a.objects.length > 0.8, `${birch} of ${a.objects.length} are birch`);
 });
 
 test('scatter places the same objects for the same seed, on their ground, and Shift erases them', () => {

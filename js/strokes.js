@@ -325,7 +325,7 @@ export function initStrokes(c) {
             if (e.shiftKey) begin([]);
             else
                 Promise.all(
-                    [...scatterMix].map(m =>
+                    [...scatterMix.keys()].map(m =>
                         models.flat(m).then(
                             f => [m, f],
                             () => null,
