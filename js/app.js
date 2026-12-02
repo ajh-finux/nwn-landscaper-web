@@ -13,7 +13,17 @@ import { View } from './view.js';
 import { TOOLS } from './tools.js';
 import { ICONS } from './icons.js';
 import { TextureLibrary } from './textures.js';
-import { COLLAPSED_KEY, allCollapsed, categoriesOf, opened, readCollapsed, swatchHidden, toggled, writeCollapsed } from './palette.js';
+import {
+    COLLAPSED_KEY,
+    allCollapsed,
+    categoriesOf,
+    opened,
+    readCollapsed,
+    swatchHidden,
+    textureMatches,
+    toggled,
+    writeCollapsed,
+} from './palette.js';
 import { stillThere } from './packs.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
 import { initPacks } from './packsdialog.js';
@@ -288,6 +298,7 @@ function buildPalette() {
             el('span', { className: 'count', textContent: String(textures.length), title: `${textures.length} textures` }),
         );
         head.dataset.category = category;
+        head.querySelector('.count').dataset.total = String(textures.length);
         head.setAttribute('aria-controls', grid.id);
         body.append(el('h4', {}, head), grid);
     });
@@ -296,6 +307,16 @@ function buildPalette() {
 }
 
 /** Collapses the Paint panel's categories in `next` (a set of their names) and opens the others, and keeps that in this browser. */
+// The search box over the categories: matches show as you type; Escape empties it.
+$('paletteSearch').oninput = () => showCollapsed();
+$('paletteSearch').onkeydown = e => {
+    if (e.key === 'Escape' && $('paletteSearch').value) {
+        e.stopPropagation();
+        $('paletteSearch').value = '';
+        showCollapsed();
+    }
+};
+
 function setCollapsed(next) {
     collapsed = next;
     store.set(COLLAPSED_KEY, writeCollapsed(collapsed));
@@ -305,19 +326,32 @@ function setCollapsed(next) {
 /** Shows each category of the Paint panel open or collapsed as `collapsed` says. A collapsed one keeps the texture painted with. */
 function showCollapsed() {
     const categories = [];
+    // (While searching, every match shows, collapsed or not, and a category without one is left out.)
+    const query = $('paletteSearch').value.trim();
+    let found = 0;
     for (const grid of document.querySelectorAll('#paletteBody .swatches')) {
         const category = grid.dataset.category;
         categories.push(category);
         let shown = 0;
         for (const b of grid.querySelectorAll('.swatch')) {
+            const t = library.byId.get(b.dataset.texture);
             // (A mix's textures show in its strip, above the categories.)
-            b.hidden = swatchHidden(collapsed, category, b.dataset.texture, mixOn() ? null : paintTexture);
+            b.hidden = query
+                ? !textureMatches(t ?? { id: b.dataset.texture }, query)
+                : swatchHidden(collapsed, category, b.dataset.texture, mixOn() ? null : paintTexture);
             if (!b.hidden) shown++;
         }
+        found += shown;
         grid.hidden = shown === 0;
         const head = document.querySelector(`#paletteBody .category[aria-controls="${grid.id}"]`);
-        head.setAttribute('aria-expanded', String(!collapsed.has(category)));
+        head.setAttribute('aria-expanded', String(query ? true : !collapsed.has(category)));
+        head.parentElement.hidden = !!query && shown === 0;
+        const count = head.querySelector('.count');
+        count.textContent = query ? String(shown) : count.dataset.total;
     }
+    $('paletteNoMatch').hidden = !query || found > 0;
+    const all = document.querySelector('#paletteBody .palette-all');
+    if (all) all.hidden = !!query;
     if (!$('paletteCollapse')) return;
     $('paletteCollapse').disabled = categories.every(c => collapsed.has(c));
     $('paletteExpand').disabled = !categories.some(c => collapsed.has(c));
