@@ -556,3 +556,53 @@ dialog div:where(.dialog-buttons) button.primary {
         grid-column: 1;
     }
 }
+
+/* Report a problem on a team server (report.js). */
+#problemDialog {
+    width: min(620px, 92vw);
+}
+#problemDialog input[type="text"],
+#problemText {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px 10px;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid #000;
+    border-radius: 6px;
+}
+#problemText {
+    resize: vertical;
+}
+#problemMore {
+    margin-top: 12px;
+}
+#problemFacts {
+    margin: 8px 0 0;
+    padding-left: 20px;
+}
+#problemErrorList {
+    max-height: 140px;
+    overflow: auto;
+    margin: 4px 0 0;
+    padding: 6px 8px;
+    font-size: 12px;
+    white-space: pre-wrap;
+    color: var(--muted);
+    background: var(--bg);
+    border-radius: 6px;
+}
+#problemErrorList:empty {
+    display: none;
+}
+#problemDialog .note.err {
+    color: var(--bad);
+}
+#problemDialog .note.good {
+    color: var(--good);
+}
+#problemForm[hidden] {
+    display: none;
+}

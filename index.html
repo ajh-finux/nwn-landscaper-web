@@ -802,6 +802,28 @@
         </form>
     </dialog>
 
+    <dialog id="problemDialog" aria-labelledby="problemHead">
+        <form method="dialog">
+            <h2 id="problemHead">Report a problem</h2>
+            <p class="note" id="problemNote"></p>
+            <div id="problemForm">
+                <label for="problemTitle">Title</label>
+                <input type="text" id="problemTitle" maxlength="200" autocomplete="off" placeholder="What went wrong, in a few words">
+                <label for="problemText">Your report</label>
+                <textarea id="problemText" rows="9" maxlength="8000" autocomplete="off"></textarea>
+                <details id="problemMore">
+                    <summary>For the team only</summary>
+                    <ul id="problemFacts" class="note"></ul>
+                    <label class="check" id="problemErrorsLabel"><input type="checkbox" id="problemErrors" checked> <span id="problemErrorsText"></span></label>
+                    <pre id="problemErrorList"></pre>
+                </details>
+            </div>
+            <p id="problemError" class="note err" hidden></p>
+            <p id="problemSent" class="note good" hidden></p>
+            <div class="dialog-buttons"><button type="button" id="problemSend">Send</button><button type="submit" value="cancel" id="problemCancel">Cancel</button></div>
+        </form>
+    </dialog>
+
     <dialog id="heightmapDialog" aria-labelledby="heightmapTitle">
         <form method="dialog">
             <h2 id="heightmapTitle">Import a heightmap</h2>

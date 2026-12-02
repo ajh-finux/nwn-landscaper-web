@@ -120,6 +120,8 @@ if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) {
 
 const view = new View($('viewport'));
 let area = null;
+// (Report a problem tells the team which area was open.)
+reportContext.areaName = () => area?.name ?? null;
 let tool = 'raise';
 // Each tool's own brush size and strength, and the presets under the sliders (brush-settings.js); set up once the sliders exist.
 let brushSettings = null;
@@ -746,6 +748,10 @@ async function loadMe() {
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
     reportContext.team = !!me.team;
+    reportContext.reports = !!me.reports;
+    reportContext.project = me.project || null;
+    if (reportContext.reports)
+        $('helpReport').title = 'Tell the team what went wrong: a report box opens with a draft, which you check before it is sent';
     reportContext.names = [me.user, me.name];
     showWho();
     showEngine();
