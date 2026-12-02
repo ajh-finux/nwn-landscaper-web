@@ -128,14 +128,15 @@
                 <button type="button" class="menu-item" id="btnPublish" hidden title="Send your last export to the team for review as pull requests (or, where there is no review service, build a package of its files to download)"><span>Publish to the team…</span></button>
             </div>
         </div>
-        <div class="menu menu-right" id="menuHelp" hidden>
+        <div class="menu menu-right" id="menuHelp">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Help</button>
             <div class="menu-list" hidden>
                 <a class="menu-item" href="https://landscaper.layonara.com/" target="_blank" rel="noopener">Handbook</a>
                 <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
-                <hr class="menu-sep" id="sepHelp">
-                <button type="button" class="menu-item" id="helpData" title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
-                <button type="button" class="menu-item" id="helpLog" title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
+                <a class="menu-item" id="helpReport" href="https://landscaper.layonara.com/report/" target="_blank" rel="noopener" title="Tell us what went wrong: the handbook's report page opens with a draft, which you check before it becomes a public issue">Report a problem…</a>
+                <hr class="menu-sep" id="sepHelp" hidden>
+                <button type="button" class="menu-item" id="helpData" hidden title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
+                <button type="button" class="menu-item" id="helpLog" hidden title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
             </div>
         </div>
     </header>

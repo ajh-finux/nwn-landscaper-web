@@ -231,13 +231,20 @@ Two rules of this repository's own, as Biome plugins in `lint/`:
 In the desktop app (the engine's
 [DESIGN-desktop-app.md](https://github.com/plenarius/nwn-landscaper/blob/master/docs/DESIGN-desktop-app.md)) the window opens
 the editor at `/?app`, which `js/desktop.js` reads. There the page shows no "How to start the engine" link, says to restart the
-app when its engine stops answering, and has a Help menu (the handbook, the data folder, the log) and Area, Game folders….
+app when its engine stops answering, and adds to Help the data folder and the log, and Area, Game folders….
 Each of those items sends `POST /api/app/open` with `{"what": "data"}`, `"log"` or `"folders"` to the engine inside the app,
 which opens the folder or the log with the system, or shows the app's page for the game's folders, and answers 204 (else
 `{ "error" }`). The version menu offers the app's updates (`js/update.js`): `GET /api/app/update` says what the app's updater
 found, and "Update to X.Y.Z" shows the release notes and asks before `POST /api/app/update` installs it.
 `KEEP_BUFFER_ON_MAC` in `js/desktop.js` keeps the 3D view's drawing buffer in the app on macOS, if a real Mac shows the view
 empty without it.
+
+Help > Report a problem… and the report box's Report this (`js/problem.js`) open the handbook's report page,
+<https://landscaper.layonara.com/report/>, in a new tab (in the app, the system browser) with a draft in the address's
+fragment, `#draft=` and the base64url of `{ title, text, app, engine, platform }`: the fragment never reaches a server. The
+draft offers the last 10 errors the page met (uncaught errors, failed engine requests as method, path and status, and the
+errors the report box showed), with home folders and the signed-in name taken out; the builder checks it on the page before
+it becomes a public issue. On a team server the item says to report to the team instead.
 
 `tests/lint.test.js` runs each plugin on its fixture in `lint/fixtures/` (with `biome` on the PATH): the lines marked
 `// flagged` must be found and no others, so a pattern that stops matching after a Biome upgrade fails the tests.

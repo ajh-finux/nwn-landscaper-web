@@ -189,8 +189,6 @@ export function initWebDemo(ctx) {
     if (!web.on) return;
     $('noEngineHow').hidden = true;
     $('noEngineWhy').textContent = NO_ENGINE_HERE(web.failed);
-    $('menuHelp').hidden = false;
-    for (const id of ['helpData', 'helpLog', 'sepHelp']) $(id).hidden = true;
     $('helpSource').hidden = false;
     // Under the title: where to get the app for the desktop.
     document

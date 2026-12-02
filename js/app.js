@@ -48,6 +48,7 @@ import { initAreaFile } from './areafile.js';
 import { web } from './web.js';
 import { initUpdate } from './update.js';
 import { showVersion } from './version.js';
+import { context as reportContext, watchErrors } from './problem.js';
 import { initActivity } from './activity.js';
 import { initHaks } from './haks.js';
 import { initPublish } from './publish.js';
@@ -103,6 +104,8 @@ for (const e of document.querySelectorAll('[data-icon]')) setIcon(e, e.dataset.i
 // A dialog's Close button names its dialog (`data-close`): the page's Content-Security-Policy runs no inline `onclick`.
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => $(b.dataset.close).close();
 
+// The errors Report a problem offers (problem.js), from here on.
+watchErrors();
 // The desktop app's items and words (help.js) and its updates (update.js), before anything below can stop the page.
 initDesktop();
 initUpdate();
@@ -742,6 +745,8 @@ async function loadMe() {
     brushSettings?.load(me);
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
+    reportContext.team = !!me.team;
+    reportContext.names = [me.user, me.name];
     showWho();
     showEngine();
     showNoGame(engine.up && me.game === false, !!me.stock);

@@ -5,6 +5,7 @@
 
 import { $, el } from './dom.js';
 import { clickCount } from './routes.js';
+import { prepareLink, remember, REPORT_PAGE, TEAM_WORDS } from './problem.js';
 
 /** How many of `area`'s objects stand on its band, past its edge: scenery, not objects outside the area. */
 export const onBand = area => area?.objects.filter(o => area.beyond(o.x, o.y)).length ?? 0;
@@ -212,13 +213,31 @@ function updated(u, download = false) {
 
 /** A problem in the report box: `title` says what failed, `msg` why. */
 export function showError(msg, title) {
-    $('reportBody').replaceChildren(el('h3', { className: 'bad', textContent: title }), el('p', { textContent: msg }));
+    remember(`${title}: ${msg}`);
+    const p = el('p', { className: 'note' });
+    p.append(reportLink(p, 'Report this'));
+    $('reportBody').replaceChildren(el('h3', { className: 'bad', textContent: title }), el('p', { textContent: msg }), p);
     $('report').hidden = false;
 }
 
-/** Wires the report box's close button. */
+/** A link to the report page with a draft (problem.js); on a team server, a click puts TEAM_WORDS in `place` instead. */
+function reportLink(place, text) {
+    const a = el('a', { href: REPORT_PAGE, target: '_blank', rel: 'noopener', textContent: text });
+    a.onclick = e => {
+        if (!prepareLink(a, e)) place.replaceChildren(TEAM_WORDS);
+    };
+    return a;
+}
+
+/** Wires the report box's close button, and Help > Report a problem…, which on a team server says where to report instead. */
 export function initReport() {
     $('reportClose').onclick = () => {
         $('report').hidden = true;
+    };
+    const item = $('helpReport');
+    item.onclick = e => {
+        if (prepareLink(item, e)) return;
+        $('reportBody').replaceChildren(el('h3', { textContent: 'Report a problem' }), el('p', { textContent: TEAM_WORDS }));
+        $('report').hidden = false;
     };
 }

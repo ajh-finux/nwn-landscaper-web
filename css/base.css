@@ -398,6 +398,9 @@ input[type="radio"] {
     color: var(--muted);
     font-size: 13px;
 }
+#report a {
+    color: var(--accent);
+}
 #report code {
     font-size: 12px;
     color: var(--muted);
