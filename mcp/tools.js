@@ -308,7 +308,9 @@ export const TOOLS = {
             'redrawn: the ground it left gets back what was under it, except where someone has painted or reshaped it since. ' +
             '`fade`: metres its edge fades into the ground (0, the default, is hard; at most half its width). `level`: the ' +
             'ground under it is levelled, flat across it and smoothed along it, easing into the slope beside it (off by default: ' +
-            'it changes heights). Past the area’s edge it paints the scenery band too.',
+            'it changes heights). Over a stream it crosses flat, at the level it would have without the stream, and the water ' +
+            'stops against it (a ford where it lies below the water; refused when the water would run out along it). Past the ' +
+            'area’s edge it paints the scenery band too.',
         input: {
             anchors: z
                 .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
@@ -354,7 +356,8 @@ export const TOOLS = {
             'cross another stream, a chasm or other water: a level no higher than the ground at the stream’s low end keeps it in. ' +
             'With `texture`, its bed is painted bank to bank, dry or under water, its edge fading over `fade` metres; without, it ' +
             'paints nothing. With `id` (from session_info’s streams), that stream is cut anew: the ground it left comes back, its ' +
-            'heights and paint, except where someone changed them since.',
+            'heights and paint, except where someone changed them since; it stays under the roads drawn over it, which fill ' +
+            'its new bed.',
         input: {
             anchors: z
                 .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))

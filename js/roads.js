@@ -15,6 +15,7 @@
 // still owns and that still show what it put there. Another tool that writes paint or heights over a road takes those samples
 // from it (releaseCurves, watchCurves), so a later move keeps the builder's work. Roads over roads: the one drawn last lies on
 // top; lifting it shows the one below. A stream's bed paint is one more road's in this: in the stack, and taken by other tools.
+// The heights are laid and lifted as one stack with the streams' (stack.js); this file lays and lifts the paint.
 
 import { SPACING, toBase64, fromBase64 } from './area.js';
 import { mixPlan, patchAt, patchChoice } from './mix.js';
@@ -380,25 +381,35 @@ function liftLayer(area, L, curve) {
 }
 
 /** Lays `curve` on layer `L` at samples `keys` (ascending), each given `value(n, now)` (n its place in `keys`, `now` what the
- *  sample shows), and makes them its own. Where another road owns a sample and what it put there shows, what is under this one
- *  is what was under that one (so lifting both brings it back); where it no longer shows, the other loses it. The changed
+ *  sample shows beneath it), and makes them its own. Where another road owns a sample and what it put there shows, what is under
+ *  this one is what was under that one (so lifting both brings it back); where it no longer shows, the other loses it. A curve
+ *  of area.curves with others after it (a stream changed in its place) goes under theirs where they show. The changed
  *  rectangle. */
 function layLayer(area, L, curve, keys, value) {
     const g = L.grid(area);
     const owners = ownersOf(area.curves, L, new Set(keys), curve),
+        place = new Map(area.curves.map((c, k) => [c, k])),
+        at = place.get(curve) ?? Infinity,
         mine = { keys: [], under: [], own: [] },
         stale = new Set();
     let rect = null;
     for (let n = 0; n < keys.length; n++) {
         const k = keys[n],
-            top = owners.get(k)?.at(-1),
+            all = owners.get(k) ?? [],
+            top = all.at(-1),
             cur = L.read(g, k);
         let under = cur;
         if (top && same(L, cur, top.own)) under = top.under;
         else if (top) stale.add(k);
-        const v = value(n, cur);
         mine.keys.push(k);
         mine.under.push(under);
+        if (top && !stale.has(k) && place.get(top.curve) > at) {
+            // (a curve drawn later lies over this one here: this one's goes under it, over the one below if any)
+            const below = all.filter(o => place.get(o.curve) < at).at(-1);
+            mine.own.push(value(n, below ? below.own : under));
+            continue;
+        }
+        const v = value(n, cur);
         mine.own.push(v);
         if (v !== cur) {
             L.write(g, k, v);
@@ -500,12 +511,58 @@ function grids(area, curve) {
 }
 
 /**
- * Lays road `curve` (its `anchors`, `width`, `texture` or `mix`, `fade` and `level`; on area.curves, last) on `area` and its
- * band, and makes what it changed its own; a stream's bed paint likewise, on the area alone (its `level` is its water's, not
- * this: streams.js owns its heights). Returns `{ rect, band, heights }`: the area's changed samples (or null), whether
- * the band changed, and whether any height did.
+ * The heights levelled road `curve` (its `anchors`, `width` and `level`) lays over the ground as it is now (the area's, and the
+ * band's past its edge): for each grid, `{ band, grid, keys, value(q, now) }`, `value` the height it makes of key `q` over
+ * ground `now`. Its level along it is read from `bare` (the area's ground without the streams under it, so it crosses one
+ * flat, over its bed). None for a road not levelled, or a stream (streams.js cuts its own). The stack (stack.js) lays them.
  */
-export function paintRoad(area, curve) {
+export function roadLevelPlan(area, curve, bare = area) {
+    if (curve.featureKind !== 'road' || !curve.level) return [];
+    const path = curvePath(curve.anchors),
+        r = curve.width / 2;
+    // The ground first, read before any of it changes, so the level is the ground's and not the road's own.
+    const profile = levelProfile(bare, path, curve.width),
+        least = shoulderOf(curve.width),
+        out = [];
+    for (const G of grids(area, curve)) {
+        const { grid, origin, keep } = G,
+            near = pathReach(grid, path, r + SHOULDER_MAX, origin);
+        // Each sample's shoulder, from how far the ground there is off the road's level.
+        const idx = [],
+            reach = [];
+        for (let n = 0; n < near.keys.length; n++) {
+            if (!keep(near.keys[n])) continue;
+            const off = Math.abs(profile(near.s[n]) - G.heights.read(grid, near.keys[n])),
+                shoulder = Math.min(SHOULDER_MAX, Math.max(least, off / SHOULDER_GRADE));
+            if (near.d[n] < r + shoulder) {
+                idx.push(n);
+                reach.push(shoulder);
+            }
+        }
+        out.push({
+            band: grid !== area,
+            grid,
+            keys: idx.map(n => near.keys[n]),
+            value: (q, now) => {
+                const n = idx[q],
+                    level = profile(near.s[n]),
+                    t = Math.max(0, (near.d[n] - r) / reach[q]),
+                    w = 1 - t * t * (3 - 2 * t);
+                return Math.fround(now + (level - now) * w);
+            },
+        });
+    }
+    return out;
+}
+
+/**
+ * Paints road `curve` (its `anchors`, `width`, `texture` or `mix` and `fade`; one of area.curves) on `area` and its band, and
+ * makes the paint its own; a stream's bed paint likewise, on the area alone. Heights are the stack's (stack.js). `take(k)` and
+ * `takeBand(k)`: the area's and the band's samples it paints (all in its width by default); `band`: false to leave the band
+ * as it is. Returns `{ rect, band }`:
+ * the area's changed samples (or null), and whether the band changed.
+ */
+export function paintRoad(area, curve, { take = () => true, takeBand = () => true, band = true } = {}) {
     const path = curvePath(curve.anchors),
         r = curve.width / 2,
         fade = Math.min(curve.fade ?? 0, r);
@@ -523,47 +580,14 @@ export function paintRoad(area, curve) {
         const m = area.materialIndex(curve.texture);
         pick = () => m;
     }
-    const out = { rect: null, band: false, heights: false };
-    // The ground first, read before any of it changes, so the level is the ground's and not the road's own.
-    const profile = curve.featureKind === 'road' && curve.level ? levelProfile(area, path, curve.width) : null;
+    const out = { rect: null, band: false };
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G;
-        let changed = null;
-        if (profile) {
-            const least = shoulderOf(curve.width),
-                near = pathReach(grid, path, r + SHOULDER_MAX, origin),
-                L = G.heights;
-            // Each sample's shoulder, from how far the ground there is off the road's level.
-            const idx = [],
-                reach = [];
-            for (let n = 0; n < near.keys.length; n++) {
-                if (!keep(near.keys[n])) continue;
-                const off = Math.abs(profile(near.s[n]) - L.read(grid, near.keys[n])),
-                    shoulder = Math.min(SHOULDER_MAX, Math.max(least, off / SHOULDER_GRADE));
-                if (near.d[n] < r + shoulder) {
-                    idx.push(n);
-                    reach.push(shoulder);
-                }
-            }
-            const rect = layLayer(
-                area,
-                G.heights,
-                curve,
-                idx.map(n => near.keys[n]),
-                (q, now) => {
-                    const n = idx[q],
-                        level = profile(near.s[n]),
-                        t = Math.max(0, (near.d[n] - r) / reach[q]),
-                        w = 1 - t * t * (3 - 2 * t);
-                    return Math.fround(now + (level - now) * w);
-                },
-            );
-            if (rect) out.heights = true;
-            changed = rect;
-        }
+        if (grid !== area && !band) continue;
         const foot = pathReach(grid, path, r, origin),
-            idx = [];
-        for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n])) idx.push(n);
+            idx = [],
+            ok = grid === area ? take : takeBand;
+        for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n]) && ok(foot.keys[n])) idx.push(n);
         const rect = layLayer(
             area,
             G.paint,
@@ -580,36 +604,29 @@ export function paintRoad(area, curve) {
                 return m + 256 * b;
             },
         );
-        changed = union(changed, rect);
-        if (grid === area) out.rect = changed;
-        else out.band = !!changed;
+        if (grid === area) out.rect = rect;
+        else out.band = !!rect;
     }
     return out;
 }
 
-/** Lifts road `curve` (one of area.curves) off the ground, its paint and heights, as liftLayer. Doesn't take it off the list.
- *  Returns paintRoad's `{ rect, band, heights }`. */
+/** Lifts curve `curve`'s paint (one of area.curves; a road's, or a stream's bed paint), as liftLayer: its heights are the
+ *  stack's (stack.js). Doesn't take it off the list. Returns `{ rect, band }`. */
 export function liftRoad(area, curve) {
-    const out = { rect: null, band: false, heights: false };
+    const out = { rect: null, band: false };
     for (const G of grids(area, curve)) {
-        const h = liftLayer(area, G.heights, curve),
-            p = liftLayer(area, G.paint, curve);
-        if (h) out.heights = true;
-        if (G.grid === area) out.rect = union(h, p);
-        else out.band = !!(h || p);
+        const p = liftLayer(area, G.paint, curve);
+        if (G.grid === area) out.rect = p;
+        else out.band = !!p;
     }
     return out;
 }
 
-/** Lifts curve `curve`'s paint and heights (a stream's bed paint: streams.js lifts its cut); the changed sample rectangle of the
- *  area, or null (liftRoad). */
+/** The area's sample rectangle liftRoad changed, or null. */
 export const liftCurve = (area, curve) => liftRoad(area, curve).rect;
 
-function union(a, b) {
-    if (!a) return b;
-    if (!b) return a;
-    return { i0: Math.min(a.i0, b.i0), i1: Math.max(a.i1, b.i1), j0: Math.min(a.j0, b.j0), j1: Math.max(a.j1, b.j1) };
-}
+/** The samples curve `curve` owns the paint of, ascending: the area's, or with `band` the band's. */
+export const paintKeys = (curve, band = false) => owned(curve, band ? LAYERS.bandPaint : LAYERS.paint)?.keys ?? [];
 
 /** The topmost road whose levelled ground still shows at area sample `k`, or null. */
 export function roadLevelAt(area, k) {
@@ -628,6 +645,15 @@ export function roadLevelAt(area, k) {
     }
     return top;
 }
+
+/** The heights road `curve` owns, as the stack (stack.js) reads them: `{ area, band }`, each `{ keys, under, own }` or null. */
+export const roadHeightsOf = curve => ({ area: owned(curve, LAYERS.heights), band: owned(curve, LAYERS.bandHeights) });
+
+/** Road `curve` owning heights `area` and `band` (each `{ keys, under, own }`, ascending keys; empty: none), a new record. */
+export const withRoadHeights = (curve, area, band) => put(put({ ...curve }, LAYERS.heights, area), LAYERS.bandHeights, band);
+
+/** How near a band height must be to what a road put there to be still its (band heights are saved to the centimetre). */
+export const BAND_NEAR = BAND_CM;
 
 // --- Taken from the roads ----------------------------------------------------------------------------------------------------
 

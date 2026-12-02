@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Roads and streams together (roads.js, streams.js, commands.js `curve`): a levelled, soft road over a wet stream with a
-// painted bed, each moved without changing the other; every tool's paint taken from a stream's bed as from a road; a height
+// painted bed, each moved, the road levelling over the stream wherever it runs; every tool's paint taken from a stream's bed as from a road; a height
 // tool over both; streams on a canvas.
 
 import { test } from 'node:test';
@@ -87,53 +87,38 @@ test('a levelled soft road across a wet painted stream: moving either leaves the
     );
     assert.equal(grids(a), grids(ref), 'as if the road had been drawn there');
     assert.deepEqual(a.curves[0].bed, bed);
-    assert.deepEqual(a.water, water);
-    // Back across, then the stream moved off it: the road's ground stays as it is.
+    // (its shoulder eases into the bed beside it, so the water is the stream's over the ground it leaves, as if drawn there)
+    assert.deepEqual(a.water, ref.water);
+    assert.notDeepEqual(a.water, water);
+    // Back across, then the stream moved along under it: the stream keeps its place under the road, which levels over the
+    // ground as the stream now leaves it, as if the two had been drawn so.
     applyCommand(a, road(20, { id: 2 }));
-    // (what the road changed: its heights, shoulders too, and its paint, soft edge too)
-    const raised = new Set(),
-        painted = new Set();
-    {
-        const b = valley();
-        applyCommand(b, stream());
-        const before = b.heights.slice(),
-            paint = b.materials.slice(),
-            blend = b.blend.slice();
-        applyCommand(b, road(20));
-        for (let q = 0; q < before.length; q++) {
-            if (b.heights[q] !== before[q]) raised.add(q);
-            if (b.materials[q] !== paint[q] || b.blend[q] !== blend[q]) painted.add(q);
-        }
-    }
-    const roadGround = () => [[...raised].map(q => a.heights[q]), [...painted].map(q => [a.materials[q], a.blend[q]])];
-    const kept = roadGround();
-    applyCommand(
-        a,
-        stream({
-            id: 1,
-            anchors: [
-                { x: 26, y: 20 },
-                { x: 35, y: 20 },
-            ],
-        }),
+    const moved = [
+        { x: 18, y: 20 },
+        { x: 35, y: 20 },
+    ];
+    applyCommand(a, stream({ id: 1, anchors: moved }));
+    assert.deepEqual(
+        a.curves.map(c => c.id),
+        [1, 2],
+        'the stream under the road still',
     );
-    assert.deepEqual(roadGround(), kept, "the road's ground unchanged");
-    assert.ok(a.heights[k(a, 30, 20)] < 4, 'the stream cut anew');
+    const fresh = valley();
+    applyCommand(fresh, stream({ anchors: moved }));
+    applyCommand(fresh, road(20));
+    assert.equal(grids(a), grids(fresh));
     assert.ok(a.surfaceLevel[k(a, 30, 20)] === Math.fround(4), 'holding its water');
     assert.ok(!(a.surfaceLevel[k(a, 10, 20)] >= 4), 'none left where it was');
-    // Both gone: the valley's paint and no water; its heights too, but the old bed the road levelled over when the stream
-    // moved (the stream no longer showed there, so it left it; the road gives back what lay under it, the bed).
-    applyCommand(a, { type: 'curveRemove', id: 2 });
-    applyCommand(a, { type: 'curveRemove', id: 1 });
-    const v = valley(),
-        oldBed = new Set(bed.map(e => e[0]));
-    assert.equal(
-        JSON.stringify([Array.from(a.materials), Array.from(a.blend)]),
-        JSON.stringify([Array.from(v.materials), Array.from(v.blend)]),
-    );
-    assert.ok(a.surfaceLevel.every(Number.isNaN), 'no water');
-    for (let q = 0; q < v.heights.length; q++)
-        if (a.heights[q] !== v.heights[q]) assert.ok(oldBed.has(q) && raised.has(q), `sample ${q}: only under the road`);
+    // Both gone, either way round: the valley as it was, no water.
+    for (const order of [
+        [2, 1],
+        [1, 2],
+    ]) {
+        const b = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+        for (const id of order) applyCommand(b, { type: 'curveRemove', id });
+        assert.equal(grids(b), grids(valley()), `removed ${order}`);
+        assert.ok(b.surfaceLevel.every(Number.isNaN), 'no water');
+    }
 });
 
 test("a road's level is the ground's; a stream's level is its water's, never levelling under it", () => {
@@ -233,7 +218,7 @@ test('streams on a canvas: carried over from the area, removed and drawn there, 
     assert.deepEqual(back.water, c.water);
 });
 
-test('a stream nudged under a levelled road drawn over it is refused, naming the road; drawn again, it cuts through', () => {
+test('a stream nudged under a levelled road drawn over it stays under it: the road levels over its new bed', () => {
     const a = valley();
     applyCommand(a, stream({ level: undefined }));
     applyCommand(a, road(20));
@@ -241,9 +226,12 @@ test('a stream nudged under a levelled road drawn over it is refused, naming the
         { x: 5, y: 20.5 },
         { x: 35, y: 20.5 },
     ];
-    const before = JSON.stringify(a.toJSON());
-    assert.throws(() => applyCommand(a, stream({ level: undefined, id: 1, anchors: nudged })), /under road 2's levelled ground/);
-    assert.equal(JSON.stringify(a.toJSON()), before, 'nothing changed');
+    applyCommand(a, stream({ level: undefined, id: 1, anchors: nudged }));
+    const ref = valley();
+    applyCommand(ref, stream({ level: undefined, anchors: nudged }));
+    applyCommand(ref, road(20));
+    assert.equal(grids(a), grids(ref), 'as if drawn so');
+    // Drawn anew after the road, a stream lies on top of it and cuts through it.
     applyCommand(a, { type: 'curveRemove', id: 1 });
     applyCommand(a, stream({ level: undefined, anchors: nudged }));
     assert.ok(a.heights[k(a, 20, 20.5)] < a.heights[k(a, 20, 26)] - 0.5, 'the new bed cut through the road');
