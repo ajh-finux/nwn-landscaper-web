@@ -14,6 +14,11 @@ export const TOOLS = {
     smooth: { label: 'Smooth', key: '3', hint: 'Soften bumps and edges' },
     flatten: { label: 'Flatten', key: '4', hint: 'Level to the height where you first click' },
     paint: { label: 'Paint', key: '5', hint: 'Paint the ground with a texture' },
+    draw: {
+        label: 'Draw',
+        key: 'g',
+        hint: 'Draw a road: click points along it, drag to curve it, Enter paints it with the Paint texture; click a road to change it',
+    },
     water: {
         label: 'Water',
         key: '6',

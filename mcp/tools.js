@@ -125,6 +125,9 @@ export const TOOLS = {
                 participants: s.people.map(x => ({ name: x.by, kind: x.kind ?? 'human', you: x.pid === s.pid })),
                 palette: a.palette,
                 counts: { objects: a.objects.length, things: a.things.length, water_bodies: a.water.length, entrances: a.entrances.length },
+                roads: a.curves
+                    .filter(c => c.featureKind === 'road')
+                    .map(c => ({ id: c.id, width: c.width, texture: c.texture ?? 'a mix', anchors: c.anchors })),
                 fingerprint: fingerprint(a),
                 chat: s.chat.slice(-10).map(m => ({ by: m.by, kind: m.kind, text: m.text })),
             });
@@ -276,6 +279,35 @@ export const TOOLS = {
             const a = areaOf(ctx);
             onArea(a, points, a.band?.offset ?? 0);
             return editing(ctx, { type: 'shapePaint', points, texture: t, fade });
+        },
+    },
+    draw_road: {
+        title: 'Draw a road',
+        description:
+            'Paints a road `width` metres wide with `texture` along a smooth curve through `anchors` (2 to 64 points, in order), ' +
+            'as the Draw tool’s Road does. An anchor’s optional `in` and `out` are its handles, offsets in metres from it; ' +
+            'without them the curve runs smoothly through its neighbours. With `id` (from session_info’s roads), that road is ' +
+            'redrawn: the ground it left gets back what was under it, except where someone has painted over it since.',
+        input: {
+            anchors: z
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .min(2)
+                .max(64),
+            width: z.number().min(1).max(30).describe('Metres (1 to 30)'),
+            texture,
+            id: z.number().int().min(1).optional().describe('A road to redraw'),
+        },
+        async run(ctx, { anchors, width, texture: t, id }) {
+            onArea(areaOf(ctx), anchors);
+            return editing(ctx, { type: 'curve', featureKind: 'road', anchors, width, texture: t, ...(id !== undefined && { id }) });
+        },
+    },
+    remove_road: {
+        title: 'Remove a road',
+        description: 'Takes road `id` away: its ground gets back what was under it, except where someone has painted over it since.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            return editing(ctx, { type: 'curveRemove', id });
         },
     },
     room: {

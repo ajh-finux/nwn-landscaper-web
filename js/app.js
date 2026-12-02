@@ -25,7 +25,8 @@ import {
     writeCollapsed,
 } from './palette.js';
 import { stillThere } from './packs.js';
-import { cancelShape, shapeKey } from './shapetool.js';
+import { cancelShape, shapeKey, shapeOn } from './shapetool.js';
+import { cancelDraw, drawKey, refreshDraw } from './drawtool.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
 import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
@@ -162,6 +163,7 @@ function selectTool(id) {
     brushSettings?.remember(tool);
     cancelShape();
     tool = id;
+    cancelDraw();
     // (Sky & fog lies over the tool's panel.)
     skyOpen = false;
     showStrengthName();
@@ -190,7 +192,11 @@ function updatePanels() {
     if (opening) refreshSky();
     // (either lies over the tools' panels)
     const over = skyOpen || underlayOpen;
-    $('palette').hidden = over || tool !== 'paint';
+    $('palette').hidden = over || (tool !== 'paint' && tool !== 'draw');
+    // (Draw paints with the Paint panel's texture or mix: the panel is Draw's too, with its own box over it)
+    $('drawBox').hidden = tool !== 'draw';
+    $('paintModes').hidden = tool === 'draw';
+    $('shapeNote').hidden = tool === 'draw' || !shapeOn();
     $('placePanel').hidden = over || tool !== 'place';
     $('rampPanel').hidden = over || tool !== 'ramp';
     $('chasmPanel').hidden = over || tool !== 'chasm';
@@ -872,6 +878,7 @@ function refreshAll() {
     view.updateLights();
     if (tool === 'light' && !skyOpen) showLightTool();
     refreshSky();
+    refreshDraw();
     showMissing();
     saveSoon();
 }
@@ -1012,6 +1019,11 @@ window.addEventListener('keydown', e => {
     }
     // Enter, Backspace and Escape while a shape is being outlined (Paint's Fill a shape).
     if (tool === 'paint' && shapeKey(e)) {
+        e.preventDefault();
+        return;
+    }
+    // Enter, Backspace, Delete and Escape while a road is drawn or open (Draw).
+    if (tool === 'draw' && !locked() && drawKey(e)) {
         e.preventDefault();
         return;
     }

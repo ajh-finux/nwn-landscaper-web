@@ -371,6 +371,11 @@ input[type="color"] {
     gap: 6px;
     margin-bottom: 6px;
 }
+/* (the Draw tool shows Paint's panel without its Brush and Fill a shape, and a new road without Keep its texture) */
+#paintModes[hidden],
+#drawOwnRow[hidden] {
+    display: none;
+}
 .chips button {
     padding: 4px 10px;
     font-size: 13px;

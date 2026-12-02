@@ -97,6 +97,8 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'inspect_region',
         'stroke',
         'fill_shape',
+        'draw_road',
+        'remove_road',
         'place_objects',
         'scatter',
         'add_things',
@@ -184,6 +186,28 @@ test('fill_shape paints the inside of its outline for everyone', async () => {
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.equal(human.share.area.textureAt(6, 5), 'sand');
     assert.notEqual(human.share.area.textureAt(14, 5), 'sand');
+});
+
+test('draw_road paints a road for everyone, and remove_road gives the ground back', async () => {
+    const before = ctx.p.area.textureAt(20, 12);
+    const r = await call('draw_road', {
+        anchors: [
+            { x: 4, y: 12 },
+            { x: 20, y: 12 },
+            { x: 27, y: 14 },
+        ],
+        width: 3,
+        texture: 'dirt',
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.equal(human.share.area.textureAt(20, 12), 'dirt');
+    const id = (await call('session_info', {})).roads.at(-1).id;
+    assert.equal((await call('remove_road', { id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(human.share.area.textureAt(20, 12), before);
+    assert.equal(human.share.area.curves.length, 0);
 });
 
 test('view_map is a PNG of the size asked, of the area or a region', async () => {
