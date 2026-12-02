@@ -17,6 +17,7 @@ Issues and pull requests are welcome. For a change to how areas are built, expor
 - Run the tests: `node --test 'tests/*.test.js'` (Node 24; CI runs them too). They cover what runs without the browser's
   drawing: the area, its undo and JSON, the save queue and the requests to the engine. A change to that logic comes with a
   test; for the rest, say in the pull request what you tried in the browser, against which engine.
+  [tests/browser/](tests/browser/README.md) drives the editor in headless Chromium against a local engine for that.
 - A change that users would notice gets a changelog entry as a file of its own, `changelog.d/<short-name>.md`, holding the
   bullet (or bullets) it would have put under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md), in the same style, with links to
   our files written from `changelog.d/` (`../docs/X.md`). Don't edit
