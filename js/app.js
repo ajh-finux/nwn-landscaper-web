@@ -914,7 +914,10 @@ $('btnCeiling').onclick = async () => {
     say(area.clearance ? `The ceiling stays ${area.clearance} m over the floor.` : 'One flat roof.');
 };
 $('btnUndo').onclick = () => {
-    if (area && edit(area, { type: 'undo' }).done) refreshAll();
+    if (!area || !edit(area, { type: 'undo' }).done) return;
+    refreshAll();
+    // (a message offering Ctrl+Z, such as Fill a shape's, is stale once it is used)
+    if ($('statusMsg').textContent.includes('Ctrl+Z takes it back')) say('');
 };
 $('btnRedo').onclick = () => {
     if (area && edit(area, { type: 'redo' }).done) refreshAll();

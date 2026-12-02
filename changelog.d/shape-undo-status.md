@@ -1,0 +1,1 @@
+- Undoing a Fill a shape clears its "Filled … m². Ctrl+Z takes it back." line from the status bar.
