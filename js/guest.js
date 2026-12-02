@@ -138,9 +138,10 @@ export function endedMessage(why) {
  *  ended), rather than refusing one request. */
 export const lapsed = body => !!body?.ended;
 
-/** The Share live button's label and tooltip, `on` while this page is in the area's live session. By invite it is the way
- *  out when on: Leave goes back to one's own workspace, as Back to mine does (the session already saved every change). */
-export function shareButton(on) {
+/** The Share live button's label and tooltip, `on` while this page is in the area's live session (`team`: on a team server).
+ *  By invite it is the way out when on: Leave goes back to one's own workspace, as Back to mine does (the session already saved
+ *  every change). */
+export function shareButton(on, team = false) {
     if (guest.owner)
         return on
             ? {
@@ -150,6 +151,9 @@ export function shareButton(on) {
             : { label: 'Join live', title: `Join ${guest.owner}'s ${guest.area} live again, to edit it with the others` };
     return {
         label: on ? 'Sharing live' : 'Share live',
-        title: 'Edit this area with others, live: everyone who opens it on this engine sees each change as it is made',
+        // (On a team server nobody else can open an area in your workspace: an invite is how they get in.)
+        title: team
+            ? 'Edit this area with others, live. They open it by invite: File, Invite… lets them in'
+            : 'Edit this area with others, live: everyone who opens it on this engine sees each change as it is made',
     };
 }
