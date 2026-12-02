@@ -2530,6 +2530,64 @@ export class View {
         this.scene.add(this.shapeLine);
     }
 
+    /** The Draw tool's lines (drawtool.js), laid on the ground (area metres): `saved` (the area's roads' middle lines, faint,
+     *  to click and open), and the `draft` being drawn: its `path` and `edges`, its `anchors` (squares) and `handles` ([anchor,
+     *  handle] pairs, a ring at the handle), `hover` (a dashed reach from the last anchor). Null hides them. */
+    setDrawOverlay(o) {
+        if (this.drawLines) {
+            for (const l of this.drawLines) {
+                this.scene.remove(l);
+                l.geometry.dispose();
+                l.material.dispose();
+            }
+            this.drawLines = null;
+        }
+        if (!o) return;
+        const s = this.area.sizeY;
+        const v = p => new THREE.Vector3(p.x, this.area.groundAt(p.x, p.y) + 0.25, s - p.y);
+        const along = (pts, path) => {
+            for (let k = 0; k + 1 < path.length; k++) pts.push(v(path[k]), v(path[k + 1]));
+        };
+        const ring = (pts, c, r, n = 12) => {
+            for (let k = 0; k < n; k++) {
+                const a = (k / n) * Math.PI * 2,
+                    b = ((k + 1) / n) * Math.PI * 2;
+                pts.push(
+                    v({ x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r }),
+                    v({ x: c.x + Math.cos(b) * r, y: c.y + Math.sin(b) * r }),
+                );
+            }
+        };
+        const lines = (pts, color) => {
+            if (!pts.length) return;
+            const l = new THREE.LineSegments(
+                new THREE.BufferGeometry().setFromPoints(pts),
+                new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }),
+            );
+            l.renderOrder = 2;
+            this.scene.add(l);
+            this.drawLines.push(l);
+        };
+        this.drawLines = [];
+        const faint = [];
+        for (const path of o.saved ?? []) along(faint, path);
+        lines(faint, 0xb9c2ca);
+        const d = o.draft;
+        if (!d) return;
+        const main = [],
+            handles = [];
+        along(main, d.path ?? []);
+        for (const e of d.edges ?? []) along(main, e);
+        for (const a of d.anchors) ring(main, a, 0.45, 4);
+        for (const [a, h] of d.handles ?? []) {
+            handles.push(v(a), v(h));
+            ring(handles, h, 0.3, 8);
+        }
+        if (d.hover) along(handles, [d.anchors.at(-1), d.hover]);
+        lines(main, 0xd8a24a);
+        lines(handles, 0x7fc6ff);
+    }
+
     /** Where area point (x, y) on the ground is on the page, in pixels as a pointer event gives them, or null when behind the
      *  camera. */
     screenAt(x, y) {

@@ -22,6 +22,10 @@ export const ICONS = {
     paint: svg(
         '<path d="M30 6 L42 18 L24 36 L12 24 Z" fill="currentColor" fill-opacity="0.25"/><path d="M12 24 C6 30 8 38 4 42 C10 42 18 42 22 36"/><path d="M30 6 L42 18"/>',
     ),
+    // A curve through three anchors, a handle on the middle one.
+    draw: svg(
+        '<path d="M6 38 C14 10 34 38 42 10"/><rect x="3" y="35" width="6" height="6" fill="currentColor"/><rect x="39" y="7" width="6" height="6" fill="currentColor"/><path d="M14 24 H34" stroke="#7fc6ff" stroke-width="2"/><circle cx="14" cy="24" r="2.5" fill="#7fc6ff" stroke="none"/><circle cx="34" cy="24" r="2.5" fill="#7fc6ff" stroke="none"/>',
+    ),
     sky: svg(
         '<circle cx="18" cy="16" r="7"/><path d="M18 3 V5 M5 16 H7 M8.8 6.8 L10.2 8.2 M27.2 6.8 L25.8 8.2"/><path d="M14 38 H38 A7 7 0 0 0 36 24.4 A9 9 0 0 0 19 26 A6 6 0 0 0 14 38 Z" fill="currentColor" fill-opacity="0.25"/>',
     ),

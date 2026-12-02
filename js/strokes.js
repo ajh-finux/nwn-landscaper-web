@@ -20,6 +20,7 @@ import { saveSoon } from './save.js';
 import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
 import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
+import { initDrawTool, drawDown, drawMove, drawUp, roadWidth } from './drawtool.js';
 
 /** What app.js gives this file (initStrokes): `area()`, `tool()`, `readOnly()`, `view`, the Things tool (`thingsTool`),
  *  `selectTool(id)`, the Paint tool's `paintTexture()`, `mixOn()`, `currentMix()`, `picking()`, `setPicking(on)` and
@@ -250,6 +251,7 @@ export function initStrokes(c) {
 
     canvas = ctx.view.renderer.domElement;
     initShapeTool(ctx, paintSource);
+    initDrawTool(ctx, paintSource);
 
     // The Chasm tool's "Along the whole edge": a chasm the brush size wide round the area.
     $('chasmEdge').onclick = () => {
@@ -337,6 +339,11 @@ export function initStrokes(c) {
         }
         if (ctx.tool() === 'entrance') {
             entranceDown(e, p);
+            return;
+        }
+        // Draw: a press lays an anchor, takes hold of one or a handle, or opens a saved road.
+        if (ctx.tool() === 'draw') {
+            if (drawDown(e, p)) capture(e.pointerId);
             return;
         }
         if (ctx.tool() === 'scatter') {
@@ -524,6 +531,7 @@ export function initStrokes(c) {
             if (p) ctx.thingsTool.move(p);
         }
         if (ctx.tool() === 'paint' && drawingShape()) shapeMove(ctx.view.pick(e.clientX, e.clientY));
+        if (ctx.tool() === 'draw') drawMove(ctx.view.pick(e.clientX, e.clientY));
         if (stroke?.water) waterDrag(e, stroke.water);
         if (stroke?.place) placeDrag(e, stroke.place);
         if (stroke?.ramp) {
@@ -566,7 +574,7 @@ export function initStrokes(c) {
         $('statusPos').textContent = '';
     });
     canvas.addEventListener('pointerup', () => {
-        if (shapeUp()) return;
+        if (shapeUp() || drawUp()) return;
         if (moving()?.held) {
             moving().confirm();
             return;
@@ -590,7 +598,8 @@ export function initStrokes(c) {
             stroke?.tool === 'chasm'
                 ? ctx.view.pickLevel(mouse.x, mouse.y, stroke.level)
                 : ctx.view.pick(mouse.x, mouse.y, ctx.tool() === 'light');
-        const radius = +ctx.sizeIn.value;
+        // (in Draw, the ring is the road's width)
+        const radius = ctx.tool() === 'draw' ? roadWidth() / 2 : +ctx.sizeIn.value;
         ctx.view.setCursor(p, radius);
         if (p) {
             const tx = Math.floor(p.x / TILE),

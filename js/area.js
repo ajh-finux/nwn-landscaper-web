@@ -10,6 +10,7 @@ import { Band } from './band.js';
 import { blendForSave, blendFromSave } from './blend.js';
 import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
+import { validCurves } from './roads.js';
 
 export const TILE = 10;
 export const DEFAULT_TEXTURE = 'grassMedium';
@@ -89,6 +90,7 @@ export const UNDO_FIELDS = [
     'shadow',
     'ambience',
     'lights',
+    'curves',
 ];
 
 /** How bright a chasm wall is `t` of the way down (0 at the rim, 1 at the floor), in the game's colours: the fade landscaper
@@ -152,6 +154,9 @@ export class Area {
         // vars, fields }. And the area's own settings (scripts, weather, music...): null until set.
         this.things = [];
         this.nextThingId = 1;
+        // The Draw tool's curves (roads.js): { id, featureKind, anchors, width, texture | mix, runs }. Ids as things' are given.
+        this.curves = [];
+        this.nextCurveId = 1;
         this.settings = null;
         // A picture laid flat over the ground to trace over (underlay.js): where it lies { x, y, w, h, angle, opacity, shown };
         // the engine keeps the picture itself. null: none.
@@ -955,6 +960,9 @@ export class Area {
             created: this.created,
             underlay: this.underlay,
             band: this.band?.toJSON(this) ?? null,
+            // (no keys at all for an area that never had a curve, so its file is as before)
+            ...(this.curves.length && { curves: this.curves }),
+            ...(this.nextCurveId > 1 && { nextCurveId: this.nextCurveId }),
         };
     }
 
@@ -989,6 +997,8 @@ export class Area {
         if (typeof o.created === 'string' && o.created) area.created = o.created;
         if (Array.isArray(o.things)) area.things = o.things;
         area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
+        if (validCurves(o.curves, area.nx * area.ny)) area.curves = o.curves;
+        area.nextCurveId = Math.max(Number.isInteger(o.nextCurveId) ? o.nextCurveId : 1, ...area.curves.map(c => c.id + 1));
         if (o.settings) area.settings = o.settings;
         if (o.underlay && typeof o.underlay === 'object') area.underlay = o.underlay;
         if (o.originals)

@@ -609,6 +609,8 @@ test('every command type is covered here', () => {
         new Set([
             'stroke',
             'shapePaint',
+            'curve',
+            'curveRemove',
             'chasmEdge',
             'room',
             'ramp',

@@ -10,11 +10,22 @@
 // as it grows, through the same code a whole command takes (startCommand, extendStroke, updateCommand, endCommand), so the
 // command that ends up logged makes what the drag made.
 
-import { UNDO_FIELDS, fromBase64 } from './area.js';
+import { UNDO_FIELDS, SPACING, fromBase64 } from './area.js';
 import { stamp, chasmStamp, chasmEdge, roomRect, roomFloor, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { mixPlan, mixStamp } from './mix.js';
 import { StrokePaint } from './blend.js';
-import { fillShape, SHAPE_MIN } from './shapefill.js';
+import { fillShape, insideShape, SHAPE_MIN } from './shapefill.js';
+import {
+    CURVE_KINDS,
+    CURVES_MAX,
+    ROAD_WIDTH_MIN,
+    ROAD_WIDTH_MAX,
+    checkAnchors,
+    paintRoad,
+    liftCurve,
+    releaseCurves,
+    brushCover,
+} from './roads.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
@@ -97,13 +108,19 @@ export function revertSet(area, run) {
 
 /** The counters that give new records their ids, which undo leaves as they are (an id is never given twice): a live session
  *  puts them back with a command it takes back, so the command applied again gives the ids every other editor gives. */
-export const counters = area => ({ objects: area.nextObjectId, things: area.nextThingId, entrances: area.entranceNextId });
+export const counters = area => ({
+    objects: area.nextObjectId,
+    things: area.nextThingId,
+    entrances: area.entranceNextId,
+    curves: area.nextCurveId,
+});
 
 /** Puts the counters back to `c` (counters()). */
 export function setCounters(area, c) {
     area.nextObjectId = c.objects;
     area.nextThingId = c.things;
     area.entranceNextId = c.entrances;
+    if (c.curves !== undefined) area.nextCurveId = c.curves;
 }
 
 /** What run `run`, applied last, changed, as a live session's undo of it carries it (revert.js), or null when nothing it
@@ -207,6 +224,12 @@ export function applyStrokePoints(area, cmd, from, state) {
             );
             out.band = bandStamp(area, cmd, state, p, radius, strength) || out.band;
         }
+    }
+    // Paint brushed over a road is the builder's: the road no longer owns it, the same texture too (roads.js).
+    if (cmd.tool === 'paint' && area.curves.length) {
+        const pts = cmd.points.slice(from);
+        const { box, covers } = brushCover(pts, Math.max(...pts.map(p => p.radius ?? cmd.radius)));
+        releaseCurves(area, box, covers);
     }
     return out;
 }
@@ -324,12 +347,53 @@ const HANDLERS = {
                 );
             else opts.paintIndex = area.materialIndex(cmd.texture);
             const rect = fillShape(area, cmd.points, opts);
+            if (rect) releaseCurves(area, rect, (i, j) => insideShape(cmd.points, i * SPACING, j * SPACING));
             const band = area.band,
                 past = cmd.points.some(p => p.x < 0 || p.y < 0 || p.x > area.sizeX || p.y > area.sizeY);
             if (!band || !past) return { rect, band: false };
             // (its middle the area's as it is now, so the fill runs on across the edge)
             band.sync(area);
             return { rect, band: !!fillShape(band, cmd.points, { ...opts, origin: band.offset }) };
+        },
+    },
+    /** `{ featureKind: 'road', id?, anchors: [{ x, y, in?, out? }, ...], width, texture | mix }`: the Draw tool's road
+     *  (roads.js), its ground within `width / 2` metres of the curve through `anchors` (area metres; handles `in` and `out`
+     *  offsets from their anchor) painted `texture`, or the `mix`'s patches. With `id`, that road changed: its old ground put
+     *  back where it still owns it, then painted anew, on top of the others. Without, a new one with the next id. */
+    curve: {
+        apply(area, cmd) {
+            if (!CURVE_KINDS.includes(cmd.featureKind)) throw new Error(`no such curve: ${cmd.featureKind}`);
+            const anchors = checkAnchors(cmd.anchors);
+            if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
+                throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
+            if (cmd.mix ? !cmd.mix.textures?.length : typeof cmd.texture !== 'string') throw new Error('a road has a texture or a mix');
+            let rect = null,
+                id = cmd.id;
+            if (id !== undefined) {
+                const old = area.curves.find(c => c.id === id);
+                if (!old) throw new Error(`no curve ${id}`);
+                rect = liftCurve(area, old);
+                area.curves = area.curves.filter(c => c !== old);
+            } else {
+                if (area.curves.length >= CURVES_MAX) throw new Error(`an area keeps at most ${CURVES_MAX} curves`);
+                id = area.nextCurveId++;
+            }
+            const curve = { id, featureKind: cmd.featureKind, anchors, width: cmd.width, runs: [] };
+            if (cmd.mix) curve.mix = cmd.mix;
+            else curve.texture = cmd.texture;
+            area.curves = [...area.curves, curve];
+            rect = union(rect, paintRoad(area, curve));
+            return { rect, curve: id };
+        },
+    },
+    /** `{ id }`: curve `id` taken away, its ground put back where it still owns it. */
+    curveRemove: {
+        apply(area, cmd) {
+            const old = area.curves.find(c => c.id === cmd.id);
+            if (!old) throw new Error(`no curve ${cmd.id}`);
+            const rect = liftCurve(area, old);
+            area.curves = area.curves.filter(c => c !== old);
+            return { rect };
         },
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */

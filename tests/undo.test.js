@@ -15,6 +15,7 @@ const { mixPlan } = await import('../js/mix.js');
 const { mixStamp } = await import('../js/mix.js');
 const { StrokePaint } = await import('../js/blend.js');
 const { fillShape } = await import('../js/shapefill.js');
+const { paintRoad, liftCurve } = await import('../js/roads.js');
 
 // --- The undo before (main 229eeb1): a whole snapshot before each step ---------------------------------------------------
 
@@ -34,6 +35,8 @@ const old = {
         c: a.clearance,
         at: structuredClone(a.atmosphere),
         sh: a.shadow,
+        // (curves came after: the Draw tool's roads)
+        cu: structuredClone(a.curves),
     }),
     restore(a, s) {
         a.heights.set(s.h);
@@ -50,6 +53,7 @@ const old = {
         a.clearance = s.c;
         a.atmosphere = structuredClone(s.at);
         a.shadow = s.sh;
+        a.curves = structuredClone(s.cu);
         a.floodWater();
     },
     noteChange(a, s) {
@@ -159,6 +163,31 @@ const TOOLS = {
         ];
         fillShape(a, points, r() < 0.5 ? { paintIndex: a.materialIndex('dirt'), fade: r() * 3 } : { paintIndex: a.materialIndex('rock') });
     },
+    road(a, r, u) {
+        u.begin();
+        if (a.curves.length && r() < 0.4) {
+            const c = a.curves[Math.floor(r() * a.curves.length)];
+            liftCurve(a, c);
+            a.curves = a.curves.filter(x => x !== c);
+            return;
+        }
+        const x = r() * a.sizeX,
+            y = r() * a.sizeY;
+        const curve = {
+            id: a.nextCurveId++,
+            featureKind: 'road',
+            anchors: [
+                { x, y },
+                { x: x + r() * 10, y: y + 4 + r() * 6 },
+                { x: x + r() * 12, y: y + 12 },
+            ],
+            width: 2 + r() * 4,
+            texture: ['cobble', 'dirt'][Math.floor(r() * 2)],
+            runs: [],
+        };
+        a.curves = [...a.curves, curve];
+        paintRoad(a, curve);
+    },
     chasm(a, r, u) {
         u.begin();
         const fill = r() < 0.35,
@@ -261,6 +290,7 @@ function state(a) {
         entrances: a.entrances,
         objects: a.objects,
         things: a.things,
+        curves: a.curves,
         settings: a.settings,
         originals: a.originals,
         clearance: a.clearance,
@@ -320,7 +350,7 @@ function race(make, tools, steps, seed) {
     return undone;
 }
 
-const SURFACE = ['sculpt', 'paint', 'mix', 'shape', 'chasm', 'water', 'entrance', 'place', 'scatter', 'transform', 'things'];
+const SURFACE = ['sculpt', 'paint', 'mix', 'shape', 'road', 'chasm', 'water', 'entrance', 'place', 'scatter', 'transform', 'things'];
 const MORE = ['settings', 'sky', 'heightmap', 'nothing', 'untracked'];
 
 test('every surface tool undoes and redoes as the whole snapshots did, strokes overlapping', () => {
