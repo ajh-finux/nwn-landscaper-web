@@ -34,6 +34,8 @@ import {
 import { checkStream, releaseStreams, streamWater } from './streams.js';
 import { planStack } from './stack.js';
 import { checkSections, widest } from './sections.js';
+import { checkCliff, cliffRecord } from './cliffs.js';
+import { checkForest, drawForest, removeForest } from './forests.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
@@ -395,7 +397,14 @@ const HANDLERS = {
      *    averaged along it, easing into the ground beside it.
      *  - `stream` (streams.js), `{ width, depth, level?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
      *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
-     *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made. */
+     *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made.
+     *  - `cliff` (cliffs.js), `{ closed?, side?, width, height, falloff?, texture? | mix? }`: the ground on its `side` (left,
+     *    right or both) raised `height` metres (below zero, lowered) within `width` of it, easing back over `falloff`; with
+     *    `closed`, the inside of the outline raised, rising over `falloff` inward. A layer in the stack, as a levelled road. With
+     *    `texture` or `mix`, its steep face painted.
+     *  - `forest-edge` (forests.js), `{ closed?, side?, width, spacing, density, seed, models, min?, max?, solid?, steep? }`: the
+     *    `models` (Scatter's) placed beside it, or with `closed` inside the outline, a cell `spacing` metres apart, `density` of
+     *    the cells kept by `seed`. No heights: it owns the objects it placed. */
     curve: {
         check(area, cmd, state) {
             if (!CURVE_KINDS.includes(cmd.featureKind)) throw new Error(`no such curve: ${cmd.featureKind}`);
@@ -405,8 +414,15 @@ const HANDLERS = {
                 if (!old || old.featureKind !== cmd.featureKind) throw new Error(`no ${cmd.featureKind} ${cmd.id}`);
             } else if (area.curves.length >= CURVES_MAX) throw new Error(`an area keeps at most ${CURVES_MAX} curves`);
             const id = old?.id ?? area.nextCurveId;
+            if (cmd.featureKind === 'forest-edge') {
+                Object.assign(state, { old, id, anchors: checkForest(cmd) });
+                return;
+            }
             let curve;
-            if (cmd.featureKind === 'stream') {
+            if (cmd.featureKind === 'cliff') {
+                curve = cliffRecord(cmd, checkCliff(area, cmd), id);
+                if (curve.runs) checkCurvePaint(area, { ...cmd, fade: undefined }, 'cliff');
+            } else if (cmd.featureKind === 'stream') {
                 const anchors = checkStream(area, cmd);
                 if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, 'stream');
                 curve = { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
@@ -440,8 +456,9 @@ const HANDLERS = {
                     : [...area.curves.filter(c => c !== old), curve];
             Object.assign(state, { old, id, plan: planStack(area, area.curves, after, id) });
         },
-        apply(area, _cmd, state) {
+        apply(area, cmd, state) {
             if (!state.old) area.nextCurveId++;
+            if (cmd.featureKind === 'forest-edge') return { ...drawForest(area, cmd, state.anchors, state.old, state.id), curve: state.id };
             return stacked(area, state, state.id);
         },
     },
@@ -451,6 +468,10 @@ const HANDLERS = {
         check(area, cmd, state) {
             const old = area.curves.find(c => c.id === cmd.id);
             if (!old) throw new Error(`no curve ${cmd.id}`);
+            if (old.featureKind === 'forest-edge') {
+                state.forest = old;
+                return;
+            }
             Object.assign(state, {
                 old,
                 plan: planStack(
@@ -461,7 +482,7 @@ const HANDLERS = {
                 ),
             });
         },
-        apply: (area, _cmd, state) => stacked(area, state),
+        apply: (area, _cmd, state) => (state.forest ? { added: [], removed: removeForest(area, state.forest) } : stacked(area, state)),
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */
     chasmEdge: {
