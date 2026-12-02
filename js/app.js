@@ -1041,7 +1041,12 @@ window.addEventListener('keydown', e => {
         selectTool('paint');
         setPicking(true);
     } else if (t) selectTool(t[0]);
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'z') {
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 's') {
+        // (Where other programs save: here it is already saved, so say that instead of the browser saving the page)
+        e.preventDefault();
+        if (locked()) say("You are looking at an area you can't change here: there is nothing to save.");
+        else flushSave().then(() => say('Saved. Every change saves itself a moment after you make it: there is no Save to press.'));
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'z') {
         e.preventDefault();
         $('btnUndo').click();
     } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (e.shiftKey && key === 'z'))) {
