@@ -380,7 +380,10 @@ input[type="color"] {
 #drawSectionRow[hidden],
 #drawSectionFields[hidden],
 #drawSecDepthRow[hidden],
-#drawSecBankRow[hidden] {
+#drawSecBankRow[hidden],
+#drawSideRow[hidden],
+#drawCliffRow[hidden],
+#drawForestRow[hidden] {
     display: none;
 }
 /* (a stream that paints nothing: Draw shows its box alone) */
