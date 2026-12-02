@@ -231,6 +231,27 @@ test('draw_stream cuts a stream for everyone, and remove_stream gives the ground
     assert.equal((await call('remove_stream', { id })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(human.share.area.groundAt(20, 20), before);
+    // Its bed painted, soft at the banks, and the paint gone with it.
+    const grass = ctx.p.area.textureAt(18, 20);
+    const p = await call('draw_stream', {
+        anchors: [
+            { x: 6, y: 20 },
+            { x: 30, y: 20 },
+        ],
+        width: 3,
+        depth: 1,
+        texture: 'sand',
+        fade: 0.5,
+    });
+    assert.equal(p.changed, true, JSON.stringify(p));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.equal(human.share.area.textureAt(18, 20), 'sand');
+    const s = (await call('session_info', {})).streams.at(-1);
+    assert.deepEqual([s.texture, s.fade], ['sand', 0.5]);
+    assert.equal((await call('remove_stream', { id: s.id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(human.share.area.textureAt(18, 20), grass);
 });
 
 test('view_map is a PNG of the size asked, of the area or a region', async () => {

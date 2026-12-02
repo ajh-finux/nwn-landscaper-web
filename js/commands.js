@@ -23,6 +23,7 @@ import {
     checkAnchors,
     paintRoad,
     liftCurve,
+    fadeMax,
     releaseCurves,
     brushCover,
 } from './roads.js';
@@ -368,8 +369,9 @@ const HANDLERS = {
      *  put back, then made anew. Without, a new one with the next id.
      *  - `road` (roads.js), `{ width, texture | mix }`: its ground within `width / 2` metres of the curve painted `texture`, or
      *    the `mix`'s patches, on top of the other roads.
-     *  - `stream` (streams.js), `{ width, depth, level? }`: a bed `width` metres wide and `depth` deep cut along it, dry, or with
-     *    `level` holding water to that height. Refused, nothing changed, when it can't be made. */
+     *  - `stream` (streams.js), `{ width, depth, level?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
+     *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
+     *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made. */
     curve: {
         check(area, cmd, state) {
             if (!CURVE_KINDS.includes(cmd.featureKind)) throw new Error(`no such curve: ${cmd.featureKind}`);
@@ -379,8 +381,10 @@ const HANDLERS = {
                 if (!old || old.featureKind !== cmd.featureKind) throw new Error(`no ${cmd.featureKind} ${cmd.id}`);
             } else if (area.curves.length >= CURVES_MAX) throw new Error(`an area keeps at most ${CURVES_MAX} curves`);
             state.old = old;
-            if (cmd.featureKind === 'stream') state.plan = planStream(area, cmd, old);
-            else {
+            if (cmd.featureKind === 'stream') {
+                state.plan = planStream(area, cmd, old);
+                if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, 'stream');
+            } else {
                 state.anchors = checkAnchors(cmd.anchors);
                 if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
                     throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
@@ -391,12 +395,21 @@ const HANDLERS = {
             const old = state.old,
                 id = old?.id ?? area.nextCurveId++;
             if (cmd.featureKind === 'stream') {
+                // (its old bed paint lifted while it is still on the list, so a road over it keeps its place)
+                let paint = old ? liftCurve(area, old) : null;
                 const { ids, rect } = applyStream(area, state.plan);
                 const curve = { id, featureKind: 'stream', anchors: state.plan.anchors, width: cmd.width, depth: cmd.depth };
                 if (cmd.level != null) curve.level = Math.fround(cmd.level);
                 Object.assign(curve, { bed: state.plan.bed, water: ids });
+                if (cmd.mix) curve.mix = cmd.mix;
+                else if (cmd.texture != null) curve.texture = cmd.texture;
+                if (curve.mix || curve.texture) {
+                    if (cmd.fade > 0) curve.fade = cmd.fade;
+                    curve.runs = [];
+                }
                 area.curves = [...area.curves.filter(c => c !== old), curve];
-                return { rect, curve: id, wet: reflood(area, true) };
+                if (curve.runs) paint = union(paint, paintRoad(area, curve));
+                return { rect: union(rect, paint), curve: id, wet: reflood(area, true) };
             }
             let rect = null;
             if (old) {
@@ -419,7 +432,8 @@ const HANDLERS = {
         apply(area, cmd) {
             const old = area.curves.find(c => c.id === cmd.id);
             const stream = old.featureKind === 'stream',
-                rect = stream ? liftStream(area, old) : liftCurve(area, old);
+                paint = liftCurve(area, old),
+                rect = stream ? union(liftStream(area, old), paint) : paint;
             area.curves = area.curves.filter(c => c !== old);
             return stream ? { rect, wet: reflood(area, true) } : { rect };
         },
@@ -607,6 +621,17 @@ export const COMMAND_TYPES = Object.keys(HANDLERS);
 function listOf(list) {
     if (!Object.hasOwn(LISTS, list)) throw new Error(`no list ${list}`);
     return LISTS[list];
+}
+
+/** Refuses curve paint the area can't take: a `texture` or a `mix`'s textures each an id with room in the palette, and a soft
+ *  edge (`fade`) of 0 to half the curve's width. */
+function checkCurvePaint(area, cmd, noun) {
+    const ids = cmd.mix ? (cmd.mix.textures ?? []).map(t => t?.id) : [cmd.texture];
+    if (!ids.length || !ids.every(id => typeof id === 'string' && id)) throw new Error(`a ${noun}'s paint is a texture or a mix`);
+    if (new Set(ids.filter(id => !area.palette.includes(id))).size > 255 - area.palette.length)
+        throw new Error('the area has no room for another texture (255 at most)');
+    if (cmd.fade !== undefined && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
+        throw new Error(`a soft edge is 0 to half the ${noun}'s width`);
 }
 
 /** Refuses body `k` of the area's water when a stream's. */

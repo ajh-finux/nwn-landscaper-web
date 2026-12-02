@@ -4,7 +4,8 @@
 
 // The Draw tool (ported from ajh-finux's draw-tools.js and paint-curve-editor.js): a Road, or a Stream. Clicks on the ground lay
 // a curve's anchors; dragging as you click pulls out its handles, and an anchor or handle drags to reshape it. Enter applies it
-// as one edit (commands.js `curve`): a road painted with the Paint panel's texture or mix, a stream's bed cut (streams.js);
+// as one edit (commands.js `curve`): a road painted with the Paint panel's texture or mix, a stream's bed cut (streams.js),
+// and with Paint its bed painted so, its edge soft over Soft edge metres;
 // Escape drops it; Backspace takes the last anchor back. A saved curve, clicked, opens again to be reshaped, changed or deleted
 // (Delete).
 
@@ -12,7 +13,7 @@ import { $, say } from './dom.js';
 import { edit } from './edits.js';
 import { saveSoon } from './save.js';
 import { showWater } from './water.js';
-import { curvePath, roadEdges, handlesOf, pathLength, ROAD_WIDTH_MIN, ROAD_WIDTH_MAX, ANCHORS_MAX } from './roads.js';
+import { curvePath, roadEdges, handlesOf, pathLength, fadeMax, ROAD_WIDTH_MIN, ROAD_WIDTH_MAX, ANCHORS_MAX } from './roads.js';
 import { STREAM_WIDTH_MIN, STREAM_DEPTH_MIN, STREAM_DEPTH_MAX } from './streams.js';
 
 /** Pixels from an anchor or handle within which a press takes hold of it. */
@@ -23,7 +24,8 @@ const PULL = 0.5;
 /** What strokes.js gives (initDrawTool): its ctx (app.js's), and paintSource(). */
 let ctx = null;
 let source = null;
-/** The curve being drawn or reshaped: `{ area, id (null: a new one), anchors, own (a saved road's texture or mix) }`, or null. */
+/** The curve being drawn or reshaped: `{ area, id (null: a new one), anchors, own (a saved road's or stream's texture or mix,
+ *  null for a stream with none) }`, or null. */
 let draft = null;
 /** What Draw draws: 'road' or 'stream'. */
 let kind = 'road';
@@ -39,6 +41,10 @@ export const roadWidth = () =>
     Math.min(ROAD_WIDTH_MAX, Math.max(kind === 'stream' ? STREAM_WIDTH_MIN : ROAD_WIDTH_MIN, +$('drawWidth').value || 4));
 const depth = () => Math.min(STREAM_DEPTH_MAX, Math.max(STREAM_DEPTH_MIN, +$('drawDepth').value || 1));
 const width = roadWidth;
+/** The stream bed paint's soft edge the panel sets, metres (0: hard), at most half its width. */
+const fade = () => Math.min(fadeMax(width()), Math.max(0, +$('drawFade').value || 0));
+/** Whether the stream being drawn paints its bed. */
+const bedPaint = () => kind === 'stream' && $('drawBed').checked;
 
 /** Whether a curve is being drawn. */
 export const drawingCurve = () => !!draft;
@@ -89,12 +95,13 @@ function showButtons() {
     $('drawCancel').disabled = !draft;
     $('drawDelete').hidden = draft?.id == null;
     $('drawDelete').textContent = `Delete ${noun()}`;
-    $('drawOwnRow').hidden = stream || draft?.id == null;
+    $('drawOwnRow').hidden = (stream && !(bedPaint() && draft?.own)) || draft?.id == null;
+    $('drawFadeRow').hidden = !bedPaint();
     $('drawStreamRow').hidden = !stream;
     $('drawStreamNote').hidden = !stream;
     $('drawRoadNote').hidden = stream;
     $('drawLevel').disabled = !$('drawWet').checked;
-    $('palette').classList.toggle('draw-stream', stream && ctx?.tool() === 'draw');
+    $('palette').classList.toggle('draw-stream', stream && !bedPaint() && ctx?.tool() === 'draw');
     for (const [id, k] of [
         ['drawRoad', 'road'],
         ['drawStream', 'stream'],
@@ -113,11 +120,20 @@ function setKind(k) {
     showButtons();
 }
 
-/** The lowest ground along the draft's line, to the 10 cm below: a stream's first level, which doesn't spill at its low end
- *  as long as the ground past it goes no lower. */
+/** The lowest ground along the draft's line and round its ends (a bank's width and a metre out), to the 10 cm below: a
+ *  stream's first level, which doesn't spill at its low end where the slope runs on down past it. */
 function lowestGround(a) {
     if (!draft || draft.anchors.length < 2) return null;
-    return Math.floor(Math.min(...curvePath(draft.anchors).map(p => a.groundAt(p.x, p.y))) * 10) / 10;
+    const path = curvePath(draft.anchors),
+        reach = width() / 2 + 1,
+        round = [];
+    for (const p of [path[0], path.at(-1)])
+        for (let k = 0; k < 16; k++)
+            for (const r of [reach / 2, reach]) {
+                const q = { x: p.x + r * Math.cos((k * Math.PI) / 8), y: p.y + r * Math.sin((k * Math.PI) / 8) };
+                if (q.x >= 0 && q.y >= 0 && q.x <= a.sizeX && q.y <= a.sizeY) round.push(q);
+            }
+    return Math.floor(Math.min(...[...path, ...round].map(p => a.groundAt(p.x, p.y))) * 10) / 10;
 }
 
 /** Drops the curve under way; a saved road being reshaped stays as it was. */
@@ -139,6 +155,7 @@ export function initDrawTool(c, paintSource) {
     };
     $('drawDelete').onclick = remove;
     $('drawWidth').oninput = refreshDraw;
+    $('drawBed').onchange = showButtons;
     // (Enter and Escape in the panel's own fields apply and drop too: the editor's keys pass over a field being typed in)
     $('drawBox').addEventListener('keydown', e => {
         if (!e.target.matches('input') || (e.key !== 'Enter' && e.key !== 'Escape')) return;
@@ -226,13 +243,16 @@ export function drawDown(e, p) {
         const c = curveAt(a, p, e);
         if (c) {
             kind = c.featureKind === 'stream' ? 'stream' : 'road';
-            draft = { area: a, id: c.id, anchors: structuredClone(c.anchors), own: c.mix ? { mix: c.mix } : { texture: c.texture } };
+            const own = c.mix ? { mix: c.mix } : c.texture ? { texture: c.texture } : null;
+            draft = { area: a, id: c.id, anchors: structuredClone(c.anchors), own };
             $('drawWidth').value = c.width;
             $('drawOwn').checked = true;
             if (kind === 'stream') {
                 $('drawDepth').value = c.depth;
                 $('drawWet').checked = c.level !== undefined;
                 if (c.level !== undefined) $('drawLevel').value = Math.round(c.level * 1000) / 1000;
+                $('drawBed').checked = !!own;
+                $('drawFade').value = c.fade ?? 0;
             }
             refreshDraw();
             say(
@@ -361,6 +381,11 @@ function applyStream() {
         say('Give the water a level, in metres.');
         return;
     }
+    const src = !bedPaint() ? null : draft.id != null && draft.own && $('drawOwn').checked ? draft.own : source();
+    if (src?.error) {
+        say(src.error);
+        return;
+    }
     const cmd = {
         type: 'curve',
         featureKind: 'stream',
@@ -368,6 +393,8 @@ function applyStream() {
         width: roadWidth(),
         depth: depth(),
         ...(wet && { level }),
+        ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
+        ...(src && fade() > 0 && { fade: fade() }),
         ...(draft.id != null && { id: draft.id }),
     };
     let r;
@@ -381,6 +408,7 @@ function applyStream() {
     draft = null;
     hover = null;
     ctx.view.markDirty(r.rect);
+    if (src) ctx.view.syncPalette();
     showWater(r.wet);
     saveSoon();
     refreshDraw();
@@ -400,7 +428,7 @@ function remove() {
     refreshDraw();
     say(
         stream
-            ? `Stream ${id} removed: the ground it cut is back, but where you changed its height since. Ctrl+Z takes it back.`
+            ? `Stream ${id} removed: the ground it cut and painted is back, but where you changed it since. Ctrl+Z takes it back.`
             : `Road ${id} removed: the ground under it is back, but where it was painted over. Ctrl+Z takes it back.`,
     );
 }

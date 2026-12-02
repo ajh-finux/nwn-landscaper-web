@@ -378,3 +378,274 @@ test('a road and a stream cross: the road owns the paint, the stream the heights
     const o = Area.fromJSON(JSON.parse(json(a)));
     assert.deepEqual(o.curves, a.curves);
 });
+
+// --- Bed paint ---------------------------------------------------------------------------------------------------------------
+
+const ground = a => JSON.stringify([Array.from(a.materials), Array.from(a.blend)]);
+const sandRock = {
+    textures: [
+        { id: 'sand', weight: 1 },
+        { id: 'rock', weight: 1 },
+    ],
+    patch: 2,
+    soft: false,
+    seed: 3,
+};
+/** A valley along y = 20 running down to the east, its sides rising 0.5 m a metre: a wet stream at 4 m keeps to its bed. */
+const valley = () => slope((x, y) => 6 - 0.05 * x + 0.5 * Math.abs(y - 20));
+const wet = (more = {}) => across({ level: 4, depth: 0.6, width: 3, ...more });
+
+test('a stream paints its bed only when given a texture or a mix, dry or wet, cutting the same bed as without', () => {
+    for (const [make, base] of [
+        [slope, across],
+        [valley, wet],
+    ]) {
+        const plain = make(),
+            painted = make(),
+            mixed = make(),
+            clean = ground(plain);
+        applyCommand(plain, base());
+        assert.equal(ground(plain), clean, 'no paint by default');
+        assert.equal(plain.curves[0].runs, undefined);
+        applyCommand(painted, base({ texture: 'sand' }));
+        applyCommand(mixed, base({ mix: sandRock }));
+        // (the paint is the bed's own: its heights and water are as the unpainted stream's)
+        for (const b of [painted, mixed]) {
+            assert.deepEqual(Array.from(b.heights), Array.from(plain.heights));
+            assert.deepEqual(b.water, plain.water);
+        }
+        const w = plain.curves[0].width;
+        for (const x of [10, 20, 30]) {
+            assert.equal(painted.textureAt(x, 20), 'sand', `on its line at x ${x}`);
+            assert.equal(painted.textureAt(x, 20 + w / 2 - 0.3), 'sand', 'to its banks');
+            assert.notEqual(painted.textureAt(x, 20 + w / 2 + 0.7), 'sand', 'not past them');
+        }
+        const on = [6, 9, 12, 15, 18, 21, 24, 27, 30, 33].map(x => mixed.textureAt(x, 20));
+        assert.ok(on.includes('sand') && on.includes('rock') && on.every(t => t === 'sand' || t === 'rock'), on.join());
+        assert.equal(painted.curves[0].texture, 'sand');
+        assert.ok(painted.curves[0].runs.length > 0);
+        applyCommand(painted, { type: 'curveRemove', id: 1 });
+        applyCommand(mixed, { type: 'curveRemove', id: 1 });
+        assert.equal(ground(painted), clean, 'removed: its paint is gone');
+        assert.equal(ground(mixed), clean);
+    }
+});
+
+test("a stream's bed paint moves with it, comes off with No paint, and its soft edge comes off as cleanly", () => {
+    const a = slope(),
+        clean = ground(a);
+    applyCommand(a, across({ texture: 'sand', fade: 1 }));
+    const c = a.curves[0];
+    assert.equal(c.fade, 1);
+    // Soft: its edge a share of sand over the grass, its core pinned sand.
+    const edge = k(a, 20, 22.5 - 0.625),
+        core = k(a, 20, 20);
+    assert.ok(a.blend[edge] >= 256 && a.blend[edge] >>> 8 < 255, 'a soft edge');
+    assert.equal(a.textureAt(20, 20), 'sand');
+    assert.equal(a.blend[core] >>> 8, 255, 'its core pinned');
+    applyCommand(
+        a,
+        across({
+            id: 1,
+            texture: 'sand',
+            anchors: [
+                { x: 5, y: 10 },
+                { x: 35, y: 10 },
+            ],
+        }),
+    );
+    assert.notEqual(a.textureAt(20, 20), 'sand', 'moved: the old bed has its ground back');
+    assert.equal(a.textureAt(20, 10), 'sand');
+    assert.equal(a.curves[0].fade, undefined, 'a hard edge again');
+    applyCommand(
+        a,
+        across({
+            id: 1,
+            anchors: [
+                { x: 5, y: 10 },
+                { x: 35, y: 10 },
+            ],
+        }),
+    );
+    assert.equal(ground(a), clean, 'No paint: its paint all gone');
+    assert.equal(a.curves[0].runs, undefined);
+});
+
+test("paint laid over a stream's bed, the same texture too, is the builder's when it moves or goes", () => {
+    const a = slope();
+    const grass = a.textureAt(20, 20);
+    applyCommand(a, across({ texture: 'sand' }));
+    applyCommand(a, { type: 'stroke', tool: 'paint', radius: 1.5, strength: 1, texture: 'sand', softness: 0, points: [{ x: 10, y: 20 }] });
+    applyCommand(a, {
+        type: 'shapePaint',
+        texture: 'rock',
+        fade: 0,
+        points: [
+            { x: 26, y: 17 },
+            { x: 30, y: 17 },
+            { x: 30, y: 23 },
+            { x: 26, y: 23 },
+        ],
+    });
+    applyCommand(
+        a,
+        across({
+            id: 1,
+            texture: 'dirt',
+            anchors: [
+                { x: 5, y: 10 },
+                { x: 35, y: 10 },
+            ],
+        }),
+    );
+    assert.equal(a.textureAt(10, 20), 'sand', 'brushed the same texture: kept');
+    assert.equal(a.textureAt(28, 20), 'rock', 'filled: kept');
+    assert.equal(a.textureAt(20, 20), grass, 'the rest of the old bed: its ground back');
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    assert.equal(a.textureAt(10, 20), 'sand');
+    assert.equal(a.textureAt(20, 10), grass);
+});
+
+test('a road over a painted stream: each lifts to what lay under it, and Ctrl+Z puts paint and bed back', async () => {
+    const { startCommand, endCommand, changeOf } = await import('../js/commands.js');
+    const { flip } = await import('../js/revert.js');
+    const a = valley(),
+        clean = ground(a),
+        grass = a.textureAt(20, 10);
+    const road = {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 20, y: 5 },
+            { x: 20, y: 35 },
+        ],
+        width: 2,
+        texture: 'dirt',
+    };
+    applyCommand(a, wet({ mix: sandRock, fade: 0.5 }));
+    const stream = ground(a);
+    applyCommand(a, road);
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    assert.equal(a.textureAt(20, 20), 'dirt', 'the road over the stream stays');
+    assert.ok(['sand', 'rock'].includes(a.textureAt(25, 20)) === false, 'the rest of the bed: its ground back');
+    applyCommand(a, { type: 'curveRemove', id: 2 });
+    assert.equal(ground(a), clean);
+    assert.equal(a.textureAt(20, 10), grass);
+    // Undone and redone in a live session, paint and all.
+    const b = valley(),
+        content = x => JSON.stringify({ ...x.toJSON(), nextCurveId: 0 });
+    const before = content(b);
+    const run = startCommand(b, wet({ texture: 'sand', fade: 0.5 }));
+    endCommand(b, run);
+    const ch = JSON.parse(JSON.stringify(changeOf(b, run)));
+    const after = content(b);
+    applyCommand(b, { type: 'revert', ...ch });
+    assert.equal(content(b), before, 'undone');
+    applyCommand(b, { type: 'revert', ...flip(ch) });
+    assert.equal(content(b), after, 'redone');
+    applyCommand(b, { type: 'undo' });
+    assert.equal(content(b), before, 'Ctrl+Z');
+    assert.notEqual(stream, clean);
+});
+
+test('a painted stream saves and opens again; a stream or road saved before bed paint opens unchanged', () => {
+    const a = valley();
+    applyCommand(a, wet({ texture: 'sand', fade: 1 }));
+    applyCommand(
+        a,
+        across({
+            mix: sandRock,
+            anchors: [
+                { x: 5, y: 34 },
+                { x: 35, y: 34 },
+            ],
+        }),
+    );
+    const o = Area.fromJSON(JSON.parse(json(a)));
+    assert.equal(json(o), json(a));
+    assert.deepEqual(o.curves, a.curves);
+    applyCommand(o, { type: 'curveRemove', id: 1 });
+    assert.notEqual(o.textureAt(20, 20), 'sand');
+    // Saved before: a stream with no paint fields, and a road's five-number runs.
+    const old = valley();
+    applyCommand(old, wet());
+    applyCommand(old, {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 5, y: 34 },
+            { x: 35, y: 34 },
+        ],
+        width: 3,
+        texture: 'dirt',
+    });
+    const text = json(old);
+    assert.ok(!text.includes('"fade"') && !text.includes('"mix"'));
+    const back = Area.fromJSON(JSON.parse(text));
+    assert.equal(json(back), text);
+    assert.ok(back.curves[1].runs.every(r => r.length === 5));
+    // A damaged one isn't taken (nor the rest, as before): paint runs without paint, or a bad soft edge.
+    for (const spoil of [c => (c.runs = [[1, 2, 0, 0, 0]]), c => (c.fade = -1)]) {
+        const bad = JSON.parse(text);
+        spoil(bad.curves[0]);
+        assert.deepEqual(Area.fromJSON(bad).curves, []);
+    }
+});
+
+test("a stream's paint is refused when it can't be laid, changing nothing", () => {
+    const a = slope(),
+        before = json(a);
+    assert.throws(() => applyCommand(a, across({ texture: '' })), /texture or a mix/);
+    assert.throws(() => applyCommand(a, across({ mix: { ...sandRock, textures: [] } })), /texture or a mix/);
+    assert.throws(() => applyCommand(a, across({ texture: 'sand', fade: 3 })), /soft edge/);
+    assert.equal(json(a), before);
+    a.palette.push(...Array.from({ length: 255 - a.palette.length }, (_, n) => `t${n}`));
+    const full = json(a);
+    assert.throws(() => applyCommand(a, across({ texture: 'sand' })), /no room/);
+    assert.equal(json(a), full);
+});
+
+test("a wet stream's banks slope from its water up to the ground, owned and given back as its bed is", async () => {
+    const { BANK_SLOPE } = await import('../js/streams.js');
+    const a = valley(),
+        was = a.heights.slice();
+    applyCommand(a, wet());
+    const r = 1.5;
+    for (const x of [8, 12, 20]) {
+        let last = h(a, x, 20);
+        for (let j = Math.round(20 / S) + 1; j * S < 30; j++) {
+            const y = j * S,
+                d = y - 20;
+            if (d <= r) {
+                last = h(a, x, y);
+                continue;
+            }
+            const want = Math.min(was[k(a, x, y)], Math.fround(4 + (d - r) * BANK_SLOPE));
+            assert.ok(Math.abs(h(a, x, y) - want) < 1e-5, `x ${x}, y ${y}: ${h(a, x, y)} not ${want}`);
+            assert.ok(h(a, x, y) - last <= BANK_SLOPE * S + 1e-4, `no wall at x ${x}, y ${y}`);
+            last = h(a, x, y);
+        }
+        assert.equal(h(a, x, 29), was[k(a, x, 29)], 'past where the bank meets the ground: untouched');
+    }
+    // The bank is the stream's: a sample of it changed by hand is the builder's, left as they made it when the stream is cut
+    // anew or removed; the rest comes back.
+    const cut = a.heights.slice();
+    applyCommand(a, lower(12, 23.2, 0.6));
+    const mine = [];
+    for (let n = 0; n < cut.length; n++) if (a.heights[n] !== cut[n]) mine.push([n, a.heights[n]]);
+    assert.ok(
+        mine.some(([n]) => Math.abs(Math.floor(n / a.nx) * S - 20) > r + 0.1),
+        'the brush changed the bank',
+    );
+    applyCommand(a, wet({ id: 1 }));
+    for (const [n, v] of mine) assert.equal(a.heights[n], v);
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    const hand = new Set(mine.map(([n]) => n));
+    for (let n = 0; n < was.length; n++) assert.equal(a.heights[n], hand.has(n) ? mine.find(m => m[0] === n)[1] : was[n], `sample ${n}`);
+    // A dry stream has no banks past its width.
+    const d = valley();
+    applyCommand(d, across({ width: 3, depth: 0.6 }));
+    assert.equal(h(d, 12, 20 + r + S), was[k(d, 12, 20 + r + S)]);
+    applyCommand(d, { type: 'curveRemove', id: 1 });
+    assert.deepEqual(Array.from(d.heights), Array.from(was));
+});

@@ -8,16 +8,21 @@
 //
 // The bed is parabolic across: `depth` at the curve, nothing at the banks, `width` apart. A dry bed is cut that far below the
 // ground at each sample; a stream with a `level` is cut that far below the level, as a canal is, and filled to it. Either way
-// the ground only goes down. The water is the area's own bodies (Area.flood), each held to a rectangle within one tile, so it
+// the ground only goes down. Above its water, a wet stream's banks slope up to the ground (BANK_SLOPE) beyond its width
+// rather than standing as walls the height of the cut. The water is the area's own bodies (Area.flood), each held to a rectangle within one tile, so it
 // can't run outside the bed. A stream that would spill, reach the area's edge with water, cross another stream or a chasm, or
 // change other water is refused, not guessed at: no flow downhill, junctions or water between areas.
 //
 // A stream owns the samples it cut: each of its `bed` is [sample, height before, height it cut to], and a fourth 0 once the
 // builder changed that sample's height (releaseStreams). Changing or removing a stream puts back the heights it still owns and
 // takes its water away; a sample the builder changed stays as they left it, and a new bed over one is refused.
+//
+// Its bed may be painted too (none by default), dry or wet: a `texture` or a `mix` over its whole width, its edge soft over
+// `fade` metres, laid and owned as a road's paint is (roads.js paintRoad, its `runs`): changing or removing the stream puts back
+// the paint it still shows, and paint laid over it by any tool is the builder's from then on.
 
 import { SPACING, TILE } from './area.js';
-import { checkAnchors, curvePath, pathLength } from './roads.js';
+import { checkAnchors, curvePath, pathLength, validRuns } from './roads.js';
 
 /** A stream's width and depth (m), at least and at most. */
 export const STREAM_WIDTH_MIN = 1.25;
@@ -32,6 +37,8 @@ const patch = () => Math.round(TILE / SPACING);
 /** The most work (samples times segments' reach) finding a footprint, and (bodies times samples) checking the area's water. */
 /** The most a stream with water cuts below the ground, past its depth (m). */
 const CUT_BELOW_MAX = 10;
+/** How steep a wet stream's banks rise from its water to the ground beside it: metres up a metre out (45 degrees). */
+export const BANK_SLOPE = 1;
 const FOOTPRINT_WORK_MAX = 4e6;
 const FLOOD_WORK_MAX = 64e6;
 
@@ -125,6 +132,42 @@ export function planStream(area, spec, old = null) {
         shadow.heights[k] = owned;
         writes.set(k, owned);
     }
+    // A wet stream's banks: past its width, the ground over the water slopes down to it instead of standing as a wall.
+    const cut = new Set(foot.keys());
+    if (wet) {
+        const r = spec.width / 2,
+            most = (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / BANK_SLOPE;
+        // (as far out as the slope takes to meet the ground: a bank rising to ground that rises too reaches further)
+        let reach = Math.min(most, Math.max(0, ...bed.map(e => e[1] - level)) / BANK_SLOPE),
+            wide = new Map();
+        for (let round = 0; reach > 0 && round < 8; round++) {
+            wide = streamFootprint(area, path, spec.width + 2 * reach);
+            let short = 0;
+            for (const [k, d] of wide)
+                if (d > r + reach - SPACING) short = Math.max(short, shadow.heights[k] - (level + (d - r) * BANK_SLOPE));
+            if (!(short > 0) || reach >= most) break;
+            reach = Math.min(most, reach + short / BANK_SLOPE + SPACING);
+        }
+        if (reach > 0)
+            for (const [k, d] of wide) {
+                if (foot.has(k)) continue;
+                const under = shadow.heights[k],
+                    owned = Math.fround(level + (d - r) * BANK_SLOPE);
+                if (!(owned < under)) continue;
+                if (area.chasm?.[k]) throw new Error('the stream crosses a chasm: take it round');
+                if (others.has(k))
+                    throw new Error(`the stream's banks meet stream ${others.get(k)}: keep them further apart (they don't join)`);
+                if (released.has(k))
+                    throw new Error(
+                        "the stream's new banks lie over ground changed by hand since: move it away, or remove it and draw it again",
+                    );
+                bed.push([k, under, owned]);
+                shadow.heights[k] = owned;
+                writes.set(k, owned);
+                cut.add(k);
+            }
+        bed.sort((a, b) => a[0] - b[0]);
+    }
 
     const n = area.nx;
     const below = new Set(wet ? bed.filter(e => e[2] < level).map(e => e[0]) : []);
@@ -153,7 +196,7 @@ export function planStream(area, spec, old = null) {
         const before = area.flood(b),
             after = shadow.flood(b);
         for (let k = 0; k < before.length; k++)
-            if (before[k] !== after[k] || ((before[k] || after[k]) && foot.has(k)))
+            if (before[k] !== after[k] || ((before[k] || after[k]) && cut.has(k)))
                 throw new Error("the stream meets other water: keep it apart (streams don't join lakes or rivers yet)");
     }
     return { anchors, writes, rest, bodies, bed };
@@ -258,6 +301,9 @@ export function validStream(c, samples) {
     if (c.level !== undefined && !finite(c.level)) return false;
     if (!Array.isArray(c.water) || !c.water.every(Number.isInteger)) return false;
     if (!Array.isArray(c.bed) || c.bed.length > STREAM_SAMPLES_MAX) return false;
+    const painted = typeof c.texture === 'string' || Array.isArray(c.mix?.textures);
+    if (painted ? !validRuns(c.runs, samples) : c.runs !== undefined) return false;
+    if (c.fade !== undefined && !(finite(c.fade) && c.fade >= 0)) return false;
     let last = -1;
     for (const e of c.bed) {
         if (!Array.isArray(e) || !Number.isInteger(e[0]) || e[0] <= last || e[0] >= samples) return false;
