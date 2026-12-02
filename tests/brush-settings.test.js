@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 // Each tool's remembered brush size and strength, and the named presets (brush-settings.js). Tests written by ajh-finux for his
-// fork, fitted to this editor's 1–30 m slider.
+// fork, fitted to this editor's 0.5–50 m slider.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -71,7 +71,7 @@ function fixture({ storageAvailable = true } = {}) {
             return storageAvailable;
         },
     };
-    const size = { value: 6, defaultValue: '6', min: '1', max: '30' },
+    const size = { value: 6, defaultValue: '6', min: '1', max: '50' },
         strength = { value: 0.5, defaultValue: '0.5', min: '0.05', max: '1' };
     let tool = 'raise',
         settings,
@@ -179,4 +179,12 @@ test('blocked browser storage is nonfatal and settings still work in memory', ()
     f.switchTool('paint');
     f.switchTool('raise');
     assert.equal(f.size.value, 11);
+});
+
+test('the brush goes to 50 metres and no further', () => {
+    const settings = new BrushSettings({ tools: ['raise'] });
+    settings.set('raise', { size: 50, strength: 1 });
+    assert.equal(settings.get('raise').size, 50);
+    settings.save('raise', 'Wide', { size: 51, strength: 1 });
+    assert.equal(settings.preset('raise', 'Wide').size, 50);
 });
