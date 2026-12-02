@@ -18,6 +18,7 @@ import {
     layerAlpha,
     niceInterval,
     regionalWarningNotice,
+    routeAnchorSelection,
     screenToWorld,
     validateDocument,
     waterAlpha,
@@ -709,4 +710,34 @@ test('route topology operations refuse locked or incompatible layers without cha
     assert.throws(() => history.split(a.id, { anchorIndex: 1 }, 'locked-split'), /Locked/);
     assert.throws(() => history.propertyBreak(a.id, { anchorIndex: 1 }), /Locked/);
     assert.equal(JSON.stringify(history.snapshot()), locked);
+});
+
+test('fresh regional route controls handle no selection with empty or populated routes', () => {
+    for (const empty of [true, false]) {
+        const doc = regionFixture();
+        if (empty) doc.region.routes = [];
+        const history = new RouteHistory(doc);
+        const before = JSON.stringify(history.snapshot());
+        // mountViewer/loadDocument clears both selections before refreshRoutes.
+        const route = history.get(null);
+        assert.deepEqual(routeAnchorSelection(route, null), { selected: false, canSplit: false });
+        assert.deepEqual(routeAnchorSelection(null, null, true), { selected: false, canSplit: false });
+        assert.deepEqual(routeAnchorSelection(undefined, undefined), { selected: false, canSplit: false });
+        assert.equal(JSON.stringify(history.snapshot()), before);
+        assert.equal(history.undoStack.length, 0);
+    }
+});
+
+test('split control requires the selected route and an unlocked interior anchor', () => {
+    const history = new RouteHistory(regionFixture());
+    const route = history.get('stable-road');
+    const control = { id: route.id, key: 'anchor', index: 1 };
+    assert.deepEqual(routeAnchorSelection(route, control), { selected: true, canSplit: true });
+    assert.deepEqual(routeAnchorSelection(route, control, true), { selected: true, canSplit: false });
+    assert.deepEqual(routeAnchorSelection(route, null), { selected: false, canSplit: false });
+    assert.deepEqual(routeAnchorSelection(null, control), { selected: false, canSplit: false });
+    assert.deepEqual(routeAnchorSelection(route, { ...control, id: 'stale' }), { selected: false, canSplit: false });
+    assert.deepEqual(routeAnchorSelection(route, { ...control, key: 'incoming' }), { selected: false, canSplit: false });
+    for (const index of [0, 2, -1, 3, NaN, 1.5])
+        assert.deepEqual(routeAnchorSelection(route, { ...control, index }), { selected: true, canSplit: false });
 });

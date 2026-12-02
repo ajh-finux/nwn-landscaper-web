@@ -453,6 +453,15 @@ export function regionalGenerationSubset(source, edits, scope, details) {
     return generationSubset({ ...source, layers: projectProceduralLayers(authoringLayers), authoringLayers }, scope, details);
 }
 
+// No selection is a valid state on every fresh document, including regions
+// that already contain routes. Optional IDs alone cannot establish presence.
+export function routeAnchorSelection(route, control, locked = false) {
+    const selected = Boolean(route && control && control.id === route.id && control.key === 'anchor');
+    const count = route?.properties.spline?.anchors.length ?? route?.geometry.coordinates.length ?? 0;
+    const canSplit = selected && !locked && Number.isInteger(control.index) && control.index > 0 && control.index < count - 1;
+    return { selected, canSplit };
+}
+
 function mountViewer() {
     const byId = id => document.getElementById(id);
     const map = byId('map');
@@ -1880,13 +1889,8 @@ function mountViewer() {
         }
         joinSelect.value = priorJoinSelection !== selectedRoute && history.get(priorJoinSelection) ? priorJoinSelection : '';
         joinSelect.disabled = locked || !route;
-        byId('splitSelectedAnchor').disabled =
-            locked ||
-            !selectedControl ||
-            selectedControl.id !== route?.id ||
-            selectedControl.key !== 'anchor' ||
-            selectedControl.index <= 0 ||
-            selectedControl.index >= (route?.properties.spline?.anchors.length ?? route?.geometry.coordinates.length ?? 0) - 1;
+        const anchorSelection = routeAnchorSelection(route, selectedControl, locked);
+        byId('splitSelectedAnchor').disabled = !anchorSelection.canSplit;
         byId('splitAtPoint').disabled = locked || !route;
         byId('propertyBreakAtPoint').disabled = locked || !route;
         byId('finishRoute').disabled = draft.length < 2 || !drawingLayer();
@@ -1898,7 +1902,7 @@ function mountViewer() {
                 ? 'Click near the selected route to split it at that curve position.'
                 : routeOperationMode === 'property-break'
                   ? 'Click near the selected route to insert a movable property-break station.'
-                  : selectedControl?.id === route?.id && selectedControl.key === 'anchor'
+                  : anchorSelection.selected
                     ? 'Selected anchor ' + (selectedControl.index + 1) + (byId('splitSelectedAnchor').disabled ? '' : ' · ready to split')
                     : 'Source area boundaries do not split routes. Section breaks are attached to stable anchors.';
         byId('routeState').textContent =
@@ -1994,10 +1998,10 @@ function mountViewer() {
     });
     byId('splitSelectedAnchor').addEventListener('click', () => {
         try {
-            const route = history.get(selectedRoute);
+            const route = history?.get(selectedRoute);
             requireValue(
-                selectedControl?.id === selectedRoute && selectedControl.key === 'anchor',
-                'Select an interior route anchor first',
+                routeAnchorSelection(route, selectedControl, !route || history.layer(route)?.locked).canSplit,
+                'Select an interior route anchor on an unlocked layer first',
             );
             const result = history.split(route.id, { anchorIndex: selectedControl.index }, newSplitRouteId(route, selectedControl.index));
             selectedControl = null;
