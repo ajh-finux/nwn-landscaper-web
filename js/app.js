@@ -25,6 +25,7 @@ import {
     writeCollapsed,
 } from './palette.js';
 import { stillThere } from './packs.js';
+import { cancelShape, shapeKey } from './shapetool.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
 import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
@@ -154,6 +155,7 @@ function showStrengthName() {
 
 function selectTool(id) {
     brushSettings?.remember(tool);
+    cancelShape();
     tool = id;
     // (Sky & fog lies over the tool's panel.)
     skyOpen = false;
@@ -992,6 +994,11 @@ window.addEventListener('keydown', e => {
     if (e.key === 'Escape' && skyOpen) {
         skyOpen = false;
         updatePanels();
+        return;
+    }
+    // Enter, Backspace and Escape while a shape is being outlined (Paint's Fill a shape).
+    if (tool === 'paint' && shapeKey(e)) {
+        e.preventDefault();
         return;
     }
     if (tool === 'things' && !locked() && thingsTool.key(e)) {

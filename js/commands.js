@@ -14,6 +14,7 @@ import { UNDO_FIELDS, fromBase64 } from './area.js';
 import { stamp, chasmStamp, chasmEdge, roomRect, roomFloor, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { mixPlan, mixStamp } from './mix.js';
 import { StrokePaint } from './blend.js';
+import { fillShape, SHAPE_MIN } from './shapefill.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
@@ -307,6 +308,29 @@ const HANDLERS = {
             return applyStrokePoints(area, cmd, 0, state);
         },
         end: (area, cmd) => ({ wet: MOVE_GROUND.has(cmd.tool) ? reflood(area) : null }),
+    },
+    /** `{ points: [{ x, y }, ...], fade, texture | mix, strength? }`: Paint's Fill a shape (shapefill.js), the ground inside the
+     *  outline `points` (area metres, closed back to the first) painted `texture`, fading in over `fade` metres inside the
+     *  outline (0: hard), or the `mix` (as a stroke's, its seed laying the patches out) covering `strength` (default 1) of its
+     *  patches. The band past the edge too, where the outline reaches it. */
+    shapePaint: {
+        apply(area, cmd) {
+            if (!Array.isArray(cmd.points) || cmd.points.length < SHAPE_MIN) throw new Error(`a shape needs ${SHAPE_MIN} points`);
+            const opts = { fade: Math.max(0, cmd.fade ?? 0), strength: cmd.strength ?? 1 };
+            if (cmd.mix)
+                opts.plan = mixPlan(
+                    cmd.mix,
+                    cmd.mix.textures.map(t => area.materialIndex(t.id)),
+                );
+            else opts.paintIndex = area.materialIndex(cmd.texture);
+            const rect = fillShape(area, cmd.points, opts);
+            const band = area.band,
+                past = cmd.points.some(p => p.x < 0 || p.y < 0 || p.x > area.sizeX || p.y > area.sizeY);
+            if (!band || !past) return { rect, band: false };
+            // (its middle the area's as it is now, so the fill runs on across the edge)
+            band.sync(area);
+            return { rect, band: !!fillShape(band, cmd.points, { ...opts, origin: band.offset }) };
+        },
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */
     chasmEdge: {

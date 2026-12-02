@@ -19,6 +19,7 @@ import { showLightTool } from './lighttool.js';
 import { saveSoon } from './save.js';
 import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
+import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
 
 /** What app.js gives this file (initStrokes): `area()`, `tool()`, `readOnly()`, `view`, the Things tool (`thingsTool`),
  *  `selectTool(id)`, the Paint tool's `paintTexture()`, `mixOn()`, `currentMix()`, `picking()`, `setPicking(on)` and
@@ -113,6 +114,33 @@ function floorPaint() {
     if (!ctx.area().canPaint(id)) return { texture: undefined, bare: true };
     return { texture: id, bare: false };
 }
+const FULL_TEXTURES = 'This area has 255 textures, the most it can: paint with one it already has.';
+
+/** What Paint paints now, as a stroke or a shape carries it: `{ mix }` (its textures, weights, patch size, soft edge and seed),
+ *  `{ texture, softness }`, or `{ error }` when the mix is empty or the area's palette has no room for it. */
+function paintSource() {
+    const a = ctx.area();
+    if (ctx.mixOn()) {
+        const mix = ctx.currentMix(),
+            ids = mix.textures.map(t => t.id);
+        if (!ids.length) return { error: 'The mix is empty: click textures in the panel to add them, or choose One texture.' };
+        const missing = ids.filter(id => !a.palette.includes(id)).length;
+        if (a.palette.length + missing > 255)
+            return { error: `This area has room for ${255 - a.palette.length} more textures; the mix needs ${missing}.` };
+        return {
+            mix: {
+                textures: mix.textures.map(t => ({ id: t.id, weight: t.weight })),
+                patch: mix.patch,
+                soft: mix.soft,
+                seed: mix.seed,
+            },
+        };
+    }
+    const texture = ctx.paintTexture();
+    if (!a.canPaint(texture)) return { error: FULL_TEXTURES };
+    return { texture, softness: +ctx.softnessIn.value };
+}
+
 /** Ends the stroke under way: a room, ramp or descent is cut, the shadows and water follow the ground, and the area is saved
  *  a moment later. Also before another area opens, so a stroke never carries on into it. */
 export const endStroke = () => {
@@ -221,6 +249,7 @@ export function initStrokes(c) {
         };
 
     canvas = ctx.view.renderer.domElement;
+    initShapeTool(ctx, paintSource);
 
     // The Chasm tool's "Along the whole edge": a chasm the brush size wide round the area.
     $('chasmEdge').onclick = () => {
@@ -398,27 +427,25 @@ export function initStrokes(c) {
             ctx.pickTexture(p, e.shiftKey);
             return;
         }
-        // A mix: all its textures must fit in the area's palette before the stroke starts.
-        const mix = ctx.tool() === 'paint' && ctx.mixOn() ? ctx.currentMix() : null;
-        if (mix) {
-            const ids = mix.textures.map(t => t.id);
-            if (!ids.length) {
-                say('The mix is empty: click textures in the panel to add them, or choose One texture.');
-                return;
-            }
-            const missing = ids.filter(id => !ctx.area().palette.includes(id)).length;
-            if (ctx.area().palette.length + missing > 255) {
-                say(`This area has room for ${255 - ctx.area().palette.length} more textures; the mix needs ${missing}.`);
-                return;
-            }
+        // Fill a shape: a press lays a corner (or, with Shift, starts a rectangle); the shape is painted when it closes.
+        if (ctx.tool() === 'paint' && shapeOn()) {
+            if (shapeDown(e, p)) capture(e.pointerId);
+            return;
         }
+        // A mix's textures, or the texture, must fit in the area's palette before the stroke starts.
+        const src = ctx.tool() === 'paint' ? paintSource() : null;
+        if (src?.error) {
+            say(src.error);
+            return;
+        }
+        const mix = src?.mix ?? null;
         // A texture the area has no room for (255 at most) stops the stroke before it starts, not halfway with no paint.
         const texture = {
-            paint: mix ? null : ctx.paintTexture(),
+            paint: src?.texture,
             dig: ctx.paintTexture() === DEFAULT_TEXTURE ? 'dirt' : ctx.paintTexture(),
         }[ctx.tool()];
         if (texture && !ctx.area().canPaint(texture)) {
-            say('This area has 255 textures, the most it can: paint with one it already has.');
+            say(FULL_TEXTURES);
             return;
         }
         const a = ctx.area(),
@@ -440,14 +467,8 @@ export function initStrokes(c) {
             const cmd = { type: 'stroke', tool, radius: +ctx.sizeIn.value, strength: +ctx.strengthIn.value, points: [] };
             if (tool === 'flatten') cmd.flattenTo = a.heightAt(p.x, p.y);
             if (tool === 'paint') {
-                if (mix)
-                    cmd.mix = {
-                        textures: mix.textures.map(t => ({ id: t.id, weight: t.weight })),
-                        patch: mix.patch,
-                        soft: mix.soft,
-                        seed: mix.seed,
-                    };
-                else Object.assign(cmd, { texture, softness: +ctx.softnessIn.value });
+                if (mix) cmd.mix = mix;
+                else Object.assign(cmd, { texture, softness: src.softness });
             }
             if (tool === 'dig') {
                 // Down to the floor, or to the level of dug ground where it starts;
@@ -502,6 +523,7 @@ export function initStrokes(c) {
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) ctx.thingsTool.move(p);
         }
+        if (ctx.tool() === 'paint' && drawingShape()) shapeMove(ctx.view.pick(e.clientX, e.clientY));
         if (stroke?.water) waterDrag(e, stroke.water);
         if (stroke?.place) placeDrag(e, stroke.place);
         if (stroke?.ramp) {
@@ -544,6 +566,7 @@ export function initStrokes(c) {
         $('statusPos').textContent = '';
     });
     canvas.addEventListener('pointerup', () => {
+        if (shapeUp()) return;
         if (moving()?.held) {
             moving().confirm();
             return;

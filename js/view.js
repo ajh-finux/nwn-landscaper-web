@@ -2489,6 +2489,56 @@ export class View {
         this.scene.add(this.roomLine);
     }
 
+    /** Paint's Fill a shape: the outline being drawn, laid on the ground (area metres), closed back to its first point when
+     *  `closed`, else on to `hover` (where the pointer is); a ring round the first point, which closes it when clicked. Null
+     *  hides it. */
+    setShapeOutline(points, closed = false, hover = null) {
+        if (this.shapeLine) {
+            this.scene.remove(this.shapeLine);
+            this.shapeLine.geometry.dispose();
+            this.shapeLine.material.dispose();
+            this.shapeLine = null;
+        }
+        if (!points?.length) return;
+        const s = this.area.sizeY,
+            pts = [];
+        const v = (x, y) => new THREE.Vector3(x, this.area.groundAt(x, y) + 0.2, s - y);
+        // Each side cut into metre steps, so the line follows the ground between its corners.
+        const side = (a, b) => {
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y)));
+            for (let k = 0; k < steps; k++)
+                pts.push(
+                    v(a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps),
+                    v(a.x + ((b.x - a.x) * (k + 1)) / steps, a.y + ((b.y - a.y) * (k + 1)) / steps),
+                );
+        };
+        const path = [...points, ...(closed ? [points[0]] : hover ? [hover] : [])];
+        for (let k = 0; k + 1 < path.length; k++) side(path[k], path[k + 1]);
+        if (!closed) {
+            const f = points[0];
+            for (let k = 0; k < 16; k++) {
+                const a = (k / 16) * Math.PI * 2,
+                    b = ((k + 1) / 16) * Math.PI * 2;
+                pts.push(v(f.x + Math.cos(a) * 0.6, f.y + Math.sin(a) * 0.6), v(f.x + Math.cos(b) * 0.6, f.y + Math.sin(b) * 0.6));
+            }
+        }
+        this.shapeLine = new THREE.LineSegments(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color: 0xd8a24a, depthTest: false }),
+        );
+        this.shapeLine.renderOrder = 2;
+        this.scene.add(this.shapeLine);
+    }
+
+    /** Where area point (x, y) on the ground is on the page, in pixels as a pointer event gives them, or null when behind the
+     *  camera. */
+    screenAt(x, y) {
+        const p = new THREE.Vector3(x, this.area.groundAt(x, y), this.area.sizeY - y).project(this.camera);
+        if (p.z > 1) return null;
+        const r = this.renderer.domElement.getBoundingClientRect();
+        return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+    }
+
     /** The descent being dragged: its box, each hall at its floor, and each ramp's line (null hides it; an error shows the box alone). */
     setDescentPreview(plan) {
         if (this.descentLine) {

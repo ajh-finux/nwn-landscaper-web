@@ -75,6 +75,126 @@ test('a paint stroke paints its texture, a mix its textures, and a stroke past t
     assert.ok(['sand', 'rock'].includes(a.textureAt(20, 30)));
 });
 
+const square = (x0, y0, x1, y1) => [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+];
+const sandRock = {
+    textures: [
+        { id: 'sand', weight: 1 },
+        { id: 'rock', weight: 1 },
+    ],
+    patch: 3,
+    soft: true,
+    seed: 5,
+};
+/** Each sample's [paint, blend] inside rectangle (x0..x1, y0..y1), metres. */
+const paintIn = (a, x0, y0, x1, y1) => {
+    const out = [];
+    for (let j = Math.ceil(y0 / 0.625); j <= Math.floor(y1 / 0.625); j++)
+        for (let i = Math.ceil(x0 / 0.625); i <= Math.floor(x1 / 0.625); i++) out.push([a.materials[j * a.nx + i], a.blend[j * a.nx + i]]);
+    return out;
+};
+
+test('a shape paints inside its outline and nothing outside it, the same each time, one undo step', () => {
+    const a = flat();
+    const before = json(a);
+    const tri = [
+        { x: 5, y: 5 },
+        { x: 30, y: 8 },
+        { x: 12, y: 30 },
+    ];
+    const r = applyCommand(a, { type: 'shapePaint', points: tri, texture: 'dirt', fade: 0 });
+    assert.ok(r.rect);
+    assert.equal(r.band, false, 'inside the area: the band is left alone');
+    assert.equal(a.textureAt(14, 12), 'dirt', 'inside');
+    for (const [x, y] of [
+        [3, 3],
+        [30, 25],
+        [2, 30],
+        [38, 38],
+    ])
+        assert.notEqual(a.textureAt(x, y), 'dirt', `outside at ${x}, ${y}`);
+    assert.equal(a.undoStack.length, 1);
+    const b = flat();
+    applyCommand(b, { type: 'shapePaint', points: tri, texture: 'dirt', fade: 0 });
+    assert.equal(json(b), json(a), 'the same shape paints the same');
+    a.undo();
+    assert.equal(json(a), before, 'undone');
+    a.redo();
+    assert.equal(json(a), json(b), 'redone');
+});
+
+test("a shape's soft edge fades in from its outline; a hard one doesn't", () => {
+    const a = flat();
+    applyCommand(a, { type: 'shapePaint', points: square(5, 5, 35, 35), texture: 'dirt', fade: 4 });
+    const dirt = a.materialIndex('dirt');
+    // A sample's share of dirt: all of it as its paint with no weight or pinned, else its share of the two.
+    const share = (x, y) => {
+        const k = Math.round(y / 0.625) * a.nx + Math.round(x / 0.625),
+            m = a.materials[k],
+            v = a.blend[k],
+            w = (v >>> 8) / 255,
+            s = v & 255;
+        if (!w || s === m) return m === dirt ? 1 : 0;
+        return (m === dirt ? 1 - w : 0) + (s === dirt ? w : 0);
+    };
+    assert.equal(share(20, 20), 1, 'the middle wholly');
+    assert.equal(share(20, 10), 1, 'past the fade');
+    const near = share(20, 5.625),
+        mid = share(20, 6.875),
+        far = share(20, 8.125);
+    assert.ok(near < mid && mid < far && far < 1, `fades in: ${near}, ${mid}, ${far}`);
+    assert.equal(share(20, 4.375), 0, 'outside');
+    const h = flat();
+    applyCommand(h, { type: 'shapePaint', points: square(5, 5, 35, 35), texture: 'dirt', fade: 0 });
+    assert.equal(h.textureAt(20, 5.625), 'dirt', 'hard: the edge sample wholly');
+});
+
+test('a shape paints a mix in its patches, the same for the same seed, and runs on into the band past the edge', () => {
+    const a = flat(),
+        b = flat();
+    const cmd = { type: 'shapePaint', points: square(-10, 10, 25, 30), mix: sandRock, fade: 2 };
+    const r = applyCommand(a, cmd);
+    applyCommand(b, cmd);
+    assert.equal(json(a), json(b), 'the same seed, the same patches');
+    assert.equal(r.band, true, 'the band past the west edge');
+    const inside = paintIn(a, 3, 13, 22, 27).map(([m]) => a.palette[m]);
+    assert.ok(inside.includes('sand') && inside.includes('rock'), 'both textures');
+    assert.ok(
+        inside.every(t => t === 'sand' || t === 'rock'),
+        'nothing else inside',
+    );
+    const o = a.band.offset / 0.625;
+    const bandInside = [];
+    for (let j = Math.ceil(13 / 0.625); j <= Math.floor(27 / 0.625); j++)
+        for (let i = Math.ceil(-8 / 0.625); i < 0; i++) bandInside.push(a.palette[a.band.materials[(j + o) * a.band.nx + i + o]]);
+    assert.ok(
+        bandInside.every(t => t === 'sand' || t === 'rock'),
+        'the band inside the shape',
+    );
+    const c = flat();
+    applyCommand(c, { ...cmd, mix: { ...sandRock, seed: 6 } });
+    assert.notEqual(json(c), json(a), 'another seed, other patches');
+    a.undo();
+    assert.equal(json(a), json(flat()), 'undone, the band too');
+});
+
+test('a shape of fewer than three points is refused', () => {
+    assert.throws(() =>
+        applyCommand(flat(), {
+            type: 'shapePaint',
+            points: [
+                { x: 1, y: 1 },
+                { x: 5, y: 5 },
+            ],
+            texture: 'dirt',
+        }),
+    );
+});
+
 test('dig cuts a cave down to its floor; a chasm opens and fills in; light paints tiles', () => {
     const c = cave();
     applyCommand(c, stroke('dig', line(15, 25, 20), { texture: 'dirt', flattenTo: 0 }));
@@ -488,6 +608,7 @@ test('every command type is covered here', () => {
         new Set(COMMAND_TYPES),
         new Set([
             'stroke',
+            'shapePaint',
             'chasmEdge',
             'room',
             'ramp',
