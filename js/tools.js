@@ -136,6 +136,7 @@ export function stamp(area, tool, x, y, radius, strength, dt, flattenTo, paintIn
                     if (d <= core) {
                         m[k] = paintIndex;
                         area.blend[k] = 0;
+                        area.paintLog?.add(k);
                     }
                 } else if (d < outer) painter.put(k, paintIndex, rimWeight(d, inner, outer), true);
             }
@@ -236,6 +237,7 @@ function dig(area, x, y, radius, floor, paintIndex) {
                 if (paintIndex !== undefined) {
                     area.materials[k] = paintIndex;
                     area.blend[k] = 0;
+                    area.paintLog?.add(k);
                 }
             }
             if (far) far[(j - b.j0) * w + (i - b.i0)] = 0;
@@ -410,6 +412,7 @@ export function cutRoom(area, r, floor, paintIndex) {
             if (paintIndex !== undefined) {
                 area.materials[k] = paintIndex;
                 area.blend[k] = 0;
+                area.paintLog?.add(k);
             }
         }
     }

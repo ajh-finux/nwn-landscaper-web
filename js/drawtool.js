@@ -4,16 +4,28 @@
 
 // The Draw tool (ported from ajh-finux's draw-tools.js and paint-curve-editor.js): a Road, or a Stream. Clicks on the ground lay
 // a curve's anchors; dragging as you click pulls out its handles, and an anchor or handle drags to reshape it. Enter applies it
-// as one edit (commands.js `curve`): a road painted with the Paint panel's texture or mix, a stream's bed cut (streams.js),
-// and with Paint its bed painted so, its edge soft over Soft edge metres;
-// Escape drops it; Backspace takes the last anchor back. A saved curve, clicked, opens again to be reshaped, changed or deleted
-// (Delete).
+// as one edit (commands.js `curve`): a road painted with the Paint panel's texture or mix, its edge soft over `Soft edge` metres
+// and with `Level the ground` the ground under it levelled; a stream's bed cut (streams.js), and with Paint its bed painted so,
+// its edge soft likewise. Escape drops it. A click on the curve puts a point in it there; Backspace takes the chosen point (the
+// last one pressed) out, else the last. A saved curve, clicked, opens again to be reshaped, changed or deleted (Delete). Draw
+// works on a canvas as on an area.
 
 import { $, say } from './dom.js';
 import { edit } from './edits.js';
 import { saveSoon } from './save.js';
 import { showWater } from './water.js';
-import { curvePath, roadEdges, handlesOf, pathLength, fadeMax, ROAD_WIDTH_MIN, ROAD_WIDTH_MAX, ANCHORS_MAX } from './roads.js';
+import {
+    curvePath,
+    roadEdges,
+    handlesOf,
+    pathLength,
+    nearestOnCurve,
+    fadeMax,
+    ROAD_WIDTH_MIN,
+    ROAD_WIDTH_MAX,
+    ANCHORS_MIN,
+    ANCHORS_MAX,
+} from './roads.js';
 import { STREAM_WIDTH_MIN, STREAM_DEPTH_MIN, STREAM_DEPTH_MAX } from './streams.js';
 
 /** Pixels from an anchor or handle within which a press takes hold of it. */
@@ -25,7 +37,7 @@ const PULL = 0.5;
 let ctx = null;
 let source = null;
 /** The curve being drawn or reshaped: `{ area, id (null: a new one), anchors, own (a saved road's or stream's texture or mix,
- *  null for a stream with none) }`, or null. */
+ *  null for a stream with none), chosen (the anchor Backspace takes out; null: the last) }`, or null. */
 let draft = null;
 /** What Draw draws: 'road' or 'stream'. */
 let kind = 'road';
@@ -41,7 +53,7 @@ export const roadWidth = () =>
     Math.min(ROAD_WIDTH_MAX, Math.max(kind === 'stream' ? STREAM_WIDTH_MIN : ROAD_WIDTH_MIN, +$('drawWidth').value || 4));
 const depth = () => Math.min(STREAM_DEPTH_MAX, Math.max(STREAM_DEPTH_MIN, +$('drawDepth').value || 1));
 const width = roadWidth;
-/** The stream bed paint's soft edge the panel sets, metres (0: hard), at most half its width. */
+/** The road's or stream bed paint's soft edge the panel sets, metres (0: hard), at most half its width. */
 const fade = () => Math.min(fadeMax(width()), Math.max(0, +$('drawFade').value || 0));
 /** Whether the stream being drawn paints its bed. */
 const bedPaint = () => kind === 'stream' && $('drawBed').checked;
@@ -71,6 +83,7 @@ export function refreshDraw() {
             anchors: draft.anchors,
             handles: draft.anchors.length > 1 ? draft.anchors.flatMap((_p, k) => handlePairs(k)) : [],
             hover: !drag && hover ? hover : null,
+            chosen: draft.chosen != null ? draft.anchors[draft.chosen] : null,
         };
     }
     ctx.view.setDrawOverlay({ saved, draft: d });
@@ -96,11 +109,12 @@ function showButtons() {
     $('drawDelete').hidden = draft?.id == null;
     $('drawDelete').textContent = `Delete ${noun()}`;
     $('drawOwnRow').hidden = (stream && !(bedPaint() && draft?.own)) || draft?.id == null;
-    $('drawFadeRow').hidden = !bedPaint();
+    $('drawFadeRow').hidden = stream && !bedPaint();
+    $('drawLevelRow').hidden = stream;
     $('drawStreamRow').hidden = !stream;
     $('drawStreamNote').hidden = !stream;
     $('drawRoadNote').hidden = stream;
-    $('drawLevel').disabled = !$('drawWet').checked;
+    $('drawWaterLevel').disabled = !$('drawWet').checked;
     $('palette').classList.toggle('draw-stream', stream && !bedPaint() && ctx?.tool() === 'draw');
     for (const [id, k] of [
         ['drawRoad', 'road'],
@@ -155,6 +169,7 @@ export function initDrawTool(c, paintSource) {
     };
     $('drawDelete').onclick = remove;
     $('drawWidth').oninput = refreshDraw;
+    $('drawFade').oninput = refreshDraw;
     $('drawBed').onchange = showButtons;
     // (Enter and Escape in the panel's own fields apply and drop too: the editor's keys pass over a field being typed in)
     $('drawBox').addEventListener('keydown', e => {
@@ -170,9 +185,9 @@ export function initDrawTool(c, paintSource) {
     $('drawStream').onclick = () => setKind('stream');
     $('drawWet').onchange = () => {
         // (a first level from the ground under the line, once there is one)
-        if ($('drawWet').checked && $('drawLevel').value === '') {
+        if ($('drawWet').checked && $('drawWaterLevel').value === '') {
             const l = lowestGround(ctx.area());
-            if (l !== null) $('drawLevel').value = l;
+            if (l !== null) $('drawWaterLevel').value = l;
         }
         showButtons();
     };
@@ -231,42 +246,57 @@ function grab(e) {
 /** A press on the ground at `p` in the Draw tool. Whether the pointer should be kept until it comes up. */
 export function drawDown(e, p) {
     const a = ctx.area();
-    if (a.canvas) {
-        say('Draw works on an area; on a canvas, open one of its pieces.');
-        return false;
-    }
     if (draft && draft.area !== a) draft = null;
     if (draft) {
         drag = grab(e);
-        if (drag) return true;
+        if (drag) {
+            draft.chosen = drag.k;
+            return true;
+        }
+        // A click on the curve puts a point in it there.
+        const near = draft.anchors.length > 1 ? nearestOnCurve(draft.anchors, p) : null;
+        if (near && near.distance <= Math.max(1, width() / 2)) {
+            if (draft.anchors.length >= ANCHORS_MAX) {
+                say(`A ${noun()} has at most ${ANCHORS_MAX} points.`);
+                return false;
+            }
+            draft.anchors.splice(near.k + 1, 0, spot(near.at));
+            draft.chosen = near.k + 1;
+            drag = { kind: 'anchor', k: near.k + 1 };
+            refreshDraw();
+            hint();
+            return true;
+        }
     } else {
         const c = curveAt(a, p, e);
         if (c) {
             kind = c.featureKind === 'stream' ? 'stream' : 'road';
             const own = c.mix ? { mix: c.mix } : c.texture ? { texture: c.texture } : null;
-            draft = { area: a, id: c.id, anchors: structuredClone(c.anchors), own };
+            draft = { area: a, id: c.id, anchors: structuredClone(c.anchors), own, chosen: null };
             $('drawWidth').value = c.width;
+            $('drawFade').value = c.fade ?? 0;
+            if (kind === 'road') $('drawLevelGround').checked = !!c.level;
             $('drawOwn').checked = true;
             if (kind === 'stream') {
                 $('drawDepth').value = c.depth;
                 $('drawWet').checked = c.level !== undefined;
-                if (c.level !== undefined) $('drawLevel').value = Math.round(c.level * 1000) / 1000;
+                if (c.level !== undefined) $('drawWaterLevel').value = Math.round(c.level * 1000) / 1000;
                 $('drawBed').checked = !!own;
-                $('drawFade').value = c.fade ?? 0;
             }
             refreshDraw();
             say(
-                `${kind === 'stream' ? 'Stream' : 'Road'} ${c.id} is open: drag its anchors and handles, click to add anchors at its end. Enter applies, Escape leaves it as it was, Delete removes it.`,
+                `${kind === 'stream' ? 'Stream' : 'Road'} ${c.id} is open: drag its points and handles, click on it to put a point in, past its end to add one. Backspace takes the chosen point out; Enter applies, Escape leaves it as it was, Delete removes the ${noun()}.`,
             );
             return false;
         }
     }
-    draft ??= { area: a, id: null, anchors: [], own: null };
+    draft ??= { area: a, id: null, anchors: [], own: null, chosen: null };
     if (draft.anchors.length >= ANCHORS_MAX) {
         say(`A ${noun()} has at most ${ANCHORS_MAX} anchors: press Enter to apply it.`);
         return false;
     }
     draft.anchors.push(spot(p));
+    draft.chosen = null;
     drag = { kind: 'pull', k: draft.anchors.length - 1 };
     refreshDraw();
     hint();
@@ -278,7 +308,7 @@ function hint() {
     if (n < 2) say(`Click the next point of the ${noun()} (drag as you click to curve it). Escape drops it.`);
     else
         say(
-            `${n} anchors, ${Math.round(pathLength(curvePath(draft.anchors)))} m. Enter applies it, Backspace takes the last anchor back, Escape drops it.`,
+            `${n} points, ${Math.round(pathLength(curvePath(draft.anchors)))} m. Enter applies it; click on it to put a point in; Backspace takes ${draft.chosen != null ? 'the chosen' : 'the last'} point out; Escape drops it.`,
         );
 }
 
@@ -322,7 +352,13 @@ export function drawKey(e) {
         cancelDraw();
         say('');
     } else if (e.key === 'Backspace') {
-        draft.anchors.pop();
+        // (an open curve keeps two points: Delete takes it)
+        if (draft.id != null && draft.anchors.length <= ANCHORS_MIN) {
+            say(`A ${noun()} keeps ${ANCHORS_MIN} points at least: Delete removes the ${noun()}.`);
+            return true;
+        }
+        draft.anchors.splice(draft.chosen ?? draft.anchors.length - 1, 1);
+        draft.chosen = null;
         if (!draft.anchors.length) cancelDraw();
         else {
             refreshDraw();
@@ -352,6 +388,8 @@ function apply() {
         anchors: draft.anchors,
         width: width(),
         ...(src.mix ? { mix: src.mix } : { texture: src.texture }),
+        ...(fade() > 0 && { fade: fade() }),
+        ...($('drawLevelGround').checked && { level: true }),
         ...(draft.id != null && { id: draft.id }),
     };
     let r;
@@ -364,7 +402,7 @@ function apply() {
     const was = draft.id;
     draft = null;
     hover = null;
-    ctx.view.markDirty(r.rect, false);
+    shown(r);
     ctx.view.syncPalette();
     saveSoon();
     refreshDraw();
@@ -375,8 +413,8 @@ function apply() {
 function applyStream() {
     const a = ctx.area();
     const wet = $('drawWet').checked;
-    if (wet && $('drawLevel').value === '') $('drawLevel').value = lowestGround(a);
-    const level = +$('drawLevel').value;
+    if (wet && $('drawWaterLevel').value === '') $('drawWaterLevel').value = lowestGround(a);
+    const level = +$('drawWaterLevel').value;
     if (wet && !Number.isFinite(level)) {
         say('Give the water a level, in metres.');
         return;
@@ -422,8 +460,10 @@ function remove() {
         stream = a.curves.find(c => c.id === id)?.featureKind === 'stream';
     const r = edit(a, { type: 'curveRemove', id });
     draft = null;
-    ctx.view.markDirty(r.rect, stream);
-    if (stream) showWater(r.wet);
+    if (stream) {
+        ctx.view.markDirty(r.rect, true);
+        showWater(r.wet);
+    } else shown(r);
     saveSoon();
     refreshDraw();
     say(
@@ -431,4 +471,11 @@ function remove() {
             ? `Stream ${id} removed: the ground it cut and painted is back, but where you changed it since. Ctrl+Z takes it back.`
             : `Road ${id} removed: the ground under it is back, but where it was painted over. Ctrl+Z takes it back.`,
     );
+}
+
+/** Shows what a road's edit changed: its paint, its heights (and the water over them), and the band past the edge. */
+function shown(r) {
+    ctx.view.markDirty(r.rect, !!r.heights);
+    if (r.band) ctx.view.markBand();
+    if (r.heights && ctx.area().water.length) showWater(r.wet);
 }

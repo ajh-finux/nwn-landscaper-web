@@ -8,6 +8,7 @@
 
 import { Area, SPACING, TILE } from './area.js';
 import { generateHeightMap } from './noise.js';
+import { validCurves, curvesOnto } from './roads.js';
 
 /** Tiles a block covers each way, and its samples a side less one (blocks share their edge row, as pieces do). */
 export const BLOCK_TILES = 16;
@@ -58,6 +59,8 @@ const HEADER_FIELDS = [
     'things',
     'nextThingId',
     'entranceNextId',
+    'curves',
+    'nextCurveId',
     'settings',
     'originals',
     'created',
@@ -189,6 +192,9 @@ export class CanvasArea extends Area {
         const o = Object.fromEntries(HEADER_FIELDS.map(f => [f, this[f]]));
         // (none set: no key, so a canvas saved before the Export dialog reads the same to publish)
         if (o.export == null) delete o.export;
+        // (no roads: no keys, so a canvas without any reads as before them)
+        if (!o.curves.length) delete o.curves;
+        if (o.nextCurveId <= 1) delete o.nextCurveId;
         o.lights = this.lightsForExport();
         const prefix = this.canvas.tagPrefix ? { tagPrefix: this.canvas.tagPrefix } : {};
         return {
@@ -289,8 +295,19 @@ export class CanvasArea extends Area {
                 c.materials[j * c.nx + i] = g.materials[k];
             }
         }
-        // The layers only the area's own samples have.
-        for (const field of ['chasm', 'blend']) {
+        // The soft paint's blend layer as far as the band's (a road's soft edge past the area's edge too), the chasm the area's.
+        if (a.band) {
+            c.blend = new Uint16Array(c.nx * c.ny);
+            for (let j = 0; j < c.ny; j++) {
+                const bj = j - off + g.n;
+                if (bj < 0 || bj >= g.ny) continue;
+                for (let i = 0; i < c.nx; i++) {
+                    const bi = i - off + g.n;
+                    if (bi >= 0 && bi < g.nx) c.blend[j * c.nx + i] = g.blend[bj * g.nx + bi];
+                }
+            }
+        }
+        for (const field of a.band ? ['chasm'] : ['chasm', 'blend']) {
             const src = a[field];
             if (!src) continue;
             const out = new src.constructor(c.nx * c.ny);
@@ -306,6 +323,8 @@ export class CanvasArea extends Area {
         c.things = structuredClone(a.things).map(t => outline(moved(t)));
         c.entrances = a.entrances.map(moved);
         c.ambience = a.ambience.map(moved);
+        // The roads, onto the canvas's samples (their paint past the area's edge now the canvas's own ground).
+        c.curves = curvesOnto(a, c.nx, c.ny, off);
         if (a.lights) {
             c.lights = Array.from({ length: tiles * tilesY }, () => [0, 0]);
             for (let ty = 0; ty < a.tilesY; ty++)
@@ -317,6 +336,7 @@ export class CanvasArea extends Area {
             nextObjectId: a.nextObjectId,
             nextThingId: a.nextThingId,
             entranceNextId: a.entranceNextId,
+            nextCurveId: a.nextCurveId,
             // (the canvas's own, for pieces cut later: the area's tag stays with the area's piece)
             settings: (({ tag, ...rest }) => structuredClone(rest))(a.settings ?? {}),
         });
@@ -396,6 +416,9 @@ export class CanvasArea extends Area {
         c.canvas.pieceNextId = h.pieceNextId ?? 1;
         c.canvas.tagPrefix = typeof h.tagPrefix === 'string' && h.tagPrefix ? h.tagPrefix : null;
         c.water = Array.isArray(h.water) ? h.water : [];
+        // (read against the canvas's own samples: the area read above was 3 tiles)
+        c.curves = validCurves(h.curves, c.nx * c.ny) ? h.curves : [];
+        c.nextCurveId = Math.max(Number.isInteger(h.nextCurveId) ? h.nextCurveId : 1, ...c.curves.map(r => r.id + 1));
         dropEmpty(c);
         c.floodWater();
         c.canvas.savedHeader = JSON.stringify(c.header());

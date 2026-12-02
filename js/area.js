@@ -6,7 +6,7 @@
 // Rows run from the south edge (NWN y = 0) north; each row west to east,
 // the order `landscaper export` reads.
 
-import { Band } from './band.js';
+import { Band, BAND } from './band.js';
 import { blendForSave, blendFromSave } from './blend.js';
 import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
@@ -1001,7 +1001,7 @@ export class Area {
         if (typeof o.created === 'string' && o.created) area.created = o.created;
         if (Array.isArray(o.things)) area.things = o.things;
         area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
-        if (validCurves(o.curves, area.nx * area.ny)) area.curves = o.curves;
+        if (validCurves(o.curves, area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND))) area.curves = o.curves;
         area.nextCurveId = Math.max(Number.isInteger(o.nextCurveId) ? o.nextCurveId : 1, ...area.curves.map(c => c.id + 1));
         if (o.settings) area.settings = o.settings;
         if (o.underlay && typeof o.underlay === 'object') area.underlay = o.underlay;

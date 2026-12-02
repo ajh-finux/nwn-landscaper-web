@@ -105,6 +105,7 @@ export function fillShape(grid, pts, { origin = 0, fade = 0, paintIndex, plan = 
                     grid.blend[k] = 0;
                     changed = true;
                 }
+                if (!plan && !(fade > 0)) grid.paintLog?.add(k);
             }
         }
     }

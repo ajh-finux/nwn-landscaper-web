@@ -37,6 +37,8 @@ const old = {
         sh: a.shadow,
         // (curves came after: the Draw tool's roads)
         cu: structuredClone(a.curves),
+        // (and roads paint on into the band past the edge, whose ownership they keep: its grids too)
+        bd: a.band && [a.band.heights.slice(), a.band.materials.slice(), a.band.blend.slice()],
     }),
     restore(a, s) {
         a.heights.set(s.h);
@@ -54,6 +56,11 @@ const old = {
         a.atmosphere = structuredClone(s.at);
         a.shadow = s.sh;
         a.curves = structuredClone(s.cu);
+        if (s.bd) {
+            a.band.heights.set(s.bd[0]);
+            a.band.materials.set(s.bd[1]);
+            a.band.blend.set(s.bd[2]);
+        }
         a.floodWater();
     },
     noteChange(a, s) {
@@ -185,6 +192,10 @@ const TOOLS = {
             texture: ['cobble', 'dirt'][Math.floor(r() * 2)],
             runs: [],
         };
+        // (a soft edge and the ground levelled, now and then)
+        const more = r();
+        if (more < 0.3) curve.fade = 1;
+        else if (more < 0.5) curve.level = true;
         a.curves = [...a.curves, curve];
         paintRoad(a, curve);
     },

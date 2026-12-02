@@ -127,7 +127,14 @@ export const TOOLS = {
                 counts: { objects: a.objects.length, things: a.things.length, water_bodies: a.water.length, entrances: a.entrances.length },
                 roads: a.curves
                     .filter(c => c.featureKind === 'road')
-                    .map(c => ({ id: c.id, width: c.width, texture: c.texture ?? 'a mix', anchors: c.anchors })),
+                    .map(c => ({
+                        id: c.id,
+                        width: c.width,
+                        texture: c.texture ?? 'a mix',
+                        fade: c.fade ?? 0,
+                        level: !!c.level,
+                        anchors: c.anchors,
+                    })),
                 streams: a.curves
                     .filter(c => c.featureKind === 'stream')
                     .map(c => ({
@@ -298,7 +305,10 @@ export const TOOLS = {
             'Paints a road `width` metres wide with `texture` along a smooth curve through `anchors` (2 to 64 points, in order), ' +
             'as the Draw tool’s Road does. An anchor’s optional `in` and `out` are its handles, offsets in metres from it; ' +
             'without them the curve runs smoothly through its neighbours. With `id` (from session_info’s roads), that road is ' +
-            'redrawn: the ground it left gets back what was under it, except where someone has painted over it since.',
+            'redrawn: the ground it left gets back what was under it, except where someone has painted or reshaped it since. ' +
+            '`fade`: metres its edge fades into the ground (0, the default, is hard; at most half its width). `level`: the ' +
+            'ground under it is levelled, flat across it and smoothed along it, easing into the slope beside it (off by default: ' +
+            'it changes heights). Past the area’s edge it paints the scenery band too.',
         input: {
             anchors: z
                 .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
@@ -307,10 +317,22 @@ export const TOOLS = {
             width: z.number().min(1).max(30).describe('Metres (1 to 30)'),
             texture,
             id: z.number().int().min(1).optional().describe('A road to redraw'),
+            fade: z.number().min(0).max(15).optional().describe('Metres its edge fades in over (default 0: hard; at most half its width)'),
+            level: z.boolean().optional().describe('Level the ground under it (default false)'),
         },
-        async run(ctx, { anchors, width, texture: t, id }) {
-            onArea(areaOf(ctx), anchors);
-            return editing(ctx, { type: 'curve', featureKind: 'road', anchors, width, texture: t, ...(id !== undefined && { id }) });
+        async run(ctx, { anchors, width, texture: t, id, fade = 0, level = false }) {
+            const a = areaOf(ctx);
+            onArea(a, anchors, a.band?.offset ?? 0);
+            return editing(ctx, {
+                type: 'curve',
+                featureKind: 'road',
+                anchors,
+                width,
+                texture: t,
+                ...(fade > 0 && { fade: Math.min(fade, width / 2) }),
+                ...(level && { level: true }),
+                ...(id !== undefined && { id }),
+            });
         },
     },
     remove_road: {

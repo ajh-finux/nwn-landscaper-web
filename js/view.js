@@ -2579,6 +2579,7 @@ export class View {
         along(main, d.path ?? []);
         for (const e of d.edges ?? []) along(main, e);
         for (const a of d.anchors) ring(main, a, 0.45, 4);
+        if (d.chosen) ring(main, d.chosen, 0.8, 4);
         for (const [a, h] of d.handles ?? []) {
             handles.push(v(a), v(h));
             ring(handles, h, 0.3, 8);

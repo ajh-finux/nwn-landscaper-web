@@ -97,6 +97,8 @@ export class StrokePaint {
 
     put(k, p, w, pin) {
         const g = this.grid;
+        // (a tool painting over a road takes the sample from it, the same texture too: roads.js watchCurves)
+        g.paintLog?.add(k);
         let s = this.was.get(k);
         if (!s) {
             s = { m: g.materials[k], v: g.blend[k], w: 0, p };

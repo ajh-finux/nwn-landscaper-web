@@ -22,7 +22,7 @@
 // the paint it still shows, and paint laid over it by any tool is the builder's from then on.
 
 import { SPACING, TILE } from './area.js';
-import { checkAnchors, curvePath, pathLength, validRuns } from './roads.js';
+import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt } from './roads.js';
 
 /** A stream's width and depth (m), at least and at most. */
 export const STREAM_WIDTH_MIN = 1.25;
@@ -124,6 +124,7 @@ export function planStream(area, spec, old = null) {
     for (const [k, d] of foot) {
         if (area.chasm?.[k]) throw new Error('the stream crosses a chasm: take it round');
         if (others.has(k)) throw new Error(`the stream crosses stream ${others.get(k)}: end it short of the other (they don't join)`);
+        if (released.has(k)) underRoad(area, k, 'bed lies');
         if (released.has(k))
             throw new Error("the stream's new bed lies over ground changed by hand since: move it away, or remove it and draw it again");
         const under = shadow.heights[k],
@@ -157,6 +158,7 @@ export function planStream(area, spec, old = null) {
                 if (area.chasm?.[k]) throw new Error('the stream crosses a chasm: take it round');
                 if (others.has(k))
                     throw new Error(`the stream's banks meet stream ${others.get(k)}: keep them further apart (they don't join)`);
+                if (released.has(k)) underRoad(area, k, 'banks lie');
                 if (released.has(k))
                     throw new Error(
                         "the stream's new banks lie over ground changed by hand since: move it away, or remove it and draw it again",
@@ -200,6 +202,16 @@ export function planStream(area, spec, old = null) {
                 throw new Error("the stream meets other water: keep it apart (streams don't join lakes or rivers yet)");
     }
     return { anchors, writes, rest, bodies, bed };
+}
+
+/** Refuses a stream whose new bed or banks (`what`) meet its old ground that a levelled road has covered since (sample `k`),
+ *  naming the road: drawn later, it lies over the stream there. */
+function underRoad(area, k, what) {
+    const road = roadLevelAt(area, k);
+    if (road)
+        throw new Error(
+            `the stream's new ${what} under road ${road.id}'s levelled ground: move the road off its old bed first, or remove the stream and draw it again`,
+        );
 }
 
 /** The bodies holding water `level` over samples `below` (each under it): one for each 4-connected piece within a tile, held
@@ -276,8 +288,9 @@ export function releaseStreams(area) {
     let any = false;
     for (const c of area.curves) {
         if (c.featureKind !== 'stream') continue;
+        // (a levelled road drawn over the bed lies on it, as roads lie on roads: not the builder's change)
         for (const e of c.bed)
-            if (e[3] !== 0 && area.heights[e[0]] !== e[2]) {
+            if (e[3] !== 0 && area.heights[e[0]] !== e[2] && !roadLevelAt(area, e[0])) {
                 e[3] = 0;
                 any = true;
             }
