@@ -58,6 +58,9 @@ export function kernel(spacing, sigma = SOFT.sigma) {
     return { weights: Float32Array.from(k, v => v / total), reach };
 }
 
+/** How near (samples, a square) a hard edge's samples keep a sample beside a fade unfaded (soft.rs HARD_EDGE). */
+const HARD_EDGE = 1;
+
 /**
  * Smooths paint `src` (palette indices, `nx` by `ny`, rows from the south) over samples i0..i1, j0..j1 into `out` (RGBA a
  * sample): the heaviest texture, the next, and the next's share of the two times 255 (0, and the second the first, when it has
@@ -134,7 +137,8 @@ export function soften(src, nx, ny, i0, i1, j0, j1, out, k, blend = null) {
     if (!blend) return;
     // A brush's fade (soft.rs step 7): a sample whose layer gives it two textures is faded (alpha 255), and so is every sample
     // within the smoothing's reach of one, those without a layer in their own paint alone (the smoothing reads a faded sample's
-    // paint as hard paint and would spill it past the fade, where it shows by weight).
+    // paint as hard paint and would spill it past the fade, where it shows by weight); but not within a sample of a hard edge
+    // (two unfaded samples of different textures side by side), which keeps the smoothing, or it would show the grid's steps.
     const own = (i, j) => {
         if (i < 0 || j < 0 || i >= nx || j >= ny) return false;
         const s = j * nx + i,
@@ -142,6 +146,31 @@ export function soften(src, nx, ny, i0, i1, j0, j1, out, k, blend = null) {
             b = v & 255,
             w = v >>> 8;
         return w > 0 && w < 255 && b !== src[s];
+    };
+    // (an unfaded sample's one texture: its paint, or its pinned layer's; -1 faded or off the grid)
+    const hard = (i, j) => {
+        if (i < 0 || j < 0 || i >= nx || j >= ny) return -1;
+        const s = j * nx + i,
+            v = blend[s],
+            b = v & 255,
+            w = v >>> 8;
+        if (w === 0 || b === src[s]) return src[s];
+        return w === 255 ? b : -1;
+    };
+    const edge = (i, j) => {
+        const t = hard(i, j);
+        if (t < 0) return false;
+        for (let dj = -1; dj <= 1; dj++)
+            for (let di = -1; di <= 1; di++) {
+                const o = hard(i + di, j + dj);
+                if (o >= 0 && o !== t) return true;
+            }
+        return false;
+    };
+    const nearEdge = (i, j) => {
+        for (let dj = -HARD_EDGE; dj <= HARD_EDGE; dj++)
+            for (let di = -HARD_EDGE; di <= HARD_EDGE; di++) if (edge(i + di, j + dj)) return true;
+        return false;
     };
     const fw = i1 - i0 + 1,
         near = new Uint8Array(fw * (j1 - j0 + 1 + 2 * reach));
@@ -157,8 +186,9 @@ export function soften(src, nx, ny, i0, i1, j0, j1, out, k, blend = null) {
                 v = blend[s],
                 o = s * 4,
                 m = src[s];
-            let faded = 0;
+            let faded = own(i, j) ? 1 : 0;
             for (let d = 0; d <= 2 * reach && !faded; d++) faded = near[(j - j0 + d) * fw + (i - i0)];
+            if (faded && !own(i, j) && nearEdge(i, j)) faded = 0;
             out[o + 3] = faded ? 255 : 0;
             if (v < 256) {
                 if (faded) {
