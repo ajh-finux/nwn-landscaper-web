@@ -3,17 +3,18 @@
 // SPDX-License-Identifier: MIT
 
 // The Draw tool's streams: a bed cut into the ground along a curve, dry or holding water at one level. Ported from ajh-finux's
-// spline work (authoring-generation.js), re-expressed for the `curve` command (commands.js): planned on a copy of the heights
-// first, so a stream that can't be made changes nothing.
+// spline work (authoring-generation.js), re-expressed for the `curve` command (commands.js), which cuts it in the stack of
+// curves' heights (stack.js): over the ground beneath it, under the roads drawn over it since.
 //
 // The bed is parabolic across: `depth` at the curve, nothing at the banks, `width` apart. A dry bed is cut that far below the
 // ground at each sample; a stream with a `level` is cut that far below the level, as a canal is, and filled to it. Either way
 // the ground only goes down. Above its water, a wet stream's banks slope up to the ground (BANK_SLOPE) beyond its width
-// rather than standing as walls the height of the cut. The water is the area's own bodies (Area.flood), each held to a rectangle within one tile, so it
-// can't run outside the bed. A stream that would spill, reach the area's edge with water, cross another stream or a chasm, or
-// change other water is refused, not guessed at: no flow downhill, junctions or water between areas.
+// rather than standing as walls the height of the cut. The water is the area's own bodies (Area.flood), each held to a rectangle
+// within one tile, so it can't run outside the bed; a road levelled across it above the water stops it as a bank does, and one
+// below it is a ford, under water within the bed. A stream that would spill, reach the area's edge with water, cross another
+// stream or a chasm, or change other water is refused, not guessed at: no flow downhill, junctions or water between areas.
 //
-// A stream owns the samples it cut: each of its `bed` is [sample, height before, height it cut to], and a fourth 0 once the
+// A stream owns the samples it cut: each of its `bed` is [sample, height beneath it, height it cut to], and a fourth 0 once the
 // builder changed that sample's height (releaseStreams). Changing or removing a stream puts back the heights it still owns and
 // takes its water away; a sample the builder changed stays as they left it, and a new bed over one is refused.
 //
@@ -34,13 +35,13 @@ export const STREAM_SAMPLES_MAX = 12000;
 export const STREAM_BODIES_MAX = 128;
 /** Samples a side of the rectangle a stream's body of water is held to: a tile's. (A function: area.js imports this file.) */
 const patch = () => Math.round(TILE / SPACING);
-/** The most work (samples times segments' reach) finding a footprint, and (bodies times samples) checking the area's water. */
 /** The most a stream with water cuts below the ground, past its depth (m). */
 const CUT_BELOW_MAX = 10;
 /** How steep a wet stream's banks rise from its water to the ground beside it: metres up a metre out (45 degrees). */
 export const BANK_SLOPE = 1;
+/** The most work (samples times segments' reach) finding a footprint, and (bodies times samples) checking the area's water. */
 const FOOTPRINT_WORK_MAX = 4e6;
-const FLOOD_WORK_MAX = 64e6;
+export const FLOOD_WORK_MAX = 64e6;
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -84,134 +85,123 @@ export function streamFootprint(area, path, width) {
     return new Map([...dist].sort((a, b) => a[0] - b[0]));
 }
 
-/** What taking stream `old` away writes: the heights it still owns (its cut, untouched since), sample to height before. */
-function lifted(area, old) {
-    const out = new Map();
-    for (const [k, under, owned, kept] of old?.bed ?? []) if (kept !== 0 && area.heights[k] === owned) out.set(k, under);
-    return out;
-}
-
-/**
- * The plan for stream `spec` (`{ anchors, width, depth, level? }`: with `level`, water to that level) in place of stream `old`
- * (or a new one): its `anchors`, `writes` (sample to height), `rest` (the area's other bodies of water), and the stream's
- * `bed` and the `bodies` it adds. Throws, changing nothing, when the stream can't be made.
- */
-export function planStream(area, spec, old = null) {
+/** Refuses stream `spec` (`{ anchors, width, depth, level? }`) when it can't be a stream at all, changing nothing: indoors,
+ *  too wide, narrow, deep or shallow, its level no height, or its curve no length. Returns its anchors. */
+export function checkStream(area, spec) {
     if (area.enclosed()) throw new Error('streams are cut outdoors, not in a cave or interior');
     const anchors = checkAnchors(spec.anchors);
     if (!(spec.width >= STREAM_WIDTH_MIN && spec.width <= STREAM_WIDTH_MAX))
         throw new Error(`a stream is ${STREAM_WIDTH_MIN} to ${STREAM_WIDTH_MAX} m wide`);
     if (!(spec.depth >= STREAM_DEPTH_MIN && spec.depth <= STREAM_DEPTH_MAX))
         throw new Error(`a stream is ${STREAM_DEPTH_MIN} to ${STREAM_DEPTH_MAX} m deep`);
-    const wet = spec.level != null;
-    if (wet && !(finite(spec.level) && Math.abs(spec.level) <= 1000)) throw new Error("a stream's water level is a height in metres");
-    const level = wet ? Math.fround(spec.level) : null;
-    const path = curvePath(anchors);
-    if (!(pathLength(path) > 0)) throw new Error('a stream runs between two different points');
+    if (spec.level != null && !(finite(spec.level) && Math.abs(spec.level) <= 1000))
+        throw new Error("a stream's water level is a height in metres");
+    if (!(pathLength(curvePath(anchors)) > 0)) throw new Error('a stream runs between two different points');
+    return anchors;
+}
 
-    // The ground as it would be without the old stream: its cut put back where it still owns it.
-    const shadow = Object.create(area);
-    shadow.heights = area.heights.slice();
-    const writes = lifted(area, old);
-    for (const [k, h] of writes) shadow.heights[k] = h;
-    const released = new Set((old?.bed ?? []).filter(e => e[3] === 0 || area.heights[e[0]] !== e[2]).map(e => e[0]));
-    const others = new Map();
-    for (const c of streamsOf(area)) if (c !== old) for (const [k] of c.bed) others.set(k, c.id);
+/** The most metres from its line stream `s` cuts: half its width, and with water its banks' furthest reach. */
+export const streamReach = s => s.width / 2 + (s.level != null ? (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / BANK_SLOPE : 0);
 
-    const foot = streamFootprint(area, path, spec.width);
+/**
+ * Cuts stream `s` (its `anchors`, `width`, `depth` and `level`; checkStream's) into `ground` (an area, or a copy of one: its
+ * `heights` written), over the ground as it is, and returns its `bed` ([sample, height before, height cut to], ascending).
+ * `take(k)`: whether it may cut sample `k` (else it leaves it). `released`: samples of its old bed the builder changed by hand,
+ * refused when `strict` (a stream drawn or changed), else left. `others`: the other streams' samples, sample to id. `old`: its
+ * old bed's samples, where a stream cut again (not `strict`) isn't checked again. Throws when it can't be cut.
+ */
+export function cutStream(ground, s, { take = () => true, released = new Set(), others = new Map(), old = new Set(), strict = true } = {}) {
+    const wet = s.level != null,
+        level = wet ? Math.fround(s.level) : null,
+        path = curvePath(s.anchors);
+    const foot = streamFootprint(ground, path, s.width);
     if (!foot.size) throw new Error('the stream lies outside the area');
     const bed = [];
+    /** Whether it cuts sample `k` (`what`: its bed's or its banks'), refusing one it can't. */
+    const cuts = (k, what) => {
+        if (released.has(k)) {
+            if (strict)
+                throw new Error(`the stream's new ${what} over ground changed by hand since: move it away, or remove it and draw it again`);
+            return false;
+        }
+        if (!take(k)) return false;
+        if (!strict && old.has(k)) return true;
+        if (ground.chasm?.[k]) throw new Error('the stream crosses a chasm: take it round');
+        if (others.has(k))
+            throw new Error(
+                what === 'bed lies'
+                    ? `the stream crosses stream ${others.get(k)}: end it short of the other (they don't join)`
+                    : `the stream's banks meet stream ${others.get(k)}: keep them further apart (they don't join)`,
+            );
+        return true;
+    };
     for (const [k, d] of foot) {
-        if (area.chasm?.[k]) throw new Error('the stream crosses a chasm: take it round');
-        if (others.has(k)) throw new Error(`the stream crosses stream ${others.get(k)}: end it short of the other (they don't join)`);
-        if (released.has(k)) underRoad(area, k, 'bed lies');
-        if (released.has(k))
-            throw new Error("the stream's new bed lies over ground changed by hand since: move it away, or remove it and draw it again");
-        const under = shadow.heights[k],
-            owned = Math.fround(Math.min(under, (wet ? level : under) - bedDepth(d, spec.width, spec.depth)));
+        if (!cuts(k, 'bed lies')) continue;
+        const under = ground.heights[k],
+            owned = Math.fround(Math.min(under, (wet ? level : under) - bedDepth(d, s.width, s.depth)));
         bed.push([k, under, owned]);
-        shadow.heights[k] = owned;
-        writes.set(k, owned);
+        ground.heights[k] = owned;
     }
     // A wet stream's banks: past its width, the ground over the water slopes down to it instead of standing as a wall.
-    const cut = new Set(foot.keys());
     if (wet) {
-        const r = spec.width / 2,
+        const r = s.width / 2,
             most = (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / BANK_SLOPE;
         // (as far out as the slope takes to meet the ground: a bank rising to ground that rises too reaches further)
         let reach = Math.min(most, Math.max(0, ...bed.map(e => e[1] - level)) / BANK_SLOPE),
             wide = new Map();
         for (let round = 0; reach > 0 && round < 8; round++) {
-            wide = streamFootprint(area, path, spec.width + 2 * reach);
+            wide = streamFootprint(ground, path, s.width + 2 * reach);
             let short = 0;
             for (const [k, d] of wide)
-                if (d > r + reach - SPACING) short = Math.max(short, shadow.heights[k] - (level + (d - r) * BANK_SLOPE));
+                if (d > r + reach - SPACING) short = Math.max(short, ground.heights[k] - (level + (d - r) * BANK_SLOPE));
             if (!(short > 0) || reach >= most) break;
             reach = Math.min(most, reach + short / BANK_SLOPE + SPACING);
         }
         if (reach > 0)
             for (const [k, d] of wide) {
                 if (foot.has(k)) continue;
-                const under = shadow.heights[k],
+                const under = ground.heights[k],
                     owned = Math.fround(level + (d - r) * BANK_SLOPE);
-                if (!(owned < under)) continue;
-                if (area.chasm?.[k]) throw new Error('the stream crosses a chasm: take it round');
-                if (others.has(k))
-                    throw new Error(`the stream's banks meet stream ${others.get(k)}: keep them further apart (they don't join)`);
-                if (released.has(k)) underRoad(area, k, 'banks lie');
-                if (released.has(k))
-                    throw new Error(
-                        "the stream's new banks lie over ground changed by hand since: move it away, or remove it and draw it again",
-                    );
+                if (!(owned < under) || !cuts(k, 'banks lie')) continue;
                 bed.push([k, under, owned]);
-                shadow.heights[k] = owned;
-                writes.set(k, owned);
-                cut.add(k);
+                ground.heights[k] = owned;
             }
-        bed.sort((a, b) => a[0] - b[0]);
-    }
-
-    const n = area.nx;
-    const below = new Set(wet ? bed.filter(e => e[2] < level).map(e => e[0]) : []);
-    if (wet) {
         if (bed.some(e => e[1] - e[2] > STREAM_DEPTH_MAX + CUT_BELOW_MAX))
             throw new Error("the stream's level is far below the ground: it would cut a canyon, raise it");
-        for (const k of below) {
-            const i = k % n,
-                j = (k / n) | 0;
-            if (i === 0 || j === 0 || i === n - 1 || j === area.ny - 1)
-                throw new Error("the stream's water reaches the area's edge: keep it dry there, or end it sooner");
-            for (const m of [k - 1, k + 1, k - n, k + n])
-                if (!foot.has(m) && shadow.heights[m] < level)
-                    throw new Error("the stream's water would spill out of its bed: lower its level, or keep it dry");
-        }
     }
-    const bodies = patches(area, below, level);
-    if (bodies.length > STREAM_BODIES_MAX) throw new Error('the stream needs too many pieces of water: draw it in shorter pieces');
-
-    // Other water stays as it was: none over the bed, and no body floods further or less.
-    const own = new Set(old?.water ?? []),
-        rest = area.water.filter(b => !own.has(b.id));
-    if ((rest.length + bodies.length) * area.heights.length > FLOOD_WORK_MAX)
-        throw new Error('the area has too much water to check a stream against');
-    for (const b of rest) {
-        const before = area.flood(b),
-            after = shadow.flood(b);
-        for (let k = 0; k < before.length; k++)
-            if (before[k] !== after[k] || ((before[k] || after[k]) && cut.has(k)))
-                throw new Error("the stream meets other water: keep it apart (streams don't join lakes or rivers yet)");
-    }
-    return { anchors, writes, rest, bodies, bed };
+    return bed.sort((a, b) => a[0] - b[0]);
 }
 
-/** Refuses a stream whose new bed or banks (`what`) meet its old ground that a levelled road has covered since (sample `k`),
- *  naming the road: drawn later, it lies over the stream there. */
-function underRoad(area, k, what) {
-    const road = roadLevelAt(area, k);
-    if (road)
-        throw new Error(
-            `the stream's new ${what} under road ${road.id}'s levelled ground: move the road off its old bed first, or remove the stream and draw it again`,
-        );
+/**
+ * The bodies of water stream `s` (a record: its `level` and `bed`) holds over `ground` as it is: its water over every sample of
+ * its bed and banks below its level, a road over it included (a ford); a road above it, as a bank does, stops it. None when dry.
+ * Throws when the water would reach the area's edge or run out of its bed (`roadAt(k)`: the road whose levelled ground shows at
+ * `k`, to name it).
+ */
+export function streamBodies(ground, s, roadAt = () => null) {
+    if (s.level == null) return [];
+    const n = ground.nx,
+        level = s.level,
+        keys = new Set(s.bed.map(e => e[0])),
+        below = new Set([...keys].filter(k => ground.heights[k] < level));
+    for (const k of below) {
+        const i = k % n,
+            j = (k / n) | 0;
+        if (i === 0 || j === 0 || i === n - 1 || j === ground.ny - 1)
+            throw new Error("the stream's water reaches the area's edge: keep it dry there, or end it sooner");
+        for (const m of [k - 1, k + 1, k - n, k + n]) {
+            if (keys.has(m) || !(ground.heights[m] < level)) continue;
+            const road = roadAt(m) ?? roadAt(k);
+            if (road)
+                throw new Error(
+                    `road ${road.id} lies below stream ${s.id}'s water where they meet, and the water would run out along the road: lower the water, or take the road across where the ground is higher`,
+                );
+            throw new Error("the stream's water would spill out of its bed: lower its level, or keep it dry");
+        }
+    }
+    const bodies = patches(ground, below, level);
+    if (bodies.length > STREAM_BODIES_MAX) throw new Error('the stream needs too many pieces of water: draw it in shorter pieces');
+    return bodies;
 }
 
 /** The bodies holding water `level` over samples `below` (each under it): one for each 4-connected piece within a tile, held
@@ -249,36 +239,6 @@ function patches(area, below, level) {
         out.push({ i: k % n, j: (k / n) | 0, level, bounds: [i0, j0, i1, j1] });
     }
     return out;
-}
-
-/** Makes plan `p` (planStream's): its heights written, the water replaced. Returns the bodies' ids and the rectangle of
- *  samples written. */
-export function applyStream(area, p) {
-    let rect = null;
-    for (const [k, h] of p.writes) {
-        area.heights[k] = h;
-        rect = grow(rect, k % area.nx, (k / area.nx) | 0);
-    }
-    let id = area.newWaterId();
-    const ids = [];
-    const made = p.bodies.map(b => {
-        ids.push(id);
-        return { ...b, bounds: [...b.bounds], id: id++ };
-    });
-    area.water = [...p.rest, ...made];
-    return { ids, rect };
-}
-
-/** Takes stream `old` away: the heights it still owns put back, its water gone. Returns the rectangle of samples written. */
-export function liftStream(area, old) {
-    let rect = null;
-    for (const [k, h] of lifted(area, old)) {
-        area.heights[k] = h;
-        rect = grow(rect, k % area.nx, (k / area.nx) | 0);
-    }
-    const own = new Set(old.water);
-    area.water = area.water.filter(b => !own.has(b.id));
-    return rect;
 }
 
 /** The samples of each stream whose height has changed from what the stream cut it to are the builder's now, for good (even
@@ -324,9 +284,4 @@ export function validStream(c, samples) {
         last = e[0];
     }
     return true;
-}
-
-function grow(r, i, j) {
-    if (!r) return { i0: i, i1: i, j0: j, j1: j };
-    return { i0: Math.min(r.i0, i), i1: Math.max(r.i1, i), j0: Math.min(r.j0, j), j1: Math.max(r.j1, j) };
 }

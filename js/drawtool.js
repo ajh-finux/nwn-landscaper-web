@@ -446,6 +446,8 @@ function applyStream() {
     draft = null;
     hover = null;
     ctx.view.markDirty(r.rect);
+    // (a road over it may level again past the area's edge)
+    if (r.band) ctx.view.markBand();
     if (src) ctx.view.syncPalette();
     showWater(r.wet);
     saveSoon();
@@ -462,6 +464,7 @@ function remove() {
     draft = null;
     if (stream) {
         ctx.view.markDirty(r.rect, true);
+        if (r.band) ctx.view.markBand();
         showWater(r.wet);
     } else shown(r);
     saveSoon();

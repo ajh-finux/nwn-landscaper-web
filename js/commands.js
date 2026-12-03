@@ -23,13 +23,16 @@ import {
     checkAnchors,
     fadeMax,
     paintRoad,
-    liftCurve,
     liftRoad,
+    paintKeys,
+    curvePath,
+    pathReach,
     releaseCurves,
     brushCover,
     watchCurves,
 } from './roads.js';
-import { planStream, applyStream, liftStream, releaseStreams, streamWater } from './streams.js';
+import { checkStream, releaseStreams, streamWater } from './streams.js';
+import { planStack } from './stack.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
@@ -381,7 +384,9 @@ const HANDLERS = {
     },
     /** `{ featureKind, id?, anchors: [{ x, y, in?, out? }, ...], ... }`: a Draw tool curve through `anchors` (area metres;
      *  handles `in` and `out` offsets from their anchor). With `id`, that curve (of the same kind) changed: what it still owns
-     *  put back, then made anew, on top of the others. Without, a new one with the next id.
+     *  put back, then made anew: a road on top of the others, a stream in its place, under the roads drawn over it since.
+     *  Without, a new one with the next id, on top. Its heights stack with the other curves' (stack.js): each curve over the
+     *  ground beneath it, in order.
      *  - `road` (roads.js), `{ width, texture | mix, fade?, level? }`: its ground within `width / 2` metres of the curve painted
      *    `texture`, or the `mix`'s patches, on past the area's edge into its band. `fade`: metres the paint fades in over from
      *    its edge (0 or none: hard; at most half its width). `level`: the ground under it levelled across its width, its level
@@ -397,72 +402,63 @@ const HANDLERS = {
                 old = area.curves.find(c => c.id === cmd.id);
                 if (!old || old.featureKind !== cmd.featureKind) throw new Error(`no ${cmd.featureKind} ${cmd.id}`);
             } else if (area.curves.length >= CURVES_MAX) throw new Error(`an area keeps at most ${CURVES_MAX} curves`);
-            state.old = old;
+            const id = old?.id ?? area.nextCurveId;
+            let curve;
             if (cmd.featureKind === 'stream') {
-                state.plan = planStream(area, cmd, old);
+                const anchors = checkStream(area, cmd);
                 if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, 'stream');
-            } else {
-                state.anchors = checkAnchors(cmd.anchors);
-                if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
-                    throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
-                if (cmd.mix ? !cmd.mix.textures?.length : typeof cmd.texture !== 'string') throw new Error('a road has a texture or a mix');
-                if (cmd.fade != null && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
-                    throw new Error(`a road's edge fades over 0 to ${fadeMax(cmd.width)} m (half its width)`);
-                if (cmd.level != null && typeof cmd.level !== 'boolean') throw new Error('level is true or false');
-            }
-        },
-        apply(area, cmd, state) {
-            const old = state.old,
-                id = old?.id ?? area.nextCurveId++;
-            if (cmd.featureKind === 'stream') {
-                // (its old bed paint lifted while it is still on the list, so a road over it keeps its place)
-                let paint = old ? liftCurve(area, old) : null;
-                const { ids, rect } = applyStream(area, state.plan);
-                const curve = { id, featureKind: 'stream', anchors: state.plan.anchors, width: cmd.width, depth: cmd.depth };
+                curve = { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
                 if (cmd.level != null) curve.level = Math.fround(cmd.level);
-                Object.assign(curve, { bed: state.plan.bed, water: ids });
+                Object.assign(curve, { bed: [], water: [] });
                 if (cmd.mix) curve.mix = cmd.mix;
                 else if (cmd.texture != null) curve.texture = cmd.texture;
                 if (curve.mix || curve.texture) {
                     if (cmd.fade > 0) curve.fade = cmd.fade;
                     curve.runs = [];
                 }
-                area.curves = [...area.curves.filter(c => c !== old), curve];
-                if (curve.runs) paint = union(paint, paintRoad(area, curve).rect);
-                return { rect: union(rect, paint), curve: id, wet: reflood(area, true) };
+            } else {
+                const anchors = checkAnchors(cmd.anchors);
+                if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
+                    throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
+                if (cmd.mix ? !cmd.mix.textures?.length : typeof cmd.texture !== 'string') throw new Error('a road has a texture or a mix');
+                if (cmd.fade != null && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
+                    throw new Error(`a road's edge fades over 0 to ${fadeMax(cmd.width)} m (half its width)`);
+                if (cmd.level != null && typeof cmd.level !== 'boolean') throw new Error('level is true or false');
+                curve = { id, featureKind: cmd.featureKind, anchors, width: cmd.width, runs: [] };
+                if (cmd.mix) curve.mix = cmd.mix;
+                else curve.texture = cmd.texture;
+                if (cmd.fade > 0) curve.fade = cmd.fade;
+                if (cmd.level) curve.level = true;
             }
-            let out = { rect: null, band: false, heights: false };
-            if (old) {
-                out = liftRoad(area, old);
-                area.curves = area.curves.filter(c => c.id !== old.id);
-            }
-            const curve = { id, featureKind: cmd.featureKind, anchors: state.anchors, width: cmd.width, runs: [] };
-            if (cmd.mix) curve.mix = cmd.mix;
-            else curve.texture = cmd.texture;
-            if (cmd.fade > 0) curve.fade = cmd.fade;
-            if (cmd.level) curve.level = true;
-            area.curves = [...area.curves, curve];
-            const laid = paintRoad(area, curve);
-            return roadResult(area, out, laid, { curve: id });
+            // (a stream changed keeps its place in the stack; a road changed, or any new curve, goes on top)
+            const after =
+                old && cmd.featureKind === 'stream'
+                    ? area.curves.map(c => (c === old ? curve : c))
+                    : [...area.curves.filter(c => c !== old), curve];
+            Object.assign(state, { old, id, plan: planStack(area, area.curves, after, id) });
+        },
+        apply(area, _cmd, state) {
+            if (!state.old) area.nextCurveId++;
+            return stacked(area, state, state.id);
         },
     },
-    /** `{ id }`: curve `id` taken away, what it still owns (paint and heights) put back (a stream's water gone too). */
+    /** `{ id }`: curve `id` taken away, what it still owns (paint and heights) put back (a stream's water gone too), and the
+     *  curves drawn over it laid again over the ground beneath them now. */
     curveRemove: {
-        check(area, cmd) {
-            if (!area.curves.some(c => c.id === cmd.id)) throw new Error(`no curve ${cmd.id}`);
-        },
-        apply(area, cmd) {
+        check(area, cmd, state) {
             const old = area.curves.find(c => c.id === cmd.id);
-            if (old.featureKind === 'stream') {
-                const paint = liftCurve(area, old),
-                    rect = union(liftStream(area, old), paint);
-                area.curves = area.curves.filter(c => c !== old);
-                return { rect, wet: reflood(area, true) };
-            }
-            const out = liftRoad(area, old);
-            area.curves = area.curves.filter(c => c !== old);
-            return roadResult(area, out, { rect: null, band: false, heights: false });
+            if (!old) throw new Error(`no curve ${cmd.id}`);
+            Object.assign(state, {
+                old,
+                plan: planStack(
+                    area,
+                    area.curves,
+                    area.curves.filter(c => c !== old),
+                    cmd.id,
+                ),
+            });
         },
+        apply: (area, _cmd, state) => stacked(area, state),
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */
     chasmEdge: {
@@ -687,12 +683,67 @@ function reflood(area, always = false) {
     return r;
 }
 
-/** What a road's lifting `a` and laying `b` changed, as a command returns it: `heights` the rectangle when any height did (the
- *  view redraws the shadows there, and the water floods again). */
-function roadResult(area, a, b, more = {}) {
-    const rect = union(a.rect, b.rect),
-        moved = a.heights || b.heights;
-    return { rect, band: a.band || b.band, heights: moved ? rect : null, wet: moved ? reflood(area) : null, ...more };
+/**
+ * Makes plan `state.plan` (planStack's, for curve `state.old` changed or removed): the old one's paint lifted, the curves, heights
+ * and water the plan's, and curve `id` (if any) painted. The curves drawn over the old one whose paint meets it are lifted first
+ * and laid again after, each on the samples it owned, so a soft edge blends over what is beneath it now. What it changed, as a
+ * command returns it: `heights` the rectangle when any height did (the view redraws the shadows there), and `wet` the water
+ * flooded again.
+ */
+function stacked(area, { old, plan }, id) {
+    const next = id === undefined ? null : plan.curves.find(c => c.id === id),
+        over = old ? paintedOver(area, old, next) : [];
+    let rect = null,
+        band = false;
+    for (const r of [...over].reverse()) {
+        const o = liftRoad(area, r);
+        rect = union(rect, o.rect);
+        band ||= o.band;
+        area.curves = area.curves.filter(c => c !== r);
+    }
+    const lifted = old ? liftRoad(area, old) : { rect: null, band: false };
+    const waterChanged = plan.water.length !== area.water.length || plan.water.some((b, n) => b !== area.water[n]);
+    const order = plan.curves.map(c => c.id);
+    area.curves = plan.curves.filter(c => !over.some(r => r.id === c.id));
+    if (plan.rect) area.heights.set(plan.heights);
+    if (plan.bandChanged) area.band.heights.set(plan.band);
+    area.water = plan.water;
+    const curve = next && area.curves.find(c => c.id === id),
+        laid = curve?.runs ? paintRoad(area, curve) : { rect: null, band: false };
+    for (const r of over) {
+        const keys = new Set(paintKeys(r)),
+            bandKeys = new Set(paintKeys(r, true)),
+            again = { ...plan.curves.find(c => c.id === r.id) };
+        // (in its place in the list, among the curves laid so far)
+        const by = new Map(area.curves.map(c => [c.id, c]));
+        by.set(again.id, again);
+        area.curves = order.filter(k => by.has(k)).map(k => by.get(k));
+        const o = paintRoad(area, again, { take: k => keys.has(k), takeBand: k => bandKeys.has(k) });
+        rect = union(rect, o.rect);
+        band ||= o.band;
+    }
+    const moved = !!plan.rect || plan.bandChanged;
+    rect = union(union(rect, union(lifted.rect, laid.rect)), plan.rect);
+    return {
+        rect,
+        band: band || lifted.band || laid.band || plan.bandChanged,
+        heights: moved ? rect : null,
+        wet: moved || waterChanged ? reflood(area, true) : null,
+        ...(curve && { curve: id }),
+    };
+}
+
+/** The curves drawn over curve `old` (one of area.curves) whose paint meets its own, or, for a stream changed in its place,
+ *  its new record `next`'s, in the list's order. */
+function paintedOver(area, old, next) {
+    const keys = new Set(paintKeys(old)),
+        bandKeys = new Set(paintKeys(old, true));
+    if (next?.runs && old.featureKind === 'stream')
+        for (const k of pathReach(area, curvePath(next.anchors), next.width / 2).keys) keys.add(k);
+    if (!keys.size && !bandKeys.size) return [];
+    return area.curves
+        .slice(area.curves.indexOf(old) + 1)
+        .filter(c => paintKeys(c).some(k => keys.has(k)) || paintKeys(c, true).some(k => bandKeys.has(k)));
 }
 
 /** Rectangles `a` and `b` (either may be null) as one. */
