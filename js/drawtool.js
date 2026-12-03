@@ -8,7 +8,8 @@
 // and with `Level the ground` the ground under it levelled; a stream's bed cut (streams.js), and with Paint its bed painted so,
 // its edge soft likewise. Escape drops it. A click on the curve puts a point in it there; Backspace takes the chosen point (the
 // last one pressed) out, else the last. A saved curve, clicked, opens again to be reshaped, changed or deleted (Delete). Draw
-// works on a canvas as on an area.
+// works on a canvas as on an area. The chosen point inside a curve may start a section (sections.js): the part from it has its
+// own width, and a stream's its own depth and banks, up to the next point that starts one.
 
 import { $, say } from './dom.js';
 import { edit } from './edits.js';
@@ -25,8 +26,10 @@ import {
     ROAD_WIDTH_MAX,
     ANCHORS_MIN,
     ANCHORS_MAX,
+    curveProfile,
 } from './roads.js';
 import { STREAM_WIDTH_MIN, STREAM_DEPTH_MIN, STREAM_DEPTH_MAX } from './streams.js';
+import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
 
 /** Pixels from an anchor or handle within which a press takes hold of it. */
 const GRAB_PX = 10;
@@ -76,11 +79,13 @@ export function refreshDraw() {
     const saved = a.curves.filter(c => c.id !== draft?.id).map(c => curvePath(c.anchors));
     let d = null;
     if (draft?.anchors.length) {
-        const path = draft.anchors.length > 1 ? curvePath(draft.anchors) : [];
+        const path = draft.anchors.length > 1 ? curvePath(draft.anchors) : [],
+            anchors = sent(draft.anchors);
         d = {
             path,
-            edges: path.length ? roadEdges(path, width()) : [],
+            edges: path.length ? roadEdges(path, width(), curveProfile({ width: width(), depth: depth(), anchors })) : [],
             anchors: draft.anchors,
+            sections: anchors.filter(p => p.section),
             handles: draft.anchors.length > 1 ? draft.anchors.flatMap((_p, k) => handlePairs(k)) : [],
             hover: !drag && hover ? hover : null,
             chosen: draft.chosen != null ? draft.anchors[draft.chosen] : null,
@@ -100,7 +105,73 @@ function handlePairs(k) {
     return out;
 }
 
+/** The draft's anchors as a command takes them: a section only on a point inside the curve (one left at an end by taking out
+ *  the points past it starts nothing). */
+const sent = anchors =>
+    anchors.map((p, k) => {
+        if (!p.section || (k > 0 && k < anchors.length - 1)) return p;
+        const { section: _, ...rest } = p;
+        return rest;
+    });
+
+/** The chosen point inside the curve, whose section the panel shows: its index, or null. */
+const sectionPoint = () => {
+    const k = draft?.chosen;
+    return k != null && k > 0 && k < draft.anchors.length - 1 ? k : null;
+};
+
+/** Shows the chosen point's section in the panel: whether it starts one, and its values (the curve's own where it has none). */
+function showSection() {
+    const k = sectionPoint(),
+        stream = kind === 'stream';
+    $('drawSectionRow').hidden = k === null;
+    if (k === null) return;
+    const v = draft.anchors[k].section;
+    $('drawSection').checked = !!v;
+    $('drawSectionFields').hidden = !v;
+    $('drawSecDepthRow').hidden = !stream;
+    $('drawSecBankRow').hidden = !(stream && $('drawWet').checked);
+    if (!v || draft.shownSection === k) return;
+    // (filled in when a point is chosen, not as its fields are typed in)
+    draft.shownSection = k;
+    $('drawSecWidth').value = v.width ?? width();
+    $('drawSecDepth').value = v.depth ?? depth();
+    $('drawSecBank').value = v.bank ?? 1;
+    $('drawSecEase').value = v.ease ?? '';
+}
+
+/** The chosen point's section from the panel's fields, each kept in its range. */
+function readSection() {
+    const k = sectionPoint();
+    if (k === null) return;
+    if (!$('drawSection').checked) {
+        delete draft.anchors[k].section;
+        draft.shownSection = null;
+    } else {
+        const L = SECTION_LIMITS[kind],
+            clamp = (id, [lo, hi], or) =>
+                Math.min(hi, Math.max(lo, Number.isFinite(+$(id).value) && $(id).value !== '' ? +$(id).value : or));
+        const was = draft.anchors[k].section;
+        // (ticked: the curve's own values to start from, shown in its fields)
+        if (!was) {
+            draft.anchors[k].section = kind === 'stream' ? { width: width(), depth: depth() } : { width: width() };
+            draft.shownSection = null;
+        } else {
+            const v = { width: clamp('drawSecWidth', L.width, was.width ?? width()) };
+            if (kind === 'stream') {
+                v.depth = clamp('drawSecDepth', L.depth, was.depth ?? depth());
+                if ($('drawWet').checked) v.bank = clamp('drawSecBank', L.bank, was.bank ?? 1);
+                else if (was.bank != null) v.bank = was.bank;
+            }
+            if ($('drawSecEase').value !== '') v.ease = clamp('drawSecEase', [0, EASE_MAX], 0);
+            draft.anchors[k].section = v;
+        }
+    }
+    refreshDraw();
+}
+
 function showButtons() {
+    showSection();
     const n = draft?.anchors.length ?? 0,
         stream = kind === 'stream';
     $('drawApply').disabled = n < 2;
@@ -171,6 +242,8 @@ export function initDrawTool(c, paintSource) {
     $('drawWidth').oninput = refreshDraw;
     $('drawFade').oninput = refreshDraw;
     $('drawBed').onchange = showButtons;
+    $('drawSection').onchange = readSection;
+    for (const id of ['drawSecWidth', 'drawSecDepth', 'drawSecBank', 'drawSecEase']) $(id).oninput = readSection;
     // (Enter and Escape in the panel's own fields apply and drop too: the editor's keys pass over a field being typed in)
     $('drawBox').addEventListener('keydown', e => {
         if (!e.target.matches('input') || (e.key !== 'Enter' && e.key !== 'Escape')) return;
@@ -219,7 +292,7 @@ function groundCurveAt(a, p) {
     let best = null,
         near = Infinity;
     for (const c of a.curves) {
-        const reach = c.width / 2 + 1;
+        const reach = widest(c) / 2 + 1;
         for (const q of curvePath(c.anchors)) {
             const d = Math.hypot(q.x - p.x, q.y - p.y);
             if (d <= reach && d < near) {
@@ -385,7 +458,7 @@ function apply() {
     const cmd = {
         type: 'curve',
         featureKind: 'road',
-        anchors: draft.anchors,
+        anchors: sent(draft.anchors),
         width: width(),
         ...(src.mix ? { mix: src.mix } : { texture: src.texture }),
         ...(fade() > 0 && { fade: fade() }),
@@ -427,7 +500,7 @@ function applyStream() {
     const cmd = {
         type: 'curve',
         featureKind: 'stream',
-        anchors: draft.anchors,
+        anchors: sent(draft.anchors),
         width: roadWidth(),
         depth: depth(),
         ...(wet && { level }),
