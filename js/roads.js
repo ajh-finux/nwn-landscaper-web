@@ -431,6 +431,9 @@ export const shoulderOf = width => Math.min(8, Math.max(2, width / 2));
  *  walkable), as far as SHOULDER_MAX metres out. */
 const SHOULDER_GRADE = 0.5;
 const SHOULDER_MAX = 16;
+/** Within a stream's bed a levelled road's fill stands as a causeway instead: its faces straight at this grade (1: 45 degrees,
+ *  as a wet stream's banks, streams.js BANK_SLOPE), so the bed and its water run on to their foot. */
+const FACE_GRADE = 1;
 /** Metres along a levelled road over which its level is averaged, so it rises and falls smoothly with the ground. */
 const smoothOf = width => Math.min(40, Math.max(8, 2 * width));
 
@@ -514,9 +517,10 @@ function grids(area, curve) {
  * The heights levelled road `curve` (its `anchors`, `width` and `level`) lays over the ground as it is now (the area's, and the
  * band's past its edge): for each grid, `{ band, grid, keys, value(q, now) }`, `value` the height it makes of key `q` over
  * ground `now`. Its level along it is read from `bare` (the area's ground without the streams under it, so it crosses one
- * flat, over its bed). None for a road not levelled, or a stream (streams.js cuts its own). The stack (stack.js) lays them.
+ * flat, over its bed). `beds`: the area's samples in those streams' beds, where its sides are a causeway's faces (FACE_GRADE)
+ * rather than eased out. None for a road not levelled, or a stream (streams.js cuts its own). The stack (stack.js) lays them.
  */
-export function roadLevelPlan(area, curve, bare = area) {
+export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
     if (curve.featureKind !== 'road' || !curve.level) return [];
     const path = curvePath(curve.anchors),
         r = curve.width / 2;
@@ -527,16 +531,19 @@ export function roadLevelPlan(area, curve, bare = area) {
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G,
             near = pathReach(grid, path, r + SHOULDER_MAX, origin);
-        // Each sample's shoulder, from how far the ground there is off the road's level.
+        // Each sample's shoulder, from how far the ground there is off the road's level; in a stream's bed, a straight face.
         const idx = [],
-            reach = [];
+            reach = [],
+            face = [];
         for (let n = 0; n < near.keys.length; n++) {
             if (!keep(near.keys[n])) continue;
             const off = Math.abs(profile(near.s[n]) - G.heights.read(grid, near.keys[n])),
-                shoulder = Math.min(SHOULDER_MAX, Math.max(least, off / SHOULDER_GRADE));
-            if (near.d[n] < r + shoulder) {
+                bed = grid === area && beds.has(near.keys[n]),
+                shoulder = bed ? off / FACE_GRADE : Math.min(SHOULDER_MAX, Math.max(least, off / SHOULDER_GRADE));
+            if (near.d[n] <= r || near.d[n] < r + shoulder) {
                 idx.push(n);
                 reach.push(shoulder);
+                face.push(bed);
             }
         }
         out.push({
@@ -546,8 +553,8 @@ export function roadLevelPlan(area, curve, bare = area) {
             value: (q, now) => {
                 const n = idx[q],
                     level = profile(near.s[n]),
-                    t = Math.max(0, (near.d[n] - r) / reach[q]),
-                    w = 1 - t * t * (3 - 2 * t);
+                    t = reach[q] > 0 ? Math.max(0, (near.d[n] - r) / reach[q]) : 0,
+                    w = face[q] ? 1 - Math.min(1, t) : 1 - t * t * (3 - 2 * t);
                 return Math.fround(now + (level - now) * w);
             },
         });

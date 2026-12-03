@@ -153,6 +153,7 @@ export function planStack(area, before, after, id) {
             const parts = { area: { keys: [], under: [], own: [] }, band: { keys: [], under: [], own: [] } };
             // (its level read from the ground without the streams under it, where they show: it crosses them flat)
             let bare = ground;
+            const beds = new Set();
             for (let b = 0; b < q; b++) {
                 const s = out[b];
                 if (s.featureKind !== 'stream') continue;
@@ -160,9 +161,13 @@ export function planStack(area, before, after, id) {
                     bare = Object.create(ground);
                     bare.heights = ground.heights.slice();
                 }
-                for (const e of s.bed) if (e[3] !== 0 && bare.heights[e[0]] === e[2]) bare.heights[e[0]] = e[1];
+                for (const e of s.bed)
+                    if (e[3] !== 0 && bare.heights[e[0]] === e[2]) {
+                        bare.heights[e[0]] = e[1];
+                        beds.add(e[0]);
+                    }
             }
-            for (const p of roadLevelPlan(ground, c, bare)) {
+            for (const p of roadLevelPlan(ground, c, bare, beds)) {
                 const g = p.band ? 'band' : 'area',
                     ok = take(g),
                     o = parts[g];

@@ -87,9 +87,9 @@ test('a levelled soft road across a wet painted stream: moving either leaves the
     );
     assert.equal(grids(a), grids(ref), 'as if the road had been drawn there');
     assert.deepEqual(a.curves[0].bed, bed);
-    // (its shoulder eases into the bed beside it, so the water is the stream's over the ground it leaves, as if drawn there)
+    // (its side in the stream's banks is a short face, so the stream keeps its water as it was, as if drawn there)
     assert.deepEqual(a.water, ref.water);
-    assert.notDeepEqual(a.water, water);
+    assert.deepEqual(a.water, water);
     // Back across, then the stream moved along under it: the stream keeps its place under the road, which levels over the
     // ground as the stream now leaves it, as if the two had been drawn so.
     applyCommand(a, road(20, { id: 2 }));
