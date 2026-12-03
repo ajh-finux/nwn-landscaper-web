@@ -396,10 +396,11 @@ const HANDLERS = {
      *  put back, then made anew: a road on top of the others, a stream in its place, under the roads drawn over it since.
      *  Without, a new one with the next id, on top. Its heights stack with the other curves' (stack.js): each curve over the
      *  ground beneath it, in order.
-     *  - `road` (roads.js), `{ width, texture | mix, fade?, level? }`: its ground within `width / 2` metres of the curve painted
-     *    `texture`, or the `mix`'s patches, on past the area's edge into its band. `fade`: metres the paint fades in over from
-     *    its edge (0 or none: hard; at most half its width). `level`: the ground under it levelled across its width, its level
-     *    averaged along it, easing into the ground beside it.
+     *  - `road` (roads.js), `{ width, texture | mix, fade?, level?, ford? }`: its ground within `width / 2` metres of the curve
+     *    painted `texture`, or the `mix`'s patches, on past the area's edge into its band. `fade`: metres the paint fades in over
+     *    from its edge (0 or none: hard; at most half its width). `level`: the ground under it levelled across its width, its
+     *    level averaged along it, easing into the ground beside it. `ford` (with `level`): it dips through the streams it
+     *    crosses, under their water, instead of crossing them flat; a stream goes under the fords it crosses.
      *  - `stream` (streams.js), `{ width, depth, level?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
      *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
      *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made.
