@@ -19,6 +19,7 @@
 
 import { curvePath, pathReach, roadHeightsOf, withRoadHeights, roadLevelPlan, roadLevelAt, BAND_NEAR } from './roads.js';
 import { cutStream, streamBodies, streamReach, FLOOD_WORK_MAX } from './streams.js';
+import { widest } from './sections.js';
 
 /** The heights curve `c` owns as Maps, sample to [beneath, its own]: `{ area, band }` (a stream's: its bed, but what the builder
  *  changed by hand). */
@@ -72,7 +73,7 @@ export function planStack(area, before, after, id) {
     if (O) reach(O);
     // (a stream changed in its place cuts under the curves over it, anywhere it may reach)
     if (inPlace && levels(N))
-        for (const k of pathReach(area, curvePath(N.anchors), N.featureKind === 'stream' ? streamReach(N) : N.width / 2 + 16).keys)
+        for (const k of pathReach(area, curvePath(N.anchors), N.featureKind === 'stream' ? streamReach(N) : widest(N) / 2 + 16).keys)
             reached.area.add(k);
     const nx = area.nx,
         bx = area.band?.nx ?? 0;

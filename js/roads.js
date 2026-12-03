@@ -21,6 +21,7 @@ import { SPACING, toBase64, fromBase64 } from './area.js';
 import { mixPlan, patchShares } from './mix.js';
 import { paintPartsOver } from './blend.js';
 import { validStream } from './streams.js';
+import { checkSections, profileOf, profileReach } from './sections.js';
 
 /** The kinds of curve the Draw tool makes (a stream's are in streams.js). Lakes and design lines come later. */
 export const CURVE_KINDS = ['road', 'stream'];
@@ -54,6 +55,8 @@ export function checkAnchors(anchors) {
             if (!finite(p[h].x) || !finite(p[h].y)) throw new Error(`an anchor's ${h} handle is a point { x, y }`);
             out[h] = { x: p[h].x, y: p[h].y };
         }
+        // (a section's values are checked for the curve's kind: sections.js checkSections)
+        if (p.section != null) out.section = p.section;
         return out;
     });
 }
@@ -103,6 +106,34 @@ function piece(anchors, k) {
     return out;
 }
 
+/** Metres along the curve through `anchors` (as curvePath lays it) at each anchor. */
+export function anchorsAlong(anchors) {
+    const out = [0];
+    let s = 0,
+        last = anchors[0];
+    for (let k = 0; k + 1 < anchors.length; k++) {
+        for (const q of piece(anchors, k)) {
+            s += Math.hypot(q.x - last.x, q.y - last.y);
+            last = q;
+        }
+        out.push(s);
+    }
+    return out;
+}
+
+/** Curve `curve`'s sections along its curvePath: sections.js profileOf, or null when it has none. */
+export const curveProfile = curve => (curve.anchors.some(p => p.section) ? profileOf(curve, anchorsAlong(curve.anchors)) : null);
+
+/** Whether the anchors of saved curve `c` (of kind `kind`) are a curve's, their sections included. */
+export function validAnchors(c, kind) {
+    try {
+        checkSections(checkAnchors(c.anchors), kind);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** The curve through `anchors` as points `STEP` metres or less apart, first anchor to last. */
 export function curvePath(anchors) {
     const out = [{ x: anchors[0].x, y: anchors[0].y }];
@@ -125,12 +156,15 @@ export function nearestOnCurve(anchors, p) {
 /** The path's length in metres. */
 export const pathLength = path => path.reduce((s, p, k) => (k ? s + Math.hypot(p.x - path[k - 1].x, p.y - path[k - 1].y) : 0), 0);
 
-/** The two edges of a road `width` wide along `path` (for the view's outline): [left, right]. */
-export function roadEdges(path, width) {
-    const r = width / 2,
-        left = [],
+/** The two edges of a road `width` wide along `path` (for the view's outline): [left, right]. With `prof` (curveProfile's),
+ *  as wide as its sections are along it. */
+export function roadEdges(path, width, prof = null) {
+    const left = [],
         right = [];
+    let s = 0;
     for (let k = 0; k < path.length; k++) {
+        if (k) s += Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y);
+        const r = prof ? prof.at(s).r : width / 2;
         const a = path[Math.max(0, k - 1)],
             b = path[Math.min(path.length - 1, k + 1)];
         const len = Math.hypot(b.x - a.x, b.y - a.y) || 1,
@@ -198,6 +232,16 @@ export function pathReach(grid, path, reach, origin = 0) {
             at.push(along[c]);
         }
     return { keys, d, s: at };
+}
+
+/** The samples of `grid` within `extra` metres past the edge of curve `curve` along `path` (`prof`: curveProfile's, or null
+ *  for a curve as wide all along), as pathReach, with each one's half width there (`r`). */
+export function curveReach(grid, path, curve, prof, extra, origin = 0) {
+    if (prof) return profileReach(grid, path, prof, extra, origin);
+    const r = curve.width / 2,
+        out = pathReach(grid, path, r + extra, origin);
+    out.r = out.keys.map(() => r);
+    return out;
 }
 
 /** The samples of `area` (ascending) within `width / 2` metres of `path`: the road's footprint. */
@@ -439,16 +483,16 @@ const smoothOf = width => Math.min(40, Math.max(8, 2 * width));
 
 /** The height a levelled road keeps along `path`, as a function of metres along it: the ground across its width, averaged
  *  over smoothOf(width) along it. Read from the area (and the band past its edge) as it is now. */
-function levelProfile(area, path, width) {
-    const r = width / 2,
-        at = [0];
+function levelProfile(area, path, width, prof = null) {
+    const at = [0];
     for (let k = 1; k < path.length; k++) at.push(at[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y));
     const across = path.map((p, k) => {
         const a = path[Math.max(0, k - 1)],
             b = path[Math.min(path.length - 1, k + 1)];
         const len = Math.hypot(b.x - a.x, b.y - a.y) || 1,
             nx = -(b.y - a.y) / len,
-            ny = (b.x - a.x) / len;
+            ny = (b.x - a.x) / len,
+            r = prof ? prof.at(at[k]).r : width / 2;
         let sum = 0;
         for (const u of [-1, -0.5, 0, 0.5, 1]) sum += area.groundAt(p.x + nx * u * r, p.y + ny * u * r);
         return sum / 5;
@@ -523,14 +567,13 @@ function grids(area, curve) {
 export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
     if (curve.featureKind !== 'road' || !curve.level) return [];
     const path = curvePath(curve.anchors),
-        r = curve.width / 2;
+        prof = curveProfile(curve);
     // The ground first, read before any of it changes, so the level is the ground's and not the road's own.
-    const profile = levelProfile(bare, path, curve.width),
-        least = shoulderOf(curve.width),
+    const profile = levelProfile(bare, path, curve.width, prof),
         out = [];
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G,
-            near = pathReach(grid, path, r + SHOULDER_MAX, origin);
+            near = curveReach(grid, path, curve, prof, SHOULDER_MAX, origin);
         // Each sample's shoulder, from how far the ground there is off the road's level; in a stream's bed, a straight face.
         const idx = [],
             reach = [],
@@ -539,7 +582,8 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
             if (!keep(near.keys[n])) continue;
             const off = Math.abs(profile(near.s[n]) - G.heights.read(grid, near.keys[n])),
                 bed = grid === area && beds.has(near.keys[n]),
-                shoulder = bed ? off / FACE_GRADE : Math.min(SHOULDER_MAX, Math.max(least, off / SHOULDER_GRADE));
+                r = near.r[n],
+                shoulder = bed ? off / FACE_GRADE : Math.min(SHOULDER_MAX, Math.max(shoulderOf(2 * r), off / SHOULDER_GRADE));
             if (near.d[n] <= r || near.d[n] < r + shoulder) {
                 idx.push(n);
                 reach.push(shoulder);
@@ -553,7 +597,7 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
             value: (q, now) => {
                 const n = idx[q],
                     level = profile(near.s[n]),
-                    t = reach[q] > 0 ? Math.max(0, (near.d[n] - r) / reach[q]) : 0,
+                    t = reach[q] > 0 ? Math.max(0, (near.d[n] - near.r[n]) / reach[q]) : 0,
                     w = face[q] ? 1 - Math.min(1, t) : 1 - t * t * (3 - 2 * t);
                 return Math.fround(now + (level - now) * w);
             },
@@ -571,19 +615,21 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
  */
 export function paintRoad(area, curve, { take = () => true, takeBand = () => true, band = true } = {}) {
     const path = curvePath(curve.anchors),
-        r = curve.width / 2,
-        fade = Math.min(curve.fade ?? 0, r);
-    // What each sample takes: [[texture, share], ...]; a mix's patches blend into each other with a soft edge.
+        prof = curveProfile(curve);
+    // What each sample takes: [[texture, share], ...]; a mix's patches blend into each other where the sample's own soft
+    // edge (a section's half width may cut it short) is more than none.
     let pick;
     if (curve.mix) {
-        const plan = {
-            ...mixPlan(
+        const hard = mixPlan(
                 curve.mix,
                 curve.mix.textures.map(t => area.materialIndex(t.id)),
             ),
-            soft: fade > 0,
+            soft = { ...hard, soft: true };
+        hard.soft = false;
+        pick = (x, y, fade) => {
+            const plan = fade > 0 ? soft : hard;
+            return patchShares(plan, x, y).map(([k, s]) => [plan.indices[k], s]);
         };
-        pick = (x, y) => patchShares(plan, x, y).map(([k, s]) => [plan.indices[k], s]);
     } else {
         const m = area.materialIndex(curve.texture);
         pick = () => [[m, 1]];
@@ -592,7 +638,7 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G;
         if (grid !== area && !band) continue;
-        const foot = pathReach(grid, path, r, origin),
+        const foot = curveReach(grid, path, curve, prof, 0, origin),
             idx = [],
             ok = grid === area ? take : takeBand;
         for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n]) && ok(foot.keys[n])) idx.push(n);
@@ -606,7 +652,9 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
                     k = foot.keys[n],
                     i = k % grid.nx,
                     j = (k - i) / grid.nx;
-                const parts = pick(i * SPACING - origin, j * SPACING - origin);
+                const r = foot.r[n],
+                    fade = Math.min(curve.fade ?? 0, r),
+                    parts = pick(i * SPACING - origin, j * SPACING - origin, fade);
                 if (!(fade > 0)) return parts[0][0];
                 const [m, b] = paintPartsOver(now % 256, Math.floor(now / 256), parts, edgeWeight(foot.d[n], r, fade), !curve.mix);
                 return m + 256 * b;
@@ -777,6 +825,7 @@ export function validCurves(v, samples, bandSamples = 0) {
                 Number.isInteger(c.id) &&
                 c.id > 0 &&
                 Array.isArray(c.anchors) &&
+                (!c.anchors.some(p => p?.section != null) || validAnchors(c, 'road')) &&
                 finite(c.width) &&
                 (c.fade === undefined || finite(c.fade)) &&
                 (c.level === undefined || typeof c.level === 'boolean') &&
