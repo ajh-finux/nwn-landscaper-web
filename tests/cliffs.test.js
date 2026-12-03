@@ -1129,3 +1129,35 @@ test('a steep ridge’s low ends keep even sides: rounding its crest there steep
     for (let x = 22; x < 38; x += S) most = Math.max(most, Math.abs(h(a, x + S, y) - h(a, x, y)));
     assert.ok(most <= 0.4, `its steepest step across ${most.toFixed(2)} m with its crest ${crest.toFixed(2)} m up`);
 });
+
+test('a steep ridge’s sides start with a steep first sample over its ends too, not a low one at its foot', () => {
+    // (its ends lower it, so its foot moves out, falling between two samples of a row: one a few centimetres up the toe was a
+    // second rock sample on the ground, a lip along the foot in the game)
+    for (const x of [30, 30.3]) {
+        const a = wide();
+        applyCommand(
+            a,
+            ridge({
+                anchors: [
+                    { x, y: 20 },
+                    { x, y: 44 },
+                ],
+                falloff: 2,
+            }),
+        );
+        for (let y = 20; y <= 44; y += S) {
+            if (h(a, x, y) - 5 < 2) continue;
+            const j = Math.round(y / S);
+            for (const dir of [-1, 1]) {
+                let i = Math.round(x / S);
+                while (a.heights[j * a.nx + i + dir] - 5 > 1e-4) i += dir;
+                const first = a.heights[j * a.nx + i] - 5,
+                    next = a.heights[j * a.nx + i - dir] - 5 - first;
+                assert.ok(
+                    first >= 0.6 * next,
+                    `x ${x} y ${y}: its first sample ${first.toFixed(2)} m up, then ${next.toFixed(2)} (${dir})`,
+                );
+            }
+        }
+    }
+});

@@ -324,7 +324,10 @@ export function cliffChange(frame, c, bounds = null) {
             const r0 = sheer ? f0 : fall,
                 r = Math.min(Math.max(r0, Math.abs(H)), r0 / Math.max(wa, 1e-3) ** 0.75),
                 edge = sheer ? end : end - fall,
-                p = faceRise(edge + r - d, r);
+                into = edge + r - d,
+                // (its foot sample on the ground or a whole first sample up, never between: the foot moves out as its ends lower
+                // it, so falls between samples there, and one a few centimetres up the toe was a second rock sample on the ground)
+                p = faceRise(into < SPACING ? (into < SPACING / 2 ? 0 : SPACING) : into, r);
             // (rounded where it stands near its full height; low at its ends the sides stay even, as rounding steepened their
             // lower part past what the game's paths could walk round, 2 path warnings in the in-game scene's export)
             w = (p + (shoulder(p) - p) * ease((wa - 0.5) / 0.5)) * wa;
