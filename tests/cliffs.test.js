@@ -657,17 +657,26 @@ test('a cliff is rough by default, the same every time from its id, and its roug
                 }),
             );
         applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4, rough: undefined, ...more }));
-        return [edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.5 * 7), heights(a)];
+        return [edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.9 * 7), heights(a)];
     };
     const [rough, h1] = tops({});
     const [again, h2] = tops({});
     assert.equal(h1, h2, 'the same heights every time');
     assert.deepEqual(rough, again);
-    assert.ok(spread(rough) > 0.4 && spread(rough) < 2.6, `its face wanders ${spread(rough).toFixed(2)} m`);
+    assert.ok(spread(rough) > 0.5 && spread(rough) < 1.3, `its top edge wanders ${spread(rough).toFixed(2)} m`);
     const [other] = tops({}, 2);
     assert.notDeepEqual(other, rough, 'another cliff (another id) wanders its own way');
     const [less] = tops({ rough: 0.25 });
     assert.ok(spread(less) < spread(rough) / 2, `turned down: ${spread(less).toFixed(2)} m`);
+    // Its foot keeps to a line: walkable ground beside a wandering foot winds, and the game's paths balk at it.
+    const a = flat();
+    applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4, rough: undefined }));
+    const feet = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.1 * 7);
+    assert.ok(spread(feet) < 0.25, `its foot wanders ${spread(feet).toFixed(2)} m`);
+    // And its face is never gentler than a smooth one's (a face leaning back left walkable slivers on it).
+    const tops07 = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.9 * 7);
+    const widest = Math.max(...feet.map((f, n) => f - tops07[n]));
+    assert.ok(widest <= 0.8 * 1.75 + 0.15, `its face at most ${widest.toFixed(2)} m across between a tenth and nine tenths up`);
     const [smooth] = tops({ rough: 0 });
-    assert.ok(spread(smooth) < 0.12, `turned off: ${spread(smooth).toFixed(2)} m`);
+    assert.ok(spread(smooth) < 0.15, `turned off: ${spread(smooth).toFixed(2)} m`);
 });

@@ -91,24 +91,23 @@ function wobble(seed, total, wave, closed) {
     };
 }
 
-/** Cliff `c`'s natural irregularity along its line (`total` m): `{ shift(s), run(s), lip(s) }`, the face moved out (m), its
- *  run scaled, and its top raised as a part of its height. All 0 (and run 1) without roughness. */
+/** Cliff `c`'s natural irregularity along its line (`total` m): `{ shift(s), lip(s) }`, its top edge moved out over its face
+ *  (m, so the face is steeper there, but at least a sample across) and raised as a part of its height. Its foot stays a face's
+ *  run from its line, and its face is never gentler than faceRun: a foot wandering in and out, or a face leaning back, made the
+ *  walkable ground beside it winding for the game's paths (export checks of the in-game scene). All 0 without roughness. */
 function roughness(c, total) {
     const r = c.rough ?? ROUGH,
         H = Math.abs(c.height);
-    if (!(r > 0)) return { shift: () => 0, run: () => 1, lip: () => 0, most: 0 };
+    if (!(r > 0)) return { shift: () => 0, lip: () => 0 };
     const seed = (c.id | 0) * 7919,
         closed = !!c.closed,
         far = wobble(seed + 1, total, 8, closed),
         near = wobble(seed + 2, total, 3, closed),
-        slope = wobble(seed + 3, total, 5, closed),
         top = wobble(seed + 4, total, 4, closed),
-        amp = r * Math.min(1.2, Math.max(0.25, 0.08 * H + 0.2));
+        amp = r * Math.min(faceRun(H) - SPACING, Math.max(0.25, 0.12 * H + 0.2));
     return {
-        shift: s => amp * (0.65 * far(s) + 0.35 * near(s)),
-        run: s => 1 + 0.35 * r * slope(s),
+        shift: s => amp * (0.5 + 0.5 * (0.65 * far(s) + 0.35 * near(s))),
         lip: s => 0.04 * r * top(s),
-        most: amp,
     };
 }
 
@@ -211,11 +210,11 @@ export function cliffChange(frame, c, bounds = null) {
         ),
         // (both sides: the other side is a back too)
         frontRuns = smoothed(
-            frontGap.map(g => ((both ? (sheer || steepBack(H, fall)) && g - backEnd < EDGE_GAP : g - f0 - R.most < EDGE_GAP) ? 1 : 0)),
+            frontGap.map(g => ((both ? (sheer || steepBack(H, fall)) && g - backEnd < EDGE_GAP : g - f0 < EDGE_GAP) ? 1 : 0)),
             points,
         );
-    const far = (both ? 0 : f0 * 1.35 + R.most) + EDGE_GAP + SPACING;
-    const search = closed ? Math.max(fall, f0 * 1.35 + R.most + EDGE_GAP) + SPACING : Math.max(backEnd, far) + EDGE_GAP + fall + SPACING;
+    const far = (both ? 0 : 2 * f0) + EDGE_GAP + SPACING;
+    const search = closed ? Math.max(fall, f0) + f0 + EDGE_GAP + SPACING : Math.max(backEnd, far) + EDGE_GAP + fall + SPACING;
     const inside = closed ? outlineInside(frame, path) : null,
         strip = stripReach(frame, path, search, closed);
     const along = closed ? Infinity : Math.min(total / 2, Math.max(f0, Math.min(fall, 1.5 * Math.abs(H)))),
@@ -230,7 +229,6 @@ export function cliffChange(frame, c, bounds = null) {
     for (const [k, { d, sign, s }] of strip) {
         const g = gaps.at(s),
             shift = R.shift(s),
-            f = f0 * R.run(s),
             lip = R.lip(s);
         const wa = along > 0 ? ease(Math.min(s, total - s) / along) : 1,
             // (steep ends are faces too)
@@ -247,17 +245,17 @@ export function cliffChange(frame, c, bounds = null) {
             set(k, w * (1 + lip), atEnd || (sheer && Math.abs(d - end) <= f0 + SPACING));
             continue;
         }
+        // (in front: the whole face moved out past the area's edge where it would leave a sliver there)
         const u = inner ? d : -d,
-            // (in front: the face's top moved out to the area's edge where it would leave a sliver there)
-            front = moved(frontRuns[g], frontGap[g] - shift),
-            uf = u + shift + front;
-        const lipDepth = Math.max(2, f);
-        let wf = clamp(1 + uf / f) * (1 + lip * ease(1 - Math.max(0, uf) / lipDepth));
+            uo = u + moved(frontRuns[g], frontGap[g] + f0),
+            // (from its top edge, `shift` out from the line; its foot stays a face's run out)
+            uf = uo + shift,
+            crest = 1 + lip * ease(1 - Math.max(0, uf) / Math.max(2, f0));
+        let wf = clamp((uo + f0) / (f0 - shift)) * crest;
         if (closed) {
             // A plateau eased up from its outline, or sheer with its face outward.
-            if (!sheer) wf = ease((u + shift + front) / fall) * (1 + lip * ease(1 - Math.max(0, u + shift) / Math.max(lipDepth, fall)));
-            w = inner || uf > -f ? wf : 0;
-            set(k, w, Math.abs(u + shift) <= Math.max(fall, f) + SPACING);
+            if (!sheer) wf = ease(uf / fall) * (1 + lip * ease(1 - Math.max(0, uf) / Math.max(2, fall)));
+            set(k, wf, Math.abs(uf) <= Math.max(fall, f0) + SPACING);
             continue;
         }
         const end = top + moved(backRuns[g], Math.max(0, backGap[g] + (sheer ? 0 : fall) - top)),
