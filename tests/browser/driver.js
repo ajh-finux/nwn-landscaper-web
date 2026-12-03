@@ -7,16 +7,31 @@
 // What it works round, so each script needn't: the page's CSP refuses Playwright's waitForFunction (waitFor() polls with
 // evaluate instead); whole-page and element screenshots wait for frames that never settle over the 3D view (screenshot() asks
 // Chrome directly); a fresh engine data folder and browser profile per run, so one run's autosaved areas can't meet the next's;
-// and every click on the ground is checked to land on the view at that ground point, not on a panel or off screen.
+// and every click on the ground is checked to land on the view at that ground point, not on a panel or off screen; and a
+// command applied from here is redrawn as the tools redraw theirs (apply()).
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+
+// tests/browser.js stands in for a browser in `node --test`, and its fetch() is a fake engine: loaded with this driver, the
+// driver's "is the engine up?" never reaches the real engine and the editor seems never to start. Either order fails at once.
+const FAKE_PAGE =
+    "tests/browser.js is loaded, and its fetch() is the node tests' fake engine: the driver can't reach a real one. A browser " +
+    "run imports tests/browser/driver.js only; read the page's modules in the page itself, with ed.eval().";
+const fakePage = () => {
+    if (globalThis.landscaperFakePage) throw new Error(FAKE_PAGE);
+};
+fakePage();
+globalThis.landscaperDriver = true;
+
+/** An area's name: 1 to 9 of a-z, 0-9 and _. */
+const AREA_NAME = /^[a-z0-9_]{1,9}$/;
 
 /** This repository: the editor's files the engine serves. */
 export const WEB = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -68,6 +83,7 @@ export async function until(test, { timeout = 30000, every = 100, what = 'a cond
  * Resolves to { url, data, log, stop() }.
  */
 export async function startEngine(opts = {}) {
+    fakePage();
     const base = mkdtempSync(join(opts.tmp ?? tmpdir(), 'ls-browser-'));
     const data = join(base, 'xdg');
     mkdirSync(join(data, 'landscaper'), { recursive: true });
@@ -155,6 +171,7 @@ export async function startXvfb({ width = 1920, height = 1080 } = {}) {
  * Resolves to an Editor; call close() when done, also on failure (try/finally).
  */
 export async function openEditor(opts = {}) {
+    fakePage();
     const stops = [];
     const close = async () => {
         for (const s of stops.reverse()) await s().catch(() => {});
@@ -344,8 +361,13 @@ export class Editor {
         await this.settle();
     }
 
-    /** Opens area `name` through Open (from the engine's list) and waits until it is open. */
-    async openArea(name) {
+    /**
+     * Opens area `area` through Open (from the engine's list) and waits until it is open. `area` is an area's name, or the path
+     * of a saved area file (an area's JSON, as the engine keeps it, such as tests/fixtures/*.json): that is put into the
+     * engine's data folder first (putArea(), with `as` and `replace`).
+     */
+    async openArea(area, { as, replace } = {}) {
+        const name = AREA_NAME.test(area) ? area : this.putArea(area, { as, replace });
         await this.eval(() => document.getElementById('btnOpen').click());
         await this.waitFor(
             n =>
@@ -362,6 +384,76 @@ export class Editor {
         }, name);
         await this.waitFor(n => window.landscaper.area().name === n, { arg: name, what: `area ${name} to open`, timeout: 60000 });
         await this.settle();
+    }
+
+    /**
+     * Puts saved area file `path` into the engine's data folder (areas/<name>.json, where the engine keeps the areas it saves),
+     * as area `as` (default the name in the file). A name the engine already has fails unless `replace`. Only into an engine
+     * this driver started. Returns the name; openArea(path) puts it and opens it.
+     */
+    putArea(path, { as, replace = false } = {}) {
+        if (!this.engine)
+            throw new Error(`putArea(${path}): the engine was given (openEditor's \`engine\`), so its data folder isn't the driver's`);
+        const text = readFileSync(path, 'utf8');
+        let json;
+        try {
+            json = JSON.parse(text);
+        } catch (err) {
+            throw new Error(`putArea(${path}): not an area's JSON: ${err.message}`);
+        }
+        const name = as ?? json.name;
+        if (!AREA_NAME.test(name ?? ''))
+            throw new Error(`putArea(${path}): "${name}" isn't an area name (1 to 9 of a-z, 0-9, _): pass { as }`);
+        const dest = join(this.engine.data, 'areas', `${name}.json`);
+        if (existsSync(dest) && !replace) throw new Error(`putArea(${path}): the engine has an area ${name} already (pass replace: true)`);
+        mkdirSync(dirname(dest), { recursive: true });
+        if (name === json.name) copyFileSync(path, dest);
+        else writeFileSync(dest, JSON.stringify({ ...json, name }));
+        return name;
+    }
+
+    /**
+     * Applies edit command `cmd` (js/commands.js: `{ type: 'curve', featureKind: 'road', anchors: [{ x, y }, ...], width,
+     * texture }`...) to the open area as one undo step, the way the editor's tools do, redraws all it may have changed (the
+     * ground, the palette's textures, the water, the objects: app.js applyAll) and waits until the view draws it. Returns what
+     * the command changed (`rect`, `curve`...). `window.landscaper.edit()` applies a command too, but leaves the view as it was.
+     */
+    async apply(cmd) {
+        let r;
+        try {
+            r = await this.eval(c => {
+                if (window.landscaper.area().name === 'untitled')
+                    throw new Error('the open area is the blank "untitled" one the page starts with: newArea(name) or openArea() first');
+                const out = window.landscaper.apply(c);
+                try {
+                    return JSON.parse(JSON.stringify(out ?? null, (_, v) => (v instanceof Set ? [...v] : v)));
+                } catch {
+                    return { keys: Object.keys(out) };
+                }
+            }, cmd);
+        } catch (err) {
+            throw await this.explain(new Error(`apply(${JSON.stringify(cmd).slice(0, 200)}) failed: ${err.message}`));
+        }
+        await this.drawn();
+        return r;
+    }
+
+    /** apply(): a command drawn as the Draw tool draws its curves. */
+    draw(cmd) {
+        return this.apply(cmd);
+    }
+
+    /** Waits until the view draws the area as it is: the palette's textures built and in use (a texture new to the area draws
+     *  black until then), and the ground marked changed redrawn. */
+    async drawn({ timeout = 30000 } = {}) {
+        await this.waitFor(
+            () => {
+                const v = window.landscaper.view;
+                return (!v.library || v.paletteShown === window.landscaper.area().palette.join(',')) && !v.dirty;
+            },
+            { timeout, what: "the view to draw the area's palette and changes" },
+        );
+        await this.settle(2);
     }
 
     /** Waits for the view to draw a few more frames (after an area opens or the camera moves). */
