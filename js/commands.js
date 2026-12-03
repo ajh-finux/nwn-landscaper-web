@@ -30,16 +30,17 @@ import {
     releaseCurves,
     brushCover,
     watchCurves,
+    curveNoun,
 } from './roads.js';
 import { checkStream, releaseStreams, streamWater } from './streams.js';
 import { planStack } from './stack.js';
 import { checkSections, widest } from './sections.js';
 import { checkCliff, cliffRecord } from './cliffs.js';
-import { checkForest, drawForest, removeForest } from './forests.js';
+import { checkForest, drawForest, removeForest, forestsOwning, followTrees } from './forests.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
-import { pointsOnBase, firmUnder } from './footing.js';
+import { pointsOnBase, firmUnder, groundOf, followGround } from './footing.js';
 import { carryChange, revert } from './revert.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
@@ -411,7 +412,7 @@ const HANDLERS = {
             let old = null;
             if (cmd.id !== undefined) {
                 old = area.curves.find(c => c.id === cmd.id);
-                if (!old || old.featureKind !== cmd.featureKind) throw new Error(`no ${cmd.featureKind} ${cmd.id}`);
+                if (!old || old.featureKind !== cmd.featureKind) throw new Error(`no ${curveNoun(cmd)} ${cmd.id}`);
             } else if (area.curves.length >= CURVES_MAX) throw new Error(`an area keeps at most ${CURVES_MAX} curves`);
             const id = old?.id ?? area.nextCurveId;
             if (cmd.featureKind === 'forest-edge') {
@@ -712,10 +713,13 @@ function reflood(area, always = false) {
  * Makes plan `state.plan` (planStack's, for curve `state.old` changed or removed): the old one's paint lifted, the curves, heights
  * and water the plan's, and curve `id` (if any) painted. The curves drawn over the old one whose paint meets it are lifted first
  * and laid again after, each on the samples it owned, so a soft edge blends over what is beneath it now. What it changed, as a
- * command returns it: `heights` the rectangle when any height did (the view redraws the shadows there), and `wet` the water
- * flooded again.
+ * command returns it: `heights` the rectangle when any height did (the view redraws the shadows there), `wet` the water
+ * flooded again, and `objects` those that moved with the ground under them (footing.js followGround).
  */
 function stacked(area, { old, plan }, id) {
+    // (the objects standing on ground it moves move with it, and a forest's stay its own)
+    const under = plan.rect || plan.bandChanged ? groundOf(area) : null,
+        owning = under && forestsOwning(area);
     const next = id === undefined ? null : plan.curves.find(c => c.id === id),
         over = old ? paintedOver(area, old, next) : [];
     let rect = null,
@@ -749,12 +753,15 @@ function stacked(area, { old, plan }, id) {
     }
     const moved = !!plan.rect || plan.bandChanged;
     rect = union(union(rect, union(lifted.rect, laid.rect)), plan.rect);
+    const objects = under ? followGround(area, under) : [];
+    if (objects.length) followTrees(area, owning, objects);
     return {
         rect,
         band: band || lifted.band || laid.band || plan.bandChanged,
         heights: moved ? rect : null,
         wet: moved || waterChanged ? reflood(area, true) : null,
         ...(curve && { curve: id }),
+        ...(objects.length && { objects }),
     };
 }
 

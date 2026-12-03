@@ -28,6 +28,12 @@ import { validForest } from './forests.js';
 /** The kinds of curve the Draw tool makes (a stream's are in streams.js, a cliff's in cliffs.js, a forest edge's in forests.js).
  *  Lakes and design lines come later. */
 export const CURVE_KINDS = ['road', 'stream', 'cliff', 'forest-edge'];
+
+/** What the builder calls a curve (or a curve command) of its kind: "road", "forest edge". */
+export const curveNoun = c => (c.featureKind ?? 'road').replace('-', ' ');
+
+/** A curve as the builder knows it: its kind and number, "cliff 3". */
+export const curveName = c => `${curveNoun(c)} ${c.id}`;
 /** A curve's anchors, at least and at most. */
 export const ANCHORS_MIN = 2;
 export const ANCHORS_MAX = 64;
@@ -689,7 +695,7 @@ export const liftCurve = (area, curve) => liftRoad(area, curve).rect;
 /** The samples curve `curve` owns the paint of, ascending: the area's, or with `band` the band's. */
 export const paintKeys = (curve, band = false) => owned(curve, band ? LAYERS.bandPaint : LAYERS.paint)?.keys ?? [];
 
-/** The topmost road whose levelled ground still shows at area sample `k`, or null. */
+/** The topmost curve (a levelled road, a cliff) whose heights still show at area sample `k`, or null. */
 export function roadLevelAt(area, k) {
     let top = null;
     for (const c of area.curves) {

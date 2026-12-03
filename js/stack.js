@@ -17,7 +17,17 @@
 // water again over the ground as it now is (streams.js streamBodies): a road across it above the water stops it, below it is
 // a ford, and one it would run out along is refused.
 
-import { curvePath, pathReach, roadHeightsOf, withRoadHeights, roadLevelPlan, roadLevelAt, BAND_NEAR } from './roads.js';
+import {
+    curvePath,
+    pathReach,
+    roadHeightsOf,
+    withRoadHeights,
+    roadLevelPlan,
+    roadLevelAt,
+    curveName,
+    curveNoun,
+    BAND_NEAR,
+} from './roads.js';
 import { cutStream, streamBodies, streamReach, FLOOD_WORK_MAX } from './streams.js';
 import { widest } from './sections.js';
 import { cliffPlan } from './cliffs.js';
@@ -214,10 +224,9 @@ export function planStack(area, before, after, id) {
         try {
             bodies = streamBodies(ground, s, k => roadLevelAt(ground, k));
         } catch (e) {
-            // (the road being drawn has no number yet to the builder)
-            if (e.message.startsWith(`road ${id} `) && N?.featureKind === 'road')
-                throw new Error(`the road${e.message.slice(`road ${id}`.length)}`);
-            if (mine || e.message.startsWith('road ')) throw e;
+            // (the curve being drawn has no number yet to the builder)
+            if (e.curve && e.curve.id === id && N) throw new Error(`the ${curveNoun(N)}${e.message.slice(curveName(N).length)}`);
+            if (mine || e.curve) throw e;
             throw new Error(`stream ${s.id} couldn't keep its water then: ${e.message}`);
         }
         // (a stream drawn or changed takes new ids, as it always has; one only flooded again keeps its own)

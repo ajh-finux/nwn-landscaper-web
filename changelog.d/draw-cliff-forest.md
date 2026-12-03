@@ -10,3 +10,6 @@
 - Both work as roads and streams do: reopen, change or delete them, one undo step each, in a live session and on a canvas, and
   the AI tools have `draw_cliff`, `remove_cliff`, `draw_forest_edge` and `remove_forest_edge`. Areas saved before them open as
   they were. Ported from ajh-finux's regional terrain sections.
+- **Draw:** objects standing on the ground a road, stream or cliff changes now move up or down with it, when the curve is drawn,
+  changed or deleted (Ctrl+Z puts them back), and a forest's trees stay its own; one above the ground (on a bridge, hung on a
+  wall) stays where it is. Messages about a curve name it by its kind ("cliff 3"), not always "road".

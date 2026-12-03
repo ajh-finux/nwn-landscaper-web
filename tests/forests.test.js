@@ -233,7 +233,7 @@ test('a forest edge that can’t be made is refused and changes nothing', () => 
             },
             /3 anchors/,
         ],
-        [{ id: 4 }, /no forest-edge 4/],
+        [{ id: 4 }, /no forest edge 4/],
         [
             {
                 spacing: 0.625,

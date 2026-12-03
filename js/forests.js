@@ -98,6 +98,22 @@ function stillOwned(area, curve) {
     return mine;
 }
 
+/** The trees each forest edge of `area` still owns: a Map from its id to their ids (stillOwned), for followTrees. */
+export const forestsOwning = area =>
+    new Map(area.curves.filter(c => c.featureKind === 'forest-edge').map(c => [c.id, stillOwned(area, c)]));
+
+/** Forest edges' records of their trees moved with the ground (footing.js followGround: `moved`), each still the forest's
+ *  before (`owning`, forestsOwning's) given its new height, so it stays the forest's. */
+export function followTrees(area, owning, moved) {
+    const z = new Map(moved.map(o => [o.id, o.z]));
+    const ours = (c, t) => owning.get(c.id)?.has(t[0]) && z.has(t[0]);
+    area.curves = area.curves.map(c =>
+        c.featureKind === 'forest-edge' && c.trees.some(t => ours(c, t))
+            ? { ...c, trees: c.trees.map(t => (ours(c, t) ? [t[0], t[1], t[2], z.get(t[0]), ...t.slice(4)] : t)) }
+            : c,
+    );
+}
+
 /** Takes forest edge `curve`'s trees away, those still as it placed them (the rest are the builder's). Doesn't take it off the
  *  list. Returns the objects removed. */
 export function liftForest(area, curve) {

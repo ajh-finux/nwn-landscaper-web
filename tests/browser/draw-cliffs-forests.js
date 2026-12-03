@@ -219,6 +219,49 @@ try {
     const h2 = await L(() => window.landscaper.area().heightAt(24, 24));
     assert.equal(h1, 5);
     assert.equal(h2, h0);
+
+    // 9. A cliff raised under part of the filled forest: its trees there go up with the ground, still the forest's; Ctrl+Z.
+    const trees = () => window.landscaper.area().objects.map(o => [o.id, o.z]);
+    const z0 = new Map(await L(trees));
+    await ed.clickElement('#drawCliff');
+    await ed.setInput('#drawClosed', false);
+    await ed.setInput('#drawSide', 'left');
+    await ed.setInput('#drawWidth', 10);
+    await ed.setInput('#drawHeight', 4);
+    await ed.setInput('#drawFalloff', 0);
+    await ed.setInput('#drawFace', false);
+    for (const [x, y] of [
+        [2, 41],
+        [15, 41],
+        [28, 41],
+    ])
+        await ed.clickGround(x, y);
+    await ed.press('Enter');
+    const c3 = await ed.waitFor(() => window.landscaper.area().curves.find(c => c.featureKind === 'cliff' && !c.closed && c.height === 4), {
+        what: 'the cliff under the forest',
+    });
+    const up = await L(id => {
+        const a = window.landscaper.area(),
+            f = a.curves.find(c => c.id === id);
+        return f.trees
+            .filter(t => t[2] > 43 && t[2] < 49)
+            .map(t => [t[0], t[3], a.objects.find(o => o.id === t[0])?.z, a.groundAt(t[1], t[2])]);
+    }, f2.id);
+    assert.ok(up.length > 2, `${up.length} trees on the raised ground`);
+    for (const [id, rec, z, g] of up) {
+        assert.ok(Math.abs(z - z0.get(id) - 4) < 0.01, `tree ${id} up 4 m: ${z0.get(id)} to ${z}`);
+        assert.ok(Math.abs(z - g) < 0.01, `on the ground: ${z}, ${g}`);
+        assert.equal(rec, z, "still the forest's");
+    }
+    await ed.frameOn(15, 44, 30);
+    await ed.settle(30);
+    await shot('10-trees-on-cliff');
+    await ed.press('Control+z');
+    await ed.waitFor(id => !window.landscaper.area().curves.some(c => c.id === id), { arg: c3.id, what: 'that cliff undone' });
+    const z1 = new Map(await L(trees));
+    for (const [id] of up) assert.equal(z1.get(id), z0.get(id), `tree ${id} back down`);
+    await ed.settle(30);
+    await shot('11-trees-undo');
     await ed.frameAll({ top: false });
     await ed.settle(30);
     await shot('9-all');

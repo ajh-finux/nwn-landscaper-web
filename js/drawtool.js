@@ -638,6 +638,7 @@ function applyStream() {
     if (r.band) ctx.view.markBand();
     if (src) ctx.view.syncPalette();
     showWater(r.wet);
+    if (r.objects) ctx.view.syncObjects();
     saveSoon();
     refreshDraw();
     say(`${was != null ? `Stream ${was} cut anew` : `Stream ${r.curve} cut`}. Click it to change it again; Ctrl+Z takes it back.`);
@@ -654,6 +655,7 @@ function remove() {
         ctx.view.markDirty(r.rect, true);
         if (r.band) ctx.view.markBand();
         showWater(r.wet);
+        if (r.objects) ctx.view.syncObjects();
     } else if (was === 'forest-edge') showObjects(r);
     else shown(r);
     saveSoon();
@@ -779,4 +781,5 @@ function shown(r) {
     ctx.view.markDirty(r.rect, !!r.heights);
     if (r.band) ctx.view.markBand();
     if (r.heights && ctx.area().water.length) showWater(r.wet);
+    if (r.objects) ctx.view.syncObjects();
 }

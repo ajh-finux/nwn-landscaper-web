@@ -481,7 +481,8 @@ export const TOOLS = {
             'anchors go round an outline and its inside is raised, a plateau, rising over `falloff` metres inward from the ' +
             'outline (side and width unused). With `texture`, the ground it made steeper than 45 degrees is painted with it (a ' +
             'cliff face). With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
-            'under it, except where someone changed it since. Past the area’s edge it raises the scenery band too.',
+            'under it, except where someone changed it since. Past the area’s edge it raises the scenery band too. Objects ' +
+            'standing on the ground it changes move up or down with it.',
         input: {
             anchors: z
                 .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
