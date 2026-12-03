@@ -831,7 +831,8 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
         const m = area.materialIndex(curve.texture);
         pick = () => [[m, 1]];
     }
-    const out = { rect: null, band: false };
+    const out = { rect: null, band: false },
+        faces = causewayFaces(area, curve);
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G;
         if (grid !== area && !band) continue;
@@ -839,13 +840,22 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
             idx = [],
             ok = grid === area ? take : takeBand;
         for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n]) && ok(foot.keys[n])) idx.push(n);
+        // (its faces in a stream's bed past its width, whichever samples it painted before: they move with the stream)
+        const inFoot = new Set(foot.keys),
+            list = idx.map(n => [foot.keys[n], n]);
+        if (grid === area) for (const k of faces) if (!inFoot.has(k)) list.push([k, -1]);
+        list.sort((a, b) => a[0] - b[0]);
         const rect = layLayer(
             area,
             G.paint,
             curve,
-            idx.map(n => foot.keys[n]),
+            list.map(e => e[0]),
             (q, now) => {
-                const n = idx[q],
+                if (list[q][1] < 0) {
+                    const k = list[q][0];
+                    return pick((k % grid.nx) * SPACING, Math.floor(k / grid.nx) * SPACING, 0)[0][0];
+                }
+                const n = list[q][1],
                     k = foot.keys[n],
                     i = k % grid.nx,
                     j = (k - i) / grid.nx;
@@ -853,12 +863,38 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
                     fade = Math.min(curve.fade ?? 0, r),
                     parts = pick(i * SPACING - origin, j * SPACING - origin, fade);
                 if (!(fade > 0)) return parts[0][0];
-                const [m, b] = paintPartsOver(now % 256, Math.floor(now / 256), parts, edgeWeight(foot.d[n], r, fade), !curve.mix);
+                const w = edgeWeight(foot.d[n], r, fade),
+                    // (its soft edge over its own face fades into the face's paint, its own, not the bed's beneath)
+                    under = w < 1 && grid === area && faces.has(k) ? pick(i * SPACING - origin, j * SPACING - origin, 0)[0][0] : now;
+                const [m, b] = paintPartsOver(under % 256, Math.floor(under / 256), parts, w, !curve.mix);
                 return m + 256 * b;
             },
         );
         if (grid === area) out.rect = rect;
         else out.band = !!rect;
+    }
+    return out;
+}
+
+/**
+ * Levelled road `curve`'s faces as it lies on `area` now: the samples whose heights it owns in the bed of a stream under it,
+ * where the stream showed before (a causeway's straight faces; a ford's only over water deeper than wading, where it stands on
+ * faces too). It paints them as itself, a built embankment rather than the bed piled up. A Set, empty for any other curve.
+ */
+function causewayFaces(area, curve) {
+    const out = new Set(),
+        h = curve.featureKind === 'road' && curve.level ? owned(curve, LAYERS.heights) : null;
+    if (!h) return out;
+    const under = new Map(h.keys.map((k, n) => [k, h.under[n]]));
+    for (const s of area.curves) {
+        if (s === curve || s.id === curve.id) break;
+        if (s.featureKind !== 'stream' || !s.bed) continue;
+        for (const e of s.bed) {
+            const u = under.get(e[0]);
+            if (e[3] === 0 || u === undefined || u !== e[2]) continue;
+            if (curve.ford && !(s.level != null && u < s.level - WADE)) continue;
+            out.add(e[0]);
+        }
     }
     return out;
 }

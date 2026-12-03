@@ -157,6 +157,57 @@ test("a dry ford follows its bed's fall along the stream: no lip where the bed m
     assert.ok(lip < 0.06, `the bed runs on over the road along the stream: steepest step ${lip}`);
 });
 
+test("a causeway's faces in the bed take the road's paint, follow the stream when it moves, and give the bed's back", () => {
+    const fresh = (...cmds) => {
+        const v = valley();
+        for (const c of cmds) applyCommand(v, c);
+        return v;
+    };
+    const alone = fresh(stream()),
+        a = fresh(stream(), road({ ford: undefined })),
+        bed = new Set(a.curves[0].bed.map(e => e[0]));
+    let faces = 0;
+    for (const q of bed) {
+        // (past its width: within it, its soft edge blends over the bed as anywhere)
+        if (!(a.heights[q] > alone.heights[q] + 0.05) || Math.abs((q % a.nx) * S - 20) <= 2) continue;
+        assert.equal(a.palette[a.materials[q]], 'cobble', `sample ${q}, raised in the bed: the road's paint`);
+        faces++;
+    }
+    assert.ok(faces > 10, `faces past the road's width painted: ${faces}`);
+    // Moved under it, the faces are where the stream now is, as if drawn so; the road removed, the bed's paint is back.
+    const across = [
+        { x: 8, y: 21.5 },
+        { x: 34, y: 19 },
+    ];
+    applyCommand(a, stream({ id: 1, anchors: across }));
+    assert.equal(named(a), named(fresh(stream({ anchors: across }), road({ ford: undefined }))));
+    applyCommand(a, { type: 'curveRemove', id: 2 });
+    assert.equal(named(a), named(fresh(stream({ anchors: across }))));
+    // A ford's sides ease in a wading bed: no faces, so the bed beside it keeps its own paint.
+    const f = fresh(stream(), road());
+    assert.equal(f.textureAt(23.5, 20), 'sand');
+});
+
+test("a stream bending across a causeway keeps its water to the faces' foot on both sides (the in-game check's R2)", () => {
+    const a = valley();
+    applyCommand(
+        a,
+        stream({
+            anchors: [
+                { x: 5, y: 19 },
+                { x: 18, y: 19.5 },
+                { x: 35, y: 22 },
+            ],
+            depth: 1,
+            level: 4,
+        }),
+    );
+    applyCommand(a, road({ ford: undefined }));
+    // Every sample of its bed under its level holds water: none cut off dry beside the faces.
+    for (const [q] of a.curves[0].bed)
+        if (a.heights[q] < Math.fround(4) - 0.01) assert.equal(a.surfaceLevel[q], Math.fround(4), `sample ${q} under the level, wet`);
+});
+
 test('a ford over a pool deeper than wading fills it to wading depth under the road only', () => {
     const pool = stream({
         anchors: [
