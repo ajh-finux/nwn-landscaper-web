@@ -80,6 +80,8 @@ export function applyCommand(area, cmd, env = {}) {
 export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
     const h = handler(cmd);
     const run = { cmd: copy(cmd), state: {}, env, before: null };
+    // (from the area as its save reads back, as every editor of a live session holds it: Area.asSaved)
+    area.asSaved();
     // (a command that can be refused is checked first, so a refused one takes no undo step and leaves Redo as it was)
     h.check?.(area, run.cmd, run.state);
     if (defer) {
@@ -122,6 +124,7 @@ export function endCommand(area, run) {
     const out = handler(run.cmd).end?.(area, run.cmd, run.state) ?? {};
     // A height changed by any other edit is the builder's: a stream no longer owns it (streams.js).
     if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area);
+    area.asSaved();
     if (run.before) area.beginStroke(run.before);
     return out;
 }

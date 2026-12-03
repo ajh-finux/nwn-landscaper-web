@@ -1017,13 +1017,33 @@ export class Area {
             // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
             if (band?.legacy && band.same(Band.extruded(area), area)) band = null;
             if (band?.legacy) {
+                // (to the centimetre first, as the fill is)
+                band.asSaved(area);
                 const fill = Band.fill(area);
                 if (band.same(fill, area)) band = fill;
             }
             area.band = band ?? Band.fill(area);
         }
+        // (an older save's objects, or a band saved whole, as a save now keeps them)
+        area.asSaved();
         area.floodWater();
         return area;
+    }
+
+    /** Brings what a save rounds or leaves out to what reading the save back gives (toJSON, fromJSON): the band's heights to
+     *  the centimetre, objects' points to the millimetre with their default fields, and no second texture without a weight.
+     *  Commands do this at their start and end (commands.js), so an editor that opened a save and one that made it hold the
+     *  same area and every command gives both the same. Returns the area. */
+    asSaved() {
+        this.band?.asSaved(this);
+        for (const o of this.objects) {
+            for (const [f, per] of Object.entries(OBJECT_STEPS)) if (Number.isFinite(o[f])) o[f] = Math.round(o[f] * per) / per || 0;
+            for (const [f, v] of Object.entries(OBJECT_DEFAULTS)) if (!(f in o)) o[f] = v;
+        }
+        const bl = this.blend,
+            n = this.palette.length;
+        for (let k = 0; k < bl.length; k++) if (bl[k] && (bl[k] < 256 || (bl[k] & 255) >= n)) bl[k] = 0;
+        return this;
     }
 }
 
