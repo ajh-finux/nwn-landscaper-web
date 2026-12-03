@@ -147,6 +147,69 @@ test("the water over a ford keeps the stream's own outline, and the bed beside i
     assert.ok(steep < 0.6, `no face beside it in the bed: ${steep}`);
 });
 
+test('the ground a ford keeps above the water stands clear of it, not level with it, so its edge runs on across the road', () => {
+    // Square across and slanting across: no dry ground the road lowered lies at the water's level (a film the game draws over).
+    for (const s of [
+        stream(),
+        stream({
+            anchors: [
+                { x: 5, y: 21.5 },
+                { x: 35, y: 18.5 },
+            ],
+        }),
+    ]) {
+        const alone = valley();
+        applyCommand(alone, s);
+        const a = valley();
+        applyCommand(a, s);
+        applyCommand(a, road());
+        let flat = 0;
+        for (let q = 0; q < a.heights.length; q++)
+            if (!(a.surfaceLevel[q] >= 0) && a.heights[q] < alone.heights[q] && a.heights[q] - 4 < 0.02) flat++;
+        assert.equal(flat, 0, `dry samples lowered to the water's level: ${flat}`);
+    }
+});
+
+test("a stream slanting across a ford: its water's edge runs on across the road, as the stream's own, with no step at it", () => {
+    // Where the water's edge crosses each column x of samples (interpolated), coming from `from` towards `to` (y).
+    const edge = (a, x, from, to) => {
+        const i = Math.round(x / S),
+            step = from < to ? 1 : -1;
+        for (let j = Math.round(from / S); j !== Math.round(to / S); j += step) {
+            const h0 = a.heights[j * a.nx + i],
+                h1 = a.heights[(j + step) * a.nx + i];
+            if (h0 >= 4 && h1 < 4) return (j + (step * (h0 - 4)) / (h0 - h1)) * S;
+        }
+        return Number.NaN;
+    };
+    for (const depth of [0.6, 1]) {
+        const s = stream({
+            anchors: [
+                { x: 5, y: 21.5 },
+                { x: 35, y: 18.5 },
+            ],
+            depth,
+        });
+        const alone = valley();
+        applyCommand(alone, s);
+        const a = valley();
+        applyCommand(a, s);
+        applyCommand(a, road());
+        for (const [from, to] of [
+            [14, 20],
+            [26, 20],
+        ]) {
+            let prev = null;
+            for (let x = 15; x <= 25; x += S) {
+                const at = edge(a, x, from, to);
+                assert.ok(Math.abs(at - edge(alone, x, from, to)) < 0.3, `x ${x}: the edge at ${at}, the stream's own near`);
+                if (prev !== null) assert.ok(Math.abs(at - prev) < 0.3, `x ${x}: a step of ${Math.abs(at - prev)} from the last column`);
+                prev = at;
+            }
+        }
+    }
+});
+
 test("a dry ford follows its bed's fall along the stream: no lip where the bed meets it", () => {
     const a = valley();
     applyCommand(a, stream({ level: undefined, depth: 1.5 }));

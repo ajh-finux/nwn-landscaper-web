@@ -492,6 +492,9 @@ const smoothOf = width => Math.min(40, Math.max(8, 2 * width));
 /** A ford's road lies this far under a wet stream's water (or on its bed, where that is shallower): wading depth, under the 0.5 m
  *  the exporter still walks (the engine's cut.rs SHALLOW). */
 export const FORD_WATER = 0.3;
+/** How far over the water a ford keeps ground the water didn't cover (at most as high as it was), and how shallow the water
+ *  over ground it leaves as it was: its shore stays the stream's, one the game draws. */
+const FORD_SHORE = 0.1;
 /** The deepest water a ford's sides ease into rather than stand in on faces: what the exporter still walks. */
 const WADE = 0.5;
 /** A ford's ramps: metres along the road for each metre it dips (1 in 4, about 14 degrees). */
@@ -791,9 +794,13 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map()) {
                     w = face[q] ? 1 - Math.min(1, t) : 1 - t * t * (3 - 2 * t);
                 const v = now + (level - now) * w,
                     // (ground the water didn't cover stays above it, the banks the ford cuts through too: the water keeps to the
-                    // stream's own outline, and can't run out along the road)
+                    // stream's own outline, and can't run out along the road; clear of its surface, up to FORD_SHORE, so the
+                    // game draws no film of water over it; and ground it covered less deep than that isn't dug into either, so
+                    // its edge runs on across the road where the stream's own was, not a step out where one sample deepened)
                     water = ford ? ford.water(near.s[n]) : null;
-                return Math.fround(water != null && !(now < water) ? Math.max(v, water) : v);
+                if (water == null) return Math.fround(v);
+                if (!(now < water)) return Math.fround(Math.max(v, Math.min(now, water + FORD_SHORE)));
+                return Math.fround(now > water - FORD_WATER ? Math.max(v, now) : v);
             },
             ...(ford && { ford: new Set(idx.filter(n => dips(near.s[n])).map(n => near.keys[n])) }),
         });
