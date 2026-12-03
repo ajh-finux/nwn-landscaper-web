@@ -792,6 +792,8 @@ export class View {
         const old = this.uniforms.uTex.value;
         this.uniforms.uTex.value = tex;
         old.dispose();
+        // (the palette the view draws with now, for tests/browser/driver.js to wait on: paletteKey is set before it is built)
+        this.paletteShown = key;
         if (!this.textured) {
             this.textured = true;
             this.uniforms.uTextured.value = true;

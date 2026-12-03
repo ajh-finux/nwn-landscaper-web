@@ -59,6 +59,23 @@ function union(a, b) {
     return { i0: Math.min(a.i0, b.i0), i1: Math.max(a.i1, b.i1), j0: Math.min(a.j0, b.j0), j1: Math.max(a.j1, b.j1) };
 }
 
+/** What to redraw of area `a` (`{ rect, heights, entrances, shadow }`, as undo's lastChange): `change` grown by `out`, what
+ *  command `cmd` changed. */
+export function redrawOf(a, change, out, cmd) {
+    const c = change ?? { rect: null, heights: null, entrances: [], shadow: true };
+    const all = { i0: 0, i1: a.nx - 1, j0: 0, j1: a.ny - 1 };
+    const everything =
+        cmd.type === 'heights' ||
+        (cmd.type === 'set' && cmd.changes.some(x => x.path[0] === 'clearance')) ||
+        (cmd.type === 'revert' && !!cmd.fields?.clearance) ||
+        cmd.type === 'descent';
+    const r = everything ? all : union(union(out?.rect ?? null, out?.wet ?? null), out?.heights ?? null);
+    c.rect = union(c.rect, r);
+    c.heights = union(c.heights, r);
+    c.entrances = [...new Set([...c.entrances, ...a.entrances, ...(out?.entrances ?? [])])];
+    return c;
+}
+
 /**
  * The live session of one area, in one editor. `hooks`:
  * - `transport`: shareTransport()'s, or the tests' fake;
@@ -432,7 +449,7 @@ export class Share {
         const was = counters(a);
         const run = startCommand(a, { type: 'revert', ...(undo ? entry.change : flip(entry.change)) });
         const out = { ...run.result, ...endCommand(a, run) };
-        a.lastChange = this.grow(null, out, run.cmd);
+        a.lastChange = redrawOf(this.area, null, out, run.cmd);
         this.pending.push({ op: newOp(), cmd: run.cmd, run, was, undo: { entry, undo } });
         this.relog();
         this.send();
@@ -488,7 +505,7 @@ export class Share {
         let change = this.rollback(0);
         const run = startCommand(a, e.cmd);
         const out = { ...run.result, ...endCommand(a, run) };
-        change = this.grow(change, out, e.cmd);
+        change = redrawOf(this.area, change, out, e.cmd);
         this.confirmed(e, run.cmd);
         return this.reapply(0, change);
     }
@@ -528,10 +545,10 @@ export class Share {
             const p = this.pending[k];
             if (takesStep(p.cmd)) {
                 a.undo();
-                change = this.grow(change, a.lastChange, p.cmd);
+                change = redrawOf(this.area, change, a.lastChange, p.cmd);
             } else {
                 revertSet(a, p.run);
-                change = this.grow(change, null, p.cmd);
+                change = redrawOf(this.area, change, null, p.cmd);
             }
             setCounters(a, p.was);
         }
@@ -546,27 +563,10 @@ export class Share {
             const p = this.pending[k];
             p.was = counters(a);
             p.run = startCommand(a, p.cmd);
-            change = this.grow(change, { ...p.run.result, ...endCommand(a, p.run) }, p.cmd);
+            change = redrawOf(this.area, change, { ...p.run.result, ...endCommand(a, p.run) }, p.cmd);
             if (!p.undo) p.change = changeOf(a, p.run);
         }
         return change;
-    }
-
-    /** `change` grown by `out` (what a command or an undo changed) for command `cmd`. */
-    grow(change, out, cmd) {
-        const a = this.area;
-        const c = change ?? { rect: null, heights: null, entrances: [], shadow: true };
-        const all = { i0: 0, i1: a.nx - 1, j0: 0, j1: a.ny - 1 };
-        const everything =
-            cmd.type === 'heights' ||
-            (cmd.type === 'set' && cmd.changes.some(x => x.path[0] === 'clearance')) ||
-            (cmd.type === 'revert' && !!cmd.fields?.clearance) ||
-            cmd.type === 'descent';
-        const r = everything ? all : union(union(out?.rect ?? null, out?.wet ?? null), out?.heights ?? null);
-        c.rect = union(c.rect, r);
-        c.heights = union(c.heights, r);
-        c.entrances = [...new Set([...c.entrances, ...a.entrances, ...(out?.entrances ?? [])])];
-        return c;
     }
 
     relog() {

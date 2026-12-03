@@ -12,6 +12,13 @@ import { clearIdb, idb } from './idb.js';
 
 export { idb };
 
+// (this file's fetch() is a fake engine: with tests/browser/driver.js loaded, its real one would never be reached)
+if (globalThis.landscaperDriver)
+    throw new Error(
+        'tests/browser.js is for `node --test`, and its fetch() is a fake engine: a run with tests/browser/driver.js must not load it.',
+    );
+globalThis.landscaperFakePage = true;
+
 const STUBS = ['live.js', 'ask.js'];
 
 /** Swaps the page's modules `names` (`things.js`) for the stubs of those names in `stubs/`, for the modules loaded after. */

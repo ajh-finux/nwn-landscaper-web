@@ -20,6 +20,14 @@ It works round what each first attempt ran into:
   `frameOn(x, y, size)` or `frameAll()`. Clicks and drags go through the mouse at that point; they don't wait for the view to
   settle.
 - **Keys:** `press()` takes the focus off a text box first, as the editor passes over keys typed into one.
+- **Commands from the script:** `window.landscaper.edit(cmd)` changes the area but not the view: a road applied so isn't drawn,
+  and its texture, new to the area, draws black once something else redraws the ground. `apply(cmd)` (or `draw(cmd)`)
+  applies it as the tools do and redraws all of it (the ground, the textures, the water, the objects), then waits until the
+  view shows it.
+- **Saved area files:** `openArea(path)` puts a file into the engine's data folder and opens it; no script of your own.
+- **No `tests/browser.js`:** it stands in for a browser in `node --test`, and its `fetch()` is a fake engine, so with it loaded
+  the driver never reaches its engine and the editor seems never to start. Loading both fails at once, saying so. Read the
+  page's modules in the page instead, with `eval()`.
 
 ## You need
 
@@ -45,6 +53,14 @@ node tests/browser/draw-example.js /some/dir  # or there
 The example makes a 6 by 6 tile area, draws a road and a stream with the Draw tool, checks both are in the area's data, and
 writes five screenshots. It exits 1 on a failure, with `failed.png` beside the others. Look at the screenshots: a passing run
 only says the data is right.
+
+```sh
+node tests/browser/apply-example.js           # apply-*.png in tests/browser/out/
+```
+
+`apply-example.js` applies a road from the script with a texture new to the area and checks it is drawn in that texture, not
+black (the view's textures, and the pixels on the road and beside it), takes it back with undo, and opens
+`tests/fixtures/draw-before-cliffs.json` from the file, under its own name and another.
 
 ## Use
 
@@ -74,12 +90,20 @@ string; `?debug` is always on, as `window.landscaper` needs it), `headed` (show 
 The `Editor` it returns:
 
 - **Areas:** `newArea(name, { tiles, tilesY, start, base, replace })` through New area; `openArea(name)` through Open;
-  `reload()` reloads the page once the open area is saved. A name is 1 to 9 of `a-z`, `0-9` and `_`. A taken name fails
+  `openArea(path, { as, replace })` puts saved area file `path` (an area's JSON, such as `tests/fixtures/*.json`) into the
+  engine's data folder as area `as` (default the name in it) and opens it (`putArea()` only puts it); `reload()` reloads the
+  page once the open area is saved. A name is 1 to 9 of `a-z`, `0-9` and `_`. A taken name fails
   unless `replace: true`. Clicks on the blank `untitled` area the page opens with are refused: a change to it is saved as
   `untitled`, and the next blank one then asks "Another untitled" and stops.
+- **Commands:** `apply(cmd)` applies edit command `cmd` (`js/commands.js`) to the open area as one undo step, as the tools
+  do, redraws all it may have changed and waits until the view shows it; it returns what the command changed (`rect`, a
+  curve's id in `curve`...). `draw(cmd)` is the same. A road:
+  `apply({ type: 'curve', featureKind: 'road', anchors: [{ x: 4, y: 20 }, { x: 36, y: 20 }], width: 6, texture: 'floorCobble' })`
+  (the texture ids: `eval(() => [...window.landscaper.view.library.byId.keys()])`). `{ type: 'undo' }` works too.
 - **Waiting:** `waitFor(f, { arg, timeout, what })` polls `f(arg)` in the page until it is truthy and returns it;
-  `settle(frames)` waits for the view to draw; `saved()` waits until the engine has the area's last change
-  (`window.landscaper.unsaved()`, the one line the page has for this driver).
+  `settle(frames)` waits for the view to draw; `drawn()` waits until the view draws the area as it is (its textures built,
+  its changes redrawn); `saved()` waits until the engine has the area's last change
+  (`window.landscaper.unsaved()`).
 - **The camera:** `frameOn(x, y, size, { top })`, `frameAll({ top })` (`top` looks straight down).
 - **Pointer and keys:** `screenPoint(x, y)`, `clickGround(x, y, { button, modifiers })`, `dragGround(points, { steps })`,
   `press(key)` with Playwright's key names (`'Enter'`, `'Control+z'`).

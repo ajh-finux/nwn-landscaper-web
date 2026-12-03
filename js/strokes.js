@@ -246,6 +246,8 @@ export function initStrokes(c) {
             // The open area's edits (edits.js): its log, one more applied, and the log replayed onto the area as it was opened.
             edits: editLog,
             edit: cmd => edit(ctx.area(), cmd),
+            // One applied as a tool does, with all it changed redrawn (app.js applyAll); edit() above leaves the view as it was.
+            apply: cmd => ctx.apply(cmd),
             replay: replayEdits,
             // Whether the open area has a change the engine hasn't answered yet (tests/browser/driver.js waits on it).
             unsaved: () => unsaved(ctx.area()),

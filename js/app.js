@@ -95,6 +95,7 @@ import { initExport } from './export.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
 import { edit, editsFor } from './edits.js';
 import { initShare, joinIfLive, share } from './shareui.js';
+import { redrawOf } from './share.js';
 
 /** An icon from icons.js: fixed SVG markup, written in this repository (no data reaches it). */
 function setIcon(e, name) {
@@ -635,6 +636,7 @@ initStrokes({
     strengthIn,
     softnessIn,
     lightPair,
+    apply: applyAll,
 });
 initLightTool({ ...editor, night: skyShowsNight, saveSoon: () => saveSoon(), say });
 
@@ -882,6 +884,18 @@ function refreshAll() {
     showMissing();
     saveSoon();
 }
+
+/** `cmd` applied as one edit, as a tool applies its own, and all it may have changed redrawn as after undo or a live session's
+ *  commands: the ground, the palette, the water, the objects (?debug's window.landscaper.apply, for tests/browser/driver.js). */
+function applyAll(cmd) {
+    if (!area || locked()) throw new Error('the area is read-only here');
+    const out = edit(area, cmd);
+    // (undo and redo keep their own lastChange)
+    if (cmd.type !== 'undo' && cmd.type !== 'redo') area.lastChange = redrawOf(area, null, out, cmd);
+    refreshAll();
+    return out;
+}
+
 initMissing({ ...editor, library, refresh: refreshAll, reload: libraryChanged });
 initShare({
     area: () => area,
