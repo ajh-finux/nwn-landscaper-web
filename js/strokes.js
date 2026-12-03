@@ -16,7 +16,7 @@ import { waterDown, waterDrag, showWater } from './water.js';
 import { entranceDown } from './entrancetool.js';
 import { live } from './live.js';
 import { showLightTool } from './lighttool.js';
-import { saveSoon } from './save.js';
+import { saveSoon, unsaved } from './save.js';
 import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
 import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
@@ -247,6 +247,8 @@ export function initStrokes(c) {
             edits: editLog,
             edit: cmd => edit(ctx.area(), cmd),
             replay: replayEdits,
+            // Whether the open area has a change the engine hasn't answered yet (tests/browser/driver.js waits on it).
+            unsaved: () => unsaved(ctx.area()),
         };
 
     canvas = ctx.view.renderer.domElement;

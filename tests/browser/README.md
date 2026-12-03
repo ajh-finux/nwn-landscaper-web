@@ -1,0 +1,95 @@
+# Browser driver
+
+`driver.js` drives the editor in headless Chromium against a real engine, for a check by hand or by an agent: start an engine,
+open the editor, make an area, click and drag on the ground, press keys, take screenshots and read the area back. It is a test
+helper: the release packs `index.html`, `css/`, `js/` and `vendor/` only, so none of this reaches users. `node --test` doesn't
+run it; the tests in `tests/*.test.js` need no browser.
+
+It works round what each first attempt ran into:
+
+- **No `waitForFunction`:** the page's Content Security Policy refuses the `eval` it uses. `waitFor()` polls with
+  `page.evaluate` instead, and `eval()` takes a function, never a string.
+- **Screenshots of the 3D view:** Playwright's screenshots wait for steady frames, which the view never gives, so they stall.
+  `screenshot()` asks Chrome for the picture directly (`Page.captureScreenshot`).
+- **Software GL:** Chromium runs on its own Xvfb display with Mesa's OpenGL (WebGL2 on llvmpipe, about 3 times faster than
+  SwiftShader), or headless with SwiftShader where Xvfb isn't installed.
+- **One run can't meet another's areas:** each run starts its own engine on a free port with a throwaway data folder (the
+  engine autosaves areas there) and a fresh browser profile, and deletes both at the end.
+- **Clicks that land where they should:** `screenPoint(x, y)` turns area metres into a page point and fails loudly when that
+  point is off the view, under a panel or dialog, or picks other ground (a hill in front). Frame the camera first:
+  `frameOn(x, y, size)` or `frameAll()`. Clicks and drags go through the mouse at that point; they don't wait for the view to
+  settle.
+- **Keys:** `press()` takes the focus off a text box first, as the editor passes over keys typed into one.
+
+## You need
+
+- Node 24.
+- `playwright-core` 1.49 and its Chromium 1148. The agent machines have both (`~/.local/lib/node_modules/playwright-core` and
+  `~/.cache/ms-playwright`). Elsewhere: `npm i -g playwright-core@1.49.1 && npx playwright-core install chromium`, or set
+  `PLAYWRIGHT_CORE` to its folder.
+- The engine, `landscaper`, on `PATH` or named by `LANDSCAPER_BIN`. Without one, build it from
+  [nwn-landscaper](https://github.com/plenarius/nwn-landscaper): `cargo build --release -p landscaper`, then
+  `LANDSCAPER_BIN=<checkout>/target/release/landscaper`. On xora, ilsare and the MacBook a nightly `landscaper` is on `PATH`; a
+  burst server has none, so build it there (1 minute on a burst server with the shared compiler cache).
+- The game, for the game's textures and models: `LAYO_GAME`, then `NWN_ROOT` (`/srv/layonara-forge/game` on the agent
+  machines). Without one the engine runs on its built-in fallbacks, which is enough for sculpting and drawing.
+- `Xvfb` for the faster software GL (`apt install xvfb`). Without it the driver runs Chromium headless on SwiftShader.
+
+## Run
+
+```sh
+node tests/browser/draw-example.js            # screenshots in tests/browser/out/
+node tests/browser/draw-example.js /some/dir  # or there
+```
+
+The example makes a 6 by 6 tile area, draws a road and a stream with the Draw tool, checks both are in the area's data, and
+writes five screenshots. It exits 1 on a failure, with `failed.png` beside the others. Look at the screenshots: a passing run
+only says the data is right.
+
+## Use
+
+Copy `draw-example.js` and change the middle. The shape of a script:
+
+```js
+import { openEditor } from './driver.js';
+
+const ed = await openEditor(); // an engine, Xvfb and Chromium of its own
+try {
+    await ed.newArea('mytest', { tiles: 8, start: 'flat' });
+    await ed.frameOn(40, 40, 50, { top: true }); // area metres: x east, y north from the south-west corner
+    await ed.tool('raise');
+    await ed.dragGround([[30, 40], [50, 40]]);
+    console.log(await ed.eval(() => window.landscaper.area().heightAt(40, 40)));
+    await ed.screenshot('out/raised.png', { view: true });
+} finally {
+    await ed.close(); // stops Chromium, Xvfb and the engine, and deletes the data folder
+}
+```
+
+`openEditor()` options: `engine` (the address of an engine already running, used as it is: then the driver doesn't clean its
+data folder), `engineOpts` (for `startEngine()`: `bin`, `root`, `user`, `textures`, `env`, `keep` to leave the data folder for
+reading), `gl` (`'xvfb'` or `'swiftshader'`), `width` and `height` (default 1600 by 1000), `query` (more of the page's query
+string; `?debug` is always on, as `window.landscaper` needs it), `headed` (show the window on `DISPLAY`, to watch).
+
+The `Editor` it returns:
+
+- **Areas:** `newArea(name, { tiles, tilesY, start, base, replace })` through New area; `openArea(name)` through Open;
+  `reload()` reloads the page once the open area is saved. A name is 1 to 9 of `a-z`, `0-9` and `_`. A taken name fails
+  unless `replace: true`. Clicks on the blank `untitled` area the page opens with are refused: a change to it is saved as
+  `untitled`, and the next blank one then asks "Another untitled" and stops.
+- **Waiting:** `waitFor(f, { arg, timeout, what })` polls `f(arg)` in the page until it is truthy and returns it;
+  `settle(frames)` waits for the view to draw; `saved()` waits until the engine has the area's last change
+  (`window.landscaper.unsaved()`, the one line the page has for this driver).
+- **The camera:** `frameOn(x, y, size, { top })`, `frameAll({ top })` (`top` looks straight down).
+- **Pointer and keys:** `screenPoint(x, y)`, `clickGround(x, y, { button, modifiers })`, `dragGround(points, { steps })`,
+  `press(key)` with Playwright's key names (`'Enter'`, `'Control+z'`).
+- **The panels:** `tool(id)` (`'raise'`, `'paint'`, `'draw'`...: `js/tools.js`), `texture(name)` (the first texture whose
+  name starts with it), `clickElement(selector)`, `setInput(selector, value)` (a `true` or `false` ticks a checkbox).
+- **Reading:** `eval(f, arg)` runs a function in the page, where `window.landscaper` has the area (`area()`), the view, the
+  edit log and more (`js/strokes.js`, "?debug"); `area()` is the area's JSON; `status()` the status line; `question()` the
+  open question dialog, which `answer(ok)` answers; `errors` the page's errors and failed requests so far. A wait that times
+  out says what the page asks, its status line and its errors.
+- **Pictures:** `screenshot(path, { view, clip })`: the whole page, the 3D view alone, or a box.
+- **The engine:** `engine.log` (its log file) and `engine.data` (its data folder), when the driver started it.
+
+An error from a click names the area point, where on the page it fell and why it can't be clicked, and says what to frame.
