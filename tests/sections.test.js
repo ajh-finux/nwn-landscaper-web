@@ -14,7 +14,7 @@ import './browser.js';
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
 const { editsFor, edit, editLog, finishEdit, replayEdits } = await import('../js/edits.js');
-const { profileOf } = await import('../js/sections.js');
+const { profileOf, checkSections } = await import('../js/sections.js');
 const { anchorsAlong } = await import('../js/roads.js');
 
 const S = 0.625;
@@ -191,6 +191,19 @@ test('sections are refused where they are wrong, changing nothing', () => {
     assert.throws(() => applyCommand(a, at(1, 'wide')), /a section is/);
     assert.throws(() => applyCommand(a, at(1, { width: 1 }, 'stream')), /1.25 to 30/);
     assert.throws(() => applyCommand(a, at(1, { bank: 9 }, 'stream')), /bank is/);
+    // (a kind of curve without sections refuses one)
+    assert.throws(
+        () =>
+            checkSections(
+                [
+                    { x: 0, y: 0 },
+                    { x: 1, y: 0, section: {} },
+                    { x: 2, y: 0 },
+                ],
+                'cliff',
+            ),
+        /a cliff has no sections/,
+    );
     a.undoStack.length = 0;
     assert.equal(json(a), before);
 });
@@ -241,4 +254,66 @@ test('an area saved before sections opens unchanged and its roads and streams ch
     assert.equal(json(a), JSON.stringify(f.area), 'opened unchanged');
     for (const c of f.after) applyCommand(a, c);
     assert.equal(createHash('sha256').update(json(a)).digest('hex'), f.hash, 'redrawn as before');
+});
+
+test("a mix road's soft edge is each part's own: cut short by a narrow section, its patches blending there as in a road that narrow", () => {
+    const mix = {
+        textures: [
+            { id: 'sand', weight: 1 },
+            { id: 'dirt', weight: 1 },
+        ],
+        patch: 2,
+        soft: true,
+        seed: 5,
+    };
+    const line = (more = {}) => ({
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 2, y: 20 },
+            { x: 38, y: 20 },
+        ],
+        mix,
+        ...more,
+    });
+    // 12 m wide with a 4 m soft edge, but 4 m wide from x 14 to x 26: there the edge is 2 m, the most a 4 m road has.
+    const narrowed = more =>
+        line({
+            width: 12,
+            fade: 4,
+            anchors: [
+                { x: 2, y: 20 },
+                { x: 14, y: 20, section: { width: 4, ease: 0 } },
+                { x: 26, y: 20, section: {} },
+                { x: 38, y: 20 },
+            ],
+            ...more,
+        });
+    const paint = (a, x0, x1) => {
+        const out = [];
+        for (let x = x0; x <= x1; x += S) for (let y = 12; y <= 28; y += S) out.push([a.materials[k(a, x, y)], a.blend[k(a, x, y)]]);
+        return JSON.stringify(out.map(([m, b]) => [a.palette[m], b]));
+    };
+    const made = cmd => {
+        const a = flat();
+        applyCommand(a, cmd);
+        return a;
+    };
+    const a = made(narrowed()),
+        wide = made(line({ width: 12, fade: 4 })),
+        narrow = made(line({ width: 4, fade: 2 }));
+    assert.equal(paint(a, 18, 22), paint(narrow, 18, 22), 'the narrow part: as a 4 m road, 2 m soft');
+    assert.equal(paint(a, 5, 9), paint(wide, 5, 9), 'the wide part: as a 12 m road, 4 m soft');
+    assert.ok(
+        [...a.blend].some((b, n) => b > 0 && Math.abs((n % a.nx) * S - 20) < 2),
+        'the narrow part blends at its edge',
+    );
+    // With no soft edge, hard patches along all of it.
+    const h = made(narrowed({ fade: undefined })),
+        hardNarrow = made(line({ width: 4 }));
+    assert.equal(paint(h, 18, 22), paint(hardNarrow, 18, 22));
+    assert.ok(
+        [...h.blend].every(b => b === 0),
+        'nothing blended',
+    );
 });

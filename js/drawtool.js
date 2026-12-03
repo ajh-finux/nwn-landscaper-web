@@ -122,7 +122,7 @@ const sectionPoint = () => {
 
 /** Shows the chosen point's section in the panel: whether it starts one, and its values (the curve's own where it has none). */
 function showSection() {
-    const k = sectionPoint(),
+    const k = SECTION_LIMITS[kind] ? sectionPoint() : null,
         stream = kind === 'stream';
     $('drawSectionRow').hidden = k === null;
     if (k === null) return;
@@ -143,7 +143,7 @@ function showSection() {
 /** The chosen point's section from the panel's fields, each kept in its range. */
 function readSection() {
     const k = sectionPoint();
-    if (k === null) return;
+    if (k === null || !SECTION_LIMITS[kind]) return;
     if (!$('drawSection').checked) {
         delete draft.anchors[k].section;
         draft.shownSection = null;

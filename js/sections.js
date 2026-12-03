@@ -14,7 +14,8 @@
 
 import { SPACING } from './area.js';
 
-/** What a section may set, by kind of curve: [least, most]. (Widths and depths as the curve's own, roads.js and streams.js.) */
+/** What a section may set, by kind of curve: [least, most]. (Widths and depths as the curve's own, roads.js and streams.js.) A
+ *  kind not here has no sections: checkSections refuses one, and Draw doesn't offer them. */
 export const SECTION_LIMITS = {
     road: { width: [1, 30] },
     stream: { width: [1.25, 30], depth: [0.25, 10], bank: [0.25, 4] },
@@ -32,8 +33,9 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
  */
 export function checkSection(v, kind) {
     if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('a section is { width?, depth?, bank?, ease? }');
-    const limits = SECTION_LIMITS[kind] ?? SECTION_LIMITS.road,
+    const limits = SECTION_LIMITS[kind],
         out = {};
+    if (!limits) throw new Error(`a ${kind} has no sections`);
     for (const key of ['width', 'depth', 'bank']) {
         if (v[key] == null) continue;
         const range = limits[key];
