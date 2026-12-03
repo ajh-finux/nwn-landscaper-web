@@ -154,7 +154,7 @@ test('an area loaded again while the dialog is open (a live session resyncing) i
 
 test('another area opened while the dialog is open is not exported, and the status line says why', async () => {
     open = Area.create('ex', 3, 'flat');
-    const other = Area.create('ot', 3, 'flat');
+    const other = Area.create('other', 3, 'flat');
     dialog.answers.push({
         // biome-ignore lint/suspicious/noThenProperty: a thenable stands for the dialog the builder answers later
         then(done) {
