@@ -9,6 +9,7 @@
 const STEPS = {
     waiting: 'Waiting for the engine: a check or another export is running',
     preparing: 'Reading the area and planning its tiles',
+    textures: 'Building the shared textures (once after the library changes)',
     tiles: 'Building the tiles',
     hak: 'Writing the hak',
     routes: 'Checking the routes',
@@ -34,7 +35,8 @@ export function durationText(s) {
 const whole = text => text.replace(/ /g, '\u00a0');
 
 /**
- * How export progress `p` reads (the engine's `{ step, done, total, cached, threads, elapsed, estimate, left }`): `estimate`,
+ * How export progress `p` reads (the engine's `{ step, done, total, cached, threads, elapsed, estimate, left, step_for }`, or
+ * `{ step: 'waiting', waiting_on, waiting_on_for }`): `estimate`,
  * the line made when the tiles start ("About 3 min · 40 of 256 tiles already cached"), or null before; `step`, what it is
  * doing and the time left; `fraction` (0 to 1) of the time, or null while there is no estimate yet.
  */
@@ -45,8 +47,13 @@ export function exportProgressOf(p) {
         : '';
     const estimate = p.estimate != null ? `${whole(`About ${durationText(p.estimate)}`)}${cached}` : null;
     let step = STEPS[p.step] ?? p.step;
+    // (What a waiting job is behind, as the engine names it: "the path check of bay1", "an import".)
+    if (p.step === 'waiting' && p.waiting_on)
+        step = `Waiting for ${p.waiting_on} to finish (${whole(`running ${durationText(p.waiting_on_for)}`)})`;
     if (p.step === 'tiles' && p.total) step += `: ${p.done} of ${p.total}`;
     if (p.left != null && p.step !== 'done' && p.step !== 'failed') step += ` · ${whole(`about ${durationText(p.left)} left`)}`;
+    // (A step with no time left that has run a while says for how long, so a stuck one shows.)
+    else if (p.left == null && p.step_for >= 30) step += ` · ${whole(`${durationText(p.step_for)} so far`)}`;
     const fraction =
         p.step === 'done' ? 1 : p.left != null && p.elapsed != null ? Math.min(0.99, p.elapsed / Math.max(p.elapsed + p.left, 1e-9)) : null;
     return { estimate, step, fraction };

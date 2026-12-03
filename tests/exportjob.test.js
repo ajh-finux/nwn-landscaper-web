@@ -42,3 +42,16 @@ test('the bar is full once it is done, and the steps after the tiles name themse
         /^Checking the routes · about a few seconds left$/,
     );
 });
+
+test('a waiting job says what it waits behind, and a long step how long it has run', () => {
+    assert.equal(
+        plain(exportProgressOf({ step: 'waiting', waiting_on: 'the path check of bay1', waiting_on_for: 42 }).step),
+        'Waiting for the path check of bay1 to finish (running 40 s)',
+    );
+    assert.match(exportProgressOf({ step: 'waiting' }).step, /^Waiting for the engine/);
+    assert.equal(
+        plain(exportProgressOf({ step: 'textures', elapsed: 50, step_for: 45, left: null }).step),
+        plain('Building the shared textures (once after the library changes) · 45 s so far'),
+    );
+    assert.doesNotMatch(exportProgressOf({ step: 'preparing', step_for: 12, left: null }).step, /so far/);
+});
