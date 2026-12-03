@@ -244,7 +244,7 @@ export function costs(f, s, last = null) {
         out.tiles =
             s.tiles === 'rebuild'
                 ? `About ${size(REBUILT_TILE_BYTES)} more each untouched tile; longer export.`
-                : 'Untouched tiles add nothing to the hak; Check paths counts them.';
+                : 'Untouched tiles add nothing; Check paths counts them.';
     else
         out.tiles =
             s.tiles === 'rebuild'

@@ -159,7 +159,7 @@ test("an import's untouched tiles: kept add nothing, rebuilt about Lake Dantuc's
     assert.equal(S.costs(plain, BAKED).tiles, null, 'only an import has the choice');
     const a = painted(['@import:bay1', 54, 60, 21, 27]);
     assert.equal(S.isImport(a), true);
-    assert.equal(S.costs(S.factsOf(a), BAKED).tiles, 'Untouched tiles add nothing to the hak; Check paths counts them.');
+    assert.equal(S.costs(S.factsOf(a), BAKED).tiles, 'Untouched tiles add nothing; Check paths counts them.');
     assert.equal(S.costs(S.factsOf(a), { ...BAKED, tiles: 'rebuild' }).tiles, 'About 373 KB more each untouched tile; longer export.');
     S.rememberKept(a, { original: { tileset: 'wsf10', kept: 10, rebuilt: 2 } });
     const f = S.factsOf(a, S.keptOf(a));
