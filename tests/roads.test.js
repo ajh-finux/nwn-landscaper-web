@@ -181,6 +181,33 @@ test('a mix road paints its patches, the same for the same seed', () => {
     assert.equal(ground(a), ground(flat()));
 });
 
+test('a mix road with a soft edge blends its patches into each other, and is taken off as it came', () => {
+    const mix = {
+        textures: [
+            { id: 'sand', weight: 1 },
+            { id: 'rock', weight: 1 },
+        ],
+        patch: 3,
+        soft: false,
+        seed: 3,
+    };
+    const a = flat();
+    const wide = road(bend, { mix, width: 8, fade: 1 });
+    delete wide.texture;
+    applyCommand(a, wide);
+    const [sand, rock] = [a.materialIndex('sand'), a.materialIndex('rock')];
+    // Samples holding sand and rock together: where two patches meet, not only at the road's edge.
+    let both = 0;
+    for (let k = 0; k < a.materials.length; k++) {
+        const second = a.blend[k] & 255,
+            pair = [a.materials[k], second].sort().join();
+        if (a.blend[k] >= 256 && pair === [sand, rock].sort().join()) both++;
+    }
+    assert.ok(both > 20, `${both} samples of sand and rock together`);
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    assert.equal(ground(a), ground(flat()));
+});
+
 test('a road in the area file opens again with its ground, and moves as before', () => {
     const a = flat();
     applyCommand(a, road(bend));

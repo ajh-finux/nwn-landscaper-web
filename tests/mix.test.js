@@ -265,3 +265,89 @@ test('a large brush paints quickly', () => {
     }
     assert.ok(mix < 90 * plain, `a mix dab ${mix.toFixed(1)} ms, ${(mix / plain).toFixed(0)} plain dabs`);
 });
+
+test('with a soft edge, patches of different textures blend into each other where they meet, half and half on the line', () => {
+    const { area, plan } = setup(['sand', 'snow'], { patch: 4, soft: true });
+    mixStamp(area, 40, 40, 30, 1, plan);
+    // Within 8 m of the middle every sample is the mix's alone: sand and snow by weight, nothing of the ground.
+    let blended = 0,
+        whole = 0,
+        worst = 0;
+    for (let j = 0; j < area.ny; j++)
+        for (let i = 0; i < area.nx; i++) {
+            const x = i * SPACING,
+                y = j * SPACING;
+            if (Math.hypot(x - 40, y - 40) > 8) continue;
+            const k = j * area.nx + i,
+                mix = sampleMix(area.materials[k], area.blend[k]);
+            assert.ok(
+                mix.every(([m]) => m === 1 || m === 2),
+                `sample ${k}: ${mix}`,
+            );
+            if (mix.length === 1) whole++;
+            else blended++;
+            // Each sample as patchShares says: the second texture's share where two patches meet.
+            const want = mixjs.patchShares(plan, x, y);
+            const second = want.length > 1 ? want[1][1] : 0;
+            const got = mix.length > 1 ? mix[1][1] : 0;
+            worst = Math.max(worst, Math.abs(got - second));
+        }
+    assert.ok(blended > 40 && whole > blended, `${blended} blended, ${whole} of one texture`);
+    assert.ok(worst < 0.01, `the second's share off by ${worst}`);
+    // On the line between two patches of different textures: half and half.
+    const at = { x: 0, y: 0, best: 1 };
+    for (let x = 34; x < 46; x += 0.05) {
+        const p = mixjs.patchPair(x, 40, plan.patch, plan.seed);
+        const a = mixjs.patchChoice(plan, p.ci, p.cj).k,
+            b = mixjs.patchChoice(plan, p.di, p.dj).k;
+        if (a !== b && p.edge < at.best) Object.assign(at, { x, best: p.edge });
+    }
+    assert.ok(at.best < 0.05, `a line between sand and snow near (40, 40): ${at.best}`);
+    const s = mixjs.patchShares(plan, at.x, 40);
+    assert.ok(s.length === 2 && Math.abs(s[0][1] - 0.5) < 0.03, JSON.stringify(s));
+    // Without a soft edge, a sample is one texture.
+    const hard = setup(['sand', 'snow'], { patch: 4, soft: false });
+    mixStamp(hard.area, 40, 40, 30, 1, hard.plan);
+    assert.ok(hard.area.blend.every(v => v === 0));
+});
+
+test('painting two textures at once leaves each its share of the weight and the ground the rest', async () => {
+    const { paintPartsOver } = await import('../js/blend.js');
+    // Grass (0) under sand (1) 70% and snow (2) 30% at weight 0.6: grass 0.4, sand 0.42, snow 0.18: the two heaviest kept.
+    const [m, v] = paintPartsOver(
+        0,
+        0,
+        [
+            [1, 0.7],
+            [2, 0.3],
+        ],
+        0.6,
+        false,
+    );
+    const mix = sampleMix(m, v);
+    assert.deepEqual(
+        mix.map(([t]) => t),
+        [1, 0],
+    );
+    assert.ok(Math.abs(mix[0][1] - 0.42 / 0.82) < 0.01, JSON.stringify(mix));
+    // At full weight the ground goes: sand and snow alone.
+    const full = sampleMix(
+        ...paintPartsOver(
+            0,
+            0,
+            [
+                [1, 0.7],
+                [2, 0.3],
+            ],
+            1,
+            false,
+        ),
+    );
+    assert.deepEqual(
+        full.map(([t, s]) => [t, Math.round(s * 100) / 100]),
+        [
+            [1, 0.7],
+            [2, 0.3],
+        ],
+    );
+});

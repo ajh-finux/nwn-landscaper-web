@@ -7,7 +7,7 @@
 
 import { SPACING } from './area.js';
 import { StrokePaint } from './blend.js';
-import { patchAt, patchChoice } from './mix.js';
+import { patchShares } from './mix.js';
 
 /** The fewest points that close a shape. */
 export const SHAPE_MIN = 3;
@@ -95,10 +95,14 @@ export function fillShape(grid, pts, { origin = 0, fade = 0, paintIndex, plan = 
                 }
                 if (w <= 0) continue;
                 if (plan) {
-                    const { ci, cj } = patchAt(x - origin, y - origin, plan.patch, plan.seed);
-                    const { k: pick, cover } = patchChoice(plan, ci, cj);
-                    if (cover >= strength) continue;
-                    changed = painter.put(k, plan.indices[pick], w, false) || changed;
+                    const parts = patchShares(plan, x - origin, y - origin, strength);
+                    if (!parts.length) continue;
+                    changed =
+                        painter.putMix(
+                            k,
+                            parts.map(([q, s]) => [plan.indices[q], s]),
+                            w,
+                        ) || changed;
                 } else if (fade > 0) changed = painter.put(k, paintIndex, w, true) || changed;
                 else if (m[k] !== paintIndex || grid.blend[k] !== 0) {
                     m[k] = paintIndex;

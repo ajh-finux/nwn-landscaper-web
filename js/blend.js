@@ -85,6 +85,33 @@ export function paintOver(m, v, p, w, pin) {
 }
 
 /**
+ * Sample (paint `m`, blend `v`) once `parts` (`[[texture, share], ...]`, shares summing to 1 at most) have been painted over it
+ * with weight `w` (0..1): each texture gets w times its share, the sample's own the rest, the two heaviest kept (paintOver,
+ * one part after another). Returns [paint, blend].
+ */
+export function paintPartsOver(m, v, parts, w, pin) {
+    if (parts.length === 1) return paintOver(m, v, parts[0][0], w * parts[0][1], pin);
+    // (the last part at its weight, each earlier one at what the later ones leave of it)
+    if (parts.length === 2) {
+        const [a, sa] = parts[0],
+            [b, sb] = parts[1],
+            wb = Math.min(1, w * sb);
+        const [m1, v1] = paintOver(m, v, a, Math.min(1, (w * sa) / (1 - w * sb)), false);
+        return paintOver(m1, v1, b, wb, pin);
+    }
+    const weights = [];
+    let later = 0;
+    for (let k = parts.length - 1; k >= 0; k--) {
+        const x = (w * parts[k][1]) / (1 - w * later);
+        weights[k] = Math.min(1, x);
+        later += parts[k][1];
+    }
+    let out = [m, v];
+    for (let k = 0; k < parts.length; k++) out = paintOver(out[0], out[1], parts[k][0], weights[k], pin && k === parts.length - 1);
+    return out;
+}
+
+/**
  * A stroke's painting over a grid (an area's or a band's `materials` and `blend`): each sample takes the most any of the
  * stroke's stamps gave it, worked out from the sample as it was before the stroke, so holding a soft brush still doesn't
  * build up to a hard one. `put(k, p, w, pin)` paints sample k.
@@ -93,6 +120,28 @@ export class StrokePaint {
     constructor(grid) {
         this.grid = grid;
         this.was = new Map();
+    }
+
+    /** Paints sample k with several textures at once (paintPartsOver): a mix's patches where they meet. */
+    putMix(k, parts, w, pin = false) {
+        if (parts.length === 1 && parts[0][1] === 1) return this.put(k, parts[0][0], w, pin);
+        const g = this.grid;
+        g.paintLog?.add(k);
+        // (a sample's parts are where it lies, so its textures name them; negative, never a texture as put's are)
+        let key = -1;
+        for (const [p] of parts) key = key * 256 - p;
+        let s = this.was.get(k);
+        if (!s || s.p !== key) {
+            s = { m: g.materials[k], v: g.blend[k], w: 0, p: key };
+            this.was.set(k, s);
+        }
+        if (w <= s.w) return false;
+        s.w = w;
+        const [m, v] = paintPartsOver(s.m, s.v, parts, w, pin);
+        if (m === g.materials[k] && v === g.blend[k]) return false;
+        g.materials[k] = m;
+        g.blend[k] = v;
+        return true;
     }
 
     put(k, p, w, pin) {

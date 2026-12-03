@@ -18,8 +18,8 @@
 // The heights are laid and lifted as one stack with the streams' (stack.js); this file lays and lifts the paint.
 
 import { SPACING, toBase64, fromBase64 } from './area.js';
-import { mixPlan, patchAt, patchChoice } from './mix.js';
-import { paintOver } from './blend.js';
+import { mixPlan, patchShares } from './mix.js';
+import { paintPartsOver } from './blend.js';
 import { validStream } from './streams.js';
 
 /** The kinds of curve the Draw tool makes (a stream's are in streams.js). Lakes and design lines come later. */
@@ -573,19 +573,20 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
     const path = curvePath(curve.anchors),
         r = curve.width / 2,
         fade = Math.min(curve.fade ?? 0, r);
+    // What each sample takes: [[texture, share], ...]; a mix's patches blend into each other with a soft edge.
     let pick;
     if (curve.mix) {
-        const plan = mixPlan(
-            curve.mix,
-            curve.mix.textures.map(t => area.materialIndex(t.id)),
-        );
-        pick = (x, y) => {
-            const { ci, cj } = patchAt(x, y, plan.patch, plan.seed);
-            return plan.indices[patchChoice(plan, ci, cj).k];
+        const plan = {
+            ...mixPlan(
+                curve.mix,
+                curve.mix.textures.map(t => area.materialIndex(t.id)),
+            ),
+            soft: fade > 0,
         };
+        pick = (x, y) => patchShares(plan, x, y).map(([k, s]) => [plan.indices[k], s]);
     } else {
         const m = area.materialIndex(curve.texture);
-        pick = () => m;
+        pick = () => [[m, 1]];
     }
     const out = { rect: null, band: false };
     for (const G of grids(area, curve)) {
@@ -605,9 +606,9 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
                     k = foot.keys[n],
                     i = k % grid.nx,
                     j = (k - i) / grid.nx;
-                const p = pick(i * SPACING - origin, j * SPACING - origin);
-                if (!(fade > 0)) return p;
-                const [m, b] = paintOver(now % 256, Math.floor(now / 256), p, edgeWeight(foot.d[n], r, fade), !curve.mix);
+                const parts = pick(i * SPACING - origin, j * SPACING - origin);
+                if (!(fade > 0)) return parts[0][0];
+                const [m, b] = paintPartsOver(now % 256, Math.floor(now / 256), parts, edgeWeight(foot.d[n], r, fade), !curve.mix);
                 return m + 256 * b;
             },
         );

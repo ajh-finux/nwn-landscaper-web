@@ -15,7 +15,8 @@ import { SPACING } from './area.js';
 
 /** The bake's soft paint parameters (soft.rs's constants), all in one place: the smoothing's sigma (m), each edge's easing
  *  (tau, in weight), the noise's amount and feature size (m), the brightness rule's amount and the difference in brightness
- *  at which it counts in full, and the weight a texture must pass to show at a point. `pixelTau` is the view's alone: an
+ *  at which it counts in full, the weight a texture must pass to show at a point, and how far noise moves a brush's fade
+ *  (in log weight). `pixelTau` is the view's alone: an
  *  edge's least easing for each metre a pixel covers. */
 export const SOFT = {
     sigma: 0.6,
@@ -26,6 +27,7 @@ export const SOFT = {
     lum: 0.6,
     contrast: 0.25,
     minWeight: 0.02,
+    fadeNoise: 1.0,
     pixelTau: 0.65,
 };
 
@@ -55,6 +57,9 @@ export function kernel(spacing, sigma = SOFT.sigma) {
     const total = Math.fround(k.reduce((a, b) => Math.fround(a + b), 0));
     return { weights: Float32Array.from(k, v => v / total), reach };
 }
+
+/** How near (samples, a square) a hard edge's samples keep a sample beside a fade unfaded (soft.rs HARD_EDGE). */
+const HARD_EDGE = 1;
 
 /**
  * Smooths paint `src` (palette indices, `nx` by `ny`, rows from the south) over samples i0..i1, j0..j1 into `out` (RGBA a
@@ -129,23 +134,77 @@ export function soften(src, nx, ny, i0, i1, j0, j1, out, k, blend = null) {
             out[o + 2] = q;
             out[o + 3] = 0;
         }
-    if (blend)
-        for (let j = j0; j <= j1; j++)
-            for (let i = i0; i <= i1; i++) {
-                const s = j * nx + i,
-                    v = blend[s];
-                if (v < 256) continue;
-                const o = s * 4,
-                    m = src[s],
-                    b = v & 255,
-                    w = v >>> 8;
-                // (the heavier first: the paint, unless the second weighs more than half)
-                const swap = w > 128 && b !== m;
-                out[o] = swap ? b : m;
-                out[o + 1] = b === m ? m : swap ? m : b;
-                out[o + 2] = b === m ? 0 : swap ? 255 - w : w;
-                out[o + 3] = 0;
+    if (!blend) return;
+    // A brush's fade (soft.rs step 7): a sample whose layer gives it two textures is faded (alpha 255), and so is every sample
+    // within the smoothing's reach of one, those without a layer in their own paint alone (the smoothing reads a faded sample's
+    // paint as hard paint and would spill it past the fade, where it shows by weight); but not within a sample of a hard edge
+    // (two unfaded samples of different textures side by side), which keeps the smoothing, or it would show the grid's steps.
+    const own = (i, j) => {
+        if (i < 0 || j < 0 || i >= nx || j >= ny) return false;
+        const s = j * nx + i,
+            v = blend[s],
+            b = v & 255,
+            w = v >>> 8;
+        return w > 0 && w < 255 && b !== src[s];
+    };
+    // (an unfaded sample's one texture: its paint, or its pinned layer's; -1 faded or off the grid)
+    const hard = (i, j) => {
+        if (i < 0 || j < 0 || i >= nx || j >= ny) return -1;
+        const s = j * nx + i,
+            v = blend[s],
+            b = v & 255,
+            w = v >>> 8;
+        if (w === 0 || b === src[s]) return src[s];
+        return w === 255 ? b : -1;
+    };
+    const edge = (i, j) => {
+        const t = hard(i, j);
+        if (t < 0) return false;
+        for (let dj = -1; dj <= 1; dj++)
+            for (let di = -1; di <= 1; di++) {
+                const o = hard(i + di, j + dj);
+                if (o >= 0 && o !== t) return true;
             }
+        return false;
+    };
+    const nearEdge = (i, j) => {
+        for (let dj = -HARD_EDGE; dj <= HARD_EDGE; dj++)
+            for (let di = -HARD_EDGE; di <= HARD_EDGE; di++) if (edge(i + di, j + dj)) return true;
+        return false;
+    };
+    const fw = i1 - i0 + 1,
+        near = new Uint8Array(fw * (j1 - j0 + 1 + 2 * reach));
+    for (let y = 0; y < j1 - j0 + 1 + 2 * reach; y++)
+        for (let x = 0; x < fw; x++) {
+            let f = 0;
+            for (let d = -reach; d <= reach && !f; d++) f = own(i0 + x + d, j0 - reach + y) ? 1 : 0;
+            near[y * fw + x] = f;
+        }
+    for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+            const s = j * nx + i,
+                v = blend[s],
+                o = s * 4,
+                m = src[s];
+            let faded = own(i, j) ? 1 : 0;
+            for (let d = 0; d <= 2 * reach && !faded; d++) faded = near[(j - j0 + d) * fw + (i - i0)];
+            if (faded && !own(i, j) && nearEdge(i, j)) faded = 0;
+            out[o + 3] = faded ? 255 : 0;
+            if (v < 256) {
+                if (faded) {
+                    out[o] = out[o + 1] = m;
+                    out[o + 2] = 0;
+                }
+                continue;
+            }
+            const b = v & 255,
+                w = v >>> 8;
+            // (the heavier first: the paint, unless the second weighs more than half)
+            const swap = w > 128 && b !== m;
+            out[o] = swap ? b : m;
+            out[o + 1] = b === m ? m : swap ? m : b;
+            out[o + 2] = b === m ? 0 : swap ? 255 - w : w;
+        }
 }
 
 /**
@@ -254,6 +313,11 @@ const luminance = c => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
 /** The textures showing at area point (x, y) of soft grid `g` (its `out`, `nx`, `ny`, `origin`), heaviest first: [index,
  *  weight] pairs weighing more than SOFT.minWeight. */
 export function softMix(g, spacing, x, y) {
+    return softRead(g, spacing, x, y).mix;
+}
+
+/** softMix's entries at area point (x, y), and how faded the point is (soft.rs's step 7): its four samples', bilinear. */
+export function softRead(g, spacing, x, y) {
     const { out, nx, ny, origin } = g;
     const fx = Math.min(Math.max(x / spacing + origin, 0), nx - 1),
         fy = Math.min(Math.max(y / spacing + origin, 0), ny - 1);
@@ -263,6 +327,7 @@ export function softMix(g, spacing, x, y) {
         ty = fy - bj;
     const w = new Map();
     const add = (m, v) => v > 0 && w.set(m, (w.get(m) ?? 0) + v);
+    let fade = 0;
     for (const [i, j, b] of [
         [bi, bj, (1 - tx) * (1 - ty)],
         [bi + 1, bj, tx * (1 - ty)],
@@ -273,8 +338,18 @@ export function softMix(g, spacing, x, y) {
             share = out[o + 2] / 255;
         add(out[o], b * (1 - share));
         add(out[o + 1], b * share);
+        if (out[o + 3]) fade += b;
     }
-    return [...w].filter(([, v]) => v > SOFT.minWeight).sort((p, q) => q[1] - p[1] || p[0] - q[0]);
+    return { mix: [...w].filter(([, v]) => v > SOFT.minWeight).sort((p, q) => q[1] - p[1] || p[0] - q[0]), fade };
+}
+
+/** An entry's score before its light and dark (soft.rs's `score`): weight `w`, noise `n` (fbm there on a broken edge, else
+ *  0), at a point faded `fade`, eased by `tau`. */
+export function softScore(w, n, fade, tau) {
+    const hard = w + SOFT.noise * n;
+    if (fade <= 0) return hard;
+    const soft = 1 + tau * (Math.log(Math.max(w, SOFT.minWeight)) + SOFT.fadeNoise * n * Math.min(1, 4 * w * (1 - w)));
+    return hard + fade * (soft - hard);
 }
 
 /**
@@ -282,7 +357,7 @@ export function softMix(g, spacing, x, y) {
  * `colour(m)` texture m's colour there, `looks[m]` its { edge, seed, mean } (mean: its picture's mean luminance).
  */
 export function softColour(g, spacing, x, y, colour, looks) {
-    const mix = softMix(g, spacing, x, y);
+    const { mix, fade } = softRead(g, spacing, x, y);
     if (!mix.length) return [0, 0, 0];
     if (mix.length === 1) return colour(mix[0][0]);
     // (the softer style wins: soft, then broken, then crisp)
@@ -300,13 +375,12 @@ export function softColour(g, spacing, x, y, colour, looks) {
         [first, second] = [mix[0][0], mix[1][0]];
     const read = mix.map(([m, w]) => {
         const c = colour(m);
-        if (!broken) return [c, w];
+        if (!broken) return [c, softScore(w, 0, fade, tau)];
         const partner = m === first ? second : first,
             toward = Math.min(Math.max((looks[partner].mean - looks[m].mean) / SOFT.contrast, -1), 1);
         return [
             c,
-            w +
-                SOFT.noise * fbm(x / SOFT.noiseScale, y / SOFT.noiseScale, looks[m].seed) +
+            softScore(w, fbm(x / SOFT.noiseScale, y / SOFT.noiseScale, looks[m].seed), fade, tau) +
                 SOFT.lum * (luminance(c) - looks[m].mean) * toward,
         ];
     });
@@ -325,7 +399,8 @@ export function softColour(g, spacing, x, y, colour, looks) {
  * GLSL for the view's fragment shader: `SOFT_SPLAT(area, px, out)` sets vec4 `out` to the ground's colour at area point `area`
  * (vec2) from the soft grid (uSoft, uSoftN samples, uSoftOrigin to the area's first), each texture drawn by the macro
  * `SPLAT(layer)` (linear colour) and described by uLayers (a texel a palette index: r 1 for a broken edge and 2 for a soft one, g its mean
- * luminance, b and a its noise seed's low and high 16 bits). softColour's rule, worked in display values as the bake works,
+ * luminance, b and a its noise seed's low and high 16 bits; uSoft's alpha a sample a brush faded). softColour's rule, worked in
+ * display values as the bake works,
  * except that an edge eases over at least about a pixel (`px`, metres a pixel there): far off, where the game's mipmaps blur
  * the bake's edge, a sharper one would crawl as the camera moves.
  */
@@ -359,13 +434,14 @@ vec4 softLayer(float m) { return texelFetch(uLayers, ivec2(int(m), 0), 0); }
     vec2 sb = min(floor(sf), uSoftN - 2.0); \\
     vec2 st = sf - sb; \\
     ivec2 si = ivec2(sb); \\
-    float em[8], ew[8]; \\
+    float em[8], ew[8], fade = 0.0; \\
     int en = 0; \\
     for (int k = 0; k < 4; k++) { \\
         ivec2 o = ivec2(k % 2, k / 2); \\
         vec4 c = texelFetch(uSoft, si + o, 0); \\
         float b = (o.x == 1 ? st.x : 1.0 - st.x) * (o.y == 1 ? st.y : 1.0 - st.y); \\
         float share = floor(c.b * 255.0 + 0.5) / 255.0; \\
+        if (c.a > 0.5) fade += b; \\
         for (int h = 0; h < 2; h++) { \\
             float m = floor((h == 0 ? c.r : c.g) * 255.0 + 0.5), v = b * (h == 0 ? 1.0 - share : share); \\
             if (v <= 0.0) continue; \\
@@ -403,12 +479,16 @@ vec4 softLayer(float m) { return texelFetch(uLayers, ivec2(int(m), 0), 0); }
         for (int e = 0; e < 8; e++) { \\
             if (e >= en || ew[e] <= ${SOFT.minWeight.toFixed(3)}) continue; \\
             vec3 c = softDisplay(SPLAT(em[e]).rgb); \\
-            float s = ew[e]; \\
+            float n = 0.0, lum = 0.0; \\
             if (broken) { \\
                 vec4 l = softLayer(em[e]), p = softLayer(e == i1 ? em[i2] : em[i1]); \\
-                s += ${SOFT.noise.toFixed(3)} * softFbm(area / ${SOFT.noiseScale.toFixed(3)}, uint(l.b) | (uint(l.a) << 16u)) \\
-                   + ${SOFT.lum.toFixed(3)} * (dot(c, vec3(0.3, 0.59, 0.11)) - l.g) * clamp((p.g - l.g) / ${SOFT.contrast.toFixed(3)}, -1.0, 1.0); \\
+                n = softFbm(area / ${SOFT.noiseScale.toFixed(3)}, uint(l.b) | (uint(l.a) << 16u)); \\
+                lum = ${SOFT.lum.toFixed(3)} * (dot(c, vec3(0.3, 0.59, 0.11)) - l.g) * clamp((p.g - l.g) / ${SOFT.contrast.toFixed(3)}, -1.0, 1.0); \\
             } \\
+            float s = ew[e] + ${SOFT.noise.toFixed(3)} * n; \\
+            if (fade > 0.0) s += fade * (1.0 + (broken ? ${SOFT.tauBroken.toFixed(3)} : ${SOFT.tauCrisp.toFixed(3)}) \\
+                * (log(max(ew[e], ${SOFT.minWeight.toFixed(3)})) + ${SOFT.fadeNoise.toFixed(3)} * n * min(1.0, 4.0 * ew[e] * (1.0 - ew[e]))) - s); \\
+            s += lum; \\
             sc[e] = c; \\
             ss[e] = s; \\
             best = max(best, s); \\
