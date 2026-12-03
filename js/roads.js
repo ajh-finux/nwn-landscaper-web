@@ -489,6 +489,11 @@ const SHOULDER_MAX = 16;
 const FACE_GRADE = 1;
 /** Metres along a levelled road over which its level is averaged, so it rises and falls smoothly with the ground. */
 const smoothOf = width => Math.min(40, Math.max(8, 2 * width));
+/** A ford's road lies this far under a wet stream's water (or on its bed, where that is shallower): wading depth, under the 0.5 m
+ *  the exporter still walks (the engine's cut.rs SHALLOW). */
+export const FORD_WATER = 0.3;
+/** A ford's ramps: metres along the road for each metre it dips (1 in 4, about 14 degrees). */
+export const FORD_RAMP = 4;
 
 /** The height a levelled road keeps along `path`, as a function of metres along it: the ground across its width, averaged
  *  over smoothOf(width) along it. Read from the area (and the band past its edge) as it is now. */
@@ -537,6 +542,81 @@ function levelProfile(area, path, width, prof = null) {
     };
 }
 
+/**
+ * A ford road's level along `path` (`level`, levelProfile's) dipping through the streams under it: `{ at(s), water(s) }`, the
+ * height at `s` metres along it, and the water level it must keep above there off a bed (null: none). Across its width at each
+ * point of the path it reads the beds (`beds`: sample to its stream's water level, or null when dry): its floor there is a wet
+ * bed's FORD_WATER under the water (the bed itself where shallower), or a dry bed's lowest; from each floor it rises 1 in
+ * FORD_RAMP along the road until it meets the level. Null when it crosses no bed.
+ */
+function fordProfile(area, path, width, prof, level, beds) {
+    const at = [0];
+    for (let k = 1; k < path.length; k++) at.push(at[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y));
+    const floor = new Float64Array(path.length).fill(Infinity),
+        wet = new Array(path.length).fill(null);
+    let any = false;
+    for (let k = 0; k < path.length; k++) {
+        const a = path[Math.max(0, k - 1)],
+            b = path[Math.min(path.length - 1, k + 1)];
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1,
+            nx = -(b.y - a.y) / len,
+            ny = (b.x - a.x) / len,
+            r = prof ? prof.at(at[k]).r : width / 2,
+            n = Math.max(2, Math.ceil((2 * r) / SPACING) * 2);
+        for (let q = 0; q <= n; q++) {
+            const u = (2 * q) / n - 1,
+                i = Math.round((path[k].x + nx * u * r) / SPACING),
+                j = Math.round((path[k].y + ny * u * r) / SPACING);
+            if (i < 0 || j < 0 || i >= area.nx || j >= area.ny) continue;
+            const key = j * area.nx + i;
+            if (!beds.has(key)) continue;
+            const w = beds.get(key),
+                h = area.heights[key];
+            if (w != null && !(h < w)) continue;
+            const f = w == null ? h : Math.max(h, w - FORD_WATER);
+            if (f < floor[k]) {
+                floor[k] = f;
+                wet[k] = w;
+                any = true;
+            }
+        }
+    }
+    if (!any) return null;
+    // (each point's floor is the lowest of its own and its neighbours' risen 1 in FORD_RAMP: there and back along the road)
+    for (const [from, to, by] of [
+        [1, path.length, 1],
+        [path.length - 2, -1, -1],
+    ])
+        for (let k = from; k !== to; k += by) {
+            const f = floor[k - by] + Math.abs(at[k] - at[k - by]) / FORD_RAMP;
+            if (f < floor[k]) {
+                floor[k] = f;
+                wet[k] = wet[k - by];
+            }
+        }
+    const point = s => {
+        let lo = 0,
+            hi = at.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (at[mid] <= s) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    };
+    return {
+        at: s => {
+            const k = point(s),
+                f = k + 1 < at.length && at[k + 1] > at[k] ? floor[k] + (floor[k + 1] - floor[k]) * ((s - at[k]) / (at[k + 1] - at[k])) : floor[k];
+            return Math.min(level(s), f);
+        },
+        water: s => {
+            const k = point(s);
+            return floor[k] < level(s) ? wet[k] : null;
+        },
+    };
+}
+
 /** How much of a road `fade` metres soft shows at `d` metres from its middle line (`r` its half width): 1 inside the fade. */
 function edgeWeight(d, r, fade) {
     if (!(fade > 0)) return 1;
@@ -568,17 +648,23 @@ export function grids(area, curve) {
 
 /**
  * The heights levelled road `curve` (its `anchors`, `width` and `level`) lays over the ground as it is now (the area's, and the
- * band's past its edge): for each grid, `{ band, grid, keys, value(q, now) }`, `value` the height it makes of key `q` over
+ * band's past its edge): for each grid, `{ band, grid, keys, value(q, now), ford }`, `value` the height it makes of key `q` over
  * ground `now`. Its level along it is read from `bare` (the area's ground without the streams under it, so it crosses one
- * flat, over its bed). `beds`: the area's samples in those streams' beds, where its sides are a causeway's faces (FACE_GRADE)
- * rather than eased out. None for a road not levelled, or a stream (streams.js cuts its own). The stack (stack.js) lays them.
+ * flat, over its bed). `beds`: the area's samples in those streams' beds (a Map, to the stream's water level or null when
+ * dry), where its sides are a causeway's faces (FACE_GRADE) rather than eased out. A road with `ford` dips through them
+ * instead (fordProfile), and keeps above the water off their beds so it can't run out along it; `ford` is then the keys its
+ * dip reaches (laid again whenever the streams under it change). None for a road not levelled, or a stream (streams.js cuts
+ * its own). The stack (stack.js) lays them.
  */
-export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
+export function roadLevelPlan(area, curve, bare = area, beds = new Map()) {
     if (curve.featureKind !== 'road' || !curve.level) return [];
     const path = curvePath(curve.anchors),
         prof = curveProfile(curve);
     // The ground first, read before any of it changes, so the level is the ground's and not the road's own.
-    const profile = levelProfile(bare, path, curve.width, prof),
+    const flat = levelProfile(bare, path, curve.width, prof),
+        ford = curve.ford && beds.size ? fordProfile(area, path, curve.width, prof, flat, beds) : null,
+        profile = ford ? ford.at : flat,
+        dips = s => ford && profile(s) < flat(s),
         out = [];
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G,
@@ -608,8 +694,12 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
                     level = profile(near.s[n]),
                     t = reach[q] > 0 ? Math.max(0, (near.d[n] - near.r[n]) / reach[q]) : 0,
                     w = face[q] ? 1 - Math.min(1, t) : 1 - t * t * (3 - 2 * t);
-                return Math.fround(now + (level - now) * w);
+                const v = now + (level - now) * w,
+                    // (off the bed a ford's ramp stays at the water, as the bank it cut through: the water can't run out along it)
+                    water = ford && !face[q] ? ford.water(near.s[n]) : null;
+                return Math.fround(water != null ? Math.max(v, water) : v);
             },
+            ...(ford && { ford: new Set(idx.filter(n => dips(near.s[n])).map(n => near.keys[n])) }),
         });
     }
     return out;
@@ -842,6 +932,7 @@ export function validCurves(v, samples, bandSamples = 0) {
                 finite(c.width) &&
                 (c.fade === undefined || finite(c.fade)) &&
                 (c.level === undefined || typeof c.level === 'boolean') &&
+                (c.ford === undefined || (c.ford === true && c.level === true)) &&
                 (typeof c.texture === 'string' || Array.isArray(c.mix?.textures)) &&
                 validRuns(c.runs, samples) &&
                 (c.bandRuns === undefined || validRuns(c.bandRuns, bandSamples)) &&

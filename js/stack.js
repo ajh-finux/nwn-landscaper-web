@@ -75,14 +75,18 @@ export function planStack(area, before, after, id) {
         };
 
     // Which curves over the changed one it reaches: those owning a sample (or the next one) whose ground beneath them changes.
+    // (`above`: the first curve over its new place, when it goes under others: a stream in its place, or under a ford)
     const lo = O ? before.indexOf(O) : before.length,
-        inPlace = !!(O && N && after.indexOf(N) === lo);
+        at = N ? after.indexOf(N) : -1,
+        above = at >= 0 && at + 1 < after.length ? before.indexOf(after[at + 1]) : before.length,
+        inPlace = !!N && above < before.length;
     const reached = { area: new Set(), band: new Set() };
     const reach = c => {
         for (const g of ['area', 'band']) for (const k of ownedBy(c)[g].keys()) reached[g].add(k);
     };
     if (O) reach(O);
-    // (a stream or a cliff changed in its place cuts or raises under the curves over it, anywhere it may reach)
+    // (a stream or a cliff changed in its place, or a stream drawn under a ford, cuts or raises under the curves over it,
+    // anywhere it may reach)
     if (inPlace && N.featureKind === 'cliff')
         for (const p of cliffPlan(area, N)) for (const k of p.keys) reached[p.band ? 'band' : 'area'].add(k);
     else if (inPlace && levels(N))
@@ -102,9 +106,9 @@ export function planStack(area, before, after, id) {
         return false;
     };
     const peel = new Set(O && levels(O) ? [O] : []);
-    for (let q = lo + 1; q < before.length; q++) {
+    for (let q = Math.min(lo + 1, above); q < before.length; q++) {
         const c = before[q];
-        if (levels(c) && touches(c)) {
+        if (c !== O && levels(c) && touches(c)) {
             peel.add(c);
             reach(c);
         }
@@ -167,7 +171,7 @@ export function planStack(area, before, after, id) {
             const parts = { area: { keys: [], under: [], own: [] }, band: { keys: [], under: [], own: [] } };
             // (its level read from the ground without the streams under it, where they show: it crosses them flat)
             let bare = ground;
-            const beds = new Set();
+            const beds = new Map();
             for (let b = 0; b < q; b++) {
                 const s = out[b];
                 if (s.featureKind !== 'stream') continue;
@@ -178,12 +182,18 @@ export function planStack(area, before, after, id) {
                 for (const e of s.bed)
                     if (e[3] !== 0 && bare.heights[e[0]] === e[2]) {
                         bare.heights[e[0]] = e[1];
-                        beds.add(e[0]);
+                        beds.set(e[0], s.level ?? null);
                     }
             }
             for (const p of c.featureKind === 'cliff' ? cliffPlan(ground, c) : roadLevelPlan(ground, c, bare, beds)) {
+                // (a ford's dip is laid again wherever it reaches, as the streams under it may have moved it)
                 const g = p.band ? 'band' : 'area',
-                    ok = take(g),
+                    ok = p.ford
+                        ? (
+                              t => k =>
+                                  t(k) || p.ford.has(k)
+                          )(take(g))
+                        : take(g),
                     o = parts[g];
                 const vals = [];
                 for (let n = 0; n < p.keys.length; n++) {
