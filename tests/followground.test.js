@@ -36,7 +36,7 @@ const put = (a, id, x, y, z) => {
     });
 };
 const zOf = (a, id) => a.objects.find(o => o.id === id).z;
-/** A cliff along y = `y`, west to east, raising its north `width` metres by `height`. */
+/** A cliff along y = `y`, west to east, raising its north `width` metres by `height`, sheer and smooth. */
 const cliff = (y, more = {}) => ({
     type: 'curve',
     featureKind: 'cliff',
@@ -47,6 +47,8 @@ const cliff = (y, more = {}) => ({
     side: 'left',
     width: 10,
     height: 3,
+    falloff: 0,
+    rough: 0,
     ...more,
 });
 

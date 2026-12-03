@@ -17,20 +17,34 @@ import { SPACING } from './area.js';
 import { mixPlan, patchAt, patchChoice } from './mix.js';
 import { checkAnchors, grids, layLayer, validRuns, validHeights } from './roads.js';
 import { checkSections } from './sections.js';
-import { SIDES, linePath, stripReach, onSide, sideReach, outlineInside, ease } from './sides.js';
+import { SIDES, linePath, stripReach, sideReach, outlineInside, ease } from './sides.js';
 
 /** A cliff's height (m, either way), strip width and falloff (m), at least and at most. */
 export const CLIFF_HEIGHT_MIN = 0.25;
 export const CLIFF_HEIGHT_MAX = 50;
 export const CLIFF_WIDTH_MIN = 1;
 export const CLIFF_WIDTH_MAX = 100;
+/** A cliff's falloff (m), at most. */
 export const CLIFF_FALLOFF_MAX = 100;
 /** A closed cliff's anchors, at least. */
 export const OUTLINE_MIN = 3;
-/** The slope (rise over run) past which a painted cliff paints its ground: 45 degrees. */
+/** The slope (rise over run) past which a painted cliff paints its face: 45 degrees. */
 const STEEP = 1;
 /** The most samples one cliff changes. */
 export const CLIFF_SAMPLES_MAX = 300000;
+/** Ground narrower than this (m) left between a cliff and the area's edge is a sliver the game's paths can't use: the cliff
+ *  runs on to the edge instead. */
+export const EDGE_GAP = 5;
+
+/** How far (m) a cliff `height` high runs its face out from its line: a quarter of its height (about 76 degrees), but at least
+ *  one and a half samples, so the face is a slope the 0.5 m game mesh draws alike wherever it falls between samples (a step
+ *  from one sample to the next, resampled, came out in steps and notches along a line not parallel to the grid). */
+export const faceRun = height => Math.max(1.5 * SPACING, Math.abs(height) / 4);
+/** A line cliff's falloff when it is given none: three times its height, so the ground behind its top is a slope (about 27
+ *  degrees at its steepest) rather than a second face. */
+export const backRun = height => Math.min(CLIFF_FALLOFF_MAX, 3 * Math.abs(height));
+/** A cliff's roughness when it is given none: all of it. */
+export const ROUGH = 1;
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -48,39 +62,226 @@ export function checkCliff(area, cmd) {
         throw new Error(`a cliff is ${CLIFF_HEIGHT_MIN} to ${CLIFF_HEIGHT_MAX} m high (or that low, below zero)`);
     if (cmd.falloff != null && !(cmd.falloff >= 0 && cmd.falloff <= CLIFF_FALLOFF_MAX))
         throw new Error(`a cliff's falloff is 0 to ${CLIFF_FALLOFF_MAX} m`);
+    if (cmd.rough != null && !(finite(cmd.rough) && cmd.rough >= 0 && cmd.rough <= 1)) throw new Error("a cliff's roughness is 0 to 1");
     return anchors;
 }
 
+/** A number in -1..1 from integers `a` and `b` (a hash: the same everywhere, no Math.random). */
+function hash(a, b) {
+    let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b + 0x632be5ab) | 0, 0xc2b2ae35);
+    h ^= h >>> 15;
+    h = Math.imul(h, 0x2c1b3c6d);
+    h ^= h >>> 12;
+    h = Math.imul(h, 0x297a2d39);
+    h ^= h >>> 15;
+    return ((h >>> 0) / 4294967295) * 2 - 1;
+}
+
+/** Smooth noise in -1..1 along a line `total` metres long, `wave` metres between its knots, from `seed`; round a closed one it
+ *  meets itself. */
+function wobble(seed, total, wave, closed) {
+    const n = closed ? Math.max(1, Math.round(total / wave)) : 0,
+        step = closed ? total / n : wave;
+    const knot = i => hash(seed, n ? ((i % n) + n) % n : i);
+    return s => {
+        const x = s / step,
+            i = Math.floor(x),
+            t = x - i;
+        return knot(i) + (knot(i + 1) - knot(i)) * t * t * (3 - 2 * t);
+    };
+}
+
+/** Cliff `c`'s natural irregularity along its line (`total` m): `{ shift(s), run(s), lip(s) }`, the face moved out (m), its
+ *  run scaled, and its top raised as a part of its height. All 0 (and run 1) without roughness. */
+function roughness(c, total) {
+    const r = c.rough ?? ROUGH,
+        H = Math.abs(c.height);
+    if (!(r > 0)) return { shift: () => 0, run: () => 1, lip: () => 0, most: 0 };
+    const seed = (c.id | 0) * 7919,
+        closed = !!c.closed,
+        far = wobble(seed + 1, total, 8, closed),
+        near = wobble(seed + 2, total, 3, closed),
+        slope = wobble(seed + 3, total, 5, closed),
+        top = wobble(seed + 4, total, 4, closed),
+        amp = r * Math.min(1.2, Math.max(0.25, 0.08 * H + 0.2));
+    return {
+        shift: s => amp * (0.65 * far(s) + 0.35 * near(s)),
+        run: s => 1 + 0.35 * r * slope(s),
+        lip: s => 0.04 * r * top(s),
+        most: amp,
+    };
+}
+
+/** How far from point (x, y) along (dx, dy) (unit) the area of `w` by `h` metres ends: Infinity from outside it. */
+function toEdge(x, y, dx, dy, w, h) {
+    if (x < 0 || y < 0 || x > w || y > h) return Infinity;
+    const tx = dx > 1e-9 ? (w - x) / dx : dx < -1e-9 ? -x / dx : Infinity,
+        ty = dy > 1e-9 ? (h - y) / dy : dy < -1e-9 ? -y / dy : Infinity;
+    return Math.min(tx, ty);
+}
+
 /**
- * The change cliff `c` (`{ anchors, closed?, side?, width, height, falloff? }`) adds to the ground of `frame` (sides.js): a Map
- * from sample to metres, ascending, none 0. Open: on its `side` of the line, within its reach (sideReach), `height` at the
- * line, eased to nothing over `falloff` at the strip's outer edge (at most the strip's width) and over its ends (at most half
- * its length). Closed: inside the outline, eased up from nothing at the outline to `height` at `falloff` in.
+ * For each point of `path`, how far the area's edge lies on its left and on its right (`toEdge` along the line's normal), and a
+ * look-up by distance along the line: `at(s)` the point's `{ left, right }`. Without `bounds`, Infinity.
  */
-export function cliffChange(frame, c) {
-    const path = linePath(c.anchors, !!c.closed),
-        falloff = c.falloff ?? 0,
-        out = new Map();
-    if (c.closed) {
-        for (const [k, d] of outlineInside(frame, path, falloff)) {
-            const v = c.height * (falloff > 0 ? ease(d / falloff) : 1);
-            if (v) out.set(k, v);
+function edgeGaps(path, bounds) {
+    const n = path.length,
+        along = new Float64Array(n),
+        left = new Float64Array(n).fill(Infinity),
+        right = new Float64Array(n).fill(Infinity);
+    for (let k = 1; k < n; k++) along[k] = along[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y);
+    if (bounds)
+        for (let k = 0; k < n; k++) {
+            const a = path[Math.max(0, k - 1)],
+                b = path[Math.min(n - 1, k + 1)];
+            const dx = b.x - a.x,
+                dy = b.y - a.y,
+                l = Math.hypot(dx, dy) || 1;
+            // (left of the way the line runs: its normal turned a quarter anticlockwise)
+            left[k] = toEdge(path[k].x, path[k].y, -dy / l, dx / l, bounds.w, bounds.h);
+            right[k] = toEdge(path[k].x, path[k].y, dy / l, -dx / l, bounds.w, bounds.h);
         }
-    } else {
-        const side = c.side ?? 'left',
-            reach = sideReach(side, c.width),
-            strip = stripReach(frame, path, reach),
-            across = Math.min(falloff, reach),
-            along = Math.min(falloff, strip.total / 2);
-        for (const [k, { d, sign, s }] of strip) {
-            if (!onSide(side, sign)) continue;
-            const w = (across > 0 ? ease((reach - d) / across) : 1) * (along > 0 ? ease(Math.min(s, strip.total - s) / along) : 1);
-            const v = c.height * w;
-            if (v) out.set(k, v);
+    const at = s => {
+        let lo = 0,
+            hi = n - 1;
+        while (hi - lo > 1) {
+            const m = (lo + hi) >> 1;
+            if (along[m] <= s) lo = m;
+            else hi = m;
         }
+        return s - along[lo] < along[hi] - s ? lo : hi;
+    };
+    return { left, right, at };
+}
+
+/** `flags` (0 or 1 a point, STEP apart) eased over `metres` either way, so a cliff runs to the edge gradually. */
+function smoothed(flags, points) {
+    const out = new Float64Array(flags.length);
+    for (let k = 0; k < flags.length; k++) {
+        let m = 0;
+        for (let q = Math.max(0, k - points); q <= Math.min(flags.length - 1, k + points); q++)
+            m = Math.max(m, flags[q] * (1 - Math.abs(q - k) / (points + 1)));
+        out[k] = ease(m);
     }
-    if (out.size > CLIFF_SAMPLES_MAX) throw new Error('the cliff is too large: draw it in smaller pieces');
     return out;
+}
+
+/** Whether a back falling `height` over `fall` metres (eased) is too steep to walk: steeper than STEEP at its steepest. */
+const steepBack = (height, fall) => 1.5 * Math.abs(height) > STEEP * fall;
+
+/**
+ * The change cliff `c` (`{ id, anchors, closed?, side?, width, height, falloff?, rough? }`) adds to the ground of `frame`
+ * (sides.js): a Map from sample to metres, ascending, none 0, and on it `face`, the samples its face (the steep ground it
+ * paints) may take. `bounds` (`{ w, h }`, the area's size in metres): where it would leave a sliver against the area's edge, it
+ * runs on to the edge (EDGE_GAP).
+ *
+ * Its profile across the line, `u` metres in from it (below zero: on the other side): the line is the face's top; the face runs
+ * down over faceRun outward from it. Open, on one side: the top `height` up to `width` from the line (or the falloff, when
+ * longer), easing back to nothing over the falloff (backRun when it has none); a falloff shorter than the face is sheer, a
+ * second face. Both sides: a ridge, eased (or sheer) at its outer edges on each side. Its ends ease in over the falloff, at most
+ * one and a half times its height and half its length, at least its face. Closed: the inside raised, rising inward over the
+ * falloff from the outline, or with one shorter than the face, sheer, its face running out from the outline. With roughness,
+ * the face wanders in and out along the line, its slope and the height of its top vary, seeded by its id.
+ */
+export function cliffChange(frame, c, bounds = null) {
+    const closed = !!c.closed,
+        path = linePath(c.anchors, closed),
+        H = c.height,
+        f0 = faceRun(H),
+        fall = c.falloff ?? (closed ? 0 : backRun(H)),
+        sheer = fall < f0,
+        out = new Map(),
+        face = new Set();
+    const total = path.reduce((t, p, k) => (k ? t + Math.hypot(p.x - path[k - 1].x, p.y - path[k - 1].y) : 0), 0);
+    const R = roughness(c, total),
+        gaps = edgeGaps(path, bounds);
+    const both = !closed && c.side === 'both',
+        reach = closed ? 0 : sideReach(c.side ?? 'left', c.width),
+        top = closed ? Infinity : Math.max(reach, sheer ? 0 : fall),
+        // (left, the side raised: +1; for a closed outline the inside, its left when it runs anticlockwise)
+        raised = closed ? (area(path) > 0 ? 1 : -1) : c.side === 'right' ? -1 : 1;
+    // Where it runs to the edge, on its raised side (beyond its back, when that is steep) and in front of its face.
+    const backGap = raised > 0 ? gaps.left : gaps.right,
+        frontGap = raised > 0 ? gaps.right : gaps.left,
+        backEnd = closed ? Infinity : sheer ? top + f0 : top,
+        points = Math.round(2 / 0.25);
+    const backRuns = smoothed(
+            backGap.map(g => (!closed && (sheer || steepBack(H, fall)) && g - backEnd < EDGE_GAP ? 1 : 0)),
+            points,
+        ),
+        // (both sides: the other side is a back too)
+        frontRuns = smoothed(
+            frontGap.map(g => ((both ? (sheer || steepBack(H, fall)) && g - backEnd < EDGE_GAP : g - f0 - R.most < EDGE_GAP) ? 1 : 0)),
+            points,
+        );
+    const far = (both ? 0 : f0 * 1.35 + R.most) + EDGE_GAP + SPACING;
+    const search = closed ? Math.max(fall, f0 * 1.35 + R.most + EDGE_GAP) + SPACING : Math.max(backEnd, far) + EDGE_GAP + fall + SPACING;
+    const inside = closed ? outlineInside(frame, path) : null,
+        strip = stripReach(frame, path, search, closed);
+    const along = closed ? Infinity : Math.min(total / 2, Math.max(f0, Math.min(fall, 1.5 * Math.abs(H)))),
+        steepEnds = !closed && steepBack(H, along);
+    // The weight (0 to 1) a back gives a sample `u` in from the line, its outer edge at `end`.
+    const backWeight = (u, end) => (sheer ? clamp(1 - (u - end) / f0) : ease((end - u) / fall));
+    const set = (k, w, nearFace) => {
+        const v = H * w;
+        if (v) out.set(k, v);
+        if (nearFace && v) face.add(k);
+    };
+    for (const [k, { d, sign, s }] of strip) {
+        const g = gaps.at(s),
+            shift = R.shift(s),
+            f = f0 * R.run(s),
+            lip = R.lip(s);
+        const wa = along > 0 ? ease(Math.min(s, total - s) / along) : 1,
+            // (steep ends are faces too)
+            atEnd = steepEnds && Math.min(s, total - s) <= along + SPACING;
+        const into = sign === 0 ? 0 : sign === raised ? 1 : -1,
+            inner = closed ? inside.has(k) : into >= 0;
+        let w;
+        if (both) {
+            // A ridge: a back each side, its edge on that side run to the area's edge where it leaves a sliver.
+            const run = sign >= 0 ? backRuns[g] : frontRuns[g],
+                gap = sign >= 0 ? backGap[g] : frontGap[g],
+                end = top + moved(run, Math.max(0, gap + (sheer ? 0 : fall) - top));
+            w = backWeight(d, end) * wa;
+            set(k, w * (1 + lip), atEnd || (sheer && Math.abs(d - end) <= f0 + SPACING));
+            continue;
+        }
+        const u = inner ? d : -d,
+            // (in front: the face's top moved out to the area's edge where it would leave a sliver there)
+            front = moved(frontRuns[g], frontGap[g] - shift),
+            uf = u + shift + front;
+        const lipDepth = Math.max(2, f);
+        let wf = clamp(1 + uf / f) * (1 + lip * ease(1 - Math.max(0, uf) / lipDepth));
+        if (closed) {
+            // A plateau eased up from its outline, or sheer with its face outward.
+            if (!sheer) wf = ease((u + shift + front) / fall) * (1 + lip * ease(1 - Math.max(0, u + shift) / Math.max(lipDepth, fall)));
+            w = inner || uf > -f ? wf : 0;
+            set(k, w, Math.abs(u + shift) <= Math.max(fall, f) + SPACING);
+            continue;
+        }
+        const end = top + moved(backRuns[g], Math.max(0, backGap[g] + (sheer ? 0 : fall) - top)),
+            wb = u <= 0 ? 1 : backWeight(u, end);
+        w = wf * wb * wa;
+        set(k, w, atEnd || uf <= SPACING || (sheer && Math.abs(u - end) <= f0 + SPACING));
+    }
+    // (inside a plateau, past its edge's reach: all of it)
+    if (closed) for (const k of inside.keys()) if (!strip.has(k)) set(k, 1 + 0, false);
+    if (out.size > CLIFF_SAMPLES_MAX) throw new Error('the cliff is too large: draw it in smaller pieces');
+    const sorted = new Map([...out].sort((p, q) => p[0] - q[0]));
+    sorted.face = face;
+    return sorted;
+}
+
+const clamp = t => Math.min(1, Math.max(0, t));
+/** `t` of `x`, none when `t` is 0 (`x` may be Infinity). */
+const moved = (t, x) => (t > 0 ? t * x : 0);
+
+/** Twice the signed area `path` (closed) goes round: above zero anticlockwise (x east, y north). */
+function area(path) {
+    let a = 0;
+    for (let k = 0; k + 1 < path.length; k++) a += path[k].x * path[k + 1].y - path[k + 1].x * path[k].y;
+    return a;
 }
 
 /** A height `below` with a cliff's change `add` on it, as the area keeps heights. */
@@ -93,7 +294,7 @@ export const cliffHeight = (below, add) => Math.fround(below + add);
  */
 export function cliffPlan(area, curve) {
     return grids(area, curve).map(({ grid, origin, keep }) => {
-        const add = cliffChange({ x0: -origin, y0: -origin, nx: grid.nx, ny: grid.ny }, curve),
+        const add = cliffChange({ x0: -origin, y0: -origin, nx: grid.nx, ny: grid.ny }, curve, boundsOf(area)),
             keys = [...add.keys()].filter(keep);
         return { band: grid !== area, grid, keys, value: (q, now) => cliffHeight(now, add.get(keys[q])) };
     });
@@ -124,7 +325,7 @@ export function paintCliff(area, curve, { take = () => true, takeBand = () => tr
         const { grid, origin, keep } = G;
         if (grid !== area && !band) continue;
         const ok = grid === area ? take : takeBand,
-            add = cliffChange({ x0: -origin, y0: -origin, nx: grid.nx, ny: grid.ny }, curve),
+            add = cliffChange({ x0: -origin, y0: -origin, nx: grid.nx, ny: grid.ny }, curve, boundsOf(area)),
             face = steepFace(grid, add, k => keep(k) && ok(k));
         const rect = layLayer(area, G.paint, curve, face, n => {
             const k = face[n],
@@ -137,31 +338,38 @@ export function paintCliff(area, curve, { take = () => true, takeBand = () => tr
     return out;
 }
 
-/** The samples of `grid` (ascending, each `keep`) where cliff change `add` made the ground steeper than STEEP to a neighbour: on
- *  either side of that step. */
+/** The area's size in metres, for cliffChange's `bounds`. */
+const boundsOf = area => ({ w: (area.nx - 1) * SPACING, h: (area.ny - 1) * SPACING });
+
+/** The samples of `grid` (ascending, each `keep`) at the corners of every cell by cliff change `add`'s face (`add.face`) that it
+ *  made steeper than STEEP, along a side or a diagonal: every corner, so no triangle of the face takes the ground's paint at one
+ *  corner (a wedge of grass down a stepped face). */
 function steepFace(grid, add, keep) {
     const nx = grid.nx,
+        ny = grid.ny,
         h = grid.heights,
+        cells = new Set(),
         face = new Set();
-    const steep = (k, m) => Math.abs((add.get(k) ?? 0) - (add.get(m) ?? 0)) > 0 && Math.abs(h[k] - h[m]) > STEEP * SPACING;
-    for (const k of add.keys()) {
+    for (const k of add.face) {
         const i = k % nx,
             j = (k - i) / nx;
-        for (const [di, dj] of [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-        ]) {
-            const a = i + di,
-                b = j + dj;
-            if (a < 0 || b < 0 || a >= nx || b >= grid.ny) continue;
-            const m = b * nx + a;
-            if (steep(k, m)) {
-                face.add(k);
-                face.add(m);
-            }
-        }
+        for (let b = j - 1; b <= j; b++)
+            for (let a = i - 1; a <= i; a++) if (a >= 0 && b >= 0 && a < nx - 1 && b < ny - 1) cells.add(b * nx + a);
+    }
+    const most = STEEP * SPACING;
+    for (const c of cells) {
+        const q = [c, c + 1, c + nx, c + nx + 1];
+        if (!q.some(k => add.has(k))) continue;
+        const [p0, p1, p2, p3] = q.map(k => h[k]);
+        const rise = Math.max(
+            Math.abs(p0 - p1),
+            Math.abs(p2 - p3),
+            Math.abs(p0 - p2),
+            Math.abs(p1 - p3),
+            Math.abs(p0 - p3) / Math.SQRT2,
+            Math.abs(p1 - p2) / Math.SQRT2,
+        );
+        if (rise > most) for (const k of q) face.add(k);
     }
     return [...face].filter(keep).sort((p, q) => p - q);
 }
@@ -171,7 +379,8 @@ export function cliffRecord(cmd, anchors, id) {
     const curve = { id, featureKind: 'cliff', anchors, height: cmd.height };
     if (cmd.closed) curve.closed = true;
     else Object.assign(curve, { side: cmd.side ?? 'left', width: cmd.width });
-    if (cmd.falloff > 0) curve.falloff = cmd.falloff;
+    if (cmd.falloff != null) curve.falloff = cmd.falloff;
+    if (cmd.rough != null) curve.rough = cmd.rough;
     if (cmd.mix) curve.mix = cmd.mix;
     else if (cmd.texture != null) curve.texture = cmd.texture;
     if (curve.mix || curve.texture != null) curve.runs = [];
@@ -189,6 +398,7 @@ export function validCliff(c, samples, bandSamples = 0) {
     if (c.closed !== undefined && c.closed !== true) return false;
     if (c.closed ? c.anchors.length < OUTLINE_MIN : !(SIDES.includes(c.side) && finite(c.width) && c.width > 0)) return false;
     if (!finite(c.height) || (c.falloff !== undefined && !(finite(c.falloff) && c.falloff >= 0))) return false;
+    if (c.rough !== undefined && !(finite(c.rough) && c.rough >= 0 && c.rough <= 1)) return false;
     const painted = typeof c.texture === 'string' || Array.isArray(c.mix?.textures);
     if (painted ? !validRuns(c.runs, samples) : c.runs !== undefined) return false;
     if (c.bandRuns !== undefined && !validRuns(c.bandRuns, bandSamples)) return false;
