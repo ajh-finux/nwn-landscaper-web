@@ -87,6 +87,8 @@ try {
         [24, 26],
         [24, 20],
     ]);
+    // (its middle point chosen: a road's would offer a section here)
+    assert.equal(await L(() => document.getElementById('drawSectionRow').hidden), true, 'a cliff offers no sections');
     await ed.press('Enter');
     await ed.waitFor(
         id => {
@@ -177,6 +179,7 @@ try {
         [30, 12],
         [30, 18],
     ]);
+    assert.equal(await L(() => document.getElementById('drawSectionRow').hidden), true, 'nor a forest edge');
     await ed.press('Enter');
     const f1b = await ed.waitFor(
         id => {
@@ -262,6 +265,25 @@ try {
     for (const [id] of up) assert.equal(z1.get(id), z0.get(id), `tree ${id} back down`);
     await ed.settle(30);
     await shot('11-trees-undo');
+    // 10. A road's middle point, chosen the same way, does offer a section.
+    await ed.frameAll({ top: true });
+    await ed.clickElement('#drawRoad');
+    for (const [x, y] of [
+        [34, 58],
+        [46, 56],
+        [58, 58],
+    ])
+        await ed.clickGround(x, y);
+    await ed.press('Enter');
+    await ed.waitFor(() => window.landscaper.area().curves.find(c => c.featureKind === 'road'), { what: 'the road' });
+    await ed.clickGround(46, 56);
+    await ed.dragGround([
+        [46, 56],
+        [46, 55],
+    ]);
+    assert.equal(await L(() => document.getElementById('drawSectionRow').hidden), false, 'a road offers sections');
+    await ed.press('Escape');
+
     await ed.frameAll({ top: false });
     await ed.settle(30);
     await shot('9-all');

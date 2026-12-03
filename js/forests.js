@@ -15,6 +15,7 @@
 import { SPACING, savedObject } from './area.js';
 import { pointsOnBase, firmUnder } from './footing.js';
 import { checkAnchors } from './roads.js';
+import { checkSections } from './sections.js';
 import { SIDES, linePath, stripReach, onSide, sideReach, outlineInside, frameAround } from './sides.js';
 
 /** The metres between a forest edge's cells, at least and at most (ajh-finux's range), and its strip's width. */
@@ -60,6 +61,7 @@ function pick(models, r) {
  *  steep? }`. Its anchors as kept. */
 export function checkForest(cmd) {
     const anchors = checkAnchors(cmd.anchors);
+    checkSections(anchors, 'forest-edge');
     if (cmd.closed != null && typeof cmd.closed !== 'boolean') throw new Error('closed is true or false');
     if (cmd.closed && anchors.length < OUTLINE_MIN) throw new Error(`a closed forest has ${OUTLINE_MIN} anchors at least`);
     if (cmd.side != null && !SIDES.includes(cmd.side)) throw new Error(`a forest edge's side is ${SIDES.join(', ')}`);
@@ -241,7 +243,7 @@ export function removeForest(area, old) {
 export function validForest(c) {
     if (c?.featureKind !== 'forest-edge' || !Number.isInteger(c.id) || c.id < 1) return false;
     try {
-        checkAnchors(c.anchors);
+        checkSections(checkAnchors(c.anchors), 'forest-edge');
     } catch {
         return false;
     }

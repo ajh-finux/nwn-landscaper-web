@@ -12,7 +12,7 @@ import './browser.js';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { forestRandom, FOREST_TREES_MAX } = await import('../js/forests.js');
+const { forestRandom, validForest, FOREST_TREES_MAX } = await import('../js/forests.js');
 const { CanvasArea } = await import('../js/canvas.js');
 
 const saved = new Map();
@@ -236,6 +236,16 @@ test('a forest edge that can’t be made is refused and changes nothing', () => 
         [{ id: 4 }, /no forest edge 4/],
         [
             {
+                anchors: [
+                    { x: 5, y: 20 },
+                    { x: 20, y: 20, section: { width: 12 } },
+                    { x: 35, y: 20 },
+                ],
+            },
+            /a forest edge has no sections/,
+        ],
+        [
+            {
                 spacing: 0.625,
                 density: 1,
                 width: 100,
@@ -254,6 +264,9 @@ test('a forest edge that can’t be made is refused and changes nothing', () => 
 test('a forest edge saves, opens, and still owns its trees; on a canvas too', () => {
     const a = flat();
     applyCommand(a, forest());
+    const f = a.curves[0];
+    assert.equal(validForest(f), true);
+    assert.equal(validForest({ ...f, anchors: [f.anchors[0], { x: 20, y: 20, section: {} }, f.anchors[1]] }), false, 'not with a section');
     const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
     assert.deepEqual(back.curves, a.curves);
     applyCommand(back, { type: 'curveRemove', id: 1 });

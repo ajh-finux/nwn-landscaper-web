@@ -330,6 +330,17 @@ test('draw_cliff raises a cliff and a plateau for everyone, and remove_cliff giv
     const c = (await call('session_info', {})).cliffs.at(-1);
     assert.deepEqual([c.side, c.width, c.height, c.falloff, c.closed], ['left', 6, 3, 2, false]);
     assert.match((await call('remove_cliff', { id: 999 })).error, /no cliff 999/);
+    const withSection = [
+        { x: 4, y: 16 },
+        { x: 15, y: 16, section: { width: 10 } },
+        { x: 26, y: 16 },
+    ];
+    assert.match((await call('draw_cliff', { anchors: withSection, height: 3, width: 6 })).error, /section/, 'a cliff has no sections');
+    assert.match(
+        (await call('draw_forest_edge', { anchors: withSection, models: ['plc_oak'], spacing: 2 })).error,
+        /section/,
+        'nor a forest edge',
+    );
     assert.equal((await call('remove_cliff', { id: c.id })).changed, true);
     await sync();
     assert.equal(human.share.area.groundAt(15, 18), before);

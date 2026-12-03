@@ -13,7 +13,7 @@ import './browser.js';
 
 const { Area, SPACING } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { cliffChange } = await import('../js/cliffs.js');
+const { cliffChange, validCliff } = await import('../js/cliffs.js');
 const { CanvasArea } = await import('../js/canvas.js');
 
 const S = SPACING;
@@ -257,6 +257,16 @@ test('a cliff that can’t be made is refused and changes nothing', () => {
         ],
         [{ texture: '' }, /paint/],
         [{ id: 7 }, /no cliff 7/],
+        [
+            {
+                anchors: [
+                    { x: 5, y: 20 },
+                    { x: 20, y: 20, section: { width: 12 } },
+                    { x: 35, y: 20 },
+                ],
+            },
+            /a cliff has no sections/,
+        ],
     ])
         assert.throws(() => applyCommand(a, cliff(bad)), why, JSON.stringify(bad));
     assert.equal(json(a), was);
@@ -274,6 +284,14 @@ test('a cliff that can’t be made is refused and changes nothing', () => {
             ),
         /outdoors/,
     );
+});
+
+test('a saved cliff with a section on a point is not a cliff the area keeps', () => {
+    const a = flat();
+    applyCommand(a, cliff());
+    const c = { ...a.curves[0], anchors: [a.curves[0].anchors[0], { x: 20, y: 20, section: {} }, a.curves[0].anchors[1]] };
+    assert.equal(validCliff(a.curves[0], a.heights.length), true);
+    assert.equal(validCliff(c, a.heights.length), false);
 });
 
 test('a cliff saves, opens and replays the same', () => {

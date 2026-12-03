@@ -33,15 +33,16 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
  */
 export function checkSection(v, kind) {
     if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('a section is { width?, depth?, bank?, ease? }');
-    const limits = SECTION_LIMITS[kind],
+    const noun = kind.replace('-', ' '),
+        limits = SECTION_LIMITS[kind],
         out = {};
-    if (!limits) throw new Error(`a ${kind} has no sections`);
+    if (!limits) throw new Error(`a ${noun} has no sections`);
     for (const key of ['width', 'depth', 'bank']) {
         if (v[key] == null) continue;
         const range = limits[key];
-        if (!range) throw new Error(`a ${kind}'s section has no ${key}`);
+        if (!range) throw new Error(`a ${noun}'s section has no ${key}`);
         if (!(finite(v[key]) && v[key] >= range[0] && v[key] <= range[1]))
-            throw new Error(`a ${kind}'s section ${key} is ${range[0]} to ${range[1]}${key === 'bank' ? '' : ' m'}`);
+            throw new Error(`a ${noun}'s section ${key} is ${range[0]} to ${range[1]}${key === 'bank' ? '' : ' m'}`);
         out[key] = v[key];
     }
     if (v.ease != null) {

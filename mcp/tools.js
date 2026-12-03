@@ -485,7 +485,7 @@ export const TOOLS = {
             'standing on the ground it changes move up or down with it.',
         input: {
             anchors: z
-                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }).strict())
                 .min(2)
                 .max(64),
             height: z.number().min(-50).max(50).describe('Metres (0.25 to 50, below zero to lower)'),
@@ -533,7 +533,7 @@ export const TOOLS = {
             'placed again, but a tree someone moved or changed since stays where it is.',
         input: {
             anchors: z
-                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }).strict())
                 .min(2)
                 .max(64),
             models: z.array(z.string().min(1).max(32)).min(1).max(12),

@@ -16,6 +16,7 @@
 import { SPACING } from './area.js';
 import { mixPlan, patchAt, patchChoice } from './mix.js';
 import { checkAnchors, grids, layLayer, validRuns, validHeights } from './roads.js';
+import { checkSections } from './sections.js';
 import { SIDES, linePath, stripReach, onSide, sideReach, outlineInside, ease } from './sides.js';
 
 /** A cliff's height (m, either way), strip width and falloff (m), at least and at most. */
@@ -37,6 +38,7 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
 export function checkCliff(area, cmd) {
     if (area.enclosed()) throw new Error('cliffs are raised outdoors, not in a cave or interior');
     const anchors = checkAnchors(cmd.anchors);
+    checkSections(anchors, 'cliff');
     if (cmd.closed != null && typeof cmd.closed !== 'boolean') throw new Error('closed is true or false');
     if (cmd.closed && anchors.length < OUTLINE_MIN) throw new Error(`a closed cliff has ${OUTLINE_MIN} anchors at least`);
     if (cmd.side != null && !SIDES.includes(cmd.side)) throw new Error(`a cliff's side is ${SIDES.join(', ')}`);
@@ -180,7 +182,7 @@ export function cliffRecord(cmd, anchors, id) {
 export function validCliff(c, samples, bandSamples = 0) {
     if (c?.featureKind !== 'cliff' || !Number.isInteger(c.id) || c.id < 1) return false;
     try {
-        checkAnchors(c.anchors);
+        checkSections(checkAnchors(c.anchors), 'cliff');
     } catch {
         return false;
     }
