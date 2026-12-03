@@ -177,21 +177,14 @@ test('water at a crossing: a 6 m road across a 5 m wide, 1 m deep stream on a sl
 
 /** A 6 m levelled road with a 2 m soft edge across a 5 m wide, 1 m deep wet stream cut 5 m into flat ground (8.4 m, its water
  *  at 4.5 m), the stream running east from x 5 to `x1`. */
+const deep = () => Area.fromJSON(JSON.parse(JSON.stringify(Area.create('hc', 4, 'flat', 8.4).toJSON())));
 const causeway = (x1 = 35) =>
-    drawn(
-        [
-            stream({ anchors: along(20, 5, x1), width: 5, depth: 1, level: 4.5 }),
-            road(20, { width: 6, fade: 2 }),
-        ],
-        () => Area.fromJSON(JSON.parse(JSON.stringify(Area.create('hc', 4, 'flat', 8.4).toJSON()))),
-    );
+    drawn([stream({ anchors: along(20, 5, x1), width: 5, depth: 1, level: 4.5 }), road(20, { width: 6, fade: 2 })], deep);
 
-test("a levelled road across a deep stream stands on a causeway: 45 degree faces in the bed, its easing outside it as before", () => {
+test('a levelled road across a deep stream stands on a causeway: 45 degree faces in the bed, its easing outside it as before', () => {
     const a = causeway(),
         bed = new Set(a.curves[0].bed.map(e => e[0])),
-        alone = drawn([road(20, { width: 6, fade: 2 })], () =>
-            Area.fromJSON(JSON.parse(JSON.stringify(Area.create('hc', 4, 'flat', 8.4).toJSON()))),
-        );
+        alone = drawn([road(20, { width: 6, fade: 2 })], deep);
     for (const side of [-1, 1]) {
         // Down the stream's middle from the road's edge: straight down at 45 degrees to the bed, within the cut's depth out.
         let foot = null;
@@ -204,15 +197,15 @@ test("a levelled road across a deep stream stands on a causeway: 45 degree faces
             }
             assert.ok(next < h, `x ${x}: the face goes down`);
             // (but for the step onto the bed, at its foot)
-            if (next > Math.fround(3.5)) assert.ok(Math.abs((h - next) / S - 1) < 0.05, `x ${x}: ${((h - next) / S).toFixed(2)} a metre, not 1`);
+            if (next > Math.fround(3.5))
+                assert.ok(Math.abs((h - next) / S - 1) < 0.05, `x ${x}: ${((h - next) / S).toFixed(2)} a metre, not 1`);
             foot = x + side * S;
         }
         assert.ok(foot !== null && Math.abs(foot - 20) - 3 < 5.5, `the face's foot ${foot} within 5.5 m of the road's edge`);
         assert.equal(a.textureAt(20 + side * 5, 20), 'sand', "the face is the stream's bed piled up: its paint");
     }
     // Outside the stream's bed and banks the road eases into the ground beside it exactly as it does without the stream.
-    for (let q = 0; q < a.heights.length; q++)
-        if (!bed.has(q)) assert.equal(a.heights[q], alone.heights[q], `sample ${q} outside the bed`);
+    for (let q = 0; q < a.heights.length; q++) if (!bed.has(q)) assert.equal(a.heights[q], alone.heights[q], `sample ${q} outside the bed`);
 });
 
 test("a stream's water runs to the foot of a causeway on both sides, and one ending near the road keeps its water", () => {
