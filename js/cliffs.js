@@ -279,12 +279,15 @@ export function cliffChange(frame, c, bounds = null) {
             inner = closed ? inside.has(k) : into >= 0;
         let w;
         if (both) {
-            // A ridge: a back each side, its edge on that side run to the area's edge where it leaves a sliver.
+            // A ridge: a back each side, its edge on that side run to the area's edge where it leaves a sliver. Each side is a
+            // face, sheer or eased: painted where it is steep, as a line cliff's face (only a sheer side was, so a ridge with a
+            // short falloff had steep sides of grass).
             const run = sign >= 0 ? backRuns[g] : frontRuns[g],
                 gap = sign >= 0 ? backGap[g] : frontGap[g],
-                end = top + moved(run, Math.max(0, gap + (sheer ? 0 : fall) - top));
+                end = top + moved(run, Math.max(0, gap + (sheer ? 0 : fall) - top)),
+                side = sheer ? Math.abs(d - end) <= f0 + SPACING : d >= end - fall - SPACING && d <= end + SPACING;
             w = backWeight(d, end) * wa;
-            set(k, w * (1 + lip), atEnd || (sheer && Math.abs(d - end) <= f0 + SPACING), low);
+            set(k, w * (1 + lip), atEnd || side, low);
             continue;
         }
         // (in front: the whole face moved out past the area's edge where it would leave a sliver there)

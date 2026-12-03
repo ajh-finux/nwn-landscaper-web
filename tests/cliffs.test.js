@@ -803,8 +803,8 @@ test('every line cliff’s end is grass under 30% of its height, whatever its fa
                     assert.ok(c >= 0.35 * H, `${what}: rock where it is ${c.toFixed(2)} m high`);
                     if (c > 0.95 * H) faces++;
                 }
-                // (a ridge paints its sides only when they are sheer)
-                if (line.side !== 'both' || falloff === 0) assert.ok(faces > 10, `${what}: its face painted (${faces})`);
+                // (a ridge's sides are faces where they are steep: a falloff under one and a half times its height)
+                if (line.side !== 'both' || falloff < 1.5 * H) assert.ok(faces > 10, `${what}: its face painted (${faces})`);
             }
     assert.equal(ROCK_FROM, 0.4);
 });
@@ -852,4 +852,78 @@ test('a cliff along the grid rises evenly from its foot: no gentler shelf a metr
             }
         }
     assert.ok(rows > 100);
+});
+
+test('a ridge paints both its sides as faces wherever they are steep, whatever its falloff or its line across the grid', () => {
+    const lines = [
+        // (along the grid, across it, and the other axis)
+        [
+            { x: 30, y: 8 },
+            { x: 30, y: 52 },
+        ],
+        [
+            { x: 8, y: 12 },
+            { x: 48, y: 40 },
+        ],
+        [
+            { x: 8, y: 30.3 },
+            { x: 52, y: 30.3 },
+        ],
+    ];
+    const H = 7;
+    for (const anchors of lines)
+        for (const falloff of [0, 1, 2, 4, 6, 12, undefined])
+            for (const rough of [0, 1]) {
+                const a = wide(),
+                    what = `${anchors[0].x},${anchors[0].y} ${falloff} ${rough}`;
+                applyCommand(a, cliff({ anchors, side: 'both', width: 4, height: H, falloff, rough, texture: 'rock' }));
+                const rock = a.palette.indexOf('rock'),
+                    [p, q] = anchors,
+                    len = Math.hypot(q.x - p.x, q.y - p.y),
+                    tx = (q.x - p.x) / len,
+                    ty = (q.y - p.y) / len;
+                // Across its middle, at full height: its sides' steep ground painted on both sides, its gentle ground not.
+                const sides = [0, 0];
+                for (let s = len * 0.45; s <= len * 0.55; s += 0.5)
+                    for (let d = -14; d <= 14; d += 0.25) {
+                        const x = p.x + tx * s - ty * d,
+                            y = p.y + ty * s + tx * d,
+                            i = Math.round(x / S),
+                            j = Math.round(y / S);
+                        // (the steepest of the four cells round the sample)
+                        let most = 0;
+                        for (const [di, dj] of [
+                            [-1, -1],
+                            [0, -1],
+                            [-1, 0],
+                            [0, 0],
+                        ]) {
+                            const c = [
+                                [i + di, j + dj],
+                                [i + di + 1, j + dj],
+                                [i + di, j + dj + 1],
+                                [i + di + 1, j + dj + 1],
+                            ].map(([u, v]) => a.heights[v * a.nx + u]);
+                            most = Math.max(most, ...c.map(h0 => Math.max(...c.map(h1 => Math.abs(h1 - h0)))));
+                        }
+                        const painted = a.materials[j * a.nx + i] === rock;
+                        // (clearly steeper than 45 degrees: a face)
+                        if (most > 1.5 * S) {
+                            assert.ok(painted, `${what}: steep ground unpainted ${d.toFixed(2)} m out`);
+                            sides[d < 0 ? 0 : 1]++;
+                        } else if (most < S * 0.7) assert.ok(!painted, `${what}: gentle ground painted ${d.toFixed(2)} m out`);
+                    }
+                // Steep sides (a falloff under one and a half times its height) are faces on both sides; a walkable ridge has none.
+                if (falloff === undefined || falloff >= 1.5 * H) assert.deepEqual(sides, [0, 0], `${what}: no face`);
+                else assert.ok(sides[0] > 5 && sides[1] > 5, `${what}: faces both sides ${sides}`);
+                // Its ends: grass under 40% of its height, as a line cliff's.
+                for (let k = 0; k < a.heights.length; k++)
+                    if (a.materials[k] === rock) {
+                        const i = k % a.nx,
+                            s = (i * S - p.x) * tx + (((k - i) / a.nx) * S - p.y) * ty;
+                        let crest = 0;
+                        for (let d = -4; d <= 4; d += 0.25) crest = Math.max(crest, h(a, p.x + tx * s - ty * d, p.y + ty * s + tx * d) - 5);
+                        assert.ok(crest >= 0.35 * H, `${what}: rock where it is ${crest.toFixed(2)} m high`);
+                    }
+            }
 });

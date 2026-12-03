@@ -491,7 +491,7 @@ export const TOOLS = {
             'would leave a strip of ground narrower than 5 m against the area’s edge, it runs on to the edge; a closed outline stays as drawn. `rough` (0 to 1, default 1) makes its top edge wander and dip as rock does, the same every ' +
             'time. A height below zero lowers it. With `closed`, the anchors go round an outline and its inside is raised, a ' +
             'plateau, sheer at the outline or rising over `falloff` metres inward from it (side and width unused). With ' +
-            '`texture`, its face is painted with it, not the slope behind its top. With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
+            '`texture`, its face is painted with it, not the slope behind its top; a ridge’s sides are painted where steep. With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
             'under it, except where someone changed it since. Past the area’s edge it raises the scenery band too. Objects ' +
             'standing on the ground it changes move up or down with it.',
         input: {
