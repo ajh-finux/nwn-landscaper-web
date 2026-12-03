@@ -97,15 +97,20 @@ test('a ford dips under the water and the water runs over it, the same whichever
     applyCommand(c, road({ ford: undefined }));
     assert.ok(c.heights[k(c, 20, 20)] > 5, 'a causeway stands over the water');
     assert.ok(!wetAlong(c, 8, 32), 'and the water stops at it');
-    // Its ramps no steeper than 1 in FORD_RAMP where it dips below the causeway's level.
-    let steepest = 0;
+    // Its ramps no steeper than 1 in FORD_RAMP where it dips below the causeway's level on dry ground; at the water's edge, where
+    // the bank stays at the water, a short step still walked.
+    let ramp = 0,
+        edge = 0;
     for (let y = 8; y < 32; y += S) {
         const p = k(a, 20, y),
             q = k(a, 20, y + S);
-        if (a.heights[p] < c.heights[p] - 0.01 && a.heights[q] < c.heights[q] - 0.01)
-            steepest = Math.max(steepest, Math.abs(a.heights[q] - a.heights[p]) / S);
+        if (!(a.heights[p] < c.heights[p] - 0.01 && a.heights[q] < c.heights[q] - 0.01)) continue;
+        const slope = Math.abs(a.heights[q] - a.heights[p]) / S;
+        if (a.surfaceLevel[p] >= 0 || a.surfaceLevel[q] >= 0) edge = Math.max(edge, slope);
+        else ramp = Math.max(ramp, slope);
     }
-    assert.ok(steepest > 0 && steepest <= 1 / FORD_RAMP + 0.01, `ramps 1 in ${FORD_RAMP}: ${steepest}`);
+    assert.ok(ramp > 0 && ramp <= 1 / FORD_RAMP + 0.01, `ramps 1 in ${FORD_RAMP}: ${ramp}`);
+    assert.ok(edge < 0.5, `the step into the water walked: ${edge}`);
     // Off the bed it never lies below the water, so none runs out along it.
     for (const body of a.water) assert.ok(body.level === Math.fround(4));
 });
@@ -121,6 +126,35 @@ test('a ford over a dry stream lies on its bed; it holds no water', () => {
     applyCommand(b, road());
     applyCommand(b, stream({ level: undefined, depth: 1.5 }));
     assert.equal(named(a), named(b), 'the same either way round');
+});
+
+test("the water over a ford keeps the stream's own outline, and the bed beside it no steep face", () => {
+    const alone = valley();
+    applyCommand(alone, stream());
+    const a = valley();
+    applyCommand(a, stream());
+    applyCommand(a, road());
+    let extra = 0;
+    for (let q = 0; q < a.surfaceLevel.length; q++) if (a.surfaceLevel[q] >= 0 && !(alone.surfaceLevel[q] >= 0)) extra++;
+    assert.equal(extra, 0, 'no water where the stream alone had none: the banks beside the dip stay at the water');
+    // Beside the road in a wading bed its sides ease out, not a fill face (whose steep side showed the bed's paint as a wall).
+    let steep = 0;
+    for (let y = 18; y <= 22; y += S)
+        for (let x = 21; x < 26; x += S) {
+            const p = k(a, x, y);
+            if (a.surfaceLevel[p] >= 0) steep = Math.max(steep, Math.abs(a.heights[k(a, x + S, y)] - a.heights[p]) / S);
+        }
+    assert.ok(steep < 0.6, `no face beside it in the bed: ${steep}`);
+});
+
+test("a dry ford follows its bed's fall along the stream: no lip where the bed meets it", () => {
+    const a = valley();
+    applyCommand(a, stream({ level: undefined, depth: 1.5 }));
+    applyCommand(a, road());
+    let lip = 0;
+    for (let x = 15; x < 25; x += S) lip = Math.max(lip, Math.abs(a.heights[k(a, x + S, 20)] - a.heights[k(a, x, 20)]));
+    // The valley falls 0.03 m a sample along the stream: a level road across it stood 0.125 m proud of the bed below it.
+    assert.ok(lip < 0.06, `the bed runs on over the road along the stream: steepest step ${lip}`);
 });
 
 test('a ford over a pool deeper than wading fills it to wading depth under the road only', () => {

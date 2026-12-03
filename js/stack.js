@@ -184,7 +184,7 @@ export function planStack(area, before, after, id) {
                 for (const e of s.bed)
                     if (e[3] !== 0 && bare.heights[e[0]] === e[2]) {
                         bare.heights[e[0]] = e[1];
-                        beds.set(e[0], s.level ?? null);
+                        beds.set(e[0], s);
                     }
             }
             for (const p of c.featureKind === 'cliff' ? cliffPlan(ground, c) : roadLevelPlan(ground, c, bare, beds)) {
