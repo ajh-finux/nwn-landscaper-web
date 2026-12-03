@@ -5,3 +5,4 @@
   paint stays off that slope; a falloff of 0 is still sheer. A cliff that would leave a strip of ground narrower than 5 m against
   the area's edge runs on to the edge instead. **Rough** (0 to 1, default 1) makes its top edge wander and dip as rock does, the
   same every time for that cliff, without moving its foot.
+  A cliff drawn before this keeps its sheer back and smooth face when it is laid again.

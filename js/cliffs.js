@@ -50,8 +50,11 @@ export const faceRun = height => Math.max(1.5 * SPACING, Math.abs(height) / 4);
 /** A line cliff's falloff when it is given none: three times its height, so the ground behind its top is a slope (about 27
  *  degrees at its steepest) rather than a second face. */
 export const backRun = height => Math.min(CLIFF_FALLOFF_MAX, 3 * Math.abs(height));
-/** A cliff's roughness when it is given none: all of it. */
+/** A cliff's roughness when it is given none: all of it. Every cliff drawn since keeps its own; one kept without (drawn before
+ *  2026-12-03, when no falloff meant sheer) is smooth and sheer unless it has a falloff (oldCliff). */
 export const ROUGH = 1;
+/** Whether cliff record `c` was drawn before roughness and the default falloff. */
+const oldCliff = c => c.rough === undefined;
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -103,7 +106,7 @@ function wobble(seed, total, wave, closed) {
  *  run from its line, and its face is never gentler than faceRun: a foot wandering in and out, or a face leaning back, made the
  *  walkable ground beside it winding for the game's paths (export checks of the in-game scene). All 0 without roughness. */
 function roughness(c, total) {
-    const r = c.rough ?? ROUGH,
+    const r = c.rough ?? 0,
         H = Math.abs(c.height);
     if (!(r > 0)) return { shift: () => 0, lip: () => 0 };
     const seed = (c.id | 0) * 7919,
@@ -194,7 +197,7 @@ export function cliffChange(frame, c, bounds = null) {
         path = linePath(c.anchors, closed),
         H = c.height,
         f0 = faceRun(H),
-        fall = c.falloff ?? (closed ? 0 : backRun(H)),
+        fall = c.falloff ?? (closed || oldCliff(c) ? 0 : backRun(H)),
         sheer = fall < f0,
         out = new Map(),
         face = new Set();
@@ -385,7 +388,7 @@ export function cliffRecord(cmd, anchors, id) {
     if (cmd.closed) curve.closed = true;
     else Object.assign(curve, { side: cmd.side ?? 'left', width: cmd.width });
     if (cmd.falloff != null) curve.falloff = cmd.falloff;
-    if (cmd.rough != null) curve.rough = cmd.rough;
+    curve.rough = cmd.rough ?? ROUGH;
     if (cmd.mix) curve.mix = cmd.mix;
     else if (cmd.texture != null) curve.texture = cmd.texture;
     if (curve.mix || curve.texture != null) curve.runs = [];

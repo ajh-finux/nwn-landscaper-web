@@ -680,3 +680,16 @@ test('a cliff is rough by default, the same every time from its id, and its roug
     const [smooth] = tops({ rough: 0 });
     assert.ok(spread(smooth) < 0.15, `turned off: ${spread(smooth).toFixed(2)} m`);
 });
+
+test('a cliff kept from before roughness (no `rough`) is laid again as it was drawn: sheer without a falloff, and smooth', () => {
+    const frame = { x0: 0, y0: 0, nx: 65, ny: 65 },
+        old = { id: 3, featureKind: 'cliff', anchors: diagonal, side: 'left', width: 8, height: 4 };
+    const same = (p, q) => assert.deepEqual([...cliffChange(frame, p)], [...cliffChange(frame, q)]);
+    same(old, { ...old, falloff: 0, rough: 0 });
+    same({ ...old, falloff: 3 }, { ...old, falloff: 3, rough: 0 });
+    // One drawn now keeps its roughness, so no falloff is its height's.
+    const a = flat();
+    applyCommand(a, cliff({ falloff: undefined, rough: undefined }));
+    assert.equal(a.curves[0].rough, 1);
+    assert.equal(a.curves[0].falloff, undefined);
+});

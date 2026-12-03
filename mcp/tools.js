@@ -162,8 +162,9 @@ export const TOOLS = {
                         closed: !!c.closed,
                         ...(c.closed ? {} : { side: c.side, width: c.width }),
                         height: c.height,
-                        falloff: c.falloff ?? (c.closed ? 0 : 'auto'),
-                        rough: c.rough ?? 1,
+                        // (one drawn before roughness was sheer and smooth: cliffs.js oldCliff)
+                        falloff: c.falloff ?? (c.closed || c.rough === undefined ? 0 : 'auto'),
+                        rough: c.rough ?? 0,
                         texture: c.texture ?? (c.mix ? 'a mix' : null),
                         anchors: c.anchors,
                     })),
