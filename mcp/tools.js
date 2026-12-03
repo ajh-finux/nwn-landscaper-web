@@ -20,6 +20,14 @@ export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
 
 const metres = z.number().finite().min(-1000).max(1000);
 const point = z.object({ x: metres, y: metres });
+/** A section's ease from the part of a curve before it (sections.js). */
+const ease = z
+    .number()
+    .min(0)
+    .max(60)
+    .describe(
+        'Metres it eases in over from the part before, centred on its anchor (0: a step; default: as far as the width changes, 2 at least)',
+    );
 const region = z
     .object({ x0: metres, y0: metres, x1: metres, y1: metres })
     .describe('A rectangle in metres: x east, y north, from the area’s south-west corner');
@@ -310,10 +318,26 @@ export const TOOLS = {
             'ground under it is levelled, flat across it and smoothed along it, easing into the slope beside it (off by default: ' +
             'it changes heights). Over a stream it crosses flat, at the level it would have without the stream, and the water ' +
             'stops against it (a ford where it lies below the water; refused when the water would run out along it). Past the ' +
-            'area’s edge it paints the scenery band too.',
+            'area’s edge it paints the scenery band too. A `section` on an anchor inside it gives the road from there to the next ' +
+            'anchor with one its own `width` (a square, a narrowing), eased in over `ease` metres centred on the anchor; ' +
+            '`section: {}` goes back to the road’s own width.',
         input: {
             anchors: z
-                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .array(
+                    z.object({
+                        x: metres,
+                        y: metres,
+                        in: point.optional(),
+                        out: point.optional(),
+                        section: z
+                            .object({
+                                width: z.number().min(1).max(30).optional().describe('Metres (default: the road’s)'),
+                                ease: ease.optional(),
+                            })
+                            .optional()
+                            .describe('On a point inside the road: the road from here has its own width, to the next point with one'),
+                    }),
+                )
                 .min(2)
                 .max(64),
             width: z.number().min(1).max(30).describe('Metres (1 to 30)'),
@@ -357,10 +381,33 @@ export const TOOLS = {
             'With `texture`, its bed is painted bank to bank, dry or under water, its edge fading over `fade` metres; without, it ' +
             'paints nothing. With `id` (from session_info’s streams), that stream is cut anew: the ground it left comes back, its ' +
             'heights and paint, except where someone changed them since; it stays under the roads drawn over it, which fill ' +
-            'its new bed.',
+            'its new bed. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
+            '`width`, `depth` and `bank` slope (a pool, a narrows), eased in over `ease` metres centred on the anchor; ' +
+            '`section: {}` goes back to the stream’s own.',
         input: {
             anchors: z
-                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .array(
+                    z.object({
+                        x: metres,
+                        y: metres,
+                        in: point.optional(),
+                        out: point.optional(),
+                        section: z
+                            .object({
+                                width: z.number().min(1.25).max(30).optional().describe('Metres (default: the stream’s)'),
+                                depth: z.number().min(0.25).max(10).optional().describe('Metres (default: the stream’s)'),
+                                bank: z
+                                    .number()
+                                    .min(0.25)
+                                    .max(4)
+                                    .optional()
+                                    .describe('How steep its banks rise above the water: metres up a metre out (default 1, 45 degrees)'),
+                                ease: ease.optional(),
+                            })
+                            .optional()
+                            .describe('On a point inside the stream: the stream from here has its own shape, to the next point with one'),
+                    }),
+                )
                 .min(2)
                 .max(64),
             width: z.number().min(1.25).max(30).describe('Metres (1.25 to 30)'),

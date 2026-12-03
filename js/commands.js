@@ -33,6 +33,7 @@ import {
 } from './roads.js';
 import { checkStream, releaseStreams, streamWater } from './streams.js';
 import { planStack } from './stack.js';
+import { checkSections, widest } from './sections.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
@@ -382,8 +383,9 @@ const HANDLERS = {
             return { rect, band: !!fillShape(band, cmd.points, { ...opts, origin: band.offset }) };
         },
     },
-    /** `{ featureKind, id?, anchors: [{ x, y, in?, out? }, ...], ... }`: a Draw tool curve through `anchors` (area metres;
-     *  handles `in` and `out` offsets from their anchor). With `id`, that curve (of the same kind) changed: what it still owns
+    /** `{ featureKind, id?, anchors: [{ x, y, in?, out?, section? }, ...], ... }`: a Draw tool curve through `anchors` (area
+     *  metres; handles `in` and `out` offsets from their anchor; `section`, on an anchor inside it, starts a section there with
+     *  its own `{ width?, depth?, bank?, ease? }`, sections.js). With `id`, that curve (of the same kind) changed: what it still owns
      *  put back, then made anew: a road on top of the others, a stream in its place, under the roads drawn over it since.
      *  Without, a new one with the next id, on top. Its heights stack with the other curves' (stack.js): each curve over the
      *  ground beneath it, in order.
@@ -418,6 +420,7 @@ const HANDLERS = {
                 }
             } else {
                 const anchors = checkAnchors(cmd.anchors);
+                checkSections(anchors, 'road');
                 if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
                     throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
                 if (cmd.mix ? !cmd.mix.textures?.length : typeof cmd.texture !== 'string') throw new Error('a road has a texture or a mix');
@@ -739,7 +742,7 @@ function paintedOver(area, old, next) {
     const keys = new Set(paintKeys(old)),
         bandKeys = new Set(paintKeys(old, true));
     if (next?.runs && old.featureKind === 'stream')
-        for (const k of pathReach(area, curvePath(next.anchors), next.width / 2).keys) keys.add(k);
+        for (const k of pathReach(area, curvePath(next.anchors), widest(next) / 2).keys) keys.add(k);
     if (!keys.size && !bandKeys.size) return [];
     return area.curves
         .slice(area.curves.indexOf(old) + 1)

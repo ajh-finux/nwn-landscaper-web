@@ -23,7 +23,8 @@
 // the paint it still shows, and paint laid over it by any tool is the builder's from then on.
 
 import { SPACING, TILE } from './area.js';
-import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt } from './roads.js';
+import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt, curveProfile } from './roads.js';
+import { checkSections, profileReach, widest, gentlest } from './sections.js';
 
 /** A stream's width and depth (m), at least and at most. */
 export const STREAM_WIDTH_MIN = 1.25;
@@ -85,11 +86,13 @@ export function streamFootprint(area, path, width) {
     return new Map([...dist].sort((a, b) => a[0] - b[0]));
 }
 
-/** Refuses stream `spec` (`{ anchors, width, depth, level? }`) when it can't be a stream at all, changing nothing: indoors,
- *  too wide, narrow, deep or shallow, its level no height, or its curve no length. Returns its anchors. */
+/** Refuses stream `spec` (`{ anchors, width, depth, level? }`, its anchors' sections too) when it can't be a stream at all,
+ *  changing nothing: indoors, too wide, narrow, deep or shallow, its level no height, or its curve no length. Returns its
+ *  anchors. */
 export function checkStream(area, spec) {
     if (area.enclosed()) throw new Error('streams are cut outdoors, not in a cave or interior');
     const anchors = checkAnchors(spec.anchors);
+    checkSections(anchors, 'stream');
     if (!(spec.width >= STREAM_WIDTH_MIN && spec.width <= STREAM_WIDTH_MAX))
         throw new Error(`a stream is ${STREAM_WIDTH_MIN} to ${STREAM_WIDTH_MAX} m wide`);
     if (!(spec.depth >= STREAM_DEPTH_MIN && spec.depth <= STREAM_DEPTH_MAX))
@@ -100,8 +103,31 @@ export function checkStream(area, spec) {
     return anchors;
 }
 
-/** The most metres from its line stream `s` cuts: half its width, and with water its banks' furthest reach. */
-export const streamReach = s => s.width / 2 + (s.level != null ? (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / BANK_SLOPE : 0);
+/** The most metres from its line stream `s` cuts: half its widest, and with water its gentlest banks' furthest reach. */
+export const streamReach = s => widest(s) / 2 + (s.level != null ? (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / gentlest(s, BANK_SLOPE) : 0);
+
+/**
+ * The samples within `extra` metres past the edge of stream `s` along `path` (`prof`: its sections, curveProfile's, or null),
+ * ascending: a Map, sample to `{ d, r, depth, bank }`, its distance from the line, and the half width, depth and bank slope
+ * there.
+ */
+function footOf(ground, path, s, prof, extra) {
+    const out = new Map();
+    if (!prof) {
+        const r = s.width / 2;
+        for (const [k, d] of streamFootprint(ground, path, s.width + 2 * extra)) out.set(k, { d, r, depth: s.depth, bank: BANK_SLOPE });
+        return out;
+    }
+    const f = profileReach(ground, path, prof, extra, 0, work => {
+        if (work > FOOTPRINT_WORK_MAX) throw new Error('the stream is too long or wide: draw it in shorter pieces');
+    });
+    if (f.keys.length > STREAM_SAMPLES_MAX) throw new Error('the stream is too long or wide: draw it in shorter pieces');
+    for (let n = 0; n < f.keys.length; n++) {
+        const v = prof.at(f.s[n]);
+        out.set(f.keys[n], { d: f.d[n], r: f.r[n], depth: v.depth, bank: v.bank });
+    }
+    return out;
+}
 
 /**
  * Cuts stream `s` (its `anchors`, `width`, `depth` and `level`; checkStream's) into `ground` (an area, or a copy of one: its
@@ -113,8 +139,9 @@ export const streamReach = s => s.width / 2 + (s.level != null ? (CUT_BELOW_MAX 
 export function cutStream(ground, s, { take = () => true, released = new Set(), others = new Map(), old = new Set(), strict = true } = {}) {
     const wet = s.level != null,
         level = wet ? Math.fround(s.level) : null,
-        path = curvePath(s.anchors);
-    const foot = streamFootprint(ground, path, s.width);
+        path = curvePath(s.anchors),
+        prof = curveProfile(s);
+    const foot = footOf(ground, path, s, prof, 0);
     if (!foot.size) throw new Error('the stream lies outside the area');
     const bed = [];
     /** Whether it cuts sample `k` (`what`: its bed's or its banks'), refusing one it can't. */
@@ -135,33 +162,34 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
             );
         return true;
     };
-    for (const [k, d] of foot) {
+    for (const [k, v] of foot) {
         if (!cuts(k, 'bed lies')) continue;
         const under = ground.heights[k],
-            owned = Math.fround(Math.min(under, (wet ? level : under) - bedDepth(d, s.width, s.depth)));
+            owned = Math.fround(Math.min(under, (wet ? level : under) - bedDepth(v.d, 2 * v.r, v.depth)));
         bed.push([k, under, owned]);
         ground.heights[k] = owned;
     }
     // A wet stream's banks: past its width, the ground over the water slopes down to it instead of standing as a wall.
     if (wet) {
-        const r = s.width / 2,
-            most = (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / BANK_SLOPE;
+        // (sections' banks differ: the gentlest reaches furthest)
+        const slope = prof ? prof.bankMin : BANK_SLOPE,
+            most = (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / slope;
         // (as far out as the slope takes to meet the ground: a bank rising to ground that rises too reaches further)
-        let reach = Math.min(most, Math.max(0, ...bed.map(e => e[1] - level)) / BANK_SLOPE),
+        let reach = Math.min(most, Math.max(0, ...bed.map(e => e[1] - level)) / slope),
             wide = new Map();
         for (let round = 0; reach > 0 && round < 8; round++) {
-            wide = streamFootprint(ground, path, s.width + 2 * reach);
+            wide = footOf(ground, path, s, prof, reach);
             let short = 0;
-            for (const [k, d] of wide)
-                if (d > r + reach - SPACING) short = Math.max(short, ground.heights[k] - (level + (d - r) * BANK_SLOPE));
+            for (const [k, v] of wide)
+                if (v.d > v.r + reach - SPACING) short = Math.max(short, ground.heights[k] - (level + (v.d - v.r) * v.bank));
             if (!(short > 0) || reach >= most) break;
-            reach = Math.min(most, reach + short / BANK_SLOPE + SPACING);
+            reach = Math.min(most, reach + short / slope + SPACING);
         }
         if (reach > 0)
-            for (const [k, d] of wide) {
+            for (const [k, v] of wide) {
                 if (foot.has(k)) continue;
                 const under = ground.heights[k],
-                    owned = Math.fround(level + (d - r) * BANK_SLOPE);
+                    owned = Math.fround(level + (v.d - v.r) * v.bank);
                 if (!(owned < under) || !cuts(k, 'banks lie')) continue;
                 bed.push([k, under, owned]);
                 ground.heights[k] = owned;
@@ -265,7 +293,7 @@ export const streamWater = (area, body) => !!body && streamsOf(area).some(c => c
 export function validStream(c, samples) {
     if (c?.featureKind !== 'stream' || !Number.isInteger(c.id) || c.id < 1) return false;
     try {
-        checkAnchors(c.anchors);
+        checkSections(checkAnchors(c.anchors), 'stream');
     } catch {
         return false;
     }

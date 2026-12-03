@@ -254,6 +254,59 @@ test('draw_stream cuts a stream for everyone, and remove_stream gives the ground
     assert.equal(human.share.area.textureAt(18, 20), grass);
 });
 
+test('draw_road and draw_stream take sections: a square on the road, a pool in the stream, the same for everyone', async () => {
+    const r = await call('draw_road', {
+        anchors: [
+            { x: 4, y: 8 },
+            { x: 13, y: 8, section: { width: 10, ease: 0 } },
+            { x: 19, y: 8, section: {} },
+            { x: 27, y: 8 },
+        ],
+        width: 2,
+        texture: 'dirt',
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.equal(human.share.area.textureAt(16, 12), 'dirt', 'the square');
+    assert.notEqual(human.share.area.textureAt(8, 12), 'dirt', 'the road beside it');
+    const road = (await call('session_info', {})).roads.at(-1);
+    assert.deepEqual(road.anchors[1].section, { width: 10, ease: 0 });
+    assert.match(
+        (
+            await call('draw_road', {
+                anchors: [
+                    { x: 4, y: 8, section: { width: 5 } },
+                    { x: 27, y: 8 },
+                ],
+                width: 2,
+                texture: 'dirt',
+            })
+        ).error,
+        /first or last/,
+    );
+    assert.equal((await call('remove_road', { id: road.id })).changed, true);
+    const before = ctx.p.area.groundAt(18, 22.5);
+    const p = await call('draw_stream', {
+        anchors: [
+            { x: 6, y: 20 },
+            { x: 15, y: 20, section: { width: 8, depth: 1.5 } },
+            { x: 21, y: 20, section: {} },
+            { x: 30, y: 20 },
+        ],
+        width: 2,
+        depth: 0.5,
+    });
+    assert.equal(p.changed, true, JSON.stringify(p));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.ok(human.share.area.groundAt(18, 22.5) < before - 0.2, 'the pool cut 2.5 m out');
+    const s = (await call('session_info', {})).streams.at(-1);
+    assert.equal((await call('remove_stream', { id: s.id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(human.share.area.groundAt(18, 22.5), before);
+});
+
 test('draw_road takes a soft edge and levels the ground, the same for everyone', async () => {
     const r = await call('draw_road', {
         anchors: [
