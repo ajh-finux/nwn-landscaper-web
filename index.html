@@ -388,7 +388,8 @@
                 </div>
                 <div id="drawCliffRow" hidden>
                     <div class="numgrid"><label>Height <small>m</small><input id="drawHeight" type="number" min="-50" max="50" step="0.25" value="4"></label>
-                    <label title="Metres over which it eases back to the ground at its edge and ends (inward for a plateau); 0 is sheer">Falloff <small>m</small><input id="drawFalloff" type="number" min="0" max="100" step="0.5" value="2"></label></div>
+                    <label title="Metres over which the ground behind its top eases back down (inward for a plateau); 0 is sheer, a second face. Empty: three times its height for a line cliff (a slope you can walk), sheer for a plateau">Falloff <small>m</small><input id="drawFalloff" type="number" min="0" max="100" step="0.5" value="" placeholder="auto"></label>
+                    <label title="How much its top edge wanders and dips, 0 (a smooth, even wall) to 1; the same every time for this cliff">Rough <small>0 to 1</small><input id="drawRough" type="number" min="0" max="1" step="0.1" value="1"></label></div>
                     <label class="check" title="Paint the ground it made steeper than 45 degrees with the texture or mix chosen below. Moving or removing the cliff puts back the ground's paint, but where it was painted over since"><input type="checkbox" id="drawFace"> Paint its face</label>
                 </div>
                 <div id="drawForestRow" hidden>

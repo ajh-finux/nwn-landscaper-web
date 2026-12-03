@@ -2,16 +2,23 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
-// The Draw tool's cliffs: the ground on one side of a line raised (or lowered) by a height, a step at the line, easing back
-// down to the ground over `falloff` metres at the strip's outer edge and over its ends. On both sides, a ridge. Round a closed
-// outline, a plateau: the inside raised, rising from the outline over `falloff` metres inward. Ported from ajh-finux's
-// terrain sections (terrain-sections.js cliffDelta), re-expressed for one area and the `curve` command (commands.js).
+// The Draw tool's cliffs: the ground on one side of a line raised (or lowered) by a height, the line the top of a face that runs
+// down and out from it, the ground behind its top easing back down over `falloff` metres and over its ends. On both sides, a
+// ridge. Round a closed outline, a plateau: the inside raised, sheer at the outline or rising over `falloff` metres inward.
+// Ported from ajh-finux's terrain sections (terrain-sections.js cliffDelta), re-expressed for one area and the `curve` command
+// (commands.js).
+//
+// What the game showed (in-game check, 2026-12-03): a step from one sample to the next, resampled onto the game's 0.5 m mesh,
+// came out in stair steps and notches along any line not parallel to the grid; a short falloff behind a tall cliff made a second
+// face, so a line cliff read as a slab; a cliff near the area's edge left a strip there the game's paths couldn't use; and the
+// face was one smooth wall. So: the face is a slope (faceRun), the back's default a walkable slope (backRun), a cliff runs on to
+// the edge rather than leave a sliver (EDGE_GAP), and its top edge wanders (roughness, seeded by its id).
 //
 // A cliff is a change added to the ground beneath it (cliffChange: sample to metres), a layer in the curves' height stack
 // (stack.js) as a levelled road is, its heights kept the same way (roads.js, `heights` and past the area's edge `bandHeights`):
 // moving or removing it puts back what was beneath it where it still shows what the cliff put there, and lays the curves over it
-// again; a height changed by hand since is the builder's. With a `texture` or a `mix`, it paints its face: the ground it made
-// steeper than STEEP, owned as a road's paint is (`runs`, `bandRuns`).
+// again; a height changed by hand since is the builder's. With a `texture` or a `mix`, it paints its face (the steep ground of
+// its face, not the slope behind its top), owned as a road's paint is (`runs`, `bandRuns`).
 
 import { SPACING } from './area.js';
 import { mixPlan, patchAt, patchChoice } from './mix.js';

@@ -1,0 +1,7 @@
+- **Draw > Cliff, from an in-game check:** a cliff's top edge is a clean line in the game: its face is now a slope a quarter of
+  its height across (at least about a metre), where a step from one sample to the next came out in stair steps and notches on
+  the game's mesh, and the face paint covers every corner of it, so no wedge of grass runs down it. A line cliff given no
+  **Falloff** runs a slope back from its top over three times its height (one you can walk), not a second face, and its face
+  paint stays off that slope; a falloff of 0 is still sheer. A cliff that would leave a strip of ground narrower than 5 m against
+  the area's edge runs on to the edge instead. **Rough** (0 to 1, default 1) makes its top edge wander and dip as rock does, the
+  same every time for that cliff, without moving its foot.
