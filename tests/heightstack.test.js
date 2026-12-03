@@ -16,6 +16,7 @@ import './browser.js';
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
 const { streamBodies } = await import('../js/streams.js');
+const { roadHeightsOf } = await import('../js/roads.js');
 
 const S = 0.625;
 /** A valley along y = 20 running down to the east, its sides rising 0.5 m a metre. */
@@ -325,4 +326,66 @@ test("a soft road's edge over another road blends over the ground again when tha
     const a = drawn([first, second], flat);
     applyCommand(a, remove(1));
     assert.equal(grids(a), grids(drawn([second], flat)));
+});
+
+/** A 6 m cliff's top (3 m first) 10 m deep along y = 20 on flat ground, a levelled road up onto it ending on its back. */
+const cliffRoad = () => {
+    const a = Area.fromJSON(JSON.parse(JSON.stringify(Area.create('hc', 6, 'flat', 5).toJSON())));
+    const c = {
+        type: 'curve',
+        featureKind: 'cliff',
+        anchors: [
+            { x: 4, y: 20 },
+            { x: 56, y: 20 },
+        ],
+        side: 'left',
+        width: 10,
+        height: 3,
+        falloff: 3,
+        rough: 0,
+    };
+    applyCommand(a, c);
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 30, y: 3 },
+            { x: 30, y: 26 },
+        ],
+        width: 5,
+        texture: 'cobble',
+        level: true,
+    });
+    return { a, taller: { ...c, id: a.curves[0].id, height: 6 } };
+};
+/** The highest rise (m) between two samples side by side across rows y0 to y1, x0 to x1. */
+const stepAcross = (a, x0, x1, y0, y1) => {
+    let most = 0;
+    for (let y = y0; y <= y1; y += S)
+        for (let x = x0; x < x1; x += S) most = Math.max(most, Math.abs(a.heights[k(a, x + S, y)] - a.heights[k(a, x, y)]));
+    return most;
+};
+
+test('a levelled road laid again over a cliff made taller eases its wider bank out within its own ground, no step where it stopped', () => {
+    const { a, taller } = cliffRoad();
+    const owned = new Set(roadHeightsOf(a.curves[1]).area.keys);
+    applyCommand(a, taller);
+    // Its bank beside its end on the cliff's back: a 3.4 m step at x 23 where its old bank stopped, before.
+    const most = stepAcross(a, 18, 42, 28, 33);
+    assert.ok(most < 1, `a ${most.toFixed(2)} m step beside the road's end`);
+    // No new ground taken.
+    const cliffNow = new Set(roadHeightsOf(a.curves[0]).area.keys);
+    for (const q of roadHeightsOf(a.curves[1]).area.keys) assert.ok(owned.has(q) || cliffNow.has(q), `sample ${q} taken`);
+});
+
+test('a hand edit beside a levelled road stays the builder’s when the road is laid again over a cliff made taller', () => {
+    const { a, taller } = cliffRoad();
+    applyCommand(a, { type: 'stroke', tool: 'raise', radius: 1.2, strength: 1, points: [{ x: 22, y: 31, dt: 0.3 }] });
+    const before = a.heights.slice(),
+        laid = cliffRoad().a.heights,
+        raised = [];
+    for (let q = 0; q < before.length; q++) if (before[q] !== laid[q]) raised.push(q);
+    assert.ok(raised.length > 4);
+    applyCommand(a, taller);
+    for (const q of raised) assert.equal(a.heights[q], before[q], `sample ${q} changed when the road was laid again`);
 });

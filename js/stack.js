@@ -29,7 +29,9 @@ import {
     curveName,
     curveNoun,
     BAND_NEAR,
+    SHOULDER_MAX,
 } from './roads.js';
+import { SPACING } from './area.js';
 import { cutStream, streamBodies, streamReach, FLOOD_WORK_MAX } from './streams.js';
 import { widest } from './sections.js';
 import { cliffPlan } from './cliffs.js';
@@ -49,6 +51,35 @@ function ownedOf(c) {
     ])
         if (o) for (let n = 0; n < o.keys.length; n++) m.set(o.keys[n], [o.under[n], o.own[n]]);
     return out;
+}
+
+/** A change (m) under which a sample a road laid again may not take is left out of bankRoom's reckoning. */
+const CUT_NEAR = 0.01;
+
+/**
+ * How far (m) each of `keys` (grid `grid`'s) lies from the nearest of `cut`, the samples a road laid again reaches but may not
+ * take (none of its own there before, and the ground beneath unchanged: a builder's own), up to `most`: a Map, key to metres.
+ * A levelled road's bank widens when the ground beneath it rises, as under a cliff made taller; cut off there, it left a step
+ * a metre high across the grass, a wall the game's paths went round. Its bank eases out within this room instead.
+ */
+function bankRoom(grid, keys, cut, most) {
+    const nx = grid.nx,
+        ny = grid.heights.length / nx,
+        R = Math.ceil(most / SPACING),
+        want = new Set(keys),
+        room = new Map();
+    for (const c of cut) {
+        const ci = c % nx,
+            cj = (c - ci) / nx;
+        for (let j = Math.max(0, cj - R); j <= Math.min(ny - 1, cj + R); j++)
+            for (let i = Math.max(0, ci - R); i <= Math.min(nx - 1, ci + R); i++) {
+                const k = j * nx + i;
+                if (!want.has(k)) continue;
+                const d = Math.hypot(i - ci, j - cj) * SPACING;
+                if (d <= most && !(room.get(k) <= d)) room.set(k, d);
+            }
+    }
+    return room;
 }
 
 /** Whether curve `c` changes heights (a cliff is one more layer, laid as a levelled road is: cliffs.js cliffPlan). */
@@ -193,12 +224,24 @@ export function planStack(area, before, after, id) {
                     t = take(g),
                     ok = p.ford ? k => t(k) || p.ford.has(k) : t,
                     o = parts[g];
-                const vals = [];
+                const vals = [],
+                    cut = new Set();
                 for (let n = 0; n < p.keys.length; n++) {
-                    const k = p.keys[n];
-                    if (!ok(k)) continue;
-                    const now = p.grid.heights[k];
-                    vals.push([k, now, p.value(n, now)]);
+                    const k = p.keys[n],
+                        now = p.grid.heights[k],
+                        v = p.value(n, now);
+                    if (ok(k)) vals.push([k, now, v, n]);
+                    else if (Math.abs(v - now) > CUT_NEAR) cut.add(k);
+                }
+                // (a road's bank, never its bed, eases out before ground it may not take)
+                if (cut.size && p.bank) {
+                    const room = bankRoom(
+                        p.grid,
+                        vals.filter(e => p.bank(e[3])).map(e => e[0]),
+                        cut,
+                        SHOULDER_MAX,
+                    );
+                    for (const e of vals) if (room.has(e[0])) e[2] = p.value(e[3], e[1], room.get(e[0]));
                 }
                 for (const [k, now, v] of vals) {
                     o.keys.push(k);

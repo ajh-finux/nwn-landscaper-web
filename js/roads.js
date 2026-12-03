@@ -483,7 +483,7 @@ export const shoulderOf = width => Math.min(8, Math.max(2, width / 2));
 /** A deeper cut or a higher bank eases out further, so its side is no steeper than this (rise over run, about 27 degrees, well
  *  walkable), as far as SHOULDER_MAX metres out. */
 const SHOULDER_GRADE = 0.5;
-const SHOULDER_MAX = 16;
+export const SHOULDER_MAX = 16;
 /** Within a stream's bed a levelled road's fill stands as a causeway instead: its faces straight at this grade (1: 45 degrees,
  *  as a wet stream's banks, streams.js BANK_SLOPE), so the bed and its water run on to their foot. */
 const FACE_GRADE = 1;
@@ -787,10 +787,14 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map()) {
             band: grid !== area,
             grid,
             keys: idx.map(n => near.keys[n]),
-            value: (q, now) => {
+            bank: q => near.d[idx[q]] > near.r[idx[q]],
+            // (`room`: how far the bank may run on before ground the road may not take, when laid again: stack.js bankRoom)
+            value: (q, now, room = Infinity) => {
                 const n = idx[q],
                     level = profile(n),
-                    t = reach[q] > 0 ? Math.max(0, (near.d[n] - near.r[n]) / reach[q]) : 0,
+                    out = near.d[n] - near.r[n],
+                    span = Math.min(reach[q], out + room),
+                    t = span > 0 ? Math.max(0, out / span) : 0,
                     w = face[q] ? 1 - Math.min(1, t) : 1 - t * t * (3 - 2 * t);
                 const v = now + (level - now) * w,
                     // (ground the water didn't cover stays above it, the banks the ford cuts through too: the water keeps to the
