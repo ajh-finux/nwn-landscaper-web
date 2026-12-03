@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Export to NWN's dialog: the open area's export settings (exportsettings.js), what each costs here, and the last export's
-// measured size and time. Enter exports with the choices shown, which the area keeps; Esc closes it without exporting.
+// Export to NWN's dialog: the open area's export settings (exportsettings.js), a line under each on what the chosen way does
+// and its size here (an option that makes no difference here hidden; its "?" opens its handbook section), and the last
+// export's measured size and time. Enter exports with the choices shown, which the area keeps; Esc closes it without exporting.
 
 import { $ } from './dom.js';
 import { costs, factsOf, keptOf, lastLine, settingsOf, size, surfaceRow } from './exportsettings.js';
@@ -16,6 +17,16 @@ const GROUPS = {
     trees: 'exportTrees',
     deep_water: 'exportDeepWater',
 };
+/** Each option's row, hidden where it makes no difference (its note null). */
+const ROWS = {
+    ground: 'exportGroundRow',
+    download: 'exportDownloadRow',
+    edge: 'exportEdgeRow',
+    tiles: 'exportTilesRow',
+    picture: 'exportPictureRow',
+    trees: 'exportTreesRow',
+    deep_water: 'exportDeepWaterOption',
+};
 const NOTES = {
     ground: 'exportGroundNote',
     download: 'exportDownloadNote',
@@ -24,6 +35,7 @@ const NOTES = {
     picture: 'exportPictureNote',
     trees: 'exportTreesNote',
     deep_water: 'exportDeepWaterNote',
+    deep_water_module: 'exportDeepWaterModule',
 };
 
 /** The settings the dialog shows. */
@@ -47,7 +59,8 @@ function showCosts(f, last) {
     const s = chosen();
     const c = costs(f, s, last);
     for (const [key, id] of Object.entries(NOTES)) $(id).textContent = c[key] ?? '';
-    $('exportTotal').textContent = c.hak == null ? '' : `This export's hak: about ${size(c.hak)}, from the last export's.`;
+    for (const [key, id] of Object.entries(ROWS)) $(id).hidden = c[key] == null;
+    $('exportTotal').textContent = c.hak == null ? '' : `This export's hak: about ${size(c.hak)}.`;
 }
 
 /**
@@ -62,13 +75,12 @@ export function askExportSettings(area) {
         for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === String(s[key]);
     $('exportDeepWaterSurface').value = String(s.deep_water_surface);
     showRow();
-    $('exportTilesRow').hidden = !f.import;
     // (an import: its original border, or the Landscaper's scenery rebuilt in its place)
     $('exportEdgeOriginal').hidden = !f.import;
     $('exportEdgeBuild').textContent = f.import ? 'Rebuild the edge scenery' : 'Build it';
     $('exportFor').textContent = area.canvas
         ? `For every piece of ${area.name}. The canvas keeps these choices.`
-        : `For ${area.name}. The area keeps these choices, so Enter exports the same way next time.`;
+        : `For ${area.name}. The area keeps these choices.`;
     const last = area.lastExport ?? null;
     $('exportLast').textContent = lastLine(last);
     showCosts(f, last);
@@ -79,9 +91,9 @@ export function askExportSettings(area) {
     };
     form.oninput = form.onchange;
     return new Promise(resolve => {
-        // Enter exports from anywhere in the dialog, a radio button included; on a button it does what the button does.
+        // Enter exports from anywhere in the dialog, a radio button included; on a button or a link it does what that does.
         dialog.onkeydown = e => {
-            if (e.key !== 'Enter' || e.target.tagName === 'BUTTON') return;
+            if (e.key !== 'Enter' || e.target.tagName === 'BUTTON' || e.target.tagName === 'A') return;
             e.preventDefault();
             dialog.close('export');
         };

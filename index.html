@@ -722,24 +722,24 @@
             <h2 id="exportTitle">Export settings</h2>
             <p class="note" id="exportFor"></p>
             <div class="export-options">
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName1">
-                    <span class="export-name" id="exportName1">Ground where textures meet</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName1" id="exportGroundRow">
+                    <span class="export-name"><span id="exportName1">Ground where textures meet</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#ground-where-textures-meet" target="_blank" rel="noopener" title="Ground where textures meet in the handbook" aria-label="Ground where textures meet in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportGround" value="baked"> Baked</label>
                         <label><input type="radio" name="exportGround" value="blended"> Blended</label>
                     </div>
                     <p class="note" id="exportGroundNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName2">
-                    <span class="export-name" id="exportName2">Smaller download</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName2" id="exportDownloadRow">
+                    <span class="export-name"><span id="exportName2">Smaller download</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#a-smaller-download" target="_blank" rel="noopener" title="Smaller download in the handbook" aria-label="Smaller download in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportDownload" value="standard"> Off</label>
                         <label><input type="radio" name="exportDownload" value="smaller"> On</label>
                     </div>
                     <p class="note" id="exportDownloadNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName3">
-                    <span class="export-name" id="exportName3">Scenery past the edge</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName3" id="exportEdgeRow">
+                    <span class="export-name"><span id="exportName3">Scenery past the edge</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#scenery-past-the-edge" target="_blank" rel="noopener" title="Scenery past the edge in the handbook" aria-label="Scenery past the edge in the handbook">?</a></span>
                     <div class="export-choices">
                         <label id="exportEdgeOriginal"><input type="radio" name="exportEdge" value="original"> Keep the original border</label>
                         <label><input type="radio" name="exportEdge" value="build"> <span id="exportEdgeBuild">Build it</span></label>
@@ -748,15 +748,15 @@
                     <p class="note" id="exportEdgeNote"></p>
                 </div>
                 <div class="export-option" role="radiogroup" aria-labelledby="exportName4" id="exportTilesRow">
-                    <span class="export-name" id="exportName4">Imported tiles</span>
+                    <span class="export-name"><span id="exportName4">Imported tiles</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#imported-tiles" target="_blank" rel="noopener" title="Imported tiles in the handbook" aria-label="Imported tiles in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportTiles" value="keep"> Keep untouched</label>
                         <label><input type="radio" name="exportTiles" value="rebuild"> Rebuild all</label>
                     </div>
                     <p class="note" id="exportTilesNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName5">
-                    <span class="export-name" id="exportName5">Ground picture size</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName5" id="exportPictureRow">
+                    <span class="export-name"><span id="exportName5">Ground picture size</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#ground-picture-size" target="_blank" rel="noopener" title="Ground picture size in the handbook" aria-label="Ground picture size in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportPicture" value="256"> 256 px</label>
                         <label><input type="radio" name="exportPicture" value="512"> 512 px</label>
@@ -764,16 +764,16 @@
                     </div>
                     <p class="note" id="exportPictureNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName6">
-                    <span class="export-name" id="exportName6">Trees as placeables</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName6" id="exportTreesRow">
+                    <span class="export-name"><span id="exportName6">Trees as placeables</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#trees-as-placeables" target="_blank" rel="noopener" title="Trees as placeables in the handbook" aria-label="Trees as placeables in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportTrees" value="baked"> Off</label>
                         <label><input type="radio" name="exportTrees" value="placeables"> On</label>
                     </div>
                     <p class="note" id="exportTreesNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName7">
-                    <span class="export-name" id="exportName7">Deep water</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName7" id="exportDeepWaterOption">
+                    <span class="export-name"><span id="exportName7">Deep water</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#walkable-deep-water" target="_blank" rel="noopener" title="Deep water in the handbook" aria-label="Deep water in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportDeepWater" value="blocked"> Closed</label>
                         <label><input type="radio" name="exportDeepWater" value="walkable"> Walkable (lake bed)</label>
@@ -781,6 +781,7 @@
                         <label id="exportDeepWaterRow" title="The surfacemat.2da row walked deep water is written with: 17 (deep water) unless the module walks another">Surface row <input type="number" id="exportDeepWaterSurface" min="0" max="255" step="1"></label>
                     </div>
                     <p class="note" id="exportDeepWaterNote"></p>
+                    <p class="note" id="exportDeepWaterModule"></p>
                 </div>
             </div>
             <p class="export-total" id="exportTotal" role="status" aria-live="polite"></p>

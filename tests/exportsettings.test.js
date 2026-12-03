@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The export settings (exportsettings.js): read from an area, an older save's included, saved with it and a canvas, and what
-// the Export dialog says each costs.
+// the Export dialog says under each.
 
 import './importmap.js';
 import { test } from 'node:test';
@@ -108,31 +108,30 @@ test("the ground's and the picture size's costs follow the tiles that mix textur
     const c = S.costs(f, BAKED);
     // Without the edge: the tiles' pictures and maps alone; with it, its ground pictures too, which blending shrinks as well.
     const alone = S.costs(f, { ...BAKED, edge: 'none' });
-    assert.match(alone.ground, /^2 tiles here mix textures\. Baked: about 341 KB of pictures\. Blended: about 24 KB,/);
-    assert.match(
-        c.ground,
-        /^2 tiles here mix textures\. Baked: about 3\.5 MB of pictures here and past the edge\. Blended: about 1\.4 MB,/,
-    );
-    assert.match(c.ground, /a tenth to a third fewer frames where textures meet \(measured on a GTX 1050 and an Intel Iris Plus/);
+    assert.equal(alone.ground, 'About 341 KB here (blended: 24 KB). Fastest to draw.');
+    assert.equal(c.ground, 'About 3.5 MB here (blended: 1.4 MB). Fastest to draw.');
+    assert.equal(S.costs(f, { ...BAKED, ground: 'blended' }).ground, 'About 1.4 MB here (baked: 3.5 MB). Sharper, faster export.');
     // The pictures scale with their pixels.
-    assert.match(c.picture, /^Pictures here: about 85 KB at 256 px, 341 KB at 512 px, 1\.3 MB at 1024 px\./);
+    assert.equal(c.picture, 'About 341 KB of pictures here.');
+    assert.equal(S.costs(f, { ...BAKED, picture: 256 }).picture, 'About 85 KB of pictures here; softer up close.');
+    assert.equal(S.costs(f, { ...BAKED, picture: 1024 }).picture, 'About 1.3 MB of pictures here; sharper, slower export.');
     const at = px => S.parts(f, { ...BAKED, picture: px }).pictures;
     assert.equal(at(1024), 4 * at(512));
     assert.equal(at(512), 2 * BAKED_BYTES);
     // Blended: maps, no pictures, and nothing for a smaller download to shrink.
     const blended = { ...BAKED, ground: 'blended' };
     assert.deepEqual(S.parts(f, blended), { pictures: 0, maps: 2 * MAP_BYTES_RGB, edge: S.parts(f, blended).edge, rebuilt: 0 });
-    assert.match(S.costs(f, blended).download, /nothing to make smaller/);
-    assert.match(S.costs(f, BAKED).download, /about 7 to 10 % less .+ about 13 to 16 % longer/);
-    // No mixed tile: both ways the same.
-    assert.match(S.costs(S.factsOf(painted()), BAKED).ground, /^No tile here mixes textures/);
+    assert.equal(S.costs(f, blended).download, null, 'nothing baked: hidden');
+    assert.equal(S.costs(f, blended).picture, null);
+    assert.equal(S.costs(f, BAKED).download, 'The baked ground pictures go as drawn, sharpest up close.');
+    assert.equal(S.costs(f, { ...BAKED, download: 'smaller' }).download, 'Players download 7 to 10 % less; the export takes longer.');
+    // No mixed tile: both ways the same, so hidden.
+    assert.equal(S.costs(S.factsOf(painted()), BAKED).ground, null);
     // Imported ground rebuilt stays baked either way; kept, it is the original tileset's, nothing baked (a fresh import's
     // every tile until a path check counts them).
     const imp = S.factsOf(painted(['@import:bay1', 54, 60, 21, 27]));
-    assert.match(S.costs(imp, { ...blended, tiles: 'rebuild' }).ground, /1 rebuilt tile with imported ground stays baked either way/);
-    assert.doesNotMatch(S.costs(imp, blended).ground, /imported ground/);
     assert.equal(S.parts(imp, BAKED).pictures, 0);
-    assert.match(S.costs(imp, BAKED).picture, /Nothing here is baked/);
+    assert.equal(S.costs(imp, { ...BAKED, edge: 'none' }).picture, null);
     assert.equal(S.parts({ ...imp, kept: 0 }, BAKED).pictures, BAKED_BYTES, 'changed: rebuilt, so baked');
 });
 
@@ -143,13 +142,15 @@ test('the edge costs its band and the objects on it; a cave has none', () => {
     assert.deepEqual([f.near, f.far, f.edgeArea], [1, 1, 140 * 50 + 4 * 50 * 50]);
     assert.equal(S.parts(f, BAKED).edge, f.edgeArea * S.EDGE_GROUND_BYTES_PER_M2 + S.EDGE_OBJECT_BYTES);
     assert.equal(S.parts(f, { ...BAKED, edge: 'none' }).edge, 0);
-    assert.match(S.costs(f, BAKED).edge, /^Built: about .+ with 2 objects on the band \(1 within 25 m\)\. None:/);
-    assert.match(S.costs(f, BAKED).edge, /about a quarter of the hak/);
+    assert.match(S.costs(f, BAKED).edge, /^About [\d.]+ MB, 2 objects on the band\.$/);
+    assert.equal(S.costs(f, { ...BAKED, edge: 'none' }).edge, 'Only fog past the edge.');
+    assert.equal(S.costs({ ...f, canvas: true }, { ...BAKED, edge: 'none' }).edge, 'Only fog past the edge and past each cut.');
+    assert.match(S.costs({ ...f, near: 0, far: 0 }, BAKED).edge, /^About [\d.]+ MB of ground past the edge\.$/);
     const cave = Area.create('cv', 4, 'flat', 5, 3);
     cave.kind = 'underground';
     cave.roof = 6;
     assert.equal(S.factsOf(cave).edgeArea, 0);
-    assert.match(S.costs(S.factsOf(cave), BAKED).edge, /has no scenery past its edge/);
+    assert.equal(S.costs(S.factsOf(cave), BAKED).edge, null, 'none: hidden');
 });
 
 test("an import's untouched tiles: kept add nothing, rebuilt about Lake Dantuc's measure each", () => {
@@ -158,10 +159,8 @@ test("an import's untouched tiles: kept add nothing, rebuilt about Lake Dantuc's
     assert.equal(S.costs(plain, BAKED).tiles, null, 'only an import has the choice');
     const a = painted(['@import:bay1', 54, 60, 21, 27]);
     assert.equal(S.isImport(a), true);
-    assert.match(
-        S.costs(S.factsOf(a), BAKED).tiles,
-        /Check paths counts the untouched tiles \(Lake Dantuc: 2\.3 MB kept, about 53 MB rebuilt\)/,
-    );
+    assert.equal(S.costs(S.factsOf(a), BAKED).tiles, 'Untouched tiles add nothing; Check paths counts them.');
+    assert.equal(S.costs(S.factsOf(a), { ...BAKED, tiles: 'rebuild' }).tiles, 'About 373 KB more each untouched tile; longer export.');
     S.rememberKept(a, { original: { tileset: 'wsf10', kept: 10, rebuilt: 2 } });
     const f = S.factsOf(a, S.keptOf(a));
     assert.equal(f.kept, 10);
@@ -169,7 +168,9 @@ test("an import's untouched tiles: kept add nothing, rebuilt about Lake Dantuc's
     const rebuild = S.parts(f, { ...BAKED, tiles: 'rebuild' }),
         keep = S.parts(f, BAKED);
     assert.equal(rebuild.pictures + rebuild.rebuilt - keep.pictures - keep.rebuilt, f.imported * S.REBUILT_TILE_BYTES);
-    assert.match(S.costs(f, BAKED).tiles, /^10 untouched tiles: kept, nothing in the hak; rebuilt, about 3\.6 MB more/);
+    assert.equal(S.costs(f, BAKED).tiles, "10 untouched tiles stay the original's, nothing in the hak.");
+    assert.equal(S.costs(f, { ...BAKED, tiles: 'rebuild' }).tiles, 'About 3.6 MB more for 10 untouched tiles; longer export.');
+    assert.equal(S.costs({ ...f, kept: 0 }, BAKED).tiles, null, 'none untouched: hidden');
 });
 
 test("the whole hak's estimate starts from the last export's, and the last export's line", () => {
@@ -208,7 +209,8 @@ test('an import keeps its original border unless its edge scenery is rebuilt, wh
     assert.equal(S.parts(f, { ...s, edge: 'none' }).edge, 0);
     const rebuilt = S.parts(f, { ...s, edge: 'build' }).edge;
     assert.equal(rebuilt, f.edgeArea * S.EDGE_BLENDED_BYTES_PER_M2 + f.edgeTiles * S.REBUILT_TILE_BYTES, 'its band and its edge tiles');
-    assert.match(S.costs(f, s).edge, /^Original border: .+ about 12 KB.+ Rebuilt: about .+ MB, the 10 tiles along the edge .+ None:/);
+    assert.equal(S.costs(f, s).edge, "About 12 KB: the original tileset's own border.");
+    assert.match(S.costs(f, { ...s, edge: 'build' }).edge, /^About [\d.]+ MB; rebuilds the 10 tiles along the edge\.$/);
     // Rebuilt: the band goes.
     S.saveSettings(a, { ...s, edge: 'build' });
     assert.equal(S.bandSent(a), a.band);
@@ -216,19 +218,22 @@ test('an import keeps its original border unless its edge scenery is rebuilt, wh
     S.saveSettings(a, s);
     a.objects.push({ id: 9, model: 'tree', x: -5, y: 5 });
     assert.equal(S.bandSent(a), a.band);
-    assert.match(S.costs(S.factsOf(a), s).edge, /^Built: .+the original border can't be kept/);
+    assert.match(S.costs(S.factsOf(a), s).edge, /^The band was reshaped, so it is built: about .+\.$/);
     // Not an import: no original border to keep.
     const plain = painted();
     plain.export = { edge: 'original' };
     assert.equal(S.settingsOf(plain).edge, 'build');
 });
 
-test('trees are placeables unless the area chose baked, and the note gives the measured cost', () => {
+test('trees are placeables unless the area chose baked; the choice shows once something stands in the area', () => {
     const a = Area.create('aa', 3, 'flat', 5);
     assert.equal(S.settingsOf(a).trees, 'placeables');
+    assert.equal(S.costs(S.factsOf(a), S.settingsOf(a)).trees, null, 'nothing standing: hidden');
+    a.objects.push({ id: 1, model: 'tree', x: 5, y: 5 });
+    assert.equal(S.costs(S.factsOf(a), S.settingsOf(a)).trees, 'Smaller hak; the densest forests draw a little slower.');
     a.export = { trees: 'baked' };
     assert.equal(S.settingsOf(a).trees, 'baked');
-    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).trees, /over 4 m tall.*from 53 to 29 MB.*16% slower/);
+    assert.equal(S.costs(S.factsOf(a), S.settingsOf(a)).trees, 'Trees baked into every tile they stand over: a bigger hak.');
 });
 
 test('deep water is closed unless the area chose walkable, and the note says what the module must do', () => {
@@ -242,6 +247,18 @@ test('deep water is closed unless the area chose walkable, and the note says wha
     assert.equal(S.settingsOf(a).deep_water_surface, 17);
     assert.deepEqual([24, 0, 255, 256, -1, 2.5, '24'].map(S.surfaceRow), [24, 0, 255, 17, 17, 17, 17]);
     a.export = { deep_water: 'swim', deep_water_surface: 24 };
-    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water, /surface row 24 .*set that row's Walk to 1/);
-    assert.match(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water, /0\.9 m under the surface.*surfacemat\.2da.*won't enter/);
+    // No water deeper than wading: hidden.
+    assert.equal(S.factsOf(a).deep, false);
+    assert.equal(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water, null);
+    assert.equal(S.costs(S.factsOf(a), S.settingsOf(a)).deep_water_module, null);
+    a.waterLevel[0] = a.heights[0] + 2;
+    const f = S.factsOf(a);
+    assert.equal(f.deep, true);
+    const c = S.costs(f, S.settingsOf(a));
+    assert.equal(c.deep_water, 'Creatures swim 0.9 m under the surface, or on the bed.');
+    assert.equal(c.deep_water_module, 'The module must set Walk = 1 on surfacemat.2da row 24.');
+    assert.equal(S.costs(f, { ...S.DEFAULTS, deep_water: 'walkable' }).deep_water, 'Creatures walk the lake bed.');
+    const closed = S.costs(f, S.DEFAULTS);
+    assert.equal(closed.deep_water, 'Creatures stay out of water deeper than they wade.');
+    assert.equal(closed.deep_water_module, null, 'closed: nothing for the module to do');
 });

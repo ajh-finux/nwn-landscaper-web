@@ -7,6 +7,7 @@
 // they rest on named.
 
 import { mixedTiles, BAKED_BYTES } from './ground.js';
+import { SHALLOW } from './area.js';
 
 /** Each setting's default: what an area exports with when it never chose (an import's edge: `original`, IMPORT_EDGE). */
 export const DEFAULTS = Object.freeze({
@@ -112,11 +113,13 @@ export function duration(seconds) {
 export function factsOf(area, kept = null) {
     const { mixed, many, imported, mapBytes } = mixedTiles(area);
     let near = 0,
-        far = 0;
+        far = 0,
+        inside = 0;
     for (const o of area.objects) {
         const out = Math.max(-o.x, o.x - area.sizeX, -o.y, o.y - area.sizeY);
         if (out > NEAR) far++;
         else if (out > 0) near++;
+        else inside++;
     }
     return {
         tiles: area.tiles * area.tilesY,
@@ -126,6 +129,8 @@ export function factsOf(area, kept = null) {
         mapBytes,
         near,
         far,
+        inside,
+        deep: deepWater(area),
         // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
         edgeArea: area.enclosed()
             ? 0
@@ -142,6 +147,14 @@ export function factsOf(area, kept = null) {
         edgeTiles: area.tiles > 1 && area.tilesY > 1 ? 2 * (area.tiles + area.tilesY) - 4 : area.tiles * area.tilesY,
         kept,
     };
+}
+
+/** Whether `area` has water deeper than creatures wade (null: it can't tell). */
+function deepWater(area) {
+    const { heights, waterLevel } = area;
+    if (!heights || !waterLevel) return null;
+    for (let k = 0; k < heights.length; k++) if (waterLevel[k] - heights[k] > SHALLOW) return true;
+    return false;
 }
 
 /** An import's tiles with imported ground that settings `s` bake: the rebuilt ones. Kept tiles stay the original tileset's,
@@ -181,95 +194,85 @@ const total = p => p.pictures + p.maps + p.edge + p.rebuilt;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * What each setting costs for an area of facts `f` with settings `s`, in words: `ground`, `download`, `edge`, `tiles` (null
- * when it isn't an import) and `picture`; and `hak`, the whole hak's estimate when `last` (the last export: `hakBytes` with
- * the `settings` it was made with) gives a size to start from.
+ * The Export dialog's line under each setting for an area of facts `f` with settings `s`: what the chosen way does and its
+ * size here, in a few words (the handbook's export page has the rest). A setting that makes no difference here is null, and
+ * the dialog hides it: `ground`, `download`, `edge`, `tiles`, `picture`, `trees` and `deep_water`; `deep_water_module`, what
+ * the module must do, only when deep water is walked. `hak` is the whole hak's estimate when `last` (the last export:
+ * `hakBytes` with the `settings` it was made with) gives a size to start from.
  */
 export function costs(f, s, last = null) {
     const p = parts(f, s);
     const out = {};
-    // Ground where textures meet.
-    const baking = bakedImported(f, s);
-    const keptBaked = baking
-        ? ` ${plural(baking, 'rebuilt tile')} with imported ground stay${baking === 1 ? 's' : ''} baked either way.`
-        : '';
-    if (f.mixed === 0) out.ground = `No tile here mixes textures, so both ways export the same.${keptBaked}`;
+    // Ground where textures meet (the edge's ground pictures too, when it is built: blended, they shrink as well).
+    if (f.mixed === 0) out.ground = null;
     else {
-        const baked = parts(f, { ...s, ground: 'baked' }),
-            blend = parts(f, { ...s, ground: 'blended' });
-        // (the edge's ground pictures too, when it is built: blended, they shrink as well)
         const edged = s.edge === 'build' && f.edgeArea > 0;
-        const where = edged ? ' here and past the edge' : '';
+        const at = ground => {
+            const q = parts(f, { ...s, ground });
+            return size(q.pictures + q.maps + (edged ? q.edge : 0));
+        };
         out.ground =
-            `${plural(f.mixed, 'tile')} here mix${f.mixed === 1 ? 'es' : ''} textures. Baked: about ` +
-            `${size(baked.pictures + (edged ? baked.edge : 0))} of pictures${where}. Blended: about ` +
-            `${size(blend.pictures + blend.maps + (edged ? blend.edge : 0))}, a faster export, sharper up close, and about a tenth to a ` +
-            "third fewer frames where textures meet (measured on a GTX 1050 and an Intel Iris Plus; the grassland showcase's hak went " +
-            `from 52.6 to 26.6 MB).${keptBaked}`;
+            s.ground === 'blended'
+                ? `About ${at('blended')} here (baked: ${at('baked')}). Sharper, faster export.`
+                : `About ${at('baked')} here (blended: ${at('blended')}). Fastest to draw.`;
     }
-    // Smaller download.
-    out.download =
-        // (baked ground past the edge is pictures too: a kept import's only ones)
-        p.pictures === 0 && (s.ground === 'blended' || p.edge === 0)
-            ? 'Nothing here is baked into a picture, so there is nothing to make smaller.'
-            : `Players download about 7 to 10 % less of the hak; the hak stays the same size. The export takes about 13 to 16 % longer, ` +
-              'and the ground is a little softer up close (measured on the grassland and canyon showcases).';
+    // Smaller download (baked ground past the edge is pictures too: a kept import's only ones).
+    const baked = p.pictures > 0 || (s.ground !== 'blended' && p.edge > 0);
+    out.download = !baked
+        ? null
+        : s.download === 'smaller'
+          ? 'Players download 7 to 10 % less; the export takes longer.'
+          : 'The baked ground pictures go as drawn, sharpest up close.';
     // Scenery past the edge.
-    if (f.bandLeft) {
-        const rebuilt = parts(f, { ...s, edge: 'build' }).edge;
+    const rebuild = Math.min(f.edgeTiles, untouched(f));
+    const built = () => size(parts(f, { ...s, edge: 'build' }).edge);
+    if (!f.edgeArea) out.edge = null;
+    else if (s.edge === 'none') out.edge = f.canvas ? 'Only fog past the edge and past each cut.' : 'Only fog past the edge.';
+    else if (f.bandLeft)
         out.edge =
-            `Original border: the game draws the original tileset's own hills and trees past the edge, as in the original area, for ` +
-            `about ${size(BORDER_BYTES)}; the tiles along the edge stay the original's. Rebuilt: about ${size(rebuilt)}, the ` +
-            `${plural(Math.min(f.edgeTiles, untouched(f)), 'tile')} along the edge rebuilt to draw the Landscaper's scenery past them ` +
-            '(Lake Dantuc: 25.9 MB against 2.0 MB). None: nothing past the edge but the fog colour. A tile along the edge you change ' +
-            "gets the Landscaper's scenery past it either way.";
-    } else if (!f.edgeArea) out.edge = 'A cave or an interior has no scenery past its edge, so both ways export the same.';
+            s.edge === 'original'
+                ? `About ${size(BORDER_BYTES)}: the original tileset's own border.`
+                : `About ${built()}; rebuilds the ${plural(rebuild, 'tile')} along the edge.`;
+    else if (s.edge === 'original') out.edge = `The band was reshaped, so it is built: about ${built()}.`;
     else {
-        const edge = parts(f, { ...s, edge: 'build' }).edge;
-        const objects = f.near + f.far ? ` with ${plural(f.near + f.far, 'object')} on the band (${f.near} within 25 m)` : '';
-        out.edge =
-            `Built: about ${size(edge)} of the hak${objects}. None: the game shows nothing past the edge but the fog colour. ` +
-            `In the forest showcase it is about a quarter of the hak.${f.canvas ? ' None also leaves out the neighbouring pieces past each cut.' : ''}` +
-            (f.import ? " The band was shaped, so the original border can't be kept: the tiles along the edge draw it." : '');
+        const n = f.near + f.far;
+        out.edge = n ? `About ${built()}, ${plural(n, 'object')} on the band.` : `About ${built()} of ground past the edge.`;
     }
     // Imported tiles.
-    if (!f.import) out.tiles = null;
-    else {
-        const many = f.kept == null ? null : f.kept;
+    if (!f.import || f.kept === 0) out.tiles = null;
+    else if (f.kept == null)
         out.tiles =
-            many == null
-                ? 'Untouched tiles add nothing to the hak; rebuilt, each adds about ' +
-                  `${size(REBUILT_TILE_BYTES)}. Check paths counts the untouched tiles (Lake Dantuc: 2.3 MB kept, about 53 MB rebuilt).`
-                : many === 0
-                  ? 'No tile is untouched, so both ways export the same.'
-                  : `${plural(many, 'untouched tile')}: kept, nothing in the hak; rebuilt, about ${size(many * REBUILT_TILE_BYTES)} more and a longer export ` +
-                    '(Lake Dantuc: 2.3 MB kept, about 53 MB rebuilt).';
-    }
+            s.tiles === 'rebuild'
+                ? `About ${size(REBUILT_TILE_BYTES)} more each untouched tile; longer export.`
+                : 'Untouched tiles add nothing; Check paths counts them.';
+    else
+        out.tiles =
+            s.tiles === 'rebuild'
+                ? `About ${size(f.kept * REBUILT_TILE_BYTES)} more for ${plural(f.kept, 'untouched tile')}; longer export.`
+                : `${plural(f.kept, 'untouched tile')} stay the original's, nothing in the hak.`;
     // Ground picture size.
-    const at = px => parts(f, { ...s, picture: px }).pictures;
+    const pictures = parts(f, s).pictures;
     out.picture =
-        at(512) === 0
-            ? 'Nothing here is baked into a picture, so the size changes nothing.'
-            : `Pictures here: about ${size(at(256))} at 256 px, ${size(at(512))} at 512 px, ${size(at(1024))} at 1024 px. ` +
-              '256 is softer up close; 1024 is sharper. On the grassland showcase the export took about two thirds as long at 256 px ' +
-              'and about twice as long at 1024 px.';
-    // Trees as placeables (the engine's rule: an object over 4 m tall inside the area; measured 2026-11-30 on the showcases).
+        parts(f, { ...s, picture: 512 }).pictures === 0
+            ? null
+            : `About ${size(pictures)} of pictures here${s.picture < 512 ? '; softer up close' : s.picture > 512 ? '; sharper, slower export' : ''}.`;
+    // Trees as placeables (the engine's rule: an object over 4 m tall inside the area).
     out.trees =
-        'On: each tree (an object over 4 m tall) is a placeable the game draws from its own model, about 2.4 KB of module, ' +
-        'instead of a copy in every tile it stands over. Its shadow, footprint and shade under other crowns stay. With blended ground the ' +
-        "vale showcase's hak went from 53 to 29 MB and the forest's from 268 to 188 MB. Unlike a baked crown, a placeable tree isn't cut " +
-        'away between the camera and the player. On a GTX 1050 the vale and grassland drew as fast as baked, the dense forest about ' +
-        '16% slower (80 to 67 frames a second). Trees past the edge stay baked.';
-    // Deep water: walked for a module's swimming scripts, its surface kept (surfacemat.2da row 17).
-    // (swim depth: the engine's heightmap::SWIM_DEPTH)
+        f.inside === 0
+            ? null
+            : s.trees === 'baked'
+              ? 'Trees baked into every tile they stand over: a bigger hak.'
+              : 'Smaller hak; the densest forests draw a little slower.';
+    // Deep water (the engine's heightmap::SWIM_DEPTH); walked, the module's surfacemat.2da must walk its row.
     out.deep_water =
-        'Walkable and swim depth keep the deep-water surface, so swimming scripts can tell it, but the walkmesh, path nodes and path ' +
-        'check treat it as ground. Walkable: creatures walk the bed, however deep. Swim depth: the walkmesh lies 0.9 m under the ' +
-        "surface, or on the bed where that is higher, so a swim animation keeps the swimmer's head out. Its faces take surface row " +
-        `${surfaceRow(s.deep_water_surface)} (17 is deep water; a module that uses 17 for chasms or lava gives it a row of its own); ` +
-        'at swim depth only where it is 0.8 m or more under, the slope up to the shore wading. ' +
-        `The module must set that row's Walk to 1 in its own surfacemat.2da; otherwise creatures won't enter it though the path nodes ` +
-        'say they can.';
+        f.deep === false
+            ? null
+            : ({ blocked: 'Creatures stay out of water deeper than they wade.', walkable: 'Creatures walk the lake bed.' }[s.deep_water] ??
+              'Creatures swim 0.9 m under the surface, or on the bed.');
+    out.deep_water_module =
+        out.deep_water == null || s.deep_water === 'blocked'
+            ? null
+            : `The module must set Walk = 1 on surfacemat.2da row ${surfaceRow(s.deep_water_surface)}.`;
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {
