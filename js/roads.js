@@ -546,7 +546,7 @@ function levelProfile(area, path, width, prof = null) {
  * A ford road's level along `path` (`level`, levelProfile's) dipping through the streams under it: `{ at(s), water(s) }`, the
  * height at `s` metres along it, and the water level it must keep above there off a bed (null: none). Across its width at each
  * point of the path it reads the beds (`beds`: sample to its stream's water level, or null when dry): its floor there is a wet
- * bed's FORD_WATER under the water (the bed itself where shallower), or a dry bed's lowest; from each floor it rises 1 in
+ * bed's FORD_WATER under the water (the bed itself where shallower; the lowest across it), or a dry bed's average across it; from each floor it rises 1 in
  * FORD_RAMP along the road until it meets the level. Null when it crosses no bed.
  */
 function fordProfile(area, path, width, prof, level, beds) {
@@ -563,6 +563,8 @@ function fordProfile(area, path, width, prof, level, beds) {
             ny = (b.x - a.x) / len,
             r = prof ? prof.at(at[k]).r : width / 2,
             n = Math.max(2, Math.ceil((2 * r) / SPACING) * 2);
+        let sum = 0,
+            count = 0;
         for (let q = 0; q <= n; q++) {
             const u = (2 * q) / n - 1,
                 i = Math.round((path[k].x + nx * u * r) / SPACING),
@@ -572,13 +574,24 @@ function fordProfile(area, path, width, prof, level, beds) {
             if (!beds.has(key)) continue;
             const w = beds.get(key),
                 h = area.heights[key];
-            if (w != null && !(h < w)) continue;
-            const f = w == null ? h : Math.max(h, w - FORD_WATER);
+            if (w == null) {
+                sum += h;
+                count++;
+                continue;
+            }
+            if (!(h < w)) continue;
+            const f = Math.max(h, w - FORD_WATER);
             if (f < floor[k]) {
                 floor[k] = f;
                 wet[k] = w;
                 any = true;
             }
+        }
+        // (a dry bed's floor is the bed across the road on average, as its level is the ground's: on a slope it cuts and fills)
+        if (count && sum / count < floor[k]) {
+            floor[k] = sum / count;
+            wet[k] = null;
+            any = true;
         }
     }
     if (!any) return null;
@@ -607,7 +620,10 @@ function fordProfile(area, path, width, prof, level, beds) {
     return {
         at: s => {
             const k = point(s),
-                f = k + 1 < at.length && at[k + 1] > at[k] ? floor[k] + (floor[k + 1] - floor[k]) * ((s - at[k]) / (at[k + 1] - at[k])) : floor[k];
+                f =
+                    k + 1 < at.length && at[k + 1] > at[k]
+                        ? floor[k] + (floor[k + 1] - floor[k]) * ((s - at[k]) / (at[k + 1] - at[k]))
+                        : floor[k];
             return Math.min(level(s), f);
         },
         water: s => {

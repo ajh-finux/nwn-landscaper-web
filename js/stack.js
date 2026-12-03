@@ -8,7 +8,9 @@
 // as its paint does; a changed stream keeps its place, under the roads drawn over it since), and they are laid again in order,
 // each over the ground beneath it now. A road over a stream keeps the level of the ground without the stream (it crosses flat)
 // and fills the bed under it wherever the stream runs now, giving the bed back when it goes; a stream gone, the road lies on
-// the ground again.
+// the ground again. A road with `ford` dips through the streams under it instead (roads.js fordProfile), its dip laid again
+// wherever it reaches; a stream drawn or changed goes under the fords it crosses (commands.js), so it is forded whichever came
+// first, and the curves over its new place are taken off and laid again as over a stream changed in its place.
 //
 // Each curve keeps, for every sample it owns, the height beneath it and the height it made. Taking it off puts back the one
 // below's height (or the one beneath it, when none below owns the sample), and only where its own still shows. Laid again, a

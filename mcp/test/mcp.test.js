@@ -427,6 +427,38 @@ test('draw_road takes a soft edge and levels the ground, the same for everyone',
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
 });
 
+test('draw_road fords a stream: it dips onto the bed, the same for everyone; a ford needs a level', async () => {
+    const synced = () => until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    const across = [
+        { x: 18, y: 6 },
+        { x: 18, y: 28 },
+    ];
+    const no = await call('draw_road', { anchors: across, width: 4, texture: 'dirt', ford: true });
+    assert.match(no.error, /a ford is a levelled road/);
+    const s = await call('draw_stream', {
+        anchors: [
+            { x: 6, y: 16 },
+            { x: 28, y: 16 },
+        ],
+        width: 3,
+        depth: 1,
+    });
+    assert.equal(s.changed, true, JSON.stringify(s));
+    const bed = ctx.p.area.groundAt(18, 16);
+    const r = await call('draw_road', { anchors: across, width: 4, texture: 'dirt', level: true, ford: true });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await synced();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    const info = await call('session_info', {}),
+        road = info.roads.at(-1);
+    assert.deepEqual([road.level, road.ford], [true, true]);
+    assert.ok(Math.abs(human.share.area.groundAt(18, 16) - bed) < 0.3, 'the road lies on the bed, not over it');
+    assert.equal((await call('remove_road', { id: road.id })).changed, true);
+    assert.equal((await call('remove_stream', { id: info.streams.at(-1).id })).changed, true);
+    await synced();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+});
+
 test('view_map is a PNG of the size asked, of the area or a region', async () => {
     const m = await call('view_map', { size: 300 });
     assert.equal(m.images.length, 1);

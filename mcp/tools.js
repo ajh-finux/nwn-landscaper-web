@@ -141,6 +141,7 @@ export const TOOLS = {
                         texture: c.texture ?? 'a mix',
                         fade: c.fade ?? 0,
                         level: !!c.level,
+                        ford: !!c.ford,
                         anchors: c.anchors,
                     })),
                 streams: a.curves
@@ -341,7 +342,9 @@ export const TOOLS = {
             '`fade`: metres its edge fades into the ground (0, the default, is hard; at most half its width). `level`: the ' +
             'ground under it is levelled, flat across it and smoothed along it, easing into the slope beside it (off by default: ' +
             'it changes heights). Over a stream it crosses flat, at the level it would have without the stream, and the water ' +
-            'stops against it (a ford where it lies below the water; refused when the water would run out along it). Past the ' +
+            'stops against it (refused when the water would run out along it). With `ford` (and `level`) it dips through the ' +
+            'streams it crosses instead: down to 0.3 m under the water (a dry stream: to its bed), ramps of 1 in 4 either side, ' +
+            'the water running on over it; a stream drawn later goes under it, so it fords that too. Past the ' +
             'area’s edge it paints the scenery band too. A `section` on an anchor inside it gives the road from there to the next ' +
             'anchor with one its own `width` (a square, a narrowing), eased in over `ease` metres centred on the anchor; ' +
             '`section: {}` goes back to the road’s own width.',
@@ -369,8 +372,9 @@ export const TOOLS = {
             id: z.number().int().min(1).optional().describe('A road to redraw'),
             fade: z.number().min(0).max(15).optional().describe('Metres its edge fades in over (default 0: hard; at most half its width)'),
             level: z.boolean().optional().describe('Level the ground under it (default false)'),
+            ford: z.boolean().optional().describe('With level: dip through the streams it crosses, under their water (default false)'),
         },
-        async run(ctx, { anchors, width, texture: t, id, fade = 0, level = false }) {
+        async run(ctx, { anchors, width, texture: t, id, fade = 0, level = false, ford = false }) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
             return editing(ctx, {
@@ -381,6 +385,7 @@ export const TOOLS = {
                 texture: t,
                 ...(fade > 0 && { fade: Math.min(fade, width / 2) }),
                 ...(level && { level: true }),
+                ...(ford && { ford: true }),
                 ...(id !== undefined && { id }),
             });
         },
@@ -405,7 +410,7 @@ export const TOOLS = {
             'With `texture`, its bed is painted bank to bank, dry or under water, its edge fading over `fade` metres; without, it ' +
             'paints nothing. With `id` (from session_info’s streams), that stream is cut anew: the ground it left comes back, its ' +
             'heights and paint, except where someone changed them since; it stays under the roads drawn over it, which fill ' +
-            'its new bed. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
+            'its new bed (or ford it). A stream that crosses a road with `ford` goes under that road, whenever it is drawn. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
             '`width`, `depth` and `bank` slope (a pool, a narrows), eased in over `ease` metres centred on the anchor; ' +
             '`section: {}` goes back to the stream’s own.',
         input: {
