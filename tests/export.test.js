@@ -12,6 +12,7 @@ stub('exportdialog.js');
 const { Area } = await import('../js/area.js');
 const { areaRequest, initExport, sendArea } = await import('../js/export.js');
 const { dialog } = await import('./stubs/exportdialog.js');
+const { settingsOf } = await import('../js/exportsettings.js');
 
 let open = null;
 let asked = 0;
@@ -130,6 +131,41 @@ test('Export asks for the settings first: closing the dialog exports nothing', a
     assert.equal(engine.exports.length, 0);
     assert.equal(engine.log.length, 0, engine.log.join('\n'));
     assert.equal(open.export, null, 'nothing saved');
+});
+
+test('an area loaded again while the dialog is open (a live session resyncing) is the one exported, with the settings chosen', async () => {
+    const was = Area.create('ex', 3, 'flat'),
+        again = Area.fromJSON(JSON.parse(JSON.stringify(was.toJSON())));
+    open = was;
+    const s = { ...settingsOf(was), picture: 512 };
+    // (answered once the area was replaced, as a resync does while the dialog waits)
+    dialog.answers.push({
+        // biome-ignore lint/suspicious/noThenProperty: a thenable stands for the dialog the builder answers later
+        then(done) {
+            open = again;
+            done(s);
+        },
+    });
+    await clickExport();
+    assert.equal(engine.exports.length, 1, 'exported');
+    assert.deepEqual(again.export, s, 'the settings kept by the area open');
+    assert.ok(again.lastExport, 'and measured there');
+});
+
+test('another area opened while the dialog is open is not exported, and the status line says why', async () => {
+    open = Area.create('ex', 3, 'flat');
+    const other = Area.create('ot', 3, 'flat');
+    dialog.answers.push({
+        // biome-ignore lint/suspicious/noThenProperty: a thenable stands for the dialog the builder answers later
+        then(done) {
+            open = other;
+            done(settingsOf(other));
+        },
+    });
+    await clickExport();
+    assert.equal(engine.exports.length, 0);
+    assert.equal(engine.log.length, 0, engine.log.join('\n'));
+    assert.equal(document.getElementById('statusMsg').textContent, 'Export not started: ex is no longer open.');
 });
 
 test('the settings chosen are saved with the area and sent, and the export measured for next time', async () => {
