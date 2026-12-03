@@ -242,17 +242,29 @@ export function initExport(c) {
     ctx = c;
     $('btnExport').onclick = async () => {
         if (ctx.readOnly()) return;
-        const a = ctx.area();
+        let a = ctx.area();
         if (!a) return;
         // Textures the library hasn't got: the engine would refuse the area anyway; this says which, and how to fix it.
-        const blocked = !a.canvas && exportBlocked();
-        if (blocked) {
-            showError(blocked, 'Export refused');
-            return;
-        }
+        const refused = () => {
+            const blocked = !a.canvas && exportBlocked();
+            if (blocked) showError(blocked, 'Export refused');
+            return !!blocked;
+        };
+        if (refused()) return;
         // The export settings, every time: the area keeps them, so Enter exports as last time.
         const s = await askExportSettings(a);
-        if (!s || ctx.area() !== a) return;
+        if (!s) return;
+        const now = ctx.area();
+        if (now !== a) {
+            // (A live session loaded the same area again meanwhile, as the engine saved it: that one is exported. Another area
+            // opened, or none, is not exported with settings chosen for this one.)
+            if (!now || now.name !== a.name || !!now.canvas !== !!a.canvas || ctx.readOnly()) {
+                say(`Export not started: ${a.name} is no longer open${ctx.readOnly() ? ' for editing' : ''}.`);
+                return;
+            }
+            a = now;
+            if (refused()) return;
+        }
         if (JSON.stringify(a.export) !== JSON.stringify({ ...settingsOf(a), ...s })) {
             saveSettings(a, s);
             ctx.saveSoon?.();

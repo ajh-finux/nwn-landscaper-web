@@ -151,7 +151,8 @@ test("the AI's edits and the person's, made at once, end with the same area ever
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.equal(fingerprint(ctx.p.area), fingerprint(replay), 'the log replayed is the same area');
     const o = ctx.p.area.objects[0];
-    assert.ok(Math.abs(o.bearing - Math.PI / 2) < 1e-9 && o.z === ctx.p.area.groundAt(20, 20), JSON.stringify(o));
+    // (as a save keeps them, which every editor holds: a bearing to a ten-thousandth, a point to the millimetre)
+    assert.ok(Math.abs(o.bearing - Math.PI / 2) <= 5e-5 && Math.abs(o.z - ctx.p.area.groundAt(20, 20)) <= 5e-4, JSON.stringify(o));
     // What the AI sees of it.
     const near = await call('inspect_region', { region: { x0: 12, y0: 12, x1: 18, y1: 18 } });
     assert.ok(near.heights_m.max > 8.9, JSON.stringify(near.heights_m));

@@ -1017,13 +1017,33 @@ export class Area {
             // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
             if (band?.legacy && band.same(Band.extruded(area), area)) band = null;
             if (band?.legacy) {
+                // (to the centimetre first, as the fill is)
+                band.asSaved(area);
                 const fill = Band.fill(area);
                 if (band.same(fill, area)) band = fill;
             }
             area.band = band ?? Band.fill(area);
         }
+        // (an older save's objects, or a band saved whole, as a save now keeps them)
+        area.asSaved();
         area.floodWater();
         return area;
+    }
+
+    /** Brings what a save rounds or leaves out to what reading the save back gives (toJSON, fromJSON): the band's heights to
+     *  the centimetre, objects' points to the millimetre with their default fields, and no second texture without a weight.
+     *  Commands do this at their start and end (commands.js), so an editor that opened a save and one that made it hold the
+     *  same area and every command gives both the same. Returns the area. */
+    asSaved() {
+        this.band?.asSaved(this);
+        for (const o of this.objects) {
+            for (const f of STEPPED) if (Number.isFinite(o[f])) o[f] = Math.round(o[f] * OBJECT_STEPS[f]) / OBJECT_STEPS[f] || 0;
+            for (const f of DEFAULTED) if (!(f in o)) o[f] = OBJECT_DEFAULTS[f];
+        }
+        const bl = this.blend,
+            n = this.palette.length;
+        for (let k = 0; k < bl.length; k++) if (bl[k] && (bl[k] < 256 || (bl[k] & 255) >= n)) bl[k] = 0;
+        return this;
     }
 }
 
@@ -1045,6 +1065,8 @@ export function setWalkTop(o, on, surface) {
 /** How finely a save keeps an object's numbers (one over the step): its point to the millimetre; its bearing and scale to a
  *  ten-thousandth, which moves the tip of a 20 m tree 1 mm at most. */
 const OBJECT_STEPS = { x: 1000, y: 1000, z: 1000, bearing: 10000, scale: 10000 };
+const STEPPED = Object.keys(OBJECT_STEPS),
+    DEFAULTED = Object.keys(OBJECT_DEFAULTS);
 
 /** Object `o` as a save keeps it (OBJECT_STEPS, OBJECT_DEFAULTS): placed by the thousand, objects were most of a save. */
 export function savedObject(o) {
