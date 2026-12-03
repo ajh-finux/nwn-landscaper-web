@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The blend layer (blend.js, soft paint stage 2): the view against the bake with weights (tests/fixtures/softpaint-blend.json:
-// a soft gravel trail across a staircase edge and a cobble block, cores pinned; written by landscaper's src/generator/soft.rs,
+// a soft gravel trail across a staircase edge and a cobble block, cores pinned, its fade drawn by weight; written by landscaper's src/generator/soft.rs,
 // `SOFTPAINT_FIXTURE=<file> cargo test --lib write_editor_fixture -- --ignored`), the Paint brush's Softness, painting over a
 // sample that holds two textures, the Mix brush's soft edge, the starters' weights, and the layer's round trip through the
 // area file, the band and the export.
@@ -53,6 +53,16 @@ test('with weights, each sample keeps the bake’s two textures and the second�
     }
     assert.ok(layered > 100, `${layered} layered samples`);
     assert.ok(off <= 3, `${off} shares off by one`);
+});
+
+test('the samples a brush faded, and those within the smoothing’s reach of one, are the bake’s', () => {
+    const g = grid();
+    let faded = 0;
+    for (let k = 0; k < nx * ny; k++) {
+        assert.equal(g.out[k * 4 + 3], bake.faded[k] * 255, `sample ${k}`);
+        faded += bake.faded[k];
+    }
+    assert.ok(faded > 200 && faded < nx * ny, `${faded} faded samples`);
 });
 
 for (const style of ['crisp', 'broken', 'mixed', 'soft']) {

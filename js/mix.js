@@ -8,7 +8,8 @@
 // way: nothing reshuffles until the seed changes (Reshuffle). The brush's strength is how much of the ground the mix covers: each
 // patch has a second hash, and it is painted when that is under the strength (tapered to the brush's rim with a soft edge); the
 // rest keeps its texture. With a soft edge, the patches towards the rim fade in by weight (blend.js) rather than breaking up
-// into specks: each patch is painted where it is covered, at the edge's reach. The panel (mixpanel.js) keeps the mix in this browser under MIX_KEY.
+// into specks: each patch is painted where it is covered, at the edge's reach; and patches blend into each other where they
+// meet (patchShares), as they do into the ground. The panel (mixpanel.js) keeps the mix in this browser under MIX_KEY.
 
 import { SPACING } from './area.js';
 import { StrokePaint } from './blend.js';
@@ -140,6 +141,13 @@ function noise(x, y, seed, salt) {
  *  nearest once (x, y) is pushed about by two layers of noise (a third and an eighth of a patch), so patches have ragged,
  *  rounded edges rather than a Voronoi diagram's straight ones. */
 export function patchAt(x, y, patch, seed) {
+    const { ci, cj } = patchPair(x, y, patch, seed);
+    return { ci, cj };
+}
+
+/** patchAt's patch (`ci`, `cj`), the next nearest (`di`, `dj`), and how far (x, y) is from the line between the two
+ *  (`edge`, metres, after the noise's push): where patches meet. */
+export function patchPair(x, y, patch, seed) {
     const big = patch * 0.75,
         small = patch * 0.22;
     const wx = x + patch * 0.33 * noise(x / big, y / big, seed, 11) + patch * 0.12 * noise(x / small, y / small, seed, 13);
@@ -149,23 +157,68 @@ export function patchAt(x, y, patch, seed) {
     const fi = Math.floor(gx),
         fj = Math.floor(gy);
     let best = Infinity,
+        next = Infinity,
         ci = fi,
-        cj = fj;
-    for (let dj = -1; dj <= 1; dj++) {
-        for (let di = -1; di <= 1; di++) {
-            const i = fi + di,
-                j = fj + dj;
+        cj = fj,
+        di = fi,
+        dj = fj,
+        ax = 0,
+        ay = 0,
+        bx = 0,
+        by = 0;
+    for (let oj = -1; oj <= 1; oj++) {
+        for (let oi = -1; oi <= 1; oi++) {
+            const i = fi + oi,
+                j = fj + oj;
             const px = i + hash(i, j, seed, 1),
                 py = j + hash(i, j, seed, 2);
             const d = (px - gx) ** 2 + (py - gy) ** 2;
             if (d < best) {
+                next = best;
+                di = ci;
+                dj = cj;
+                bx = ax;
+                by = ay;
                 best = d;
                 ci = i;
                 cj = j;
+                ax = px;
+                ay = py;
+            } else if (d < next) {
+                next = d;
+                di = i;
+                dj = j;
+                bx = px;
+                by = py;
             }
         }
     }
-    return { ci, cj };
+    const apart = Math.hypot(bx - ax, by - ay) || 1;
+    return { ci, cj, di, dj, edge: ((next - best) / (2 * apart)) * patch };
+}
+
+/** How wide patches blend into each other with a soft edge, as a share of the patch size. */
+export const PATCH_BLEND = 0.3;
+
+/** What `plan` (mixPlan) paints at area point (x, y): `[[texture, share], ...]` (an index into plan.indices, shares summing
+ *  to 1 at most), each patch there whose cover hash is under `strength`. With a soft edge, two patches of different textures
+ *  blend into each other over PATCH_BLEND of a patch, half and half where they meet; the share an uncovered patch would have
+ *  had keeps the ground's texture. */
+export function patchShares(plan, x, y, strength = 1) {
+    const { ci, cj, di, dj, edge } = patchPair(x, y, plan.patch, plan.seed);
+    const a = patchChoice(plan, ci, cj),
+        half = (PATCH_BLEND * plan.patch) / 2;
+    // (the second patch only within the blend's reach: most samples are further in)
+    const b = plan.soft && edge < half ? patchChoice(plan, di, dj) : a;
+    let s = 0;
+    if (b.k !== a.k) {
+        const t = edge / half;
+        s = 0.5 * (1 - t * t * (3 - 2 * t));
+    }
+    const out = [];
+    if (a.cover < strength) out.push([a.k, 1 - s]);
+    if (s > 0 && b.cover < strength) out.push([b.k, s]);
+    return out;
 }
 
 /**
@@ -221,11 +274,16 @@ export function mixStamp(area, x, y, radius, strength, plan, origin = 0, painter
                 py = j * SPACING;
             const r = reach(Math.hypot(px - x, py - y), radius, plan.soft);
             if (r <= 0) continue;
-            const { ci, cj } = patchAt(px - origin, py - origin, plan.patch, plan.seed);
-            const { k, cover } = patchChoice(plan, ci, cj);
-            if (cover >= strength) continue;
+            const parts = patchShares(plan, px - origin, py - origin, strength);
+            if (!parts.length) continue;
             // (the core through the painter too, so a rim passing over it later in the stroke can't take it back)
-            painter.put(j * n + i, plan.indices[k], r, false);
+            if (parts.length === 1 && parts[0][1] === 1) painter.put(j * n + i, plan.indices[parts[0][0]], r, false);
+            else
+                painter.putMix(
+                    j * n + i,
+                    parts.map(([k, s]) => [plan.indices[k], s]),
+                    r,
+                );
         }
     }
     return { i0, i1, j0, j1 };
