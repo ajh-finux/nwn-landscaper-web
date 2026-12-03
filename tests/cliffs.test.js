@@ -498,9 +498,7 @@ const mesh = (a, x, y) => {
         at = (p, q) => blend(a, p * MESH, q * MESH);
     const h00 = at(i, j),
         h11 = at(i + 1, j + 1);
-    return u >= v
-        ? h00 + (at(i + 1, j) - h00) * (u - v) + (h11 - h00) * v
-        : h00 + (at(i, j + 1) - h00) * (v - u) + (h11 - h00) * u;
+    return u >= v ? h00 + (at(i + 1, j) - h00) * (u - v) + (h11 - h00) * v : h00 + (at(i, j + 1) - h00) * (v - u) + (h11 - h00) * u;
 };
 /** Along the line from `p` to `q`, every quarter metre in its middle: how far out on its `dir` side (1 left, -1 right) the game
  *  mesh's ground first falls below `level`. */
@@ -645,16 +643,19 @@ test('a cliff runs on to the area’s edge rather than leave a sliver of ground 
 test('a cliff is rough by default, the same every time from its id, and its roughness turns down', () => {
     const tops = (more, id) => {
         const a = flat();
+        // (another cliff first, far off: this one is cliff 2)
         if (id === 2)
-            applyCommand(a, {
-                type: 'curve',
-                featureKind: 'road',
-                anchors: [
-                    { x: 2, y: 2 },
-                    { x: 3, y: 2 },
-                ],
-                width: 1,
-            });
+            applyCommand(
+                a,
+                cliff({
+                    anchors: [
+                        { x: 2, y: 38 },
+                        { x: 8, y: 38 },
+                    ],
+                    width: 1,
+                    height: 1,
+                }),
+            );
         applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4, rough: undefined, ...more }));
         return [edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.5 * 7), heights(a)];
     };
