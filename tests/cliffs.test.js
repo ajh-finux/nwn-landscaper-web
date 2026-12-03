@@ -337,3 +337,111 @@ test('an area saved before cliffs opens and saves as it was, its road and stream
     applyCommand(a, { type: 'curveRemove', id: 3 });
     assert.equal(j(), text.replace('"nextCurveId":3', '"nextCurveId":4'), 'and with the cliff gone, as it was (its id not given again)');
 });
+
+test('a cliff is a layer in the height stack: over a levelled road it raises it, and removed gives the road back', () => {
+    const road = {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 5, y: 20 },
+            { x: 35, y: 20 },
+        ],
+        width: 4,
+        texture: 'cobble',
+        level: true,
+    };
+    const a = flat();
+    applyCommand(a, { type: 'stroke', tool: 'raise', radius: 6, strength: 1, points: [{ x: 20, y: 22, dt: 0.5 }] });
+    applyCommand(a, road);
+    const withRoad = heights(a);
+    applyCommand(
+        a,
+        cliff({
+            anchors: [
+                { x: 5, y: 12 },
+                { x: 35, y: 12 },
+            ],
+            width: 14,
+            falloff: 0,
+        }),
+    );
+    near(h(a, 20, 20), JSON.parse(withRoad)[k(a, 20, 20)] + 4, 'the road raised with the ground under it');
+    applyCommand(a, { type: 'curveRemove', id: 2 });
+    assert.equal(heights(a), withRoad, 'the cliff gone, the road as it was');
+});
+
+test('a road levelled over a cliff is laid again when the cliff moves or goes, over the ground beneath it now', () => {
+    const road = {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 20, y: 5 },
+            { x: 20, y: 35 },
+        ],
+        width: 4,
+        texture: 'cobble',
+        level: true,
+    };
+    // The road alone, for comparison.
+    const ref = flat();
+    applyCommand(
+        ref,
+        cliff({
+            anchors: [
+                { x: 5, y: 30 },
+                { x: 35, y: 30 },
+            ],
+        }),
+    );
+    applyCommand(ref, road);
+    const a = flat();
+    applyCommand(a, cliff());
+    applyCommand(a, road);
+    const over = h(a, 20, 22);
+    assert.ok(over > 5.1 && over < 9, `the road ramps over the cliff: ${over}`);
+    // The cliff moved north: the road (drawn over it) is laid again over the ground as it is now.
+    applyCommand(
+        a,
+        cliff({
+            id: 1,
+            anchors: [
+                { x: 5, y: 30 },
+                { x: 35, y: 30 },
+            ],
+        }),
+    );
+    assert.deepEqual(
+        a.curves.map(c => c.featureKind),
+        ['cliff', 'road'],
+        'a cliff changed keeps its place: the road stays over it',
+    );
+    // (along the road, as if the cliff had been drawn there first; its shoulders keep the samples they had)
+    for (let y = 5; y <= 35; y += 0.625) for (const x of [18.75, 20, 21.25]) near(h(a, x, y), h(ref, x, y), `the road at ${x}, ${y}`);
+    near(h(a, 20, 22), 5, 'the old cliff’s ground is flat again under the road');
+    // Gone: the road over flat ground.
+    const bare = flat();
+    applyCommand(bare, road);
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    assert.equal(heights(a), heights(bare));
+});
+
+test('a dry stream cut across a cliff cuts into it, and the cliff removed leaves the bed in flat ground', () => {
+    const stream = {
+        type: 'curve',
+        featureKind: 'stream',
+        anchors: [
+            { x: 20, y: 5 },
+            { x: 20, y: 35 },
+        ],
+        width: 3,
+        depth: 1,
+    };
+    const a = flat();
+    applyCommand(a, cliff({ falloff: 0 }));
+    applyCommand(a, stream);
+    near(h(a, 20, 24), 8, 'cut 1 m into the top');
+    near(h(a, 20, 10), 4, 'and 1 m into the ground below');
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    near(h(a, 20, 24), 4, 'the bed stays, in the ground beneath');
+    near(h(a, 25, 24), 5, 'beside it, the ground');
+});

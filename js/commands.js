@@ -449,9 +449,10 @@ const HANDLERS = {
                 if (cmd.fade > 0) curve.fade = cmd.fade;
                 if (cmd.level) curve.level = true;
             }
-            // (a stream changed keeps its place in the stack; a road changed, or any new curve, goes on top)
+            // (a stream or a cliff changed keeps its place in the stack: it is the ground; a road changed, or any new curve,
+            // goes on top)
             const after =
-                old && cmd.featureKind === 'stream'
+                old && (cmd.featureKind === 'stream' || cmd.featureKind === 'cliff')
                     ? area.curves.map(c => (c === old ? curve : c))
                     : [...area.curves.filter(c => c !== old), curve];
             Object.assign(state, { old, id, plan: planStack(area, area.curves, after, id) });

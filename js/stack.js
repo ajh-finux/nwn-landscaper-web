@@ -72,8 +72,10 @@ export function planStack(area, before, after, id) {
         for (const g of ['area', 'band']) for (const k of ownedBy(c)[g].keys()) reached[g].add(k);
     };
     if (O) reach(O);
-    // (a stream changed in its place cuts under the curves over it, anywhere it may reach)
-    if (inPlace && levels(N))
+    // (a stream or a cliff changed in its place cuts or raises under the curves over it, anywhere it may reach)
+    if (inPlace && N.featureKind === 'cliff')
+        for (const p of cliffPlan(area, N)) for (const k of p.keys) reached[p.band ? 'band' : 'area'].add(k);
+    else if (inPlace && levels(N))
         for (const k of pathReach(area, curvePath(N.anchors), N.featureKind === 'stream' ? streamReach(N) : widest(N) / 2 + 16).keys)
             reached.area.add(k);
     const nx = area.nx,
