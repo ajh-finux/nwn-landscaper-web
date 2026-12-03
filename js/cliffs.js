@@ -54,6 +54,25 @@ export const backRun = height => Math.min(CLIFF_FALLOFF_MAX, 3 * Math.abs(height
  *  comes down to the ground no steeper than about 37 degrees, the cliff dying into the slope; its falloff is the back's alone
  *  (a falloff short enough to make the back a slab made the ends rock domes). */
 export const endRun = height => 2 * Math.abs(height);
+/** Where a line cliff's ends keep their rock: none where they have brought it under this part of its height, whatever its
+ *  falloff or its line across the grid (left to the face's steepness, the rock ran from a third to nearly half its height, and
+ *  at a third it read in the game as rock down to the ground). Lifting the rock's lower edge off the foot instead left the steep
+ *  face there to blend rock into grass across a sample, a muddy smear a few metres tall. */
+export const ROCK_FROM = 0.4;
+/** How much steeper than the rest of the face its lowest sample's width is (faceRise). */
+const TOE = 2;
+/** The part of its height a face `w` metres across has risen `d` metres in from its foot: even, but over its first sample's
+ *  width the toe rises faster (steepest at the foot, meeting the even slope), so the sample nearest the foot sits up on the
+ *  face. Even all the way, a cliff along the grid had that sample a metre up on a gentler slope the whole length of its foot,
+ *  which the game drew as a pale ledge. */
+export function faceRise(d, w) {
+    if (!(d > 0)) return 0;
+    if (d >= w) return 1;
+    const T = Math.min(SPACING, w);
+    if (d >= T) return d / w;
+    const x = d / T;
+    return (T / w) * (x + TOE * (Math.sqrt(x) - x) * (1 - x));
+}
 /** A cliff's roughness when it is given none: all of it. Every cliff drawn since keeps its own; one kept without (drawn before
  *  2026-12-03, when no falloff meant sheer) is smooth and sheer unless it has a falloff (oldCliff). */
 export const ROUGH = 1;
@@ -185,16 +204,16 @@ const steepBack = (height, fall) => 1.5 * Math.abs(height) > STEEP * fall;
 /**
  * The change cliff `c` (`{ id, anchors, closed?, side?, width, height, falloff?, rough? }`) adds to the ground of `frame`
  * (sides.js): a Map from sample to metres, ascending, none 0, and on it `face`, the samples its face (the steep ground it
- * paints) may take. `bounds` (`{ w, h }`, the area's size in metres): where it would leave a sliver against the area's edge, it
- * runs on to the edge (EDGE_GAP).
+ * paints) may take, and `bare`, those it never paints (its ends, under ROCK_FROM). `bounds` (`{ w, h }`, the area's size
+ * in metres): where it would leave a sliver against the area's edge, it runs on to the edge (EDGE_GAP).
  *
  * Its profile across the line, `u` metres in from it (below zero: on the other side): the line is the face's top; the face runs
  * down over faceRun outward from it. Open, on one side: the top `height` up to `width` from the line (or the falloff, when
  * longer), easing back to nothing over the falloff (backRun when it has none); a falloff shorter than the face is sheer, a
- * second face. Both sides: a ridge, eased (or sheer) at its outer edges on each side. Its ends ease in over the falloff, at most
- * one and a half times its height and half its length, at least its face. Closed: the inside raised, rising inward over the
- * falloff from the outline, or with one shorter than the face, sheer, its face running out from the outline. With roughness,
- * the face wanders in and out along the line, its slope and the height of its top vary, seeded by its id.
+ * second face. Both sides: a ridge, eased (or sheer) at its outer edges on each side. Its ends ease in over endRun, at most
+ * half its length, its face lying back as they do. Closed: the inside raised, rising inward over the falloff from the outline,
+ * or with one shorter than the face, sheer, its face running out from the outline. With roughness, the face wanders in and out
+ * along the line, its slope and the height of its top vary, seeded by its id. Every face rises from its foot as faceRise.
  */
 export function cliffChange(frame, c, bounds = null) {
     const closed = !!c.closed,
@@ -204,7 +223,8 @@ export function cliffChange(frame, c, bounds = null) {
         fall = c.falloff ?? (closed || oldCliff(c) ? 0 : backRun(H)),
         sheer = fall < f0,
         out = new Map(),
-        face = new Set();
+        face = new Set(),
+        bare = new Set();
     const total = path.reduce((t, p, k) => (k ? t + Math.hypot(p.x - path[k - 1].x, p.y - path[k - 1].y) : 0), 0);
     const R = roughness(c, total),
         gaps = edgeGaps(path, bounds);
@@ -238,11 +258,13 @@ export function cliffChange(frame, c, bounds = null) {
     const along = closed ? Infinity : Math.min(total / 2, Math.max(f0, endRun(H))),
         steepEnds = !closed && steepBack(H, along);
     // The weight (0 to 1) a back gives a sample `u` in from the line, its outer edge at `end`.
-    const backWeight = (u, end) => (sheer ? clamp(1 - (u - end) / f0) : ease((end - u) / fall));
-    const set = (k, w, nearFace) => {
+    const backWeight = (u, end) => (sheer ? faceRise(end + f0 - u, f0) : ease((end - u) / fall));
+    // (`low`: where its ends have brought it under ROCK_FROM, never painted)
+    const set = (k, w, nearFace, low = false) => {
         const v = H * w;
         if (v) out.set(k, v);
-        if (nearFace && v) face.add(k);
+        if (low) bare.add(k);
+        else if (nearFace && v) face.add(k);
     };
     for (const [k, { d, sign, s }] of strip) {
         const wa = closed ? 1 : ease(Math.min(s, total - s) / along),
@@ -251,7 +273,8 @@ export function cliffChange(frame, c, bounds = null) {
             shift = R.shift(s) * wa,
             lip = R.lip(s) * wa,
             // (steep ends are faces too)
-            atEnd = steepEnds && Math.min(s, total - s) <= along + SPACING;
+            atEnd = steepEnds && Math.min(s, total - s) <= along + SPACING,
+            low = !closed && wa < ROCK_FROM;
         const into = sign === 0 ? 0 : sign === raised ? 1 : -1,
             inner = closed ? inside.has(k) : into >= 0;
         let w;
@@ -261,7 +284,7 @@ export function cliffChange(frame, c, bounds = null) {
                 gap = sign >= 0 ? backGap[g] : frontGap[g],
                 end = top + moved(run, Math.max(0, gap + (sheer ? 0 : fall) - top));
             w = backWeight(d, end) * wa;
-            set(k, w * (1 + lip), atEnd || (sheer && Math.abs(d - end) <= f0 + SPACING));
+            set(k, w * (1 + lip), atEnd || (sheer && Math.abs(d - end) <= f0 + SPACING), low);
             continue;
         }
         // (in front: the whole face moved out past the area's edge where it would leave a sliver there)
@@ -273,7 +296,7 @@ export function cliffChange(frame, c, bounds = null) {
         // (its face lies back as its ends ease it lower, so a low end is a grass slope, not a rock face; a face lying back faster
         // left a blunt steep tip the game's tile search winds round)
         const f = closed ? f0 : Math.min(fEnd, f0 / Math.max(wa, 1e-3) ** 0.75);
-        let wf = clamp((uo + f) / (f - shift)) * crest;
+        let wf = faceRise(uo + f, f - shift) * crest;
         if (closed) {
             // A plateau eased up from its outline, or sheer with its face outward.
             if (!sheer) wf = ease(uf / fall) * (1 + lip * ease(1 - Math.max(0, uf) / Math.max(2, fall)));
@@ -283,17 +306,17 @@ export function cliffChange(frame, c, bounds = null) {
         const end = top + moved(backRuns[g], Math.max(0, backGap[g] + (sheer ? 0 : fall) - top)),
             wb = u <= 0 ? 1 : backWeight(u, end);
         w = wf * wb * wa;
-        set(k, w, atEnd || uf <= SPACING || (sheer && Math.abs(u - end) <= f0 + SPACING));
+        set(k, w, atEnd || uf <= SPACING || (sheer && Math.abs(u - end) <= f0 + SPACING), low);
     }
     // (inside a plateau, past its edge's reach: all of it)
     if (closed) for (const k of inside.keys()) if (!strip.has(k)) set(k, 1 + 0, false);
     if (out.size > CLIFF_SAMPLES_MAX) throw new Error('the cliff is too large: draw it in smaller pieces');
     const sorted = new Map([...out].sort((p, q) => p[0] - q[0]));
     sorted.face = face;
+    sorted.bare = bare;
     return sorted;
 }
 
-const clamp = t => Math.min(1, Math.max(0, t));
 /** `t` of `x`, none when `t` is 0 (`x` may be Infinity). */
 const moved = (t, x) => (t > 0 ? t * x : 0);
 
@@ -363,7 +386,7 @@ const boundsOf = area => ({ w: (area.nx - 1) * SPACING, h: (area.ny - 1) * SPACI
 
 /** The samples of `grid` (ascending, each `keep`) at the corners of every cell by cliff change `add`'s face (`add.face`) that it
  *  made steeper than STEEP, along a side or a diagonal: every corner, so no triangle of the face takes the ground's paint at one
- *  corner (a wedge of grass down a stepped face). */
+ *  corner (a wedge of grass down a stepped face), but those of its low ends (`add.bare`). */
 function steepFace(grid, add, keep) {
     const nx = grid.nx,
         ny = grid.ny,
@@ -389,7 +412,7 @@ function steepFace(grid, add, keep) {
             Math.abs(p0 - p3) / Math.SQRT2,
             Math.abs(p1 - p2) / Math.SQRT2,
         );
-        if (rise > most) for (const k of q) face.add(k);
+        if (rise > most) for (const k of q) if (!add.bare.has(k)) face.add(k);
     }
     return [...face].filter(keep).sort((p, q) => p - q);
 }

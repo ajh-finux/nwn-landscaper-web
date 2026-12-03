@@ -3,7 +3,9 @@
   the game's mesh, and the face paint covers every corner of it, so no wedge of grass runs down it. A line cliff given no
   **Falloff** runs a slope back from its top over three times its height (one you can walk), not a second face, and its face
   paint stays off that slope; a falloff of 0 is still sheer. A line cliff's ends come down to the ground over twice its height
-  whatever its falloff, its face lying back as it gets lower, so it dies into a grass slope rather than ending in a rock dome. A
+  whatever its falloff, its face lying back as it gets lower, so it dies into a grass slope rather than ending in a rock dome;
+  its face paint stops where it is under 40% of its height, on every cliff alike. A face stands up from the ground: a cliff
+  along the grid no longer has a pale shelf a metre up its foot. A
   line cliff that would leave a strip of ground narrower than 5 m against the area's edge runs on to the edge instead; a closed
   outline (a plateau) keeps the shape you drew. **Rough** (0 to 1, default 1) makes its top edge wander and dip as rock does, the
   same every time for that cliff, without moving its foot.

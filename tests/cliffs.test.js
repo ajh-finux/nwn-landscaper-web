@@ -13,7 +13,7 @@ import './browser.js';
 
 const { Area, SPACING } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { cliffChange, validCliff } = await import('../js/cliffs.js');
+const { cliffChange, faceRise, ROCK_FROM, validCliff } = await import('../js/cliffs.js');
 const { CanvasArea } = await import('../js/canvas.js');
 
 const S = SPACING;
@@ -63,8 +63,10 @@ test('a cliff raises its left side: its face down from the line, its height out 
     assert.equal(r.curve, 1);
     assert.ok(r.heights, 'heights changed');
     near(h(a, 20, 20), 9, 'on the line');
-    // (its face runs a metre out from the line: a quarter of its height)
-    near(h(a, 20, 20 - S), 6.5, 'a sample south of it, on the face');
+    // (its face runs a metre out from the line: a quarter of its height; this sample within its toe's width of its foot, which
+    // rises faster than an even slope's 6.5 m)
+    near(h(a, 20, 20 - S), 5 + 4 * faceRise(1 - S, 1), 'a sample south of it, on the face');
+    assert.ok(h(a, 20, 20 - S) > 6.6);
     near(h(a, 20, 20 - 2 * S), 5, 'its foot');
     near(h(a, 20, 24.375), 9, 'its full height out to the falloff');
     assert.ok(h(a, 20, 26.25) > 5 && h(a, 20, 26.25) < 9, 'easing in the falloff');
@@ -531,8 +533,9 @@ test('a cliff across the grid has a clean top edge and an even face on the game�
     // Its top, seen from below (the ground first under 0.9 of its height going out from its high side): a line, not a stair.
     const tops = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.9 * 7);
     assert.ok(spread(tops) < 0.15, `the top edge wanders ${spread(tops).toFixed(3)} m`);
+    // (a tenth up, within a sample of its foot where its toe rises: the game's path check found the ground beside it as easy)
     const feet = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.1 * 7);
-    assert.ok(spread(feet) < 0.2, `the foot wanders ${spread(feet).toFixed(3)} m`);
+    assert.ok(spread(feet) < 0.3, `the foot wanders ${spread(feet).toFixed(3)} m`);
     // No triangle in the face's middle is gentle enough to walk (a pale patch of the ground's blend, up close).
     let gentle = 0,
         faces = 0;
@@ -675,11 +678,12 @@ test('a cliff is rough by default, the same every time from its id, and its roug
     const a = wide();
     applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4, rough: undefined }));
     const feet = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.1 * 7);
-    assert.ok(spread(feet) < 0.25, `its foot wanders ${spread(feet).toFixed(2)} m`);
-    // And its face is never gentler than a smooth one's (a face leaning back left walkable slivers on it).
+    assert.ok(spread(feet) < 0.35, `its foot wanders ${spread(feet).toFixed(2)} m`);
+    // And its face is never gentler than a smooth one's, no wider than its whole run (a face leaning back left walkable slivers
+    // on it; its toe brings a tenth of its height out nearer its foot).
     const tops07 = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.9 * 7);
     const widest = Math.max(...feet.map((f, n) => f - tops07[n]));
-    assert.ok(widest <= 0.8 * 1.75 + 0.25, `its face at most ${widest.toFixed(2)} m across between a tenth and nine tenths up`);
+    assert.ok(widest <= 1.75 + 0.1, `its face at most ${widest.toFixed(2)} m across between a tenth and nine tenths up`);
     const [smooth] = tops({ rough: 0 });
     assert.ok(spread(smooth) < 0.15, `turned off: ${spread(smooth).toFixed(2)} m`);
 });
@@ -747,4 +751,105 @@ test('a closed cliff keeps its drawn outline by the area’s edge', () => {
     near(h(a, 31, 20), 9, 'its inside');
     // (its east side bulges out to about 38.5 m: its face a metre past that)
     for (const y of [16, 20, 24]) near(h(a, 40, y), 5, `the ground at the edge, y ${y}, as it was`);
+});
+
+test('every line cliff’s end is grass under 30% of its height, whatever its falloff, side or line across the grid', () => {
+    // (along the grid facing west, as the in-game comparison cliff; across it; along the other axis, a ridge)
+    const lines = [
+        {
+            anchors: [
+                { x: 36, y: 8 },
+                { x: 36, y: 52 },
+            ],
+            side: 'right',
+        },
+        {
+            anchors: [
+                { x: 8, y: 12 },
+                { x: 48, y: 40 },
+            ],
+            side: 'left',
+        },
+        {
+            anchors: [
+                { x: 8, y: 30 },
+                { x: 52, y: 30 },
+            ],
+            side: 'both',
+        },
+    ];
+    const H = 7;
+    for (const line of lines)
+        for (const falloff of [0, 2, 4, undefined, 12])
+            for (const rough of [0, 1]) {
+                const a = wide(),
+                    what = `${line.side} ${falloff} ${rough}`;
+                applyCommand(a, cliff({ ...line, height: H, width: 4, falloff, rough, texture: 'rock' }));
+                const rock = a.palette.indexOf('rock'),
+                    [p, q] = line.anchors,
+                    len = Math.hypot(q.x - p.x, q.y - p.y),
+                    along = k => {
+                        const i = k % a.nx;
+                        return Math.round((((i * S - p.x) * (q.x - p.x) + (((k - i) / a.nx) * S - p.y) * (q.y - p.y)) / len) * 2);
+                    };
+                // (its crest a half metre at a time along it: the highest it rises there)
+                const crest = new Map();
+                for (let k = 0; k < a.heights.length; k++) crest.set(along(k), Math.max(crest.get(along(k)) ?? 0, a.heights[k] - 5));
+                let faces = 0;
+                for (let k = 0; k < a.heights.length; k++) {
+                    if (a.materials[k] !== rock) continue;
+                    const c = crest.get(along(k));
+                    // (a third read as rock to the ground in the game; it now stops at about 40% on every line)
+                    assert.ok(c >= 0.35 * H, `${what}: rock where it is ${c.toFixed(2)} m high`);
+                    if (c > 0.95 * H) faces++;
+                }
+                // (a ridge paints its sides only when they are sheer)
+                if (line.side !== 'both' || falloff === 0) assert.ok(faces > 10, `${what}: its face painted (${faces})`);
+            }
+    assert.equal(ROCK_FROM, 0.4);
+});
+
+test('a cliff along the grid rises evenly from its foot: no gentler shelf a metre up its face (a pale line along it in the game)', () => {
+    const deg = v => (Math.atan(v) * 180) / Math.PI;
+    let rows = 0;
+    // (every place the line can fall between two samples, smooth and rough)
+    for (let off = 0; off < S; off += S / 5)
+        for (const rough of [0, 1]) {
+            const a = wide(),
+                x0 = 30 + off;
+            applyCommand(
+                a,
+                cliff({
+                    anchors: [
+                        { x: x0, y: 8 },
+                        { x: x0, y: 52 },
+                    ],
+                    side: 'right',
+                    width: 4,
+                    height: 7,
+                    falloff: 4,
+                    rough,
+                    texture: 'rock',
+                }),
+            );
+            const rock = a.palette.indexOf('rock');
+            for (let j = Math.round(26 / S); j <= Math.round(34 / S); j++) {
+                const row = [];
+                for (let i = Math.floor((x0 - 5) / S); i <= Math.ceil(x0 / S); i++) row.push(j * a.nx + i);
+                const up = n => a.heights[row[n]] - 5,
+                    first = row.findIndex((_, n) => up(n) > 0.05);
+                // Its first sample off the ground is either under half a metre up, or as steep from the ground as the face above it.
+                const shelf = deg((up(first + 1) - up(first)) / S) - deg((up(first) - up(first - 1)) / S);
+                if (up(first) > 0.5)
+                    assert.ok(
+                        shelf < 6,
+                        `${off.toFixed(3)} ${rough}: a shelf ${up(first).toFixed(2)} m up, ${shelf.toFixed(1)} degrees gentler`,
+                    );
+                // Painted from its foot up, no stripe of the ground's paint along it.
+                for (let n = first - 1; up(n) < 6.5; n++)
+                    assert.equal(a.materials[row[n]], rock, `${off.toFixed(3)} ${rough}: ${up(n)} m up`);
+                rows++;
+            }
+        }
+    assert.ok(rows > 100);
 });
