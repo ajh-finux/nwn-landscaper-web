@@ -13,7 +13,7 @@ import './browser.js';
 
 const { Area, SPACING } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { cliffChange, faceRise, ROCK_FROM, validCliff } = await import('../js/cliffs.js');
+const { cliffChange, faceRise, ridgeEndRun, ROCK_FROM, validCliff } = await import('../js/cliffs.js');
 const { CanvasArea } = await import('../js/canvas.js');
 
 const S = SPACING;
@@ -926,4 +926,194 @@ test('a ridge paints both its sides as faces wherever they are steep, whatever i
                         assert.ok(crest >= 0.35 * H, `${what}: rock where it is ${crest.toFixed(2)} m high`);
                     }
             }
+});
+
+/** How much of sample `k` of area `a` is texture `t` (0 to 1): its paint, less what it blends into, or what it blends in. */
+const share = (a, k, t) => {
+    const m = a.materials[k],
+        w = (a.blend[k] >> 8) / 255;
+    return m === t ? 1 - w : (a.blend[k] & 255) === t ? w : 0;
+};
+/** A steep ridge 24 m long along the grid (the in-game scene's): 6 m high, 4 m wide, its sides falling over 2 m, smooth. */
+const ridge = (more = {}) =>
+    cliff({
+        anchors: [
+            { x: 30, y: 20 },
+            { x: 30, y: 44 },
+        ],
+        side: 'both',
+        width: 4,
+        height: 6,
+        falloff: 2,
+        rough: 0,
+        texture: 'rock',
+        ...more,
+    });
+
+test('a steep ridge has a rounded crest, not a knife edge, its foot where it was, and a level top between its ends', () => {
+    for (const rough of [0, 1]) {
+        const a = wide();
+        applyCommand(a, ridge({ rough }));
+        // Across its middle: a sample either side of its top no more than a metre under it (its sides met in a line, 1.4 m
+        // down a sample out), and its foot no further out than its width and a sample.
+        let top = 30;
+        for (let x = 24; x <= 36; x += S) if (h(a, x, 32) > h(a, top, 32)) top = x;
+        for (const dx of [-S, S])
+            assert.ok(h(a, top, 32) - h(a, top + dx, 32) <= 1, `rough ${rough}: ${(h(a, top, 32) - h(a, top + dx, 32)).toFixed(2)} m down`);
+        for (let x = 24; x <= 36; x += S)
+            if (Math.abs(x - 30) > 2 + S) assert.ok(h(a, x, 32) - 5 < 0.05, `rough ${rough}: raised ${(x - 30).toFixed(2)} m out`);
+        // Along it: full height over a stretch, not rising to a peak in the middle (its ends took 12 m each of its 24).
+        let level = 0;
+        for (let y = 20; y <= 44; y += S) if (h(a, 30, y) - 5 >= 0.97 * 6) level++;
+        assert.ok(level * S >= 4, `rough ${rough}: level for ${(level * S).toFixed(2)} m along its crest`);
+    }
+    assert.equal(ridgeEndRun(6), 9);
+});
+
+test('a steep ridge’s sides rise from a toe at their foot: no flat strip along it, whatever its line across the grid', () => {
+    // (along the grid on a sample and between two, and across it)
+    const lines = [
+        [
+            { x: 30, y: 20 },
+            { x: 30, y: 44 },
+        ],
+        [
+            { x: 30.3, y: 20 },
+            { x: 30.3, y: 44 },
+        ],
+        [
+            { x: 20, y: 20 },
+            { x: 38, y: 38 },
+        ],
+    ];
+    for (const anchors of lines)
+        for (const falloff of [0, 2, 4]) {
+            const a = wide(),
+                what = `${anchors[0].x},${anchors[0].y} falloff ${falloff}`,
+                grid = anchors[0].x === anchors[1].x;
+            applyCommand(a, ridge({ anchors, falloff }));
+            const [p, q] = anchors,
+                len = Math.hypot(q.x - p.x, q.y - p.y),
+                tx = (q.x - p.x) / len,
+                ty = (q.y - p.y) / len;
+            // Out from its middle along a grid row each way: the first sample off the ground is well up its side (a toe), not a
+            // few centimetres up on ground the game draws as a strip of rock along its foot; along the grid, its steepest.
+            for (let t = -2; t <= 2; t++) {
+                const j = Math.round((p.y + ty * (len / 2 + t)) / S),
+                    i0 = Math.round((p.x + tx * (len / 2 + t)) / S);
+                for (const dir of [-1, 1]) {
+                    let i = i0;
+                    while (a.heights[j * a.nx + i + dir] - 5 > 1e-4) i += dir;
+                    const first = a.heights[j * a.nx + i] - 5,
+                        next = a.heights[j * a.nx + i - dir] - 5 - first;
+                    // (across the grid its foot falls anywhere between two samples of a row: there, only not flat)
+                    assert.ok(first >= (grid ? 0.6 : 0.3) * S, `${what}: ${first.toFixed(2)} m up its side's first sample (${dir})`);
+                    if (grid) assert.ok(first >= 0.6 * next, `${what}: its toe ${first.toFixed(2)} m, then ${next.toFixed(2)} (${dir})`);
+                }
+            }
+        }
+});
+
+test('a steep ridge’s ends lie back into a rounded nose, its rock thinning out, not a sharp-sided wedge', () => {
+    const a = wide();
+    applyCommand(a, ridge());
+    // (how wide it stands above 10 cm at `y`)
+    const across = y => {
+        let n = 0;
+        for (let x = 20; x <= 40; x += S) if (h(a, x, y) - 5 > 0.1) n++;
+        return n * S;
+    };
+    const middle = across(32),
+        // (where its end has brought its crest to about half its height)
+        end = [21, 22, 23, 24].find(y => h(a, 30, y) - 5 >= 3) ?? 24;
+    assert.ok(across(end) > middle + 1, `${across(end)} m across near its end, ${middle} m across its middle`);
+    const rock = a.palette.indexOf('rock');
+    let part = 0;
+    for (let k = 0; k < a.heights.length; k++) {
+        const s = share(a, k, rock);
+        if (s > 0.05 && s < 0.95) part++;
+    }
+    assert.ok(part >= 8, `${part} samples part rock`);
+});
+
+test('a line cliff’s rock thins out over its ends, its foot first, rather than cut off square across its face', () => {
+    for (const rough of [0, 1]) {
+        const a = wide();
+        // (the in-game comparison cliff: along the grid, facing west, 7 m high)
+        applyCommand(
+            a,
+            cliff({
+                anchors: [
+                    { x: 36, y: 8 },
+                    { x: 36, y: 44 },
+                ],
+                side: 'right',
+                width: 4,
+                height: 7,
+                falloff: 4,
+                rough,
+                texture: 'rock',
+            }),
+        );
+        const rock = a.palette.indexOf('rock');
+        // Row by row up from its south end: the first row with any rock, the first all rock (no sample part rock), and whether
+        // a row has more rock up its face than at its foot.
+        let first = null,
+            whole = null,
+            taper = false;
+        for (let j = Math.round(8 / S); j <= Math.round(26 / S); j++) {
+            const shares = [];
+            for (let x = 30; x <= 36.5; x += S) {
+                const s = share(a, j * a.nx + Math.round(x / S), rock);
+                if (s > 0.05) shares.push(s);
+            }
+            if (!shares.length) continue;
+            first ??= j * S;
+            if (whole === null && shares.every(s => s >= 0.95)) whole = j * S;
+            if (shares.at(-1) > shares[0] + 0.2) taper = true;
+        }
+        assert.ok(first !== null && whole !== null, `rough ${rough}: rock on its face`);
+        assert.ok(whole - first >= 1.5, `rough ${rough}: thinning out over ${(whole - first).toFixed(2)} m (${first} to ${whole})`);
+        assert.ok(taper, `rough ${rough}: more rock up its face than at its foot as it thins`);
+    }
+});
+
+test('a ridge raised on another cliff’s back slope stands its own height above the ground there, no more', () => {
+    const a = wide();
+    applyCommand(
+        a,
+        cliff({
+            anchors: [
+                { x: 4, y: 12 },
+                { x: 56, y: 12 },
+            ],
+            side: 'left',
+            width: 10,
+            height: 7,
+            falloff: undefined,
+            rough: 1,
+        }),
+    );
+    const before = Float32Array.from(a.heights);
+    applyCommand(
+        a,
+        ridge({
+            anchors: [
+                { x: 20, y: 18 },
+                { x: 32, y: 30 },
+            ],
+            width: 6,
+            falloff: 4,
+            rough: 1,
+        }),
+    );
+    let most = 0,
+        top = 0;
+    for (let k = 0; k < a.heights.length; k++) {
+        most = Math.max(most, a.heights[k] - before[k]);
+        top = Math.max(top, a.heights[k]);
+    }
+    // (the in-game diagonal ridge's crest, 16 m, was 10.8 m of ground beneath it, the first cliff's back among it, and 5.6 m its own)
+    assert.ok(most <= 6 * 1.05, `it added ${most.toFixed(2)} m`);
+    assert.ok(top - 5 > 6.5, `on the slope its crest is ${(top - 5).toFixed(2)} m above the area's floor`);
 });
