@@ -1117,3 +1117,15 @@ test('a ridge raised on another cliff’s back slope stands its own height above
     assert.ok(most <= 6 * 1.05, `it added ${most.toFixed(2)} m`);
     assert.ok(top - 5 > 6.5, `on the slope its crest is ${(top - 5).toFixed(2)} m above the area's floor`);
 });
+
+test('a steep ridge’s low ends keep even sides: rounding its crest there steepened them past what the game’s paths walk round', () => {
+    const a = wide();
+    applyCommand(a, ridge());
+    // (the row where its end has brought its crest to about 40% of its height: rounded, its steepest step was 0.45 m)
+    const y = [20, 20.625, 21.25, 21.875, 22.5, 23.125, 23.75, 24.375, 25].find(y => h(a, 30, y) - 5 >= 2),
+        crest = h(a, 30, y) - 5;
+    assert.ok(crest < 2.7, `crest ${crest.toFixed(2)} m at y ${y}`);
+    let most = 0;
+    for (let x = 22; x < 38; x += S) most = Math.max(most, Math.abs(h(a, x + S, y) - h(a, x, y)));
+    assert.ok(most <= 0.4, `its steepest step across ${most.toFixed(2)} m with its crest ${crest.toFixed(2)} m up`);
+});

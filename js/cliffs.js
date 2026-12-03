@@ -325,7 +325,9 @@ export function cliffChange(frame, c, bounds = null) {
                 r = Math.min(Math.max(r0, Math.abs(H)), r0 / Math.max(wa, 1e-3) ** 0.75),
                 edge = sheer ? end : end - fall,
                 p = faceRise(edge + r - d, r);
-            w = shoulder(p) * wa;
+            // (rounded where it stands near its full height; low at its ends the sides stay even, as rounding steepened their
+            // lower part past what the game's paths could walk round, 2 path warnings in the in-game scene's export)
+            w = (p + (shoulder(p) - p) * ease((wa - 0.5) / 0.5)) * wa;
             set(k, w * (1 + lip), atEnd || (d >= edge - SPACING && d <= edge + r + SPACING), rockWeight(wa, p));
             continue;
         }
