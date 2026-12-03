@@ -31,8 +31,9 @@ import {
     brushCover,
     watchCurves,
     curveNoun,
+    roadHeightsOf,
 } from './roads.js';
-import { checkStream, releaseStreams, streamWater } from './streams.js';
+import { checkStream, releaseStreams, streamWater, streamReach } from './streams.js';
 import { planStack } from './stack.js';
 import { checkSections, widest } from './sections.js';
 import { checkCliff, cliffRecord } from './cliffs.js';
@@ -395,10 +396,11 @@ const HANDLERS = {
      *  put back, then made anew: a road on top of the others, a stream in its place, under the roads drawn over it since.
      *  Without, a new one with the next id, on top. Its heights stack with the other curves' (stack.js): each curve over the
      *  ground beneath it, in order.
-     *  - `road` (roads.js), `{ width, texture | mix, fade?, level? }`: its ground within `width / 2` metres of the curve painted
-     *    `texture`, or the `mix`'s patches, on past the area's edge into its band. `fade`: metres the paint fades in over from
-     *    its edge (0 or none: hard; at most half its width). `level`: the ground under it levelled across its width, its level
-     *    averaged along it, easing into the ground beside it.
+     *  - `road` (roads.js), `{ width, texture | mix, fade?, level?, ford? }`: its ground within `width / 2` metres of the curve
+     *    painted `texture`, or the `mix`'s patches, on past the area's edge into its band. `fade`: metres the paint fades in over
+     *    from its edge (0 or none: hard; at most half its width). `level`: the ground under it levelled across its width, its
+     *    level averaged along it, easing into the ground beside it. `ford` (with `level`): it dips through the streams it
+     *    crosses, under their water, instead of crossing them flat; a stream goes under the fords it crosses.
      *  - `stream` (streams.js), `{ width, depth, level?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
      *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
      *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made.
@@ -447,18 +449,22 @@ const HANDLERS = {
                 if (cmd.fade != null && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
                     throw new Error(`a road's edge fades over 0 to ${fadeMax(cmd.width)} m (half its width)`);
                 if (cmd.level != null && typeof cmd.level !== 'boolean') throw new Error('level is true or false');
+                if (cmd.ford != null && typeof cmd.ford !== 'boolean') throw new Error('ford is true or false');
+                if (cmd.ford && !cmd.level) throw new Error('a ford is a levelled road: level it too');
                 curve = { id, featureKind: cmd.featureKind, anchors, width: cmd.width, runs: [] };
                 if (cmd.mix) curve.mix = cmd.mix;
                 else curve.texture = cmd.texture;
                 if (cmd.fade > 0) curve.fade = cmd.fade;
                 if (cmd.level) curve.level = true;
+                if (cmd.ford) curve.ford = true;
             }
             // (a stream or a cliff changed keeps its place in the stack: it is the ground; a road changed, or any new curve,
-            // goes on top)
-            const after =
+            // goes on top; but a stream goes under the fords it crosses, so they dip through it whichever was drawn first)
+            let after =
                 old && (cmd.featureKind === 'stream' || cmd.featureKind === 'cliff')
                     ? area.curves.map(c => (c === old ? curve : c))
                     : [...area.curves.filter(c => c !== old), curve];
+            if (curve.featureKind === 'stream') after = underFords(area, after, curve);
             Object.assign(state, { old, id, plan: planStack(area, area.curves, after, id) });
         },
         apply(area, cmd, state) {
@@ -724,7 +730,7 @@ function stacked(area, { old, plan }, id) {
     const under = plan.rect || plan.bandChanged ? groundOf(area) : null,
         owning = under && forestsOwning(area);
     const next = id === undefined ? null : plan.curves.find(c => c.id === id),
-        over = old ? paintedOver(area, old, next) : [];
+        over = old || next?.featureKind === 'stream' ? paintedOver(area, old, next, plan.curves) : [];
     let rect = null,
         band = false;
     for (const r of [...over].reverse()) {
@@ -768,17 +774,33 @@ function stacked(area, { old, plan }, id) {
     };
 }
 
-/** The curves drawn over curve `old` (one of area.curves) whose paint meets its own, or, for a stream changed in its place,
- *  its new record `next`'s, in the list's order. */
-function paintedOver(area, old, next) {
-    const keys = new Set(paintKeys(old)),
-        bandKeys = new Set(paintKeys(old, true));
-    if (next?.runs && old.featureKind === 'stream')
+/** The curves drawn over curve `old` (one of area.curves, or null) whose paint meets its own, or, for a stream changed in its
+ *  place or drawn under a ford, its new record `next`'s, in the list's order (`after`: the curves as they will be). */
+function paintedOver(area, old, next, after) {
+    const keys = new Set(old ? paintKeys(old) : []),
+        bandKeys = new Set(old ? paintKeys(old, true) : []);
+    if (next?.runs && next.featureKind === 'stream')
         for (const k of pathReach(area, curvePath(next.anchors), widest(next) / 2).keys) keys.add(k);
     if (!keys.size && !bandKeys.size) return [];
-    return area.curves
-        .slice(area.curves.indexOf(old) + 1)
-        .filter(c => paintKeys(c).some(k => keys.has(k)) || paintKeys(c, true).some(k => bandKeys.has(k)));
+    const over = new Set(old ? area.curves.slice(area.curves.indexOf(old) + 1) : []);
+    if (next) {
+        const ids = new Set(after.slice(after.indexOf(next) + 1).map(c => c.id));
+        for (const c of area.curves) if (ids.has(c.id)) over.add(c);
+    }
+    over.delete(old);
+    return area.curves.filter(c => over.has(c) && (paintKeys(c).some(k => keys.has(k)) || paintKeys(c, true).some(k => bandKeys.has(k))));
+}
+
+/** `after` (the curves, stream `s` among them) with `s` moved down under the lowest ford over it that it crosses: a levelled
+ *  road with `ford` whose heights reach its bed. */
+function underFords(area, after, s) {
+    const at = after.indexOf(s),
+        reach = new Set(pathReach(area, curvePath(s.anchors), streamReach(s)).keys);
+    const ford = after.findIndex((c, k) => k < at && c.ford && c.level && (roadHeightsOf(c).area?.keys ?? []).some(q => reach.has(q)));
+    if (ford < 0) return after;
+    const out = after.filter(c => c !== s);
+    out.splice(ford, 0, s);
+    return out;
 }
 
 /** Rectangles `a` and `b` (either may be null) as one. */

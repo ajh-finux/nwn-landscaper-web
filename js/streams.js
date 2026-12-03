@@ -11,7 +11,7 @@
 // the ground only goes down. Above its water, a wet stream's banks slope up to the ground (BANK_SLOPE) beyond its width
 // rather than standing as walls the height of the cut. The water is the area's own bodies (Area.flood), each held to a rectangle
 // within one tile, so it can't run outside the bed; a road levelled across it above the water stops it as a bank does, and one
-// below it is a ford, under water within the bed. A stream that would spill, reach the area's edge with water, cross another
+// below it (a road with `ford` dips so) is a ford, under water within the bed. A stream that would spill, reach the area's edge with water, cross another
 // stream or a chasm, or change other water is refused, not guessed at: no flow downhill, junctions or water between areas.
 //
 // A stream owns the samples it cut: each of its `bed` is [sample, height beneath it, height it cut to], and a fourth 0 once the

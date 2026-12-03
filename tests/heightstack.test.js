@@ -202,7 +202,7 @@ test('a levelled road across a deep stream stands on a causeway: 45 degree faces
             foot = x + side * S;
         }
         assert.ok(foot !== null && Math.abs(foot - 20) - 3 < 5.5, `the face's foot ${foot} within 5.5 m of the road's edge`);
-        assert.equal(a.textureAt(20 + side * 5, 20), 'sand', "the face is the stream's bed piled up: its paint");
+        assert.equal(a.textureAt(20 + side * 5, 20), 'cobble', "the face is the road's built embankment: its paint");
     }
     // Outside the stream's bed and banks the road eases into the ground beside it exactly as it does without the stream.
     for (let q = 0; q < a.heights.length; q++) if (!bed.has(q)) assert.equal(a.heights[q], alone.heights[q], `sample ${q} outside the bed`);
@@ -284,8 +284,8 @@ test('an area saved before the stack opens, saves and changes as it did; a strea
     const before = {
         opened: ['6c1cc591d65c', '04e0b70a2bdd', '8a943e1f6fd4'],
         roadGone: ['5e51efee14c9', '416c803957e6', '146cf3fd091a'],
-        // (moved, the road crosses the stream flat now: below)
-        roadMoved: [null, '2c46b5463150', null],
+        // (moved, the road crosses the stream flat now: below; and its faces in the bed take its paint, main's the bed's)
+        roadMoved: [null, '968f656b63d3', null],
         allGone: ['ab8e8c0b1fb5', '9436ec3cb0da', 'cba577021805'],
     };
     const cmds = {

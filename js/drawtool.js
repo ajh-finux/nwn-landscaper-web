@@ -7,7 +7,7 @@
 // closed outline's inside). Clicks on the ground lay
 // a curve's anchors; dragging as you click pulls out its handles, and an anchor or handle drags to reshape it. Enter applies it
 // as one edit (commands.js `curve`): a road painted with the Paint panel's texture or mix, its edge soft over `Soft edge` metres
-// and with `Level the ground` the ground under it levelled; a stream's bed cut (streams.js), and with Paint its bed painted so,
+// and with `Level the ground` the ground under it levelled (with `Ford`, dipping through the streams it crosses); a stream's bed cut (streams.js), and with Paint its bed painted so,
 // its edge soft likewise. Escape drops it. A click on the curve puts a point in it there; Backspace takes the chosen point (the
 // last one pressed) out, else the last. A saved curve, clicked, opens again to be reshaped, changed or deleted (Delete). Draw
 // works on a canvas as on an area. The chosen point inside a curve may start a section (sections.js): the part from it has its
@@ -238,6 +238,8 @@ function showButtons() {
         : 'Keep its texture (untick to paint it with the one chosen below)';
     $('drawFadeRow').hidden = sided() || (stream && !bedPaint());
     $('drawLevelRow').hidden = kind !== 'road';
+    $('drawFordRow').hidden = kind !== 'road';
+    $('drawFord').disabled = !$('drawLevelGround').checked;
     $('drawStreamRow').hidden = !stream;
     $('drawSideRow').hidden = !sided();
     $('drawSide').disabled = closed();
@@ -318,6 +320,7 @@ export function initDrawTool(c, paintSource) {
     $('drawWidth').oninput = refreshDraw;
     $('drawFade').oninput = refreshDraw;
     $('drawBed').onchange = showButtons;
+    $('drawLevelGround').onchange = showButtons;
     $('drawSection').onchange = readSection;
     for (const id of ['drawSecWidth', 'drawSecDepth', 'drawSecBank', 'drawSecEase']) $(id).oninput = readSection;
     // (Enter and Escape in the panel's own fields apply and drop too: the editor's keys pass over a field being typed in)
@@ -454,7 +457,10 @@ export function drawDown(e, p) {
                 $('drawSpacing').value = c.spacing;
                 $('drawDensity').value = c.density;
             }
-            if (kind === 'road') $('drawLevelGround').checked = !!c.level;
+            if (kind === 'road') {
+                $('drawLevelGround').checked = !!c.level;
+                $('drawFord').checked = !!c.ford;
+            }
             $('drawOwn').checked = true;
             if (kind === 'stream') {
                 $('drawDepth').value = c.depth;
@@ -578,6 +584,7 @@ function apply() {
         ...(src.mix ? { mix: src.mix } : { texture: src.texture }),
         ...(fade() > 0 && { fade: fade() }),
         ...($('drawLevelGround').checked && { level: true }),
+        ...($('drawLevelGround').checked && $('drawFord').checked && { ford: true }),
         ...(draft.id != null && { id: draft.id }),
     };
     let r;
