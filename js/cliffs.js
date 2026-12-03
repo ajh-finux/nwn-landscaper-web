@@ -50,6 +50,10 @@ export const faceRun = height => Math.max(1.5 * SPACING, Math.abs(height) / 4);
 /** A line cliff's falloff when it is given none: three times its height, so the ground behind its top is a slope (about 27
  *  degrees at its steepest) rather than a second face. */
 export const backRun = height => Math.min(CLIFF_FALLOFF_MAX, 3 * Math.abs(height));
+/** How far (m) a line cliff `height` high eases out at each end (at most half its length): twice its height, so its top
+ *  comes down to the ground no steeper than about 37 degrees, the cliff dying into the slope; its falloff is the back's alone
+ *  (a falloff short enough to make the back a slab made the ends rock domes). */
+export const endRun = height => 2 * Math.abs(height);
 /** A cliff's roughness when it is given none: all of it. Every cliff drawn since keeps its own; one kept without (drawn before
  *  2026-12-03, when no falloff meant sheer) is smooth and sheer unless it has a falloff (oldCliff). */
 export const ROUGH = 1;
@@ -220,14 +224,18 @@ export function cliffChange(frame, c, bounds = null) {
         ),
         // (both sides: the other side is a back too)
         frontRuns = smoothed(
-            frontGap.map(g => ((both ? (sheer || steepBack(H, fall)) && g - backEnd < EDGE_GAP : g - f0 < EDGE_GAP) ? 1 : 0)),
+            frontGap.map(g =>
+                (closed ? false : both ? (sheer || steepBack(H, fall)) && g - backEnd < EDGE_GAP : g - f0 < EDGE_GAP) ? 1 : 0,
+            ),
             points,
         );
-    const far = (both ? 0 : 2 * f0) + EDGE_GAP + SPACING;
+    // (at its ends the face lies back, at most its height across)
+    const fEnd = Math.max(f0, Math.abs(H)),
+        far = (both ? 0 : Math.max(2 * f0, fEnd)) + EDGE_GAP + SPACING;
     const search = closed ? Math.max(fall, f0) + f0 + EDGE_GAP + SPACING : Math.max(backEnd, far) + EDGE_GAP + fall + SPACING;
     const inside = closed ? outlineInside(frame, path) : null,
         strip = stripReach(frame, path, search, closed);
-    const along = closed ? Infinity : Math.min(total / 2, Math.max(f0, Math.min(fall, 1.5 * Math.abs(H)))),
+    const along = closed ? Infinity : Math.min(total / 2, Math.max(f0, endRun(H))),
         steepEnds = !closed && steepBack(H, along);
     // The weight (0 to 1) a back gives a sample `u` in from the line, its outer edge at `end`.
     const backWeight = (u, end) => (sheer ? clamp(1 - (u - end) / f0) : ease((end - u) / fall));
@@ -237,10 +245,11 @@ export function cliffChange(frame, c, bounds = null) {
         if (nearFace && v) face.add(k);
     };
     for (const [k, { d, sign, s }] of strip) {
-        const g = gaps.at(s),
-            shift = R.shift(s),
-            lip = R.lip(s);
-        const wa = along > 0 ? ease(Math.min(s, total - s) / along) : 1,
+        const wa = closed ? 1 : ease(Math.min(s, total - s) / along),
+            g = gaps.at(s),
+            // (its roughness as low as its ends: a full height's would keep a low end's face steep, rock to its tip)
+            shift = R.shift(s) * wa,
+            lip = R.lip(s) * wa,
             // (steep ends are faces too)
             atEnd = steepEnds && Math.min(s, total - s) <= along + SPACING;
         const into = sign === 0 ? 0 : sign === raised ? 1 : -1,
@@ -261,7 +270,10 @@ export function cliffChange(frame, c, bounds = null) {
             // (from its top edge, `shift` out from the line; its foot stays a face's run out)
             uf = uo + shift,
             crest = 1 + lip * ease(1 - Math.max(0, uf) / Math.max(2, f0));
-        let wf = clamp((uo + f0) / (f0 - shift)) * crest;
+        // (its face lies back as its ends ease it lower, so a low end is a grass slope, not a rock face; a face lying back faster
+        // left a blunt steep tip the game's tile search winds round)
+        const f = closed ? f0 : Math.min(fEnd, f0 / Math.max(wa, 1e-3) ** 0.75);
+        let wf = clamp((uo + f) / (f - shift)) * crest;
         if (closed) {
             // A plateau eased up from its outline, or sheer with its face outward.
             if (!sheer) wf = ease(uf / fall) * (1 + lip * ease(1 - Math.max(0, uf) / Math.max(2, fall)));

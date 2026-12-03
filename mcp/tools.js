@@ -486,8 +486,9 @@ export const TOOLS = {
             'metres of it (half each side for both). The line is the top of its face, which runs down and out from it over a ' +
             'quarter of its height (at least about a metre); behind its top the raised ground eases back down over `falloff` ' +
             'metres (default three times its height, a slope you can walk; it reaches that far even past `width`; 0: sheer, a ' +
-            'second face), and over its ends. Where it would leave a strip of ground narrower than 5 m against the area’s edge, ' +
-            'it runs on to the edge. `rough` (0 to 1, default 1) makes its top edge wander and dip as rock does, the same every ' +
+            'second face). At its ends it comes down to the ground over twice its height, its face lying back as it gets lower, ' +
+            'so a low end is a grass slope. Where a line cliff would leave a strip of ground narrower than 5 m against the area’s ' +
+            'edge, it runs on to the edge; a closed outline stays as drawn. `rough` (0 to 1, default 1) makes its top edge wander and dip as rock does, the same every ' +
             'time. A height below zero lowers it. With `closed`, the anchors go round an outline and its inside is raised, a ' +
             'plateau, sheer at the outline or rising over `falloff` metres inward from it (side and width unused). With ' +
             '`texture`, its face is painted with it, not the slope behind its top. With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +

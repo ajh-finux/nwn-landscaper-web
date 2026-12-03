@@ -141,7 +141,16 @@ test("a cliff under a forest edge's trees lifts them, and they stay the forest's
     });
     const n = a.objects.length;
     assert.ok(n > 10);
-    applyCommand(a, cliff(20));
+    // (its ends, which ease in over twice its height, past the forest's)
+    applyCommand(
+        a,
+        cliff(20, {
+            anchors: [
+                { x: -5, y: 20 },
+                { x: 45, y: 20 },
+            ],
+        }),
+    );
     assert.ok(
         a.objects.every(o => o.z === 8),
         'every tree on the raised ground',

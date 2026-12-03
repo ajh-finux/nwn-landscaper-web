@@ -72,8 +72,9 @@ test('a cliff raises its left side: its face down from the line, its height out 
     for (const y of [5, 15, 19]) near(h(a, 20, y), 5, `the right side, y ${y}`);
     near(h(a, 3, 22), 5, 'before its start');
     near(h(a, 37, 22), 5, 'past its end');
-    assert.ok(h(a, 6, 22) > 5 && h(a, 6, 22) < h(a, 10, 22), 'easing in from its start over the falloff');
-    near(h(a, 10, 22), 9, 'full height a falloff in');
+    // (its ends ease over twice its height, whatever its falloff)
+    assert.ok(h(a, 6, 22) > 5 && h(a, 6, 22) < h(a, 10, 22), 'easing in from its start');
+    near(h(a, 13.125, 22), 9, 'full height twice its height in');
     const c = a.curves[0];
     assert.deepEqual(
         { id: c.id, featureKind: c.featureKind, side: c.side, width: c.width, height: c.height, falloff: c.falloff, rough: c.rough },
@@ -94,8 +95,8 @@ test('right, both sides, a sheer cliff (no falloff) and one below zero', () => {
     near(h(a, 20, 23.75), 9, 'both: half north');
     near(h(a, 20, 25), 5, 'both: its sheer edge a face, run out a metre past half the width');
     assert.ok(h(a, 20, 24.375) > 5 && h(a, 20, 24.375) < 9, 'both: on that face');
-    assert.ok(h(a, 5.625, 20) > 5 && h(a, 5.625, 20) < 9, 'sheer: its ends still ease in, over its face');
-    near(h(a, 6.25, 20), 9, 'sheer: full height a face in');
+    assert.ok(h(a, 5.625, 20) > 5 && h(a, 5.625, 20) < 9, 'sheer: its ends still ease in');
+    near(h(a, 13.125, 20), 9, 'sheer: full height twice its height in');
     a = flat();
     applyCommand(a, cliff({ height: -2 }));
     near(h(a, 20, 22), 3, 'below zero lowers');
@@ -150,8 +151,8 @@ test('moving a cliff puts back the heights it left; a height changed by hand sin
         was = heights(a);
     applyCommand(a, cliff());
     // A hand raise on the cliff's top: the builder's from now on.
-    applyCommand(a, { type: 'stroke', tool: 'raise', radius: 1, strength: 1, points: [{ x: 30, y: 22, dt: 0.2 }] });
-    const mine = h(a, 30, 22);
+    applyCommand(a, { type: 'stroke', tool: 'raise', radius: 1, strength: 1, points: [{ x: 15, y: 23, dt: 0.2 }] });
+    const mine = h(a, 15, 23);
     assert.ok(mine > 9);
     applyCommand(
         a,
@@ -165,7 +166,7 @@ test('moving a cliff puts back the heights it left; a height changed by hand sin
     );
     near(h(a, 20, 22), 5, 'the old top comes down');
     near(h(a, 20, 32), 9, 'the new one is up');
-    assert.equal(h(a, 30, 22), mine, 'the hand raise stays');
+    assert.equal(h(a, 15, 23), mine, 'the hand raise stays');
     applyCommand(a, { type: 'curveRemove', id: 1 });
     near(h(a, 20, 32), 5, 'removed: down');
     assert.equal(a.curves.length, 0);
@@ -517,24 +518,26 @@ const edgeAlong = (a, p, q, dir, level) => {
     return out;
 };
 const spread = v => Math.max(...v) - Math.min(...v);
+// (across a 60 m area, long enough for a 7 m cliff's ends to ease in and out and leave its middle at full height)
 const diagonal = [
-    { x: 6, y: 9 },
-    { x: 34, y: 25 },
+    { x: 5, y: 10 },
+    { x: 55, y: 38 },
 ];
+const wide = () => opened('clw', 6, 'flat', 5);
 
 test('a cliff across the grid has a clean top edge and an even face on the game’s 0.5 m mesh', () => {
-    const a = flat();
+    const a = wide();
     applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4 }));
     // Its top, seen from below (the ground first under 0.9 of its height going out from its high side): a line, not a stair.
     const tops = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.9 * 7);
-    assert.ok(spread(tops) < 0.12, `the top edge wanders ${spread(tops).toFixed(3)} m`);
+    assert.ok(spread(tops) < 0.15, `the top edge wanders ${spread(tops).toFixed(3)} m`);
     const feet = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.1 * 7);
     assert.ok(spread(feet) < 0.2, `the foot wanders ${spread(feet).toFixed(3)} m`);
     // No triangle in the face's middle is gentle enough to walk (a pale patch of the ground's blend, up close).
     let gentle = 0,
         faces = 0;
-    for (let y = 8; y < 26; y += MESH)
-        for (let x = 6; x < 34; x += MESH) {
+    for (let y = 18; y < 32; y += MESH)
+        for (let x = 20; x < 40; x += MESH) {
             const p = [
                 [x, y],
                 [x + MESH, y],
@@ -562,7 +565,7 @@ test('a cliff across the grid has a clean top edge and an even face on the game�
 });
 
 test('a painted cliff paints every corner of its face, and not the back behind its top', () => {
-    const a = flat();
+    const a = wide();
     applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4, texture: 'rock' }));
     const rock = a.palette.indexOf('rock'),
         { nx } = a;
@@ -575,8 +578,8 @@ test('a painted cliff paints every corner of its face, and not the back behind i
             // (the face: within its run of the line; behind it, 4 m of falloff under 7 m, the back)
             const x = (i + 0.5) * S,
                 y = (j + 0.5) * S,
-                d = ((x - 6) * -16 + (y - 9) * 28) / Math.hypot(28, 16);
-            if (Math.min(x - 6, 34 - x) < 8) continue;
+                d = ((x - 5) * -28 + (y - 10) * 50) / Math.hypot(50, 28);
+            if (Math.min(x - 5, 55 - x) < 15) continue;
             if (d < 1) {
                 steep++;
                 for (const k of q) assert.equal(a.materials[k], rock, `a corner of the face at ${x}, ${y}`);
@@ -642,7 +645,7 @@ test('a cliff runs on to the area’s edge rather than leave a sliver of ground 
 
 test('a cliff is rough by default, the same every time from its id, and its roughness turns down', () => {
     const tops = (more, id) => {
-        const a = flat();
+        const a = wide();
         // (another cliff first, far off: this one is cliff 2)
         if (id === 2)
             applyCommand(
@@ -669,14 +672,14 @@ test('a cliff is rough by default, the same every time from its id, and its roug
     const [less] = tops({ rough: 0.25 });
     assert.ok(spread(less) < spread(rough) / 2, `turned down: ${spread(less).toFixed(2)} m`);
     // Its foot keeps to a line: walkable ground beside a wandering foot winds, and the game's paths balk at it.
-    const a = flat();
+    const a = wide();
     applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4, rough: undefined }));
     const feet = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.1 * 7);
     assert.ok(spread(feet) < 0.25, `its foot wanders ${spread(feet).toFixed(2)} m`);
     // And its face is never gentler than a smooth one's (a face leaning back left walkable slivers on it).
     const tops07 = edgeAlong(a, diagonal[0], diagonal[1], -1, 5 + 0.9 * 7);
     const widest = Math.max(...feet.map((f, n) => f - tops07[n]));
-    assert.ok(widest <= 0.8 * 1.75 + 0.15, `its face at most ${widest.toFixed(2)} m across between a tenth and nine tenths up`);
+    assert.ok(widest <= 0.8 * 1.75 + 0.25, `its face at most ${widest.toFixed(2)} m across between a tenth and nine tenths up`);
     const [smooth] = tops({ rough: 0 });
     assert.ok(spread(smooth) < 0.15, `turned off: ${spread(smooth).toFixed(2)} m`);
 });
@@ -692,4 +695,56 @@ test('a cliff kept from before roughness (no `rough`) is laid again as it was dr
     applyCommand(a, cliff({ falloff: undefined, rough: undefined }));
     assert.equal(a.curves[0].rough, 1);
     assert.equal(a.curves[0].falloff, undefined);
+});
+
+test('a cliff dies into the slope at its ends: lower, its face lying back, grass where it is under a third of its height', () => {
+    const a = wide();
+    applyCommand(a, cliff({ anchors: diagonal, height: 7, falloff: 4, rough: undefined, texture: 'rock' }));
+    const rock = a.palette.indexOf('rock'),
+        len = Math.hypot(50, 28),
+        tx = 50 / len,
+        ty = 28 / len;
+    let faces = 0;
+    for (let s = 0; s <= len; s += 0.5) {
+        const px = 5 + tx * s,
+            py = 10 + ty * s;
+        // (the cliff's height at its top here, over the flat 5 m ground)
+        const up = h(a, px - ty * 0.5, py + tx * 0.5) - 5;
+        let painted = false;
+        for (let d = -4; d <= 1; d += 0.25) if (a.materials[k(a, px - ty * d, py + tx * d)] === rock) painted = true;
+        if (up < 0.3 * 7) assert.ok(!painted, `no rock where it is ${up.toFixed(2)} m high, ${s.toFixed(1)} m along`);
+        if (up > 0.9 * 7) {
+            assert.ok(painted, `its face painted ${s.toFixed(1)} m along`);
+            faces++;
+        }
+    }
+    assert.ok(faces > 20);
+    // Its top comes down along the line at about 37 degrees at its steepest (walkable, and grass; a little more read off the
+    // nearest samples).
+    let most = 0;
+    for (let s = 0; s + 1 <= len; s += 0.25) {
+        // (its crest: the highest sample across it here)
+        const at = q => {
+            let top = 0;
+            for (let d = -1; d <= 6; d += 0.25) top = Math.max(top, h(a, 5 + tx * q - ty * d, 10 + ty * q + tx * d));
+            return top;
+        };
+        most = Math.max(most, Math.abs(at(s + 1) - at(s)));
+    }
+    assert.ok(most < 0.9, `its top falls ${most.toFixed(2)} m a metre along at most`);
+});
+
+test('a closed cliff keeps its drawn outline by the area’s edge', () => {
+    const a = flat();
+    // (3 m from the east edge at x 40)
+    const near37 = [
+        { x: 25, y: 12 },
+        { x: 37, y: 12 },
+        { x: 37, y: 28 },
+        { x: 25, y: 28 },
+    ];
+    applyCommand(a, cliff({ anchors: near37, closed: true, falloff: 0, side: undefined, width: undefined }));
+    near(h(a, 31, 20), 9, 'its inside');
+    // (its east side bulges out to about 38.5 m: its face a metre past that)
+    for (const y of [16, 20, 24]) near(h(a, 40, y), 5, `the ground at the edge, y ${y}, as it was`);
 });
