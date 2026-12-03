@@ -1037,8 +1037,8 @@ export class Area {
     asSaved() {
         this.band?.asSaved(this);
         for (const o of this.objects) {
-            for (const [f, per] of Object.entries(OBJECT_STEPS)) if (Number.isFinite(o[f])) o[f] = Math.round(o[f] * per) / per || 0;
-            for (const [f, v] of Object.entries(OBJECT_DEFAULTS)) if (!(f in o)) o[f] = v;
+            for (const f of STEPPED) if (Number.isFinite(o[f])) o[f] = Math.round(o[f] * OBJECT_STEPS[f]) / OBJECT_STEPS[f] || 0;
+            for (const f of DEFAULTED) if (!(f in o)) o[f] = OBJECT_DEFAULTS[f];
         }
         const bl = this.blend,
             n = this.palette.length;
@@ -1065,6 +1065,8 @@ export function setWalkTop(o, on, surface) {
 /** How finely a save keeps an object's numbers (one over the step): its point to the millimetre; its bearing and scale to a
  *  ten-thousandth, which moves the tip of a 20 m tree 1 mm at most. */
 const OBJECT_STEPS = { x: 1000, y: 1000, z: 1000, bearing: 10000, scale: 10000 };
+const STEPPED = Object.keys(OBJECT_STEPS),
+    DEFAULTED = Object.keys(OBJECT_DEFAULTS);
 
 /** Object `o` as a save keeps it (OBJECT_STEPS, OBJECT_DEFAULTS): placed by the thousand, objects were most of a save. */
 export function savedObject(o) {
