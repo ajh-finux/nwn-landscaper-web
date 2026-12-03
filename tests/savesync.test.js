@@ -73,7 +73,7 @@ const LOG = [
             { id: 2, model: 'plc_a01', x: 52.0004999, y: 20.00049, z: 5.5555555, bearing: 0, scale: 1, solid: false },
         ],
     },
-    { type: 'set', changes: [{ path: ['objects', { id: 1 }, 'bearing'], value: 2.718281828 }] },
+    { type: 'set', changes: [{ path: ['objects', { id: 1 }, 'bearing'], value: 2.6180339 }] },
     stroke('scatter', along(4, 4, 30, 8, 8, 0), {
         radius: 6,
         erase: false,
@@ -129,7 +129,12 @@ function held(a) {
     const b = a.band,
         own = [];
     for (let j = 0, k = 0; j < b.ny; j++) for (let i = 0; i < b.nx; i++, k++) if (!b.inArea(i, j, a)) own.push(k);
-    const sorted = o => Object.fromEntries(Object.keys(o).sort().map(k => [k, o[k]]));
+    const sorted = o =>
+        Object.fromEntries(
+            Object.keys(o)
+                .sort()
+                .map(k => [k, o[k]]),
+        );
     return JSON.stringify({
         band: own.map(k => [b.heights[k], b.materials[k], b.blend[k]]),
         heights: Array.from(a.heights),
@@ -161,7 +166,10 @@ test('every command leaves the area as its save reads back, to every bit', () =>
     assert.equal(prints[r], prints[r - 2], 'the revert gave back the area before the command it took back');
     assert.equal(new Set(prints).size, prints.length - 1, 'every other command changed the area');
     assert.ok(end.objects.length > 2, 'the scatter placed objects');
-    assert.ok(end.curves.some(c => c.level), 'a levelled road');
+    assert.ok(
+        end.curves.some(c => c.level),
+        'a levelled road',
+    );
 });
 
 test('a save and reload after every command, or after any one, gives the same area at every step as none', () => {
@@ -220,7 +228,17 @@ test('an older save with objects to every bit and a band saved whole opens as a 
     o.objects = [{ id: 1, model: 'plc_a01', x: 1.23456789, y: 2.00049, z: 3, bearing: 0.1234567 }];
     const opened = Area.fromJSON(JSON.parse(JSON.stringify(o)));
     assert.equal(held(opened), held(reload(opened)));
-    assert.deepEqual(opened.objects[0], { id: 1, model: 'plc_a01', x: 1.235, y: 2, z: 3, bearing: 0.1235, scale: 1, solid: true, baked: true });
+    assert.deepEqual(opened.objects[0], {
+        id: 1,
+        model: 'plc_a01',
+        x: 1.235,
+        y: 2,
+        z: 3,
+        bearing: 0.1235,
+        scale: 1,
+        solid: true,
+        baked: true,
+    });
 });
 
 test('the band stroke taken back after an editor reloaded is saved the same by both', () => {
