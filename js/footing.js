@@ -88,3 +88,26 @@ export function keepPlaced(area, o, x, y) {
     const keep = (v, size) => Math.min(size + r, Math.max(r ? -r : 0, Number.isFinite(v) ? v : 0));
     return [keep(x, area.sizeX), keep(y, area.sizeY)];
 }
+
+/** How far above the ground under its origin an object still counts as standing on it (m): one above it (on a bridge, hung
+ *  from a wall) doesn't follow the ground. */
+const ON_GROUND = 0.05;
+
+/** The ground (`area.groundAt`) under each of `area`'s objects' origins, in their order: what followGround compares with. */
+export const groundOf = area => area.objects.map(o => area.groundAt(o.x, o.y));
+
+/** Moves each of `area`'s objects that stood on the ground (`was`: groundOf before it changed) up or down by as much as the
+ *  ground under its origin moved since, as a new record (so the view and undo see it moved), its height to the millimetre a save
+ *  keeps. Returns the moved objects. */
+export function followGround(area, was) {
+    const out = [];
+    area.objects = area.objects.map((o, n) => {
+        const g = was[n],
+            d = area.groundAt(o.x, o.y) - g;
+        if (!d || !(o.z <= g + ON_GROUND)) return o;
+        const next = { ...o, z: Math.round((o.z + d) * 1000) / 1000 };
+        out.push(next);
+        return next;
+    });
+    return out;
+}

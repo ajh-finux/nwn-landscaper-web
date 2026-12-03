@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
-// The Draw tool (ported from ajh-finux's draw-tools.js and paint-curve-editor.js): a Road, or a Stream. Clicks on the ground lay
+// The Draw tool (ported from ajh-finux's draw-tools.js and paint-curve-editor.js): a Road, a Stream, a Cliff (cliffs.js: one side
+// raised, or a plateau inside a closed outline) or a Forest edge (forests.js: Scatter's mix of trees beside it, or all over a
+// closed outline's inside). Clicks on the ground lay
 // a curve's anchors; dragging as you click pulls out its handles, and an anchor or handle drags to reshape it. Enter applies it
 // as one edit (commands.js `curve`): a road painted with the Paint panel's texture or mix, its edge soft over `Soft edge` metres
 // and with `Level the ground` the ground under it levelled; a stream's bed cut (streams.js), and with Paint its bed painted so,
@@ -30,6 +32,11 @@ import {
 } from './roads.js';
 import { STREAM_WIDTH_MIN, STREAM_DEPTH_MIN, STREAM_DEPTH_MAX } from './streams.js';
 import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
+import { linePath, lineHandles, sideReach } from './sides.js';
+import { CLIFF_WIDTH_MAX, CLIFF_HEIGHT_MAX, CLIFF_FALLOFF_MAX, OUTLINE_MIN } from './cliffs.js';
+import { FOREST_SPACING_MIN, FOREST_SPACING_MAX } from './forests.js';
+import { scatterMix, scatterCommand, newSeed } from './scatter.js';
+import { models } from './place.js';
 
 /** Pixels from an anchor or handle within which a press takes hold of it. */
 const GRAB_PX = 10;
@@ -42,9 +49,14 @@ let source = null;
 /** The curve being drawn or reshaped: `{ area, id (null: a new one), anchors, own (a saved road's or stream's texture or mix,
  *  null for a stream with none), chosen (the anchor Backspace takes out; null: the last) }`, or null. */
 let draft = null;
-/** What Draw draws: 'road' or 'stream'. */
+/** What Draw draws: 'road', 'stream', 'cliff' or 'forest-edge' (a curve's featureKind). */
 let kind = 'road';
-const noun = () => (kind === 'stream' ? 'stream' : 'road');
+const NOUNS = { road: 'road', stream: 'stream', cliff: 'cliff', 'forest-edge': 'forest edge' };
+const noun = () => NOUNS[kind];
+/** Whether the kind being drawn has a side and may close round an outline. */
+const sided = () => kind === 'cliff' || kind === 'forest-edge';
+/** Whether the curve being drawn goes round a closed outline. */
+const closed = () => sided() && $('drawClosed').checked;
 /** What a press holds: `{ kind: 'anchor' | 'in' | 'out' | 'pull', k }`, or null. */
 let drag = null;
 let hover = null;
@@ -53,13 +65,19 @@ const metres = v => Math.round(v * 1000) / 1000;
 const spot = p => ({ x: metres(p.x), y: metres(p.y) });
 /** The road's or stream's width the panel sets, metres. */
 export const roadWidth = () =>
-    Math.min(ROAD_WIDTH_MAX, Math.max(kind === 'stream' ? STREAM_WIDTH_MIN : ROAD_WIDTH_MIN, +$('drawWidth').value || 4));
+    Math.min(
+        sided() ? CLIFF_WIDTH_MAX : ROAD_WIDTH_MAX,
+        Math.max(kind === 'stream' ? STREAM_WIDTH_MIN : ROAD_WIDTH_MIN, +$('drawWidth').value || 4),
+    );
 const depth = () => Math.min(STREAM_DEPTH_MAX, Math.max(STREAM_DEPTH_MIN, +$('drawDepth').value || 1));
 const width = roadWidth;
 /** The road's or stream bed paint's soft edge the panel sets, metres (0: hard), at most half its width. */
 const fade = () => Math.min(fadeMax(width()), Math.max(0, +$('drawFade').value || 0));
-/** Whether the stream being drawn paints its bed. */
-const bedPaint = () => kind === 'stream' && $('drawBed').checked;
+/** Whether the stream being drawn paints its bed, or the cliff its face. */
+const bedPaint = () => (kind === 'stream' && $('drawBed').checked) || (kind === 'cliff' && $('drawFace').checked);
+/** Whether the Draw panel's textures paint what is being drawn (a road always; a forest never). */
+const paints = () => kind === 'road' || bedPaint();
+const clampTo = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : d));
 
 /** Whether a curve is being drawn. */
 export const drawingCurve = () => !!draft;
@@ -76,14 +94,15 @@ export function refreshDraw() {
         $('palette').classList.remove('draw-stream');
         return;
     }
-    const saved = a.curves.filter(c => c.id !== draft?.id).map(c => curvePath(c.anchors));
+    const saved = a.curves.filter(c => c.id !== draft?.id).map(c => onTop(a, c, linePath(c.anchors, !!c.closed)));
     let d = null;
     if (draft?.anchors.length) {
-        const path = draft.anchors.length > 1 ? curvePath(draft.anchors) : [],
+        const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
+            path = draft.anchors.length > 1 ? linePath(draft.anchors, ring) : [],
             anchors = sent(draft.anchors);
         d = {
-            path,
-            edges: path.length ? roadEdges(path, width(), curveProfile({ width: width(), depth: depth(), anchors })) : [],
+            path: onTop(a, { featureKind: kind }, path),
+            edges: path.length ? edgesOf(path, ring, anchors) : [],
             anchors: draft.anchors,
             sections: anchors.filter(p => p.section),
             handles: draft.anchors.length > 1 ? draft.anchors.flatMap((_p, k) => handlePairs(k)) : [],
@@ -95,13 +114,43 @@ export function refreshDraw() {
     showButtons();
 }
 
+/** Path `path` of curve `c` as the view draws it: a cliff's at the highest ground round each point (its line runs along its
+ *  step, so it would show the top and the foot by turns). */
+function onTop(a, c, path) {
+    if (c.featureKind !== 'cliff') return path;
+    const r = 0.7;
+    return path.map(p => ({
+        ...p,
+        z: Math.max(
+            ...[
+                [0, 0],
+                [r, 0],
+                [-r, 0],
+                [0, r],
+                [0, -r],
+            ].map(([dx, dy]) => a.groundAt(p.x + dx, p.y + dy)),
+        ),
+    }));
+}
+
+/** The outline of the ground the draft covers along `path`, for the view: a road's or stream's two edges; a cliff's or a forest's
+ *  strip on its side (the line itself one edge of it); none round a closed outline. */
+function edgesOf(path, ring, anchors) {
+    if (!sided()) return roadEdges(path, width(), curveProfile({ width: width(), depth: depth(), anchors }));
+    if (ring) return [];
+    const side = $('drawSide').value,
+        [left, right] = roadEdges(path, 2 * sideReach(side, width()));
+    return side === 'left' ? [left] : side === 'right' ? [right] : [left, right];
+}
+
 /** Anchor `k`'s handles as [anchor, handle, 'in' | 'out'], for the view and to take hold of. */
 function handlePairs(k) {
-    const h = handlesOf(draft.anchors, k),
+    const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
+        h = ring ? lineHandles(draft.anchors, k, true) : handlesOf(draft.anchors, k),
         p = draft.anchors[k],
         out = [];
-    if (k > 0) out.push([p, h.in, 'in']);
-    if (k < draft.anchors.length - 1) out.push([p, h.out, 'out']);
+    if (k > 0 || ring) out.push([p, h.in, 'in']);
+    if (k < draft.anchors.length - 1 || ring) out.push([p, h.out, 'out']);
     return out;
 }
 
@@ -173,30 +222,57 @@ function readSection() {
 function showButtons() {
     showSection();
     const n = draft?.anchors.length ?? 0,
-        stream = kind === 'stream';
-    $('drawApply').disabled = n < 2;
-    $('drawApply').title = stream ? 'Cut the stream (Enter)' : 'Paint the road (Enter)';
+        stream = kind === 'stream',
+        forest = kind === 'forest-edge';
+    $('drawApply').disabled = n < (closed() ? OUTLINE_MIN : 2);
+    $('drawApply').title = { road: 'Paint the road', stream: 'Cut the stream', cliff: 'Raise the cliff', 'forest-edge': 'Plant the trees' }[
+        kind
+    ].concat(' (Enter)');
     $('drawCancel').disabled = !draft;
     $('drawDelete').hidden = draft?.id == null;
     $('drawDelete').textContent = `Delete ${noun()}`;
-    $('drawOwnRow').hidden = (stream && !(bedPaint() && draft?.own)) || draft?.id == null;
-    $('drawFadeRow').hidden = stream && !bedPaint();
-    $('drawLevelRow').hidden = stream;
+    // (a reopened curve keeps its own texture or mix, or a forest its trees, unless this is unticked)
+    $('drawOwnRow').hidden = draft?.id == null || !(forest || (paints() && draft?.own));
+    $('drawOwnWhat').textContent = forest
+        ? 'Keep its trees (untick to plant the Scatter mix)'
+        : 'Keep its texture (untick to paint it with the one chosen below)';
+    $('drawFadeRow').hidden = sided() || (stream && !bedPaint());
+    $('drawLevelRow').hidden = kind !== 'road';
     $('drawStreamRow').hidden = !stream;
+    $('drawSideRow').hidden = !sided();
+    $('drawSide').disabled = closed();
+    $('drawWidth').disabled = closed();
+    $('drawWidth').max = sided() ? String(CLIFF_WIDTH_MAX) : String(ROAD_WIDTH_MAX);
+    $('drawCliffRow').hidden = kind !== 'cliff';
+    $('drawForestRow').hidden = !forest;
     $('drawStreamNote').hidden = !stream;
-    $('drawRoadNote').hidden = stream;
+    $('drawRoadNote').hidden = kind !== 'road';
+    $('drawCliffNote').hidden = kind !== 'cliff';
+    $('drawForestNote').hidden = !forest;
+    if (forest) showTrees();
     $('drawWaterLevel').disabled = !$('drawWet').checked;
-    $('palette').classList.toggle('draw-stream', stream && !bedPaint() && ctx?.tool() === 'draw');
+    $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
     for (const [id, k] of [
         ['drawRoad', 'road'],
         ['drawStream', 'stream'],
+        ['drawCliff', 'cliff'],
+        ['drawForest', 'forest-edge'],
     ]) {
         $(id).classList.toggle('active', kind === k);
         $(id).setAttribute('aria-pressed', String(kind === k));
     }
 }
 
-/** Draws `k` ('road' or 'stream') from now on; a curve under way of the other kind is dropped. */
+/** The trees a forest edge will plant, as the Draw panel says them: the reopened forest's own, or Scatter's mix. */
+function showTrees() {
+    const own = draft?.id != null && $('drawOwn').checked ? draft.own?.models : null;
+    const names = own ? own.map(m => m.model) : [...scatterMix.keys()];
+    $('drawTrees').textContent = names.length
+        ? `Trees: ${names.map(m => models.nameOf(m)).join(', ')}${own ? ' (its own)' : ' (Scatter’s mix)'}.`
+        : 'No trees yet: pick them in Scatter (its mix, sizes and shares), then come back.';
+}
+
+/** Draws `k` (a curve kind) from now on; a curve under way of another kind is dropped. */
 function setKind(k) {
     if (k === kind) return;
     if (draft) cancelDraw();
@@ -256,6 +332,15 @@ export function initDrawTool(c, paintSource) {
     });
     $('drawRoad').onclick = () => setKind('road');
     $('drawStream').onclick = () => setKind('stream');
+    $('drawCliff').onclick = () => setKind('cliff');
+    $('drawForest').onclick = () => setKind('forest-edge');
+    $('drawSide').onchange = refreshDraw;
+    $('drawClosed').onchange = () => {
+        refreshDraw();
+        showButtons();
+    };
+    $('drawFace').onchange = showButtons;
+    $('drawOwn').onchange = showButtons;
     $('drawWet').onchange = () => {
         // (a first level from the ground under the line, once there is one)
         if ($('drawWet').checked && $('drawWaterLevel').value === '') {
@@ -277,7 +362,7 @@ function screenCurveAt(a, e) {
     let best = null,
         near = GRAB_PX;
     for (const c of a.curves)
-        for (const q of curvePath(c.anchors)) {
+        for (const q of linePath(c.anchors, !!c.closed)) {
             const s = ctx.view.screenAt(q.x, q.y),
                 d = s ? Math.hypot(s.x - e.clientX, s.y - e.clientY) : Infinity;
             if (d <= near) {
@@ -292,8 +377,9 @@ function groundCurveAt(a, p) {
     let best = null,
         near = Infinity;
     for (const c of a.curves) {
-        const reach = widest(c) / 2 + 1;
-        for (const q of curvePath(c.anchors)) {
+        // (a cliff or forest edge by its line: its strip may lie wide to one side)
+        const reach = c.featureKind === 'road' || c.featureKind === 'stream' ? widest(c) / 2 + 1 : 1.5;
+        for (const q of linePath(c.anchors, !!c.closed)) {
             const d = Math.hypot(q.x - p.x, q.y - p.y);
             if (d <= reach && d < near) {
                 near = d;
@@ -327,8 +413,9 @@ export function drawDown(e, p) {
             return true;
         }
         // A click on the curve puts a point in it there.
-        const near = draft.anchors.length > 1 ? nearestOnCurve(draft.anchors, p) : null;
-        if (near && near.distance <= Math.max(1, width() / 2)) {
+        const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
+            near = draft.anchors.length > 1 ? nearestOnCurve(ring ? [...draft.anchors, draft.anchors[0]] : draft.anchors, p) : null;
+        if (near && near.distance <= Math.max(1, sided() ? 1 : width() / 2)) {
             if (draft.anchors.length >= ANCHORS_MAX) {
                 say(`A ${noun()} has at most ${ANCHORS_MAX} points.`);
                 return false;
@@ -343,11 +430,30 @@ export function drawDown(e, p) {
     } else {
         const c = curveAt(a, p, e);
         if (c) {
-            kind = c.featureKind === 'stream' ? 'stream' : 'road';
-            const own = c.mix ? { mix: c.mix } : c.texture ? { texture: c.texture } : null;
-            draft = { area: a, id: c.id, anchors: structuredClone(c.anchors), own, chosen: null };
-            $('drawWidth').value = c.width;
+            kind = c.featureKind;
+            const own = c.models
+                ? { models: c.models, min: c.min, max: c.max, solid: !!c.solid, steep: !!c.steep }
+                : c.mix
+                  ? { mix: c.mix }
+                  : c.texture
+                    ? { texture: c.texture }
+                    : null;
+            draft = { area: a, id: c.id, anchors: structuredClone(c.anchors), own, chosen: null, seed: c.seed };
+            if (c.width !== undefined) $('drawWidth').value = c.width;
             $('drawFade').value = c.fade ?? 0;
+            if (sided()) {
+                $('drawClosed').checked = !!c.closed;
+                if (c.side) $('drawSide').value = c.side;
+            }
+            if (kind === 'cliff') {
+                $('drawHeight').value = c.height;
+                $('drawFalloff').value = c.falloff ?? 0;
+                $('drawFace').checked = !!own;
+            }
+            if (kind === 'forest-edge') {
+                $('drawSpacing').value = c.spacing;
+                $('drawDensity').value = c.density;
+            }
             if (kind === 'road') $('drawLevelGround').checked = !!c.level;
             $('drawOwn').checked = true;
             if (kind === 'stream') {
@@ -357,13 +463,14 @@ export function drawDown(e, p) {
                 $('drawBed').checked = !!own;
             }
             refreshDraw();
+            showButtons();
             say(
-                `${kind === 'stream' ? 'Stream' : 'Road'} ${c.id} is open: drag its points and handles, click on it to put a point in, past its end to add one. Backspace takes the chosen point out; Enter applies, Escape leaves it as it was, Delete removes the ${noun()}.`,
+                `${noun()[0].toUpperCase() + noun().slice(1)} ${c.id} is open: drag its points and handles, click on it to put a point in, past its end to add one. Backspace takes the chosen point out; Enter applies, Escape leaves it as it was, Delete removes the ${noun()}.`,
             );
             return false;
         }
     }
-    draft ??= { area: a, id: null, anchors: [], own: null, chosen: null };
+    draft ??= { area: a, id: null, anchors: [], own: null, chosen: null, seed: null };
     if (draft.anchors.length >= ANCHORS_MAX) {
         say(`A ${noun()} has at most ${ANCHORS_MAX} anchors: press Enter to apply it.`);
         return false;
@@ -378,10 +485,10 @@ export function drawDown(e, p) {
 
 function hint() {
     const n = draft.anchors.length;
-    if (n < 2) say(`Click the next point of the ${noun()} (drag as you click to curve it). Escape drops it.`);
+    if (n < (closed() ? OUTLINE_MIN : 2)) say(`Click the next point of the ${noun()} (drag as you click to curve it). Escape drops it.`);
     else
         say(
-            `${n} points, ${Math.round(pathLength(curvePath(draft.anchors)))} m. Enter applies it; click on it to put a point in; Backspace takes ${draft.chosen != null ? 'the chosen' : 'the last'} point out; Escape drops it.`,
+            `${n} points, ${Math.round(pathLength(linePath(draft.anchors, closed())))} m. Enter applies it; click on it to put a point in; Backspace takes ${draft.chosen != null ? 'the chosen' : 'the last'} point out; Escape drops it.`,
         );
 }
 
@@ -426,8 +533,8 @@ export function drawKey(e) {
         say('');
     } else if (e.key === 'Backspace') {
         // (an open curve keeps two points: Delete takes it)
-        if (draft.id != null && draft.anchors.length <= ANCHORS_MIN) {
-            say(`A ${noun()} keeps ${ANCHORS_MIN} points at least: Delete removes the ${noun()}.`);
+        if (draft.id != null && draft.anchors.length <= (closed() ? OUTLINE_MIN : ANCHORS_MIN)) {
+            say(`A ${noun()} keeps ${closed() ? OUTLINE_MIN : ANCHORS_MIN} points at least: Delete removes the ${noun()}.`);
             return true;
         }
         draft.anchors.splice(draft.chosen ?? draft.anchors.length - 1, 1);
@@ -444,9 +551,17 @@ export function drawKey(e) {
 
 /** Applies the draft as one edit: a new road or stream, or the open one redrawn. */
 function apply() {
-    if (!draft || draft.anchors.length < 2) return;
+    if (!draft || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return;
     if (kind === 'stream') {
         applyStream();
+        return;
+    }
+    if (kind === 'cliff') {
+        applyCliff();
+        return;
+    }
+    if (kind === 'forest-edge') {
+        applyForest();
         return;
     }
     const a = ctx.area();
@@ -523,6 +638,7 @@ function applyStream() {
     if (r.band) ctx.view.markBand();
     if (src) ctx.view.syncPalette();
     showWater(r.wet);
+    if (r.objects) ctx.view.syncObjects();
     saveSoon();
     refreshDraw();
     say(`${was != null ? `Stream ${was} cut anew` : `Stream ${r.curve} cut`}. Click it to change it again; Ctrl+Z takes it back.`);
@@ -532,21 +648,132 @@ function remove() {
     if (draft?.id == null) return;
     const a = ctx.area(),
         id = draft.id,
-        stream = a.curves.find(c => c.id === id)?.featureKind === 'stream';
+        was = a.curves.find(c => c.id === id)?.featureKind;
     const r = edit(a, { type: 'curveRemove', id });
     draft = null;
-    if (stream) {
+    if (was === 'stream') {
         ctx.view.markDirty(r.rect, true);
         if (r.band) ctx.view.markBand();
         showWater(r.wet);
-    } else shown(r);
+        if (r.objects) ctx.view.syncObjects();
+    } else if (was === 'forest-edge') showObjects(r);
+    else shown(r);
     saveSoon();
     refreshDraw();
     say(
-        stream
-            ? `Stream ${id} removed: the ground it cut and painted is back, but where you changed it since. Ctrl+Z takes it back.`
-            : `Road ${id} removed: the ground under it is back, but where it was painted over. Ctrl+Z takes it back.`,
+        {
+            stream: `Stream ${id} removed: the ground it cut and painted is back, but where you changed it since. Ctrl+Z takes it back.`,
+            road: `Road ${id} removed: the ground under it is back, but where it was painted over. Ctrl+Z takes it back.`,
+            cliff: `Cliff ${id} removed: the ground under it is back, but where you changed it since. Ctrl+Z takes it back.`,
+            'forest-edge': `Forest edge ${id} removed with its trees, but those you moved or changed: they stay. Ctrl+Z takes it back.`,
+        }[was],
     );
+}
+
+/** Raises the draft cliff as one edit: a new one, or the open one raised anew. */
+function applyCliff() {
+    const a = ctx.area();
+    const src = !bedPaint() ? null : draft.id != null && draft.own && $('drawOwn').checked ? draft.own : source();
+    if (src?.error) {
+        say(src.error);
+        return;
+    }
+    const height = clampTo(+$('drawHeight').value, -CLIFF_HEIGHT_MAX, CLIFF_HEIGHT_MAX, 4),
+        falloff = clampTo(+$('drawFalloff').value, 0, CLIFF_FALLOFF_MAX, 0);
+    const cmd = {
+        type: 'curve',
+        featureKind: 'cliff',
+        anchors: draft.anchors,
+        height,
+        ...(closed() ? { closed: true } : { side: $('drawSide').value, width: width() }),
+        ...(falloff > 0 && { falloff }),
+        ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
+        ...(draft.id != null && { id: draft.id }),
+    };
+    let r;
+    try {
+        r = edit(a, cmd);
+    } catch (err) {
+        say(`The cliff wasn't raised: ${err.message}.`);
+        return;
+    }
+    const was = draft.id;
+    draft = null;
+    hover = null;
+    shown(r);
+    if (src) ctx.view.syncPalette();
+    saveSoon();
+    refreshDraw();
+    say(
+        `${was != null ? `Cliff ${was} raised anew` : `Cliff ${r.curve} raised`}. Click its line to change it again; Ctrl+Z takes it back.`,
+    );
+}
+
+/** Plants the draft forest edge as one edit: a new one, or the open one planted anew. Its trees are its own (Keep its trees) or
+ *  Scatter's mix, read (each model's footprint) before the edit. */
+async function applyForest() {
+    const a = ctx.area(),
+        d = draft;
+    const own = d.id != null && $('drawOwn').checked ? d.own : null;
+    let trees;
+    if (own) trees = own;
+    else {
+        if (!scatterMix.size) {
+            say('Pick the trees in Scatter first: its mix, shares and sizes are the forest’s.');
+            return;
+        }
+        const flats = (
+            await Promise.all(
+                [...scatterMix.keys()].map(m =>
+                    models.flat(m).then(
+                        f => [m, f],
+                        () => null,
+                    ),
+                ),
+            )
+        ).filter(Boolean);
+        const sc = scatterCommand(false, flats, 0);
+        trees = { models: sc.models, min: sc.min, max: sc.max, solid: sc.solid, steep: sc.steep };
+    }
+    // (the draft may have been dropped or changed area while the models were read)
+    if (draft !== d || ctx.area() !== a) return;
+    const cmd = {
+        type: 'curve',
+        featureKind: 'forest-edge',
+        anchors: d.anchors,
+        ...(closed() ? { closed: true } : { side: $('drawSide').value, width: width() }),
+        spacing: clampTo(+$('drawSpacing').value, FOREST_SPACING_MIN, FOREST_SPACING_MAX, 4),
+        density: clampTo(+$('drawDensity').value, 0, 1, 0.6),
+        seed: d.seed ?? newSeed(),
+        models: trees.models,
+        min: trees.min,
+        max: trees.max,
+        ...(trees.solid && { solid: true }),
+        ...(trees.steep && { steep: true }),
+        ...(d.id != null && { id: d.id }),
+    };
+    let r;
+    try {
+        r = edit(a, cmd);
+    } catch (err) {
+        say(`The forest edge wasn't planted: ${err.message}.`);
+        return;
+    }
+    const was = d.id;
+    draft = null;
+    hover = null;
+    showObjects(r);
+    saveSoon();
+    refreshDraw();
+    say(
+        `${was != null ? `Forest edge ${was} planted anew` : `Forest edge ${r.curve} planted`}: ${r.added.length} trees. Click its line to change it again; Ctrl+Z takes it back.`,
+    );
+}
+
+/** Shows the objects a forest edge's edit placed and took away. */
+function showObjects(r) {
+    for (const o of r.added ?? []) ctx.view.addObject(o);
+    if (r.removed?.length) ctx.view.removeObjects(new Set(r.removed));
 }
 
 /** Shows what a road's edit changed: its paint, its heights (and the water over them), and the band past the edge. */
@@ -554,4 +781,5 @@ function shown(r) {
     ctx.view.markDirty(r.rect, !!r.heights);
     if (r.band) ctx.view.markBand();
     if (r.heights && ctx.area().water.length) showWater(r.wet);
+    if (r.objects) ctx.view.syncObjects();
 }

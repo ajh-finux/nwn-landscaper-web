@@ -101,6 +101,10 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'remove_road',
         'draw_stream',
         'remove_stream',
+        'draw_cliff',
+        'remove_cliff',
+        'draw_forest_edge',
+        'remove_forest_edge',
         'place_objects',
         'scatter',
         'add_things',
@@ -306,6 +310,100 @@ test('draw_road and draw_stream take sections: a square on the road, a pool in t
     assert.equal((await call('remove_stream', { id: s.id })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(human.share.area.groundAt(18, 22.5), before);
+});
+
+test('draw_cliff raises a cliff and a plateau for everyone, and remove_cliff gives the ground back', async () => {
+    const sync = () => until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    const before = ctx.p.area.groundAt(15, 18);
+    const r = await call('draw_cliff', {
+        anchors: [
+            { x: 4, y: 16 },
+            { x: 26, y: 16 },
+        ],
+        height: 3,
+        width: 6,
+        falloff: 2,
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await sync();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.ok(Math.abs(human.share.area.groundAt(15, 18) - before - 3) < 0.01, 'its left (north) side up 3 m');
+    const c = (await call('session_info', {})).cliffs.at(-1);
+    assert.deepEqual([c.side, c.width, c.height, c.falloff, c.closed], ['left', 6, 3, 2, false]);
+    assert.match((await call('remove_cliff', { id: 999 })).error, /no cliff 999/);
+    const withSection = [
+        { x: 4, y: 16 },
+        { x: 15, y: 16, section: { width: 10 } },
+        { x: 26, y: 16 },
+    ];
+    assert.match((await call('draw_cliff', { anchors: withSection, height: 3, width: 6 })).error, /section/, 'a cliff has no sections');
+    assert.match(
+        (await call('draw_forest_edge', { anchors: withSection, models: ['plc_oak'], spacing: 2 })).error,
+        /section/,
+        'nor a forest edge',
+    );
+    assert.equal((await call('remove_cliff', { id: c.id })).changed, true);
+    await sync();
+    assert.equal(human.share.area.groundAt(15, 18), before);
+    const flat = ctx.p.area.groundAt(14, 12);
+    const p = await call('draw_cliff', {
+        anchors: [
+            { x: 8, y: 8 },
+            { x: 20, y: 8 },
+            { x: 14, y: 20 },
+        ],
+        closed: true,
+        height: 2,
+    });
+    assert.equal(p.changed, true, JSON.stringify(p));
+    await sync();
+    assert.ok(Math.abs(human.share.area.groundAt(14, 12) - flat - 2) < 0.01, 'a plateau');
+    const id = (await call('session_info', {})).cliffs.at(-1).id;
+    assert.equal((await call('remove_cliff', { id })).changed, true);
+    await sync();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+});
+
+test('draw_forest_edge plants trees for everyone, and remove_forest_edge takes them away', async () => {
+    const sync = () => until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    const objects = ctx.p.area.objects.length;
+    const r = await call('draw_forest_edge', {
+        anchors: [
+            { x: 4, y: 24 },
+            { x: 26, y: 24 },
+        ],
+        models: ['plc_oak', 'plc_rock'],
+        shares: [3, 1],
+        spacing: 2.5,
+        density: 0.8,
+        width: 4,
+        seed: 5,
+        steep: false,
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await sync();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    const f = (await call('session_info', {})).forest_edges.at(-1);
+    assert.ok(f.trees > 5, JSON.stringify(f));
+    assert.equal(human.share.area.objects.length, objects + f.trees);
+    assert.deepEqual([f.seed, f.models, f.side], [5, ['plc_oak', 'plc_rock'], 'both']);
+    assert.match(
+        (
+            await call('draw_forest_edge', {
+                anchors: [
+                    { x: 4, y: 4 },
+                    { x: 9, y: 4 },
+                ],
+                models: ['nope'],
+                spacing: 2,
+            })
+        ).error,
+        /nope/,
+    );
+    assert.equal((await call('remove_forest_edge', { id: f.id })).changed, true);
+    await sync();
+    assert.equal(human.share.area.objects.length, objects);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
 });
 
 test('draw_road takes a soft edge and levels the ground, the same for everyone', async () => {

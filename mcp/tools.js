@@ -154,6 +154,30 @@ export const TOOLS = {
                         fade: c.fade ?? 0,
                         anchors: c.anchors,
                     })),
+                cliffs: a.curves
+                    .filter(c => c.featureKind === 'cliff')
+                    .map(c => ({
+                        id: c.id,
+                        closed: !!c.closed,
+                        ...(c.closed ? {} : { side: c.side, width: c.width }),
+                        height: c.height,
+                        falloff: c.falloff ?? 0,
+                        texture: c.texture ?? (c.mix ? 'a mix' : null),
+                        anchors: c.anchors,
+                    })),
+                forest_edges: a.curves
+                    .filter(c => c.featureKind === 'forest-edge')
+                    .map(c => ({
+                        id: c.id,
+                        closed: !!c.closed,
+                        ...(c.closed ? {} : { side: c.side, width: c.width }),
+                        spacing: c.spacing,
+                        density: c.density,
+                        seed: c.seed,
+                        models: c.models.map(m => m.model),
+                        trees: c.trees.length,
+                        anchors: c.anchors,
+                    })),
                 fingerprint: fingerprint(a),
                 chat: s.chat.slice(-10).map(m => ({ by: m.by, kind: m.kind, text: m.text })),
             });
@@ -444,6 +468,126 @@ export const TOOLS = {
         input: { id: z.number().int().min(1) },
         async run(ctx, { id }) {
             if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'stream') throw new Error(`no stream ${id}`);
+            return editing(ctx, { type: 'curveRemove', id });
+        },
+    },
+    draw_cliff: {
+        title: 'Raise a cliff',
+        description:
+            'Raises the ground beside a smooth line through `anchors` (as draw_road’s) by `height` metres, as the Draw tool’s Cliff ' +
+            'does: on its `side` (left or right as you walk from its first anchor to its last, or both: a ridge), within `width` ' +
+            'metres of it (half each side for both). The step is at the line; the raised ground eases back down to the ground ' +
+            'over `falloff` metres at its outer edge and its ends (0: sheer). A height below zero lowers it. With `closed`, the ' +
+            'anchors go round an outline and its inside is raised, a plateau, rising over `falloff` metres inward from the ' +
+            'outline (side and width unused). With `texture`, the ground it made steeper than 45 degrees is painted with it (a ' +
+            'cliff face). With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
+            'under it, except where someone changed it since. Past the area’s edge it raises the scenery band too. Objects ' +
+            'standing on the ground it changes move up or down with it.',
+        input: {
+            anchors: z
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }).strict())
+                .min(2)
+                .max(64),
+            height: z.number().min(-50).max(50).describe('Metres (0.25 to 50, below zero to lower)'),
+            side: z.enum(['left', 'right', 'both']).optional().describe('Which side it raises (default left)'),
+            width: z.number().min(1).max(100).optional().describe('Metres (1 to 100; default 8); not for a closed one'),
+            falloff: z.number().min(0).max(100).optional().describe('Metres it eases back to the ground over (default 0: sheer)'),
+            closed: z.boolean().optional().describe('The anchors go round an outline (3 at least): a plateau inside it'),
+            texture: texture.optional().describe('A texture id from list_textures to paint its steep face with; none: no paint'),
+            id: z.number().int().min(1).optional().describe('A cliff to redraw'),
+        },
+        async run(ctx, { anchors, height, side = 'left', width = 8, falloff = 0, closed = false, texture: t, id }) {
+            const a = areaOf(ctx);
+            onArea(a, anchors, a.band?.offset ?? 0);
+            return editing(ctx, {
+                type: 'curve',
+                featureKind: 'cliff',
+                anchors,
+                height,
+                ...(closed ? { closed: true } : { side, width }),
+                ...(falloff > 0 && { falloff }),
+                ...(t !== undefined && { texture: t }),
+                ...(id !== undefined && { id }),
+            });
+        },
+    },
+    remove_cliff: {
+        title: 'Remove a cliff',
+        description: 'Takes cliff `id` away: the ground it raised comes back, except where someone changed it since.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'cliff') throw new Error(`no cliff ${id}`);
+            return editing(ctx, { type: 'curveRemove', id });
+        },
+    },
+    draw_forest_edge: {
+        title: 'Plant a forest edge',
+        description:
+            'Places `models` (list_placeables) beside a smooth line through `anchors` (as draw_road’s), as the Draw tool’s Forest ' +
+            'edge does: on its `side` (left, right, or both), within `width` metres of it; with `closed`, all over the inside of ' +
+            'the outline the anchors go round. A lattice of cells `spacing` metres apart, fixed to the area, each holding a tree ' +
+            'at `density` (0 to 1), set off its middle a little, turned and sized (`min_scale` to `max_scale`) at random from ' +
+            '`seed`: the same seed plants the same, and a forest drawn again over the same ground keeps its trees there. Never ' +
+            'in water, nor nearer than half a cell to another object; with `steep` (default true) only on walkable ground. The ' +
+            'forest owns its trees: with `id` (from session_info’s forest_edges) it is planted anew, its trees taken away and ' +
+            'placed again, but a tree someone moved or changed since stays where it is.',
+        input: {
+            anchors: z
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }).strict())
+                .min(2)
+                .max(64),
+            models: z.array(z.string().min(1).max(32)).min(1).max(12),
+            shares: z.array(z.number().min(0).max(1000)).max(12).optional().describe('How often each model is picked (default even)'),
+            spacing: z.number().min(0.625).max(20).describe('Metres between cells (0.625 to 20)'),
+            density: z.number().min(0).max(1).optional().describe('Share of the cells with a tree (default 0.6)'),
+            side: z.enum(['left', 'right', 'both']).optional().describe('Which side (default both)'),
+            width: z.number().min(1).max(100).optional().describe('Metres (1 to 100; default 10); not for a closed one'),
+            closed: z.boolean().optional().describe('The anchors go round an outline (3 at least): trees all over its inside'),
+            seed: z
+                .number()
+                .int()
+                .min(0)
+                .max(2 ** 31 - 1)
+                .optional(),
+            min_scale: z.number().min(0.4).max(2).optional(),
+            max_scale: z.number().min(0.4).max(2).optional(),
+            steep: z.boolean().optional(),
+            solid: z.boolean().optional(),
+            id: z.number().int().min(1).optional().describe('A forest edge to plant anew'),
+        },
+        async run(ctx, args) {
+            const a = areaOf(ctx);
+            onArea(a, args.anchors, a.band?.offset ?? 0);
+            const old = args.id === undefined ? null : a.curves.find(c => c.id === args.id && c.featureKind === 'forest-edge');
+            const models = [];
+            for (const [n, m] of args.models.entries()) {
+                const row = await ctx.lib.placeable(m);
+                if (!row) return answer({ error: `no placeable with model ${m}: list_placeables names them` });
+                models.push({ model: m, appearance: row.row, base: await ctx.lib.base(m), share: args.shares?.[n] ?? 1 });
+            }
+            return editing(ctx, {
+                type: 'curve',
+                featureKind: 'forest-edge',
+                anchors: args.anchors,
+                ...(args.closed ? { closed: true } : { side: args.side ?? 'both', width: args.width ?? 10 }),
+                spacing: args.spacing,
+                density: args.density ?? 0.6,
+                seed: args.seed ?? old?.seed ?? Math.floor(Math.random() * 2 ** 31),
+                models,
+                min: args.min_scale ?? 0.8,
+                max: args.max_scale ?? 1.25,
+                steep: args.steep ?? true,
+                solid: args.solid ?? true,
+                ...(args.id !== undefined && { id: args.id }),
+            });
+        },
+    },
+    remove_forest_edge: {
+        title: 'Remove a forest edge',
+        description: 'Takes forest edge `id` away with its trees, but those someone moved or changed since: they stay.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'forest-edge') throw new Error(`no forest edge ${id}`);
             return editing(ctx, { type: 'curveRemove', id });
         },
     },

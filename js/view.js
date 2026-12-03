@@ -2544,7 +2544,8 @@ export class View {
         }
         if (!o) return;
         const s = this.area.sizeY;
-        const v = p => new THREE.Vector3(p.x, this.area.groundAt(p.x, p.y) + 0.25, s - p.y);
+        // (a point may carry its own height `z`: a cliff's line runs along its step, so the ground there is top and foot by turns)
+        const v = p => new THREE.Vector3(p.x, (p.z ?? this.area.groundAt(p.x, p.y)) + 0.25, s - p.y);
         const along = (pts, path) => {
             for (let k = 0; k + 1 < path.length; k++) pts.push(v(path[k]), v(path[k + 1]));
         };

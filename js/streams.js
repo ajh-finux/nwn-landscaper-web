@@ -23,7 +23,7 @@
 // the paint it still shows, and paint laid over it by any tool is the builder's from then on.
 
 import { SPACING, TILE } from './area.js';
-import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt, curveProfile } from './roads.js';
+import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt, curveProfile, curveName, curveNoun } from './roads.js';
 import { checkSections, profileReach, widest, gentlest } from './sections.js';
 
 /** A stream's width and depth (m), at least and at most. */
@@ -203,8 +203,8 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
 /**
  * The bodies of water stream `s` (a record: its `level` and `bed`) holds over `ground` as it is: its water over every sample of
  * its bed and banks below its level, a road over it included (a ford); a road above it, as a bank does, stops it. None when dry.
- * Throws when the water would reach the area's edge or run out of its bed (`roadAt(k)`: the road whose levelled ground shows at
- * `k`, to name it).
+ * Throws when the water would reach the area's edge or run out of its bed (`roadAt(k)`: the curve whose heights show at `k`, a
+ * levelled road or a cliff, named in the message and as the error's `curve`).
  */
 export function streamBodies(ground, s, roadAt = () => null) {
     if (s.level == null) return [];
@@ -219,11 +219,15 @@ export function streamBodies(ground, s, roadAt = () => null) {
             throw new Error("the stream's water reaches the area's edge: keep it dry there, or end it sooner");
         for (const m of [k - 1, k + 1, k - n, k + n]) {
             if (keys.has(m) || !(ground.heights[m] < level)) continue;
-            const road = roadAt(m) ?? roadAt(k);
-            if (road)
-                throw new Error(
-                    `road ${road.id} lies below stream ${s.id}'s water where they meet, and the water would run out along the road: lower the water, or take the road across where the ground is higher`,
-                );
+            const by = roadAt(m) ?? roadAt(k);
+            if (by) {
+                const road = curveNoun(by) === 'road',
+                    e = new Error(
+                        `${curveName(by)} lies below stream ${s.id}'s water where they meet, and the water would run out along ${road ? 'the road' : 'it'}: lower the water, or ${road ? 'take the road across where the ground is higher' : `raise the ${curveNoun(by)} there, or move it`}`,
+                    );
+                e.curve = by;
+                throw e;
+            }
             throw new Error("the stream's water would spill out of its bed: lower its level, or keep it dry");
         }
     }

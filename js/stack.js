@@ -17,9 +17,20 @@
 // water again over the ground as it now is (streams.js streamBodies): a road across it above the water stops it, below it is
 // a ford, and one it would run out along is refused.
 
-import { curvePath, pathReach, roadHeightsOf, withRoadHeights, roadLevelPlan, roadLevelAt, BAND_NEAR } from './roads.js';
+import {
+    curvePath,
+    pathReach,
+    roadHeightsOf,
+    withRoadHeights,
+    roadLevelPlan,
+    roadLevelAt,
+    curveName,
+    curveNoun,
+    BAND_NEAR,
+} from './roads.js';
 import { cutStream, streamBodies, streamReach, FLOOD_WORK_MAX } from './streams.js';
 import { widest } from './sections.js';
+import { cliffPlan } from './cliffs.js';
 
 /** The heights curve `c` owns as Maps, sample to [beneath, its own]: `{ area, band }` (a stream's: its bed, but what the builder
  *  changed by hand). */
@@ -38,8 +49,8 @@ function ownedOf(c) {
     return out;
 }
 
-/** Whether curve `c` changes heights. */
-const levels = c => c.featureKind === 'stream' || !!c.level;
+/** Whether curve `c` changes heights (a cliff is one more layer, laid as a levelled road is: cliffs.js cliffPlan). */
+const levels = c => c.featureKind === 'stream' || c.featureKind === 'cliff' || !!c.level;
 
 /**
  * The heights, curves and water after `before` (area.curves now) becomes `after` (the same records, but curve `id`'s new
@@ -71,8 +82,10 @@ export function planStack(area, before, after, id) {
         for (const g of ['area', 'band']) for (const k of ownedBy(c)[g].keys()) reached[g].add(k);
     };
     if (O) reach(O);
-    // (a stream changed in its place cuts under the curves over it, anywhere it may reach)
-    if (inPlace && levels(N))
+    // (a stream or a cliff changed in its place cuts or raises under the curves over it, anywhere it may reach)
+    if (inPlace && N.featureKind === 'cliff')
+        for (const p of cliffPlan(area, N)) for (const k of p.keys) reached[p.band ? 'band' : 'area'].add(k);
+    else if (inPlace && levels(N))
         for (const k of pathReach(area, curvePath(N.anchors), N.featureKind === 'stream' ? streamReach(N) : widest(N) / 2 + 16).keys)
             reached.area.add(k);
     const nx = area.nx,
@@ -168,7 +181,7 @@ export function planStack(area, before, after, id) {
                         beds.add(e[0]);
                     }
             }
-            for (const p of roadLevelPlan(ground, c, bare, beds)) {
+            for (const p of c.featureKind === 'cliff' ? cliffPlan(ground, c) : roadLevelPlan(ground, c, bare, beds)) {
                 const g = p.band ? 'band' : 'area',
                     ok = take(g),
                     o = parts[g];
@@ -211,10 +224,9 @@ export function planStack(area, before, after, id) {
         try {
             bodies = streamBodies(ground, s, k => roadLevelAt(ground, k));
         } catch (e) {
-            // (the road being drawn has no number yet to the builder)
-            if (e.message.startsWith(`road ${id} `) && N?.featureKind === 'road')
-                throw new Error(`the road${e.message.slice(`road ${id}`.length)}`);
-            if (mine || e.message.startsWith('road ')) throw e;
+            // (the curve being drawn has no number yet to the builder)
+            if (e.curve && e.curve.id === id && N) throw new Error(`the ${curveNoun(N)}${e.message.slice(curveName(N).length)}`);
+            if (mine || e.curve) throw e;
             throw new Error(`stream ${s.id} couldn't keep its water then: ${e.message}`);
         }
         // (a stream drawn or changed takes new ids, as it always has; one only flooded again keeps its own)

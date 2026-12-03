@@ -22,9 +22,18 @@ import { mixPlan, patchShares } from './mix.js';
 import { paintPartsOver } from './blend.js';
 import { validStream } from './streams.js';
 import { checkSections, profileOf, profileReach } from './sections.js';
+import { validCliff, paintCliff } from './cliffs.js';
+import { validForest } from './forests.js';
 
-/** The kinds of curve the Draw tool makes (a stream's are in streams.js). Lakes and design lines come later. */
-export const CURVE_KINDS = ['road', 'stream'];
+/** The kinds of curve the Draw tool makes (a stream's are in streams.js, a cliff's in cliffs.js, a forest edge's in forests.js).
+ *  Lakes and design lines come later. */
+export const CURVE_KINDS = ['road', 'stream', 'cliff', 'forest-edge'];
+
+/** What the builder calls a curve (or a curve command) of its kind: "road", "forest edge". */
+export const curveNoun = c => (c.featureKind ?? 'road').replace('-', ' ');
+
+/** A curve as the builder knows it: its kind and number, "cliff 3". */
+export const curveName = c => `${curveNoun(c)} ${c.id}`;
 /** A curve's anchors, at least and at most. */
 export const ANCHORS_MIN = 2;
 export const ANCHORS_MAX = 64;
@@ -429,7 +438,7 @@ function liftLayer(area, L, curve) {
  *  this one is what was under that one (so lifting both brings it back); where it no longer shows, the other loses it. A curve
  *  of area.curves with others after it (a stream changed in its place) goes under theirs where they show. The changed
  *  rectangle. */
-function layLayer(area, L, curve, keys, value) {
+export function layLayer(area, L, curve, keys, value) {
     const g = L.grid(area);
     const owners = ownersOf(area.curves, L, new Set(keys), curve),
         place = new Map(area.curves.map((c, k) => [c, k])),
@@ -535,12 +544,12 @@ function edgeWeight(d, r, fade) {
     return t * t * (3 - 2 * t);
 }
 
-/** The grids `curve` lays on: the area, and for a road past its edge the band's samples (theirs only, not the area's copy in
- *  its middle). A stream's bed ends at the area's edge, so its paint does too. */
-function grids(area, curve) {
+/** The grids `curve` lays on: the area, and for a road or a cliff past its edge the band's samples (theirs only, not the area's
+ *  copy in its middle). A stream's bed ends at the area's edge, so its paint does too. */
+export function grids(area, curve) {
     const out = [{ grid: area, origin: 0, paint: LAYERS.paint, heights: LAYERS.heights, keep: () => true }];
     const b = area.band;
-    if (b && curve.featureKind === 'road') {
+    if (b && (curve.featureKind === 'road' || curve.featureKind === 'cliff')) {
         const n = b.n;
         out.push({
             grid: b,
@@ -614,6 +623,8 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Set()) {
  * the area's changed samples (or null), and whether the band changed.
  */
 export function paintRoad(area, curve, { take = () => true, takeBand = () => true, band = true } = {}) {
+    // (a cliff paints its face, not a width along its line)
+    if (curve.featureKind === 'cliff') return paintCliff(area, curve, { take, takeBand, band });
     const path = curvePath(curve.anchors),
         prof = curveProfile(curve);
     // What each sample takes: [[texture, share], ...]; a mix's patches blend into each other where the sample's own soft
@@ -684,7 +695,7 @@ export const liftCurve = (area, curve) => liftRoad(area, curve).rect;
 /** The samples curve `curve` owns the paint of, ascending: the area's, or with `band` the band's. */
 export const paintKeys = (curve, band = false) => owned(curve, band ? LAYERS.bandPaint : LAYERS.paint)?.keys ?? [];
 
-/** The topmost road whose levelled ground still shows at area sample `k`, or null. */
+/** The topmost curve (a levelled road, a cliff) whose heights still show at area sample `k`, or null. */
 export function roadLevelAt(area, k) {
     let top = null;
     for (const c of area.curves) {
@@ -800,7 +811,7 @@ export const validRuns = (runs, samples) =>
             r[0] + r[1] <= samples,
     );
 
-function validHeights(h, samples) {
+export function validHeights(h, samples) {
     if (h === undefined) return true;
     if (typeof h?.under !== 'string' || typeof h.applied !== 'string' || !Array.isArray(h.runs)) return false;
     let count = 0;
@@ -821,6 +832,8 @@ export function validCurves(v, samples, bandSamples = 0) {
     return v.every(
         c =>
             (c?.featureKind === 'stream' && validStream(c, samples)) ||
+            (c?.featureKind === 'cliff' && validCliff(c, samples, bandSamples)) ||
+            (c?.featureKind === 'forest-edge' && validForest(c)) ||
             (c?.featureKind === 'road' &&
                 Number.isInteger(c.id) &&
                 c.id > 0 &&
@@ -858,6 +871,8 @@ export function curvesOnto(area, nx, ny, off) {
         delete out.bandHeights;
         // (a stream's bed lies in the area, so it all lands)
         if (c.bed) out.bed = c.bed.map(([k, ...rest]) => [onto(area.nx, off, k), ...rest]);
+        // (a forest edge's trees move with the objects they are)
+        if (c.trees) out.trees = c.trees.map(([id, x, y, ...rest]) => [id, x + metres, y + metres, ...rest]);
         for (const [L, B] of [
             [LAYERS.paint, LAYERS.bandPaint],
             [LAYERS.heights, LAYERS.bandHeights],
