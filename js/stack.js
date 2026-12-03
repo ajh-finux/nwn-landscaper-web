@@ -190,12 +190,8 @@ export function planStack(area, before, after, id) {
             for (const p of c.featureKind === 'cliff' ? cliffPlan(ground, c) : roadLevelPlan(ground, c, bare, beds)) {
                 // (a ford's dip is laid again wherever it reaches, as the streams under it may have moved it)
                 const g = p.band ? 'band' : 'area',
-                    ok = p.ford
-                        ? (
-                              t => k =>
-                                  t(k) || p.ford.has(k)
-                          )(take(g))
-                        : take(g),
+                    t = take(g),
+                    ok = p.ford ? k => t(k) || p.ford.has(k) : t,
                     o = parts[g];
                 const vals = [];
                 for (let n = 0; n < p.keys.length; n++) {
