@@ -74,11 +74,66 @@ export function sampleMix(m, v) {
 export function paintOver(m, v, p, w, pin) {
     if (w <= 0) return [m, v];
     if (w >= 1) return [p, pin ? pinned(p) : 0];
-    const shares = new Map();
-    for (const [t, s] of sampleMix(m, v)) shares.set(t, s * (1 - w));
-    shares.set(p, (shares.get(p) ?? 0) + w);
-    // (Map keeps the order of insertion: the textures there first, `p` last, so a stable sort keeps them on a tie)
-    const [[a, wa], [b, wb] = [a, 0]] = [...shares].sort((x, y) => y[1] - x[1]);
+    // (sampleMix's one or two textures, heaviest first, then `p` if new: at most three, held in locals because a brush calls
+    // this for every sample it reaches, and a Map and a sort a sample were most of a dab's cost)
+    const sw = weightOf(v),
+        sv = secondOf(v);
+    let t0 = m,
+        s0 = 1,
+        t1 = -1,
+        s1 = 0;
+    if (sw && sv !== m) {
+        const share = sw / 255;
+        if (share > 0.5) {
+            t0 = sv;
+            s0 = share;
+            t1 = m;
+            s1 = 1 - share;
+        } else {
+            s0 = 1 - share;
+            t1 = sv;
+            s1 = share;
+        }
+    }
+    s0 *= 1 - w;
+    s1 *= 1 - w;
+    let t2 = -1,
+        s2 = 0;
+    if (p === t0) s0 += w;
+    else if (p === t1) s1 += w;
+    else if (t1 < 0) {
+        t1 = p;
+        s1 = w;
+    } else {
+        t2 = p;
+        s2 = w;
+    }
+    // (the two heaviest, the earlier first on a tie: a stable sort's first two)
+    let a = t0,
+        wa = s0,
+        b = t1,
+        wb = s1;
+    if (t1 >= 0 && s1 > s0) {
+        a = t1;
+        wa = s1;
+        b = t0;
+        wb = s0;
+    }
+    if (t2 >= 0) {
+        if (s2 > wa) {
+            b = a;
+            wb = wa;
+            a = t2;
+            wa = s2;
+        } else if (s2 > wb) {
+            b = t2;
+            wb = s2;
+        }
+    }
+    if (b < 0) {
+        b = a;
+        wb = 0;
+    }
     const q = Math.round((255 * wb) / (wa + wb));
     if (q === 0) return a === p ? [p, pin ? pinned(p) : 0] : [m, v];
     return [a, blendValue(b, q)];
