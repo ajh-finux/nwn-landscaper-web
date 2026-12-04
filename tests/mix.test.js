@@ -239,9 +239,10 @@ test('a large brush paints quickly', () => {
     const sand = area.materialIndex('sand');
     // Against the plain Paint brush over the same 7,200 samples (a 30 m brush), each the best of 15 taken in turn and in the
     // process's CPU time, so a slow or busy machine slows both alike and time spent waiting for a core counts for neither: wall
-    // time alone failed whenever other work shared the machine. The mix costs about 36 to 42 plain dabs (each patch is a
+    // time alone failed whenever other work shared the machine. The mix costs about 36 to 44 plain dabs (each patch is a
     // nearest-cell search and two hashes, and since Softness each sample keeps a second texture and its weight), up to 62 on
-    // CI's runners; past 90 it has got slower than it should, toward a frame's 16 ms on a slow machine.
+    // CI's runners; past 90 it has got slower than it should, toward a frame's 16 ms on a slow machine. (Patch blending
+    // took it to 51-62 here and 95 on CI, until paintOver stopped building a Map and sorting it for every sample.)
     const time = f => {
         const c0 = process.cpuUsage();
         f();

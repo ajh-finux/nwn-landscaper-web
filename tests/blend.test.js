@@ -353,3 +353,28 @@ test('every starter writes weights only beside another texture, the heavier in t
         assert.ok(weighted > 0, `${id} writes weights`);
     }
 });
+
+test('paintOver gives what sorting the shares gives, for every blend value', () => {
+    // (the plain way it was written first: kept here so the quick one can be checked against it)
+    const sorted = (m, v, p, w, pin) => {
+        if (w <= 0) return [m, v];
+        if (w >= 1) return [p, pin ? pinned(p) : 0];
+        const shares = new Map();
+        for (const [t, s] of sampleMix(m, v)) shares.set(t, s * (1 - w));
+        shares.set(p, (shares.get(p) ?? 0) + w);
+        const [[a, wa], [b, wb] = [a, 0]] = [...shares].sort((x, y) => y[1] - x[1]);
+        const q = Math.round((255 * wb) / (wa + wb));
+        if (q === 0) return a === p ? [p, pin ? pinned(p) : 0] : [m, v];
+        return [a, blendValue(b, q)];
+    };
+    const ws = [1e-9, 0.01, 0.1, 0.25, 1 / 3, 0.49, 0.5, 0.51, 2 / 3, 0.75, 0.9, 0.999999];
+    for (let m = 0; m < 3; m++)
+        for (let s = 0; s < 3; s++)
+            for (let wv = 0; wv < 256; wv++)
+                for (let p = 0; p < 3; p++)
+                    for (const w of ws)
+                        for (const pin of [false, true]) {
+                            const v = blendValue(s, wv);
+                            assert.deepEqual(paintOver(m, v, p, w, pin), sorted(m, v, p, w, pin), `${m} ${s} ${wv} ${p} ${w} ${pin}`);
+                        }
+});
