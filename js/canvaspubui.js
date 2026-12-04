@@ -7,6 +7,7 @@
 import { api, failure, json } from './api.js';
 import { $, el } from './dom.js';
 import { pieceLabel } from './pieces.js';
+import { offerFolder, saveToComputer, savedWhere } from './savefile.js';
 import { everyPiece, publishRows, refusedOf, removedLines, sendText, warningLines } from './canvaspub.js';
 
 /** What publish.js gives this file: `area()`, `me()`. */
@@ -205,16 +206,16 @@ async function download() {
         const res = await api(`/api/canvas-package-download?${q(names)}`);
         if (!res.ok) throw new Error(await failure(res));
         const file = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? `${canvasName()}-package.zip`;
-        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: file });
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+        const saved = await saveToComputer(file, await res.blob());
         notes(warningLines(plan.warnings));
-        show(
-            `Downloaded ${file}: unzip it into your module's repository (MANIFEST.md says where each file goes). It doesn't count as a publish.`,
-            'ok',
-        );
+        if (!saved) show('Not saved.');
+        else {
+            show(
+                `${saved.folder ? `Saved ${savedWhere(saved)}` : `Downloaded ${file}`}: unzip it into your module's repository (MANIFEST.md says where each file goes). It doesn't count as a publish.`,
+                'ok',
+            );
+            if (saved.folder) $('cpText').append(' ', offerFolder(saved));
+        }
     } catch (err) {
         show(`Couldn't build the package: ${err.message}`, 'err');
     }

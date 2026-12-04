@@ -6,6 +6,7 @@
 
 import { api, failure, json } from './api.js';
 import { $ } from './dom.js';
+import { offerFolder, saveToComputer, savedWhere } from './savefile.js';
 import { initTrial, trialChecked, trialClosed, trialOpen } from './trial.js';
 import { initCanvasPublish, openCanvasPublish } from './canvaspubui.js';
 import { exportCanvas } from './export.js';
@@ -170,7 +171,7 @@ export function initPublish(c) {
     };
     $('pubGo').onclick = async () => {
         if (ctx.me().package) {
-            // A package: fetched (so an error shows here), then saved by the browser.
+            // A package: fetched (so an error shows here), then saved by the browser, or where the app's Save dialog says.
             $('pubGo').disabled = true;
             pubShow('Building the package…', 'work');
             try {
@@ -180,16 +181,15 @@ export function initPublish(c) {
                 if (!res.ok) throw new Error(await failure(res));
                 const file =
                     /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? `${ctx.area().name}-package.zip`;
-                const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: file });
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                // The zip is held in memory until its URL is let go: a minute is time enough for the browser to start saving it.
-                setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-                pubShow(
-                    `Downloaded ${file}. Unzip it into your module's repository (MANIFEST.md says what goes where), build the haks, and commit.`,
-                    'ok',
-                );
+                const saved = await saveToComputer(file, await res.blob());
+                if (!saved) pubShow('Not saved.');
+                else {
+                    pubShow(
+                        `${saved.folder ? `Saved ${savedWhere(saved)}` : `Downloaded ${file}`}. Unzip it into your module's repository (MANIFEST.md says what goes where), build the haks, and commit.`,
+                        'ok',
+                    );
+                    if (saved.folder) $('pubText').append(' ', offerFolder(saved));
+                }
             } catch (err) {
                 pubShow(`Couldn't build the package: ${err.message}`, 'err');
             }
