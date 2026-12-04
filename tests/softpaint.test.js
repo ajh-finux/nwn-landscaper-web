@@ -12,7 +12,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { SoftGrid, kernel, soften, fbm, seed, softColour, edgeOf } = await import('../js/softpaint.js');
+const { SoftGrid, kernel, soften, fbm, seed, softColour, edgeOf, footPaint } = await import('../js/softpaint.js');
+const { applyCommand } = await import('../js/commands.js');
 const { Area } = await import('../js/area.js');
 
 const bake = JSON.parse(readFileSync(new URL('fixtures/softpaint-bake.json', import.meta.url), 'utf8'));
@@ -111,4 +112,71 @@ test('with a band, the area’s edge is smoothed with the band’s paint beyond 
     assert.ok(r && r.i0 <= n - 1 && r.i1 >= n + 2);
     const o = (n * g.nx + n) * 4;
     assert.equal(g.out[o + 1], 1, 'the area’s corner sample feels the band’s paint');
+});
+
+test('steep ground’s paint stops at its foot for the ground beside it, as the engine’s rule (soft.rs foot_paint)', () => {
+    // The engine's test case (soft.rs `stepped`): 14 by 10 samples, a 3 m step up between columns 5 and 6 (one further east
+    // from row 5), rock from the sample before the step to column 9, grass (0) beside it and past column 9 on the top, a gravel
+    // (2) patch in front at rows 0 and 1; sample (5, 3) brushed. The engine expects this very list.
+    const nx = 14,
+        ny = 10,
+        step = j => (j >= 5 ? 7 : 6);
+    const heights = Float32Array.from({ length: nx * ny }, (_, k) =>
+        k % nx >= step((k / nx) | 0) ? 3 + 0.05 * ((k / nx) | 0) : 0.02 * (k % nx),
+    );
+    const mats = Uint8Array.from({ length: nx * ny }, (_, k) => {
+        const i = k % nx,
+            j = (k / nx) | 0;
+        return i + 1 >= step(j) && i <= 9 ? 1 : j <= 1 && i < 5 ? 2 : 0;
+    });
+    const blend = new Uint16Array(nx * ny);
+    blend[3 * nx + 5] = (128 << 8) | 1;
+    assert.deepEqual(footPaint(mats, heights, blend, nx, ny), [
+        [5, 2],
+        [19, 2],
+        [33, 0],
+        [61, 0],
+        [76, 0],
+        [90, 0],
+        [104, 0],
+        [118, 0],
+        [132, 0],
+    ]);
+});
+
+const S = 0.625;
+test('a cliff’s rock doesn’t lie on the ground before its foot in the view, drawn or changed after the view was made', () => {
+    const area = Area.create('t', 3, 'flat', 5);
+    area.band = null;
+    const g = new SoftGrid(area, spacing),
+        rock = area.materialIndex('rockCliff');
+    const cmd = {
+        type: 'curve',
+        featureKind: 'cliff',
+        anchors: [
+            { x: 4, y: 12 },
+            { x: 26, y: 12 },
+        ],
+        side: 'left',
+        width: 8,
+        height: 4,
+        texture: 'rockCliff',
+    };
+    applyCommand(area, cmd);
+    g.refresh({ i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 });
+    assert.deepEqual(g.out, new SoftGrid(area, spacing).out, 'refreshed as made anew');
+    // Along its foot (the lowest rock samples, on the ground): the ground's paint heaviest, rock at most the lesser share.
+    let feet = 0;
+    for (let i = Math.round(8 / S); i <= Math.round(22 / S); i++) {
+        let j = Math.round(6 / S);
+        while (area.materials[j * area.nx + i] !== rock) j++;
+        if (area.heights[(j + 1) * area.nx + i] - area.heights[j * area.nx + i] < 1) continue;
+        feet++;
+        const o = (j * g.nx + i) * 4;
+        assert.notEqual(g.out[o], rock, `sample ${i},${j}: rock the heaviest at the foot`);
+        assert.ok(g.out[o + 1] !== rock || g.out[o + 2] < 128, `sample ${i},${j}`);
+    }
+    assert.ok(feet > 15, `${feet} feet`);
+    // (the paint itself unchanged: the face keeps its rock to its foot)
+    assert.ok(area.materials.filter(m => m === rock).length > 2 * feet);
 });

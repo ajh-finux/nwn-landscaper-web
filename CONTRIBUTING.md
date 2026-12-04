@@ -33,6 +33,21 @@ Issues and pull requests are welcome. For a change to how areas are built, expor
   pinned in `scripts/shared-files.sha256` (CI runs it with `--online`, which also checks the pins against nwn-bake). To take a
   new release's copies: `scripts/shared-files.sh --pin vX.Y.Z`.
 
+## How the export draws the ground
+
+The view follows the export closely; these are the parts that decide what a builder sees in the game (the engine's
+`src/generator/`):
+
+- **The mesh is a vertex every 0.5 m** (`RENDER_STEP`, `mdl.rs` `grid`), its heights read bilinearly between the area's samples
+  0.625 m apart, so a mesh row can straddle a sample: a face's lowest or highest row may be gentler than the face.
+- **Each face is walkable ground or steep at 50 degrees** (`WALKABLE_NZ`, a unit normal's up part of 0.64, `tile.rs` `part`).
+  Steep faces take their texture from the paint itself, cut where it changes (`split.rs`) and drawn from three sides. Walkable
+  faces take the ground's paint smoothed (`soft.rs`, this repository's `softpaint.js`), drawn from above.
+- **The smoothing** is a Gaussian of 0.6 m over the paint as `soft.rs` reads it: at the edge of steep ground (a sample at a
+  corner of both steep and walkable cells) the walkable ground's paint beside it (`foot_paint`, `footPaintAt` here), so a face's
+  texture doesn't lie on the ground at its foot. A rule changed in one must change in the other, with a test of the same case
+  in both.
+
 By sending a pull request you agree to license your change under the MIT licence of this repository ([LICENSE](LICENSE)).
 
 Report security problems privately: see [SECURITY.md](SECURITY.md).

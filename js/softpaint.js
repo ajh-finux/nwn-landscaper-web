@@ -58,6 +58,71 @@ export function kernel(spacing, sigma = SOFT.sigma) {
     return { weights: Float32Array.from(k, v => v / total), reach };
 }
 
+/** The export's limit of walkable ground: a face's unit normal's up part (landscaper's WALKABLE_NZ, an f32). */
+const WALKABLE_NZ = Math.fround(0.64);
+
+/** Whether cell (i, j) of heights `h` (`nx` a row, `s` apart) is too steep to walk: either triangle, split as the export's
+ *  render grid splits its cells (soft.rs steep_cell, in doubles as it reckons it). */
+function steepCell(h, nx, s, i, j) {
+    const h00 = h[j * nx + i],
+        h10 = h[j * nx + i + 1],
+        h11 = h[(j + 1) * nx + i + 1],
+        h01 = h[(j + 1) * nx + i],
+        up = (a, b) => s / Math.sqrt(a * a + b * b + s * s);
+    return up(h10 - h00, h11 - h10) < WALKABLE_NZ || up(h11 - h01, h01 - h00) < WALKABLE_NZ;
+}
+
+/**
+ * The paint the ground's smoothing reads at area sample (i, j) (`mats`, `heights` and `blend` the area's, `nx` by `ny`), as
+ * landscaper's soft.rs foot_paint: a sample that is a corner of both steep and walkable cells, painted otherwise than the
+ * walkable ground beside it (its eight neighbours that are corners of no steep cell), takes that ground's paint (the most of
+ * them, a tie to the lower palette index); one a brush gave weights keeps its own. The face keeps its paint (it is drawn from
+ * the paint itself), so the ground's edge lands at its foot and top: smoothed as it was, a cliff's rock reached 0.3 m onto the
+ * grass before its foot, lying flat, a kerb along every face in the game.
+ */
+export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
+    const k = j * nx + i;
+    if (blend && blend[k] >>> 8 > 0) return mats[k];
+    // (whether each of the samples round (i, j) is a corner of a steep cell, and of a walkable one)
+    const corner = (x, y) => {
+        let steep = false,
+            walk = false;
+        for (let cy = y - 1; cy <= y; cy++)
+            for (let cx = x - 1; cx <= x; cx++) {
+                if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
+                if (steepCell(heights, nx, s, cx, cy)) steep = true;
+                else walk = true;
+            }
+        return [steep, walk];
+    };
+    const [steep, walk] = corner(i, j);
+    if (!steep || !walk) return mats[k];
+    const count = new Map();
+    for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+            const x = i + dx,
+                y = j + dy;
+            if ((!dx && !dy) || x < 0 || y < 0 || x >= nx || y >= ny || corner(x, y)[0]) continue;
+            const m = mats[y * nx + x];
+            count.set(m, (count.get(m) ?? 0) + 1);
+        }
+    let best = -1,
+        most = 0;
+    for (const [m, c] of count) if (c > most || (c === most && m < best)) [best, most] = [m, c];
+    return best < 0 ? mats[k] : best;
+}
+
+/** Every area sample footPaintAt changes, `[sample, paint]` in order (soft.rs foot_paint's list). */
+export function footPaint(mats, heights, blend, nx, ny, s = SPACING) {
+    const out = [];
+    for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+            const m = footPaintAt(mats, heights, blend, nx, ny, i, j, s);
+            if (m !== mats[j * nx + i]) out.push([j * nx + i, m]);
+        }
+    return out;
+}
+
 /** How near (samples, a square) a hard edge's samples keep a sample beside a fade unfaded (soft.rs HARD_EDGE). */
 const HARD_EDGE = 1;
 
@@ -244,7 +309,7 @@ export class SoftGrid {
                 const ai = i - n,
                     aj = j - n,
                     own = ai >= 0 && aj >= 0 && ai < area.nx && aj < area.ny,
-                    m = own ? area.materials[aj * area.nx + ai] : band.materials[j * nx + i],
+                    m = own ? footPaintAt(area.materials, area.heights, area.blend, area.nx, area.ny, ai, aj) : band.materials[j * nx + i],
                     v = own ? area.blend[aj * area.nx + ai] : band.blend[j * nx + i];
                 const k = j * nx + i;
                 if (this.src[k] === m && this.blend[k] === v) continue;
@@ -262,8 +327,14 @@ export class SoftGrid {
      *  reaches. The grid samples whose soft paint changed, or null. */
     refresh(r) {
         const { nx, ny, origin: n } = this;
+        // (a sample's foot paint reads the cells two samples round it: footPaintAt)
         const changed = r
-            ? this.read(Math.max(0, r.i0 + n), Math.min(nx - 1, r.i1 + n), Math.max(0, r.j0 + n), Math.min(ny - 1, r.j1 + n))
+            ? this.read(
+                  Math.max(0, r.i0 - 2 + n),
+                  Math.min(nx - 1, r.i1 + 2 + n),
+                  Math.max(0, r.j0 - 2 + n),
+                  Math.min(ny - 1, r.j1 + 2 + n),
+              )
             : this.read(0, nx - 1, 0, ny - 1);
         if (!changed) return null;
         const e = this.k.reach,
