@@ -46,8 +46,10 @@ The view follows the export closely; these are the parts that decide what a buil
 - **The smoothing** is a Gaussian of 0.6 m over the paint as `soft.rs` reads it: at a face's foot (a sample at a corner of
   both steep and walkable cells, the steep ones rising from it, the walkable ones under about 40 degrees) the walkable
   ground's paint beside it, and inside a brush's fade its weights too (`foot_paint`, `footPaintAt` here), so a face's
-  texture doesn't lie on the ground at its foot. A rule changed in one must change in the other, with a test of the same case
-  in both; the engine's `scripts/film-compare.sh` shows a change in the game, before and after.
+  texture doesn't lie on the ground at its foot. Within 1.25 m of such a foot the export cuts its faces where the ground turns
+  steeper than about 40 degrees at the foot, easing to 50 at 1.25 m (`foot_cut.rs`); the view draws steep by the same limit
+  (`footSteepUp`). A rule changed in one must change in the other, with a test of the same case in both; the engine's
+  `scripts/film-compare.sh` shows a change in the game, before and after.
 
 By sending a pull request you agree to license your change under the MIT licence of this repository ([LICENSE](LICENSE)).
 

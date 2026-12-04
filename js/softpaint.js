@@ -65,6 +65,30 @@ const WALKABLE_NZ = Math.fround(0.64);
  *  FOOT_GENTLE_NZ, an f32). */
 const FOOT_GENTLE_NZ = Math.fround(0.766);
 
+/** How far (metres) from a foot footPaintAt repainted the export cuts its faces where the ground turns steep (landscaper's
+ *  foot_cut.rs REACH). */
+export const FOOT_REACH = 1.25;
+
+/** The up part under which the export draws the ground as steep `d` metres from the nearest foot footPaintAt repainted
+ *  (foot_cut.rs): the gentle limit at the foot, the walkable one at FOOT_REACH and beyond. */
+export function footSteepUp(d) {
+    return d >= FOOT_REACH ? WALKABLE_NZ : FOOT_GENTLE_NZ + (WALKABLE_NZ - FOOT_GENTLE_NZ) * (d / FOOT_REACH);
+}
+
+/** The feet within FOOT_REACH of each sample of `feet` (1 a repainted foot, `nx` by `ny`, `s` apart) over samples i0..i1,
+ *  j0..j1, into `out`: the nearest one's distance over FOOT_REACH, times 255 (255: none). */
+export function footNear(feet, nx, ny, s, i0, i1, j0, j1, out) {
+    const r = Math.ceil(FOOT_REACH / s);
+    for (let j = Math.max(0, j0); j <= Math.min(ny - 1, j1); j++)
+        for (let i = Math.max(0, i0); i <= Math.min(nx - 1, i1); i++) {
+            let best = Infinity;
+            for (let y = Math.max(0, j - r); y <= Math.min(ny - 1, j + r); y++)
+                for (let x = Math.max(0, i - r); x <= Math.min(nx - 1, i + r); x++)
+                    if (feet[y * nx + x]) best = Math.min(best, Math.hypot(x - i, y - j) * s);
+            out[j * nx + i] = Math.round(Math.min(1, best / FOOT_REACH) * 255);
+        }
+}
+
 /** The lesser up part of cell (i, j)'s two unit normals (heights `h`, `nx` a row, `s` apart), split as the export's render
  *  grid splits its cells (soft.rs cell_up, in doubles as it reckons it). */
 function cellUp(h, nx, s, i, j) {
@@ -340,8 +364,13 @@ export class SoftGrid {
         this.src = new Uint8Array(this.nx * this.ny);
         this.blend = new Uint16Array(this.nx * this.ny);
         this.out = new Uint8Array(this.nx * this.ny * 4);
+        // (the feet footPaintAt repainted, and how near each sample is to one: footNear)
+        this.feet = new Uint8Array(this.nx * this.ny);
+        this.near = new Uint8Array(this.nx * this.ny).fill(255);
+        this.spacing = spacing;
         this.read(0, this.nx - 1, 0, this.ny - 1);
         soften(this.src, this.nx, this.ny, 0, this.nx - 1, 0, this.ny - 1, this.out, this.k, this.blend);
+        footNear(this.feet, this.nx, this.ny, spacing, 0, this.nx - 1, 0, this.ny - 1, this.near);
     }
 
     /** Whether this grid still fits `area` (the same area, band and size). */
@@ -364,7 +393,12 @@ export class SoftGrid {
                     [m, v] = own
                         ? footPaintAt(area.materials, area.heights, area.blend, area.nx, area.ny, ai, aj)
                         : [band.materials[j * nx + i], band.blend[j * nx + i]];
-                const k = j * nx + i;
+                const k = j * nx + i,
+                    foot = own && (m !== area.materials[aj * area.nx + ai] || v !== (area.blend ? area.blend[aj * area.nx + ai] : 0));
+                if (this.feet[k] !== +foot) {
+                    this.feet[k] = +foot;
+                    this.feetChanged = true;
+                }
                 if (this.src[k] === m && this.blend[k] === v) continue;
                 this.src[k] = m;
                 this.blend[k] = v;
@@ -381,14 +415,28 @@ export class SoftGrid {
     refresh(r) {
         const { nx, ny, origin: n } = this;
         // (a sample's foot paint reads the cells two samples round it: footPaintAt)
-        const changed = r
-            ? this.read(
-                  Math.max(0, r.i0 - 2 + n),
-                  Math.min(nx - 1, r.i1 + 2 + n),
-                  Math.max(0, r.j0 - 2 + n),
-                  Math.min(ny - 1, r.j1 + 2 + n),
-              )
-            : this.read(0, nx - 1, 0, ny - 1);
+        const read = r
+            ? {
+                  i0: Math.max(0, r.i0 - 2 + n),
+                  i1: Math.min(nx - 1, r.i1 + 2 + n),
+                  j0: Math.max(0, r.j0 - 2 + n),
+                  j1: Math.min(ny - 1, r.j1 + 2 + n),
+              }
+            : { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
+        this.feetChanged = false;
+        this.nearChanged = null;
+        const changed = this.read(read.i0, read.i1, read.j0, read.j1);
+        if (this.feetChanged) {
+            const f = Math.ceil(FOOT_REACH / this.spacing),
+                m = {
+                    i0: Math.max(0, read.i0 - f),
+                    i1: Math.min(nx - 1, read.i1 + f),
+                    j0: Math.max(0, read.j0 - f),
+                    j1: Math.min(ny - 1, read.j1 + f),
+                };
+            footNear(this.feet, nx, ny, this.spacing, m.i0, m.i1, m.j0, m.j1, this.near);
+            this.nearChanged = m;
+        }
         if (!changed) return null;
         const e = this.k.reach,
             s = {
@@ -529,6 +577,15 @@ export function softColour(g, spacing, x, y, colour, looks) {
  * the bake's edge, a sharper one would crawl as the camera moves.
  */
 export const SOFT_GLSL = `
+float footSteepUp(vec2 area) {
+    vec2 sf = clamp(area / ${SPACING.toFixed(4)} + uSoftOrigin, vec2(0.0), uSoftN - 1.0);
+    vec2 sb = min(floor(sf), uSoftN - 2.0), st = sf - sb;
+    ivec2 si = ivec2(sb);
+    float a = mix(texelFetch(uFootNear, si, 0).r, texelFetch(uFootNear, si + ivec2(1, 0), 0).r, st.x);
+    float b = mix(texelFetch(uFootNear, si + ivec2(0, 1), 0).r, texelFetch(uFootNear, si + ivec2(1, 1), 0).r, st.x);
+    float t = mix(a, b, st.y);
+    return t >= 1.0 ? ${WALKABLE_NZ.toFixed(2)} : ${FOOT_GENTLE_NZ.toFixed(3)} + (${WALKABLE_NZ.toFixed(2)} - ${FOOT_GENTLE_NZ.toFixed(3)}) * t;
+}
 uint softU(int v) { return v < 0 ? ~uint(-v) + 1u : uint(v); }
 float softHash(int x, int y, uint s) {
     uint h = softU(x) * 0x8da6b343u ^ softU(y) * 0xd8163841u ^ s * 0xcb1ab31fu;

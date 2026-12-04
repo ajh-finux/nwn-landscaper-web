@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { SoftGrid, kernel, soften, fbm, seed, softColour, edgeOf, footPaint } = await import('../js/softpaint.js');
+const { SoftGrid, kernel, soften, fbm, seed, softColour, edgeOf, footPaint, footSteepUp, FOOT_REACH } = await import('../js/softpaint.js');
 const { applyCommand } = await import('../js/commands.js');
 const { Area } = await import('../js/area.js');
 
@@ -187,6 +187,83 @@ test('inside a brush’s fade a foot takes the ground’s weights beside it, as 
     assert.deepEqual(top(6, 7), [pal[0], pal[1], 40, 255], 'the foot');
     assert.deepEqual(top(5, 7), [pal[0], pal[1], 40, 255], 'the ground before it');
     assert.equal(area.materials[7 * area.nx + 6], pal[1], 'the paint itself unchanged');
+});
+
+test('near a repainted foot the view draws ground as steep where the export cuts it, as the engine’s limits (foot_cut.rs)', () => {
+    const { nx, ny, heights, mats, blend } = stepped();
+    const g = new SoftGrid({ materials: mats, heights, blend, nx, ny, band: null }, 0.625);
+    // (the engine's: each sample within REACH of a foot it repainted, and the up part under which it draws the ground there as
+    // steep, from its Soft::foot_distance and foot_cut.rs's limit; past REACH its 50 degree limit, as the view's)
+    const engine = [
+        [4, 0.703],
+        [5, 0.766],
+        [6, 0.703],
+        [18, 0.703],
+        [19, 0.766],
+        [20, 0.703],
+        [32, 0.703],
+        [33, 0.766],
+        [34, 0.703],
+        [46, 0.703],
+        [47, 0.766],
+        [48, 0.703],
+        [60, 0.703],
+        [61, 0.766],
+        [62, 0.703],
+        [63, 0.6769],
+        [74, 0.6769],
+        [75, 0.703],
+        [76, 0.766],
+        [77, 0.703],
+        [89, 0.703],
+        [90, 0.766],
+        [91, 0.703],
+        [103, 0.703],
+        [104, 0.766],
+        [105, 0.703],
+        [117, 0.703],
+        [118, 0.766],
+        [119, 0.703],
+        [131, 0.703],
+        [132, 0.766],
+        [133, 0.703],
+    ];
+    const view = [];
+    for (let k = 0; k < nx * ny; k++) if (g.near[k] < 255) view.push([k, footSteepUp((g.near[k] / 255) * FOOT_REACH)]);
+    assert.deepEqual(
+        view.map(([k]) => k),
+        engine.map(([k]) => k),
+    );
+    for (const [n, [k, up]] of view.entries())
+        assert.ok(Math.abs(up - engine[n][1]) < 1e-3, `sample ${k}: ${up}, the engine ${engine[n][1]}`);
+    // A lower slope of 45 degrees (up √½) is steep at the foot and walkable at FOOT_REACH, its edge between.
+    assert.ok(footSteepUp(0) > Math.SQRT1_2 && footSteepUp(FOOT_REACH) < Math.SQRT1_2);
+});
+
+test('the feet’s reach is worked out again where the ground changes, the same as anew', () => {
+    const area = Area.create('t', 3, 'flat', 5);
+    area.band = null;
+    const g = new SoftGrid(area, 0.625);
+    applyCommand(area, {
+        type: 'curve',
+        featureKind: 'cliff',
+        anchors: [
+            { x: 4, y: 12 },
+            { x: 26, y: 12 },
+        ],
+        side: 'left',
+        width: 8,
+        height: 4,
+        texture: 'rockCliff',
+    });
+    g.refresh({ i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 });
+    const anew = new SoftGrid(area, 0.625);
+    assert.ok(
+        anew.near.some(v => v < 255),
+        'feet near the cliff',
+    );
+    assert.deepEqual(g.near, anew.near);
+    assert.deepEqual(g.feet, anew.feet);
 });
 
 const S = 0.625;
