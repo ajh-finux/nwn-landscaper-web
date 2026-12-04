@@ -117,7 +117,7 @@ test('with a band, the area’s edge is smoothed with the band’s paint beyond 
 test('steep ground’s paint stops at its foot for the ground beside it, as the engine’s rule (soft.rs foot_paint)', () => {
     // The engine's test case (soft.rs `stepped`): 14 by 10 samples, a 3 m step up between columns 5 and 6 (one further east
     // from row 5), rock from the sample before the step to column 9, grass (0) beside it and past column 9 on the top, a gravel
-    // (2) patch in front at rows 0 and 1; sample (5, 3) brushed. The engine expects this very list.
+    // (2) patch in front at rows 0 and 1; samples (11, 1) and (2, 9) brushed. The engine expects the same list.
     const nx = 14,
         ny = 10,
         step = j => (j >= 5 ? 7 : 6);
@@ -130,17 +130,14 @@ test('steep ground’s paint stops at its foot for the ground beside it, as the 
         return i + 1 >= step(j) && i <= 9 ? 1 : j <= 1 && i < 5 ? 2 : 0;
     });
     const blend = new Uint16Array(nx * ny);
-    blend[3 * nx + 5] = (128 << 8) | 1;
+    blend[nx + 11] = (128 << 8) | 1;
+    blend[9 * nx + 2] = (128 << 8) | 1;
     assert.deepEqual(footPaint(mats, heights, blend, nx, ny), [
         [5, 2],
         [19, 2],
         [33, 0],
+        [47, 0],
         [61, 0],
-        [76, 0],
-        [90, 0],
-        [104, 0],
-        [118, 0],
-        [132, 0],
     ]);
 });
 
@@ -165,9 +162,10 @@ test('a cliff’s rock doesn’t lie on the ground before its foot in the view, 
     applyCommand(area, cmd);
     g.refresh({ i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 });
     assert.deepEqual(g.out, new SoftGrid(area, spacing).out, 'refreshed as made anew');
-    // Along its foot (the lowest rock samples, on the ground): the ground's paint heaviest, rock at most the lesser share.
+    // Along its foot (the lowest rock samples, on the ground) clear of its ends, where its rock thins out by weight and is drawn
+    // as painted: the ground's paint heaviest, rock at most the lesser share.
     let feet = 0;
-    for (let i = Math.round(8 / S); i <= Math.round(22 / S); i++) {
+    for (let i = Math.round(13 / S); i <= Math.round(17 / S); i++) {
         let j = Math.round(6 / S);
         while (area.materials[j * area.nx + i] !== rock) j++;
         if (area.heights[(j + 1) * area.nx + i] - area.heights[j * area.nx + i] < 1) continue;
@@ -176,7 +174,7 @@ test('a cliff’s rock doesn’t lie on the ground before its foot in the view, 
         assert.notEqual(g.out[o], rock, `sample ${i},${j}: rock the heaviest at the foot`);
         assert.ok(g.out[o + 1] !== rock || g.out[o + 2] < 128, `sample ${i},${j}`);
     }
-    assert.ok(feet > 15, `${feet} feet`);
+    assert.ok(feet > 5, `${feet} feet`);
     // (the paint itself unchanged: the face keeps its rock to its foot)
     assert.ok(area.materials.filter(m => m === rock).length > 2 * feet);
 });

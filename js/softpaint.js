@@ -74,12 +74,16 @@ function steepCell(h, nx, s, i, j) {
 
 /**
  * The paint the ground's smoothing reads at area sample (i, j) (`mats`, `heights` and `blend` the area's, `nx` by `ny`), as
- * landscaper's soft.rs foot_paint: a sample that is a corner of both steep and walkable cells, painted otherwise than the
- * walkable ground beside it (its eight neighbours that are corners of no steep cell), takes that ground's paint (the most of
- * them, a tie to the lower palette index); one a brush gave weights keeps its own. The face keeps its paint (it is drawn from
- * the paint itself), so the ground's edge lands at its foot and top: smoothed as it was, a cliff's rock reached 0.3 m onto the
+ * landscaper's soft.rs foot_paint: a sample at a face's foot (a corner of both steep and walkable cells, each steep cell rising
+ * from it), with no brushed sample within the smoothing's reach, painted otherwise than the walkable ground beside it (its eight neighbours that are corners of no steep cell), takes that ground's paint (the most of
+ * them, a tie to the lower palette index). The face keeps its paint (it is drawn from the paint itself), so the ground's edge
+ * lands at its foot. Not at its top, where the ground rolls over into the face and grass there read as a dark band, nor near a
+ * brush's fade (a cliff's ends), whose faces are drawn from the smoothed paint: smoothed as it was, a cliff's rock reached 0.3 m onto the
  * grass before its foot, lying flat, a kerb along every face in the game.
  */
+/** How far (samples, a square) a brushed sample keeps footPaintAt off: the smoothing's reach at 0.625 m (soft.rs reach). */
+const FOOT_REACH = 4;
+
 export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
     const k = j * nx + i;
     if (blend && blend[k] >>> 8 > 0) return mats[k];
@@ -97,6 +101,19 @@ export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
     };
     const [steep, walk] = corner(i, j);
     if (!steep || !walk) return mats[k];
+    // (a foot: each steep cell it is a corner of rises from it, its highest corner further above it than its lowest below)
+    const h0 = heights[k];
+    for (let cy = j - 1; cy <= j; cy++)
+        for (let cx = i - 1; cx <= i; cx++) {
+            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1 || !steepCell(heights, nx, s, cx, cy)) continue;
+            const c = [heights[cy * nx + cx], heights[cy * nx + cx + 1], heights[(cy + 1) * nx + cx], heights[(cy + 1) * nx + cx + 1]];
+            if (!(Math.max(...c) - h0 > h0 - Math.min(...c))) return mats[k];
+        }
+    // (none where a brush gave weights within the smoothing's reach: its fade is drawn as painted)
+    if (blend)
+        for (let y = Math.max(0, j - FOOT_REACH); y <= Math.min(ny - 1, j + FOOT_REACH); y++)
+            for (let x = Math.max(0, i - FOOT_REACH); x <= Math.min(nx - 1, i + FOOT_REACH); x++)
+                if (blend[y * nx + x] >>> 8 > 0) return mats[k];
     const count = new Map();
     for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) {
