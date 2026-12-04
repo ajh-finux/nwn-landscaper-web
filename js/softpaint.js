@@ -65,6 +65,15 @@ const WALKABLE_NZ = Math.fround(0.64);
  *  FOOT_GENTLE_NZ, an f32). */
 const FOOT_GENTLE_NZ = Math.fround(0.766);
 
+/** How far round a foot (samples, each way) footPaintAt looks at the face: 1.25 m, the reach of the export's cut along it
+ *  (landscaper's FOOT_CLEAN). */
+const FOOT_CLEAN = 2;
+
+/** The up part every steep cell within FOOT_CLEAN of a foot has for footPaintAt to repaint it: steeper than 65 degrees
+ *  (landscaper's FOOT_WALL_NZ, an f32). A face whose lower part slopes up gently (50 to 65 degrees there) keeps the smoothed
+ *  paint: its faces interleave walkable and steep up the slope, and the ground's paint there cut grass teeth into it. */
+const FOOT_WALL_NZ = Math.fround(0.42);
+
 /** How far (metres) from a foot footPaintAt repainted the export cuts its faces where the ground turns steep (landscaper's
  *  foot_cut.rs REACH). */
 export const FOOT_REACH = 1.25;
@@ -108,7 +117,8 @@ function steepCell(h, nx, s, i, j) {
 /**
  * The paint and blend layer the ground's smoothing reads at area sample (i, j) (`mats`, `heights` and `blend` the area's, `nx`
  * by `ny`), `[paint, layer]` (layer as blend.js packs it), as landscaper's soft.rs foot_paint: a sample at a face's foot (a
- * corner of both steep and walkable cells, each steep cell rising from it, each walkable one under about 40 degrees) takes the
+ * corner of both steep and walkable cells, each steep cell rising from it, each walkable one under about 40 degrees, each steep
+ * cell within 1.25 m steeper than 65 degrees: a straight wall, not a mound's gentle flank) takes the
  * walkable ground's beside it (its eight neighbours that are corners of no steep cell): where none of them has a brush's two
  * textures, the paint most of them have (a tie to the lower palette index) and no layer; else their textures' weights together
  * (each 255 a sample: a layered one `255 - w` its paint's and `w` its second's), the heaviest its paint and the next its layer
@@ -149,6 +159,13 @@ export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
             if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
             const u = cellUp(heights, nx, s, cx, cy);
             if (u >= WALKABLE_NZ && u < FOOT_GENTLE_NZ) return same;
+        }
+    // (and a straight wall: each steep cell within FOOT_CLEAN samples of it steeper than FOOT_WALL_NZ)
+    for (let cy = j - FOOT_CLEAN; cy < j + FOOT_CLEAN; cy++)
+        for (let cx = i - FOOT_CLEAN; cx < i + FOOT_CLEAN; cx++) {
+            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
+            const u = cellUp(heights, nx, s, cx, cy);
+            if (u < WALKABLE_NZ && u >= FOOT_WALL_NZ) return same;
         }
     // (a brush's two textures, as soften fades them: a second texture of some weight but not all)
     const two = n => {
