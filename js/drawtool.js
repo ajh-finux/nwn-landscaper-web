@@ -450,7 +450,8 @@ export function drawDown(e, p) {
             }
             if (kind === 'cliff') {
                 $('drawHeight').value = c.height;
-                $('drawFalloff').value = c.falloff ?? 0;
+                $('drawFalloff').value = c.falloff ?? '';
+                $('drawRough').value = c.rough ?? 1;
                 $('drawFace').checked = !!own;
             }
             if (kind === 'forest-edge') {
@@ -686,14 +687,17 @@ function applyCliff() {
         return;
     }
     const height = clampTo(+$('drawHeight').value, -CLIFF_HEIGHT_MAX, CLIFF_HEIGHT_MAX, 4),
-        falloff = clampTo(+$('drawFalloff').value, 0, CLIFF_FALLOFF_MAX, 0);
+        // (empty: the cliff's own, from its height)
+        falloff = $('drawFalloff').value.trim() === '' ? null : clampTo(+$('drawFalloff').value, 0, CLIFF_FALLOFF_MAX, 0),
+        rough = $('drawRough').value.trim() === '' ? 1 : clampTo(+$('drawRough').value, 0, 1, 1);
     const cmd = {
         type: 'curve',
         featureKind: 'cliff',
         anchors: draft.anchors,
         height,
         ...(closed() ? { closed: true } : { side: $('drawSide').value, width: width() }),
-        ...(falloff > 0 && { falloff }),
+        ...(falloff != null && { falloff }),
+        rough,
         ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
         ...(draft.id != null && { id: draft.id }),
     };

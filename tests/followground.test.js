@@ -36,7 +36,7 @@ const put = (a, id, x, y, z) => {
     });
 };
 const zOf = (a, id) => a.objects.find(o => o.id === id).z;
-/** A cliff along y = `y`, west to east, raising its north `width` metres by `height`. */
+/** A cliff along y = `y`, west to east, raising its north `width` metres by `height`, sheer and smooth. */
 const cliff = (y, more = {}) => ({
     type: 'curve',
     featureKind: 'cliff',
@@ -47,6 +47,8 @@ const cliff = (y, more = {}) => ({
     side: 'left',
     width: 10,
     height: 3,
+    falloff: 0,
+    rough: 0,
     ...more,
 });
 
@@ -139,7 +141,16 @@ test("a cliff under a forest edge's trees lifts them, and they stay the forest's
     });
     const n = a.objects.length;
     assert.ok(n > 10);
-    applyCommand(a, cliff(20));
+    // (its ends, which ease in over twice its height, past the forest's)
+    applyCommand(
+        a,
+        cliff(20, {
+            anchors: [
+                { x: -5, y: 20 },
+                { x: 45, y: 20 },
+            ],
+        }),
+    );
     assert.ok(
         a.objects.every(o => o.z === 8),
         'every tree on the raised ground',

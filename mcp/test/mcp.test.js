@@ -323,13 +323,14 @@ test('draw_cliff raises a cliff and a plateau for everyone, and remove_cliff giv
         height: 3,
         width: 6,
         falloff: 2,
+        rough: 0,
     });
     assert.equal(r.changed, true, JSON.stringify(r));
     await sync();
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.ok(Math.abs(human.share.area.groundAt(15, 18) - before - 3) < 0.01, 'its left (north) side up 3 m');
     const c = (await call('session_info', {})).cliffs.at(-1);
-    assert.deepEqual([c.side, c.width, c.height, c.falloff, c.closed], ['left', 6, 3, 2, false]);
+    assert.deepEqual([c.side, c.width, c.height, c.falloff, c.rough, c.closed], ['left', 6, 3, 2, 0, false]);
     assert.match((await call('remove_cliff', { id: 999 })).error, /no cliff 999/);
     const withSection = [
         { x: 4, y: 16 },
@@ -358,7 +359,9 @@ test('draw_cliff raises a cliff and a plateau for everyone, and remove_cliff giv
     assert.equal(p.changed, true, JSON.stringify(p));
     await sync();
     assert.ok(Math.abs(human.share.area.groundAt(14, 12) - flat - 2) < 0.01, 'a plateau');
-    const id = (await call('session_info', {})).cliffs.at(-1).id;
+    const pc = (await call('session_info', {})).cliffs.at(-1),
+        id = pc.id;
+    assert.deepEqual([pc.falloff, pc.rough], [0, 1], 'a plateau: sheer and rough unless told');
     assert.equal((await call('remove_cliff', { id })).changed, true);
     await sync();
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));

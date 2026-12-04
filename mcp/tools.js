@@ -162,7 +162,9 @@ export const TOOLS = {
                         closed: !!c.closed,
                         ...(c.closed ? {} : { side: c.side, width: c.width }),
                         height: c.height,
-                        falloff: c.falloff ?? 0,
+                        // (one drawn before roughness was sheer and smooth: cliffs.js oldCliff)
+                        falloff: c.falloff ?? (c.closed || c.rough === undefined ? 0 : 'auto'),
+                        rough: c.rough ?? 0,
                         texture: c.texture ?? (c.mix ? 'a mix' : null),
                         anchors: c.anchors,
                     })),
@@ -481,11 +483,16 @@ export const TOOLS = {
         description:
             'Raises the ground beside a smooth line through `anchors` (as draw_road’s) by `height` metres, as the Draw tool’s Cliff ' +
             'does: on its `side` (left or right as you walk from its first anchor to its last, or both: a ridge), within `width` ' +
-            'metres of it (half each side for both). The step is at the line; the raised ground eases back down to the ground ' +
-            'over `falloff` metres at its outer edge and its ends (0: sheer). A height below zero lowers it. With `closed`, the ' +
-            'anchors go round an outline and its inside is raised, a plateau, rising over `falloff` metres inward from the ' +
-            'outline (side and width unused). With `texture`, the ground it made steeper than 45 degrees is painted with it (a ' +
-            'cliff face). With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
+            'metres of it (half each side for both). The line is the top of its face, which runs down and out from it over a ' +
+            'quarter of its height (at least about a metre); behind its top the raised ground eases back down over `falloff` ' +
+            'metres (default three times its height, a slope you can walk; it reaches that far even past `width`; 0: sheer, a ' +
+            'second face). At its ends it comes down to the ground over twice its height (a ridge over one and a half times), its ' +
+            'face lying back as it gets lower, so a low end is a grass slope: its face paint thins out from about half its height ' +
+            'to a quarter. A ridge with steep sides has a rounded crest. Where a line cliff ' +
+            'would leave a strip of ground narrower than 5 m against the area’s edge, it runs on to the edge; a closed outline stays as drawn. `rough` (0 to 1, default 1) makes its top edge wander and dip as rock does, the same every ' +
+            'time. A height below zero lowers it. With `closed`, the anchors go round an outline and its inside is raised, a ' +
+            'plateau, sheer at the outline or rising over `falloff` metres inward from it (side and width unused). With ' +
+            '`texture`, its face is painted with it, not the slope behind its top; a ridge’s sides are painted where steep. With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
             'under it, except where someone changed it since. Past the area’s edge it raises the scenery band too. Objects ' +
             'standing on the ground it changes move up or down with it.',
         input: {
@@ -496,12 +503,18 @@ export const TOOLS = {
             height: z.number().min(-50).max(50).describe('Metres (0.25 to 50, below zero to lower)'),
             side: z.enum(['left', 'right', 'both']).optional().describe('Which side it raises (default left)'),
             width: z.number().min(1).max(100).optional().describe('Metres (1 to 100; default 8); not for a closed one'),
-            falloff: z.number().min(0).max(100).optional().describe('Metres it eases back to the ground over (default 0: sheer)'),
+            falloff: z
+                .number()
+                .min(0)
+                .max(100)
+                .optional()
+                .describe('Metres it eases back to the ground over (default: three times its height; a plateau sheer; 0: sheer)'),
+            rough: z.number().min(0).max(1).optional().describe('How much its top edge wanders and dips, 0 to 1 (default 1)'),
             closed: z.boolean().optional().describe('The anchors go round an outline (3 at least): a plateau inside it'),
             texture: texture.optional().describe('A texture id from list_textures to paint its steep face with; none: no paint'),
             id: z.number().int().min(1).optional().describe('A cliff to redraw'),
         },
-        async run(ctx, { anchors, height, side = 'left', width = 8, falloff = 0, closed = false, texture: t, id }) {
+        async run(ctx, { anchors, height, side = 'left', width = 8, falloff, rough, closed = false, texture: t, id }) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
             return editing(ctx, {
@@ -510,7 +523,8 @@ export const TOOLS = {
                 anchors,
                 height,
                 ...(closed ? { closed: true } : { side, width }),
-                ...(falloff > 0 && { falloff }),
+                ...(falloff !== undefined && { falloff }),
+                ...(rough !== undefined && { rough }),
                 ...(t !== undefined && { texture: t }),
                 ...(id !== undefined && { id }),
             });

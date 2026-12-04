@@ -404,10 +404,11 @@ const HANDLERS = {
      *  - `stream` (streams.js), `{ width, depth, level?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
      *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
      *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made.
-     *  - `cliff` (cliffs.js), `{ closed?, side?, width, height, falloff?, texture? | mix? }`: the ground on its `side` (left,
-     *    right or both) raised `height` metres (below zero, lowered) within `width` of it, easing back over `falloff`; with
-     *    `closed`, the inside of the outline raised, rising over `falloff` inward. A layer in the stack, as a levelled road. With
-     *    `texture` or `mix`, its steep face painted.
+     *  - `cliff` (cliffs.js), `{ closed?, side?, width, height, falloff?, rough?, texture? | mix? }`: the ground on its `side`
+     *    (left, right or both) raised `height` metres (below zero, lowered) within `width` of it, easing back over `falloff`
+     *    (none: cliffs.js backRun), its top edge as rough as `rough` (0 to 1, none: 1); with `closed`, the inside of the outline
+     *    raised, rising over `falloff` inward. A layer in the stack, as a levelled road. With `texture` or `mix`, its face
+     *    painted.
      *  - `forest-edge` (forests.js), `{ closed?, side?, width, spacing, density, seed, models, min?, max?, solid?, steep? }`: the
      *    `models` (Scatter's) placed beside it, or with `closed` inside the outline, a cell `spacing` metres apart, `density` of
      *    the cells kept by `seed`. No heights: it owns the objects it placed. */
