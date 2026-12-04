@@ -114,10 +114,10 @@ test('with a band, the area’s edge is smoothed with the band’s paint beyond 
     assert.equal(g.out[o + 1], 1, 'the area’s corner sample feels the band’s paint');
 });
 
-/** The engine's test case (soft.rs `stepped`): 14 by 10 samples, a 3 m step up between columns 5 and 6 (one further east from
- *  row 5), rock from the sample before the step to column 9, grass (0) beside it and past column 9 on the top, a gravel (2)
- *  patch in front at rows 0 and 1; samples (11, 1) and (2, 9) brushed half rock. */
-function stepped() {
+test('steep ground’s paint stops at its foot for the ground beside it, as the engine’s rule (soft.rs foot_paint)', () => {
+    // The engine's test case (soft.rs `stepped`): 14 by 10 samples, a 3 m step up between columns 5 and 6 (one further east
+    // from row 5), rock from the sample before the step to column 9, grass (0) beside it and past column 9 on the top, a gravel
+    // (2) patch in front at rows 0 and 1; samples (11, 1) and (2, 9) brushed. The engine expects the same list.
     const nx = 14,
         ny = 10,
         step = j => (j >= 5 ? 7 : 6);
@@ -132,52 +132,13 @@ function stepped() {
     const blend = new Uint16Array(nx * ny);
     blend[nx + 11] = (128 << 8) | 1;
     blend[9 * nx + 2] = (128 << 8) | 1;
-    return { nx, ny, heights, mats, blend };
-}
-
-test('steep ground’s paint stops at its foot for the ground beside it, as the engine’s rule (soft.rs foot_paint)', () => {
-    const { nx, ny, heights, mats, blend } = stepped();
-    // (the engine's list: the gravel in front where it is most, grass elsewhere, the top and the plateau's edge untouched)
-    assert.deepEqual(
-        footPaint(mats, heights, blend, nx, ny),
-        [5, 19, 33, 47, 61, 76, 90, 104, 118, 132].map((k, n) => [k, n < 2 ? 2 : 0, 0]),
-    );
-});
-
-test('inside a brush’s fade a foot takes the ground’s weights beside it, as the engine’s rule (soft.rs foot_paint)', () => {
-    // soft.rs `faded_foot`: rows 6 to 8 faded at the foot, the ground before it (column 5) grass with rock at 40 and the foot
-    // (column 6) rock with grass at 60.
-    const { nx, ny, heights, mats, blend } = stepped();
-    for (let j = 6; j <= 8; j++) {
-        blend[j * nx + 5] = (40 << 8) | 1;
-        blend[j * nx + 6] = (60 << 8) | 0;
-    }
-    const at = new Map(footPaint(mats, heights, blend, nx, ny).map(([k, m, v]) => [k, [m, v & 255, v >>> 8]]));
-    // (the engine's: rows 5 to 7 the fade's 40, row 8 with an unbrushed grass among its three 27, row 9 20; the grass corner
-    // (5, 5) beside the fade 10; the row before as without a fade)
-    for (const j of [5, 6, 7]) assert.deepEqual(at.get(j * nx + 6), [0, 1, 40]);
-    assert.deepEqual(at.get(8 * nx + 6), [0, 1, 27]);
-    assert.deepEqual(at.get(9 * nx + 6), [0, 1, 20]);
-    assert.deepEqual(at.get(5 * nx + 5), [0, 1, 10]);
-    assert.deepEqual(at.get(4 * nx + 5), [0, 0, 0]);
-    // In the view (an area with this ground carried on past it, no band): the foot faded with the ground's weights.
-    const area = Area.create('t', 1, 'flat');
-    area.band = null;
-    const pal = [area.materialIndex('grassMedium'), area.materialIndex('rockCliff'), area.materialIndex('gravel')];
-    for (let j = 0; j < area.ny; j++)
-        for (let i = 0; i < area.nx; i++) {
-            const a = j * area.nx + i,
-                k = Math.min(j, ny - 1) * nx + Math.min(i, nx - 1),
-                v = i < nx && j < ny ? blend[k] : 0;
-            area.heights[a] = heights[k];
-            area.materials[a] = pal[mats[k]];
-            area.blend[a] = v ? (v & 0xff00) | pal[v & 255] : 0;
-        }
-    const g = new SoftGrid(area, spacing),
-        top = (i, j) => [...g.out.slice((j * g.nx + i) * 4, (j * g.nx + i) * 4 + 4)];
-    assert.deepEqual(top(6, 7), [pal[0], pal[1], 40, 255], 'the foot');
-    assert.deepEqual(top(5, 7), [pal[0], pal[1], 40, 255], 'the ground before it');
-    assert.equal(area.materials[7 * area.nx + 6], pal[1], 'the paint itself unchanged');
+    assert.deepEqual(footPaint(mats, heights, blend, nx, ny), [
+        [5, 2],
+        [19, 2],
+        [33, 0],
+        [47, 0],
+        [61, 0],
+    ]);
 });
 
 const S = 0.625;

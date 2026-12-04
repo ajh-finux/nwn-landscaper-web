@@ -73,19 +73,20 @@ function steepCell(h, nx, s, i, j) {
 }
 
 /**
- * The paint and blend layer the ground's smoothing reads at area sample (i, j) (`mats`, `heights` and `blend` the area's, `nx`
- * by `ny`), `[paint, layer]` (layer as blend.js packs it), as landscaper's soft.rs foot_paint: a sample at a face's foot (a
- * corner of both steep and walkable cells, each steep cell rising from it) takes the walkable ground's beside it (its eight
- * neighbours that are corners of no steep cell): where none of them has a brush's two textures, the paint most of them have (a
- * tie to the lower palette index) and no layer; else their textures' weights together (each 255 a sample: a layered one
- * `255 - w` its paint's and `w` its second's), the heaviest its paint and the next its layer at its share, so a fade runs on
- * to the foot as the brush gave it beside it. The face keeps its paint (it is drawn from the paint itself), so the ground's
- * edge lands at its foot: smoothed as it was, a cliff's rock reached 0.3 m onto the grass before its foot, lying flat, a kerb
- * along every face in the game. Not at its top, where the ground rolls over into the face and grass there read as a dark band.
+ * The paint the ground's smoothing reads at area sample (i, j) (`mats`, `heights` and `blend` the area's, `nx` by `ny`), as
+ * landscaper's soft.rs foot_paint: a sample at a face's foot (a corner of both steep and walkable cells, each steep cell rising
+ * from it), with no brushed sample within the smoothing's reach, painted otherwise than the walkable ground beside it (its eight neighbours that are corners of no steep cell), takes that ground's paint (the most of
+ * them, a tie to the lower palette index). The face keeps its paint (it is drawn from the paint itself), so the ground's edge
+ * lands at its foot. Not at its top, where the ground rolls over into the face and grass there read as a dark band, nor near a
+ * brush's fade (a cliff's ends), whose faces are drawn from the smoothed paint: smoothed as it was, a cliff's rock reached 0.3 m onto the
+ * grass before its foot, lying flat, a kerb along every face in the game.
  */
+/** How far (samples, a square) a brushed sample keeps footPaintAt off: the smoothing's reach at 0.625 m (soft.rs reach). */
+const FOOT_REACH = 4;
+
 export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
-    const k = j * nx + i,
-        same = [mats[k], blend ? blend[k] : 0];
+    const k = j * nx + i;
+    if (blend && blend[k] >>> 8 > 0) return mats[k];
     // (whether each of the samples round (i, j) is a corner of a steep cell, and of a walkable one)
     const corner = (x, y) => {
         let steep = false,
@@ -99,60 +100,42 @@ export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
         return [steep, walk];
     };
     const [steep, walk] = corner(i, j);
-    if (!steep || !walk) return same;
+    if (!steep || !walk) return mats[k];
     // (a foot: each steep cell it is a corner of rises from it, its highest corner further above it than its lowest below)
     const h0 = heights[k];
     for (let cy = j - 1; cy <= j; cy++)
         for (let cx = i - 1; cx <= i; cx++) {
             if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1 || !steepCell(heights, nx, s, cx, cy)) continue;
             const c = [heights[cy * nx + cx], heights[cy * nx + cx + 1], heights[(cy + 1) * nx + cx], heights[(cy + 1) * nx + cx + 1]];
-            if (!(Math.max(...c) - h0 > h0 - Math.min(...c))) return same;
+            if (!(Math.max(...c) - h0 > h0 - Math.min(...c))) return mats[k];
         }
-    // (a brush's two textures, as soften fades them: a second texture of some weight but not all)
-    const two = n => {
-        const v = blend ? blend[n] : 0,
-            w = v >>> 8;
-        return w > 0 && w < 255 && (v & 255) !== mats[n];
-    };
-    const weight = new Map(),
-        add = (m, w) => weight.set(m, (weight.get(m) ?? 0) + w);
-    let brushed = false;
+    // (none where a brush gave weights within the smoothing's reach: its fade is drawn as painted)
+    if (blend)
+        for (let y = Math.max(0, j - FOOT_REACH); y <= Math.min(ny - 1, j + FOOT_REACH); y++)
+            for (let x = Math.max(0, i - FOOT_REACH); x <= Math.min(nx - 1, i + FOOT_REACH); x++)
+                if (blend[y * nx + x] >>> 8 > 0) return mats[k];
+    const count = new Map();
     for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) {
             const x = i + dx,
                 y = j + dy;
             if ((!dx && !dy) || x < 0 || y < 0 || x >= nx || y >= ny || corner(x, y)[0]) continue;
-            // (a layer pinned to its second at 255 weighs as that)
-            const n = y * nx + x,
-                v = blend ? blend[n] : 0;
-            add(mats[n], 255 - (v >>> 8));
-            add(v & 255, v >>> 8);
-            brushed ||= two(n);
+            const m = mats[y * nx + x];
+            count.set(m, (count.get(m) ?? 0) + 1);
         }
-    // (the heaviest and the next, ties to the lower index)
-    const order = [...weight].filter(([, w]) => w > 0).sort((p, q) => q[1] - p[1] || p[0] - q[0]);
-    if (!order.length) return same;
-    let got = [order[0][0], 0];
-    if (brushed && order.length > 1) {
-        // (the second's share of the two, rounded: at most 128, so the first stays the paint)
-        const a = order[0][1],
-            b = order[1][1],
-            q = Math.floor((510 * b + a + b) / (2 * (a + b)));
-        if (q) got = [order[0][0], (q << 8) | order[1][0]];
-    }
-    // (unchanged where the foot already has the ground's paint and no brush's two textures of its own)
-    if ((got[0] === mats[k] && !two(k) && !brushed) || (got[0] === same[0] && got[1] === same[1])) return same;
-    return got;
+    let best = -1,
+        most = 0;
+    for (const [m, c] of count) if (c > most || (c === most && m < best)) [best, most] = [m, c];
+    return best < 0 ? mats[k] : best;
 }
 
-/** Every area sample footPaintAt changes, `[sample, paint, layer]` in order (soft.rs foot_paint's list). */
+/** Every area sample footPaintAt changes, `[sample, paint]` in order (soft.rs foot_paint's list). */
 export function footPaint(mats, heights, blend, nx, ny, s = SPACING) {
     const out = [];
     for (let j = 0; j < ny; j++)
         for (let i = 0; i < nx; i++) {
-            const k = j * nx + i,
-                [m, v] = footPaintAt(mats, heights, blend, nx, ny, i, j, s);
-            if (m !== mats[k] || v !== (blend ? blend[k] : 0)) out.push([k, m, v]);
+            const m = footPaintAt(mats, heights, blend, nx, ny, i, j, s);
+            if (m !== mats[j * nx + i]) out.push([j * nx + i, m]);
         }
     return out;
 }
@@ -343,9 +326,8 @@ export class SoftGrid {
                 const ai = i - n,
                     aj = j - n,
                     own = ai >= 0 && aj >= 0 && ai < area.nx && aj < area.ny,
-                    [m, v] = own
-                        ? footPaintAt(area.materials, area.heights, area.blend, area.nx, area.ny, ai, aj)
-                        : [band.materials[j * nx + i], band.blend[j * nx + i]];
+                    m = own ? footPaintAt(area.materials, area.heights, area.blend, area.nx, area.ny, ai, aj) : band.materials[j * nx + i],
+                    v = own ? area.blend[aj * area.nx + ai] : band.blend[j * nx + i];
                 const k = j * nx + i;
                 if (this.src[k] === m && this.blend[k] === v) continue;
                 this.src[k] = m;
