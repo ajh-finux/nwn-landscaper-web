@@ -38,6 +38,13 @@ export class Kept {
         // How many files came from the cache and from the network.
         this.hits = 0;
         this.fetched = 0;
+        // The files being kept (get doesn't wait for them).
+        this.pending = new Set();
+    }
+
+    /** Once every file asked for so far is kept or turned away. */
+    async idle() {
+        await Promise.all(this.pending);
     }
 
     /**
@@ -54,7 +61,11 @@ export class Kept {
         this.fetched++;
         // biome-ignore lint/plugin: the page's own files, not an engine request
         const res = await fetch(url, this.cache ? { cache: 'no-cache' } : {});
-        if (this.cache && res.ok) this.keep(url, res.clone(), check);
+        if (this.cache && res.ok) {
+            const keeping = this.keep(url, res.clone(), check);
+            this.pending.add(keeping);
+            keeping.finally(() => this.pending.delete(keeping));
+        }
         return res;
     }
 

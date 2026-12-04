@@ -116,10 +116,11 @@ test('a band an older editor saved whole as the eased first fill is the fill aga
     const back = reopen(savedWhole(a));
     assert.deepEqual(back.band.heights, a.band.heights);
     assert.equal(back.toJSON().band, null);
-    // Shaped: kept, and saved.
+    // Shaped: kept (to the centimetre, as a save keeps it: the hills are random, and 7.39 m + 1 in 32 bits isn't 8.39 m's
+    // nearest), and saved.
     a.band.heights[1] += 1;
     const shaped = reopen(savedWhole(a));
-    assert.equal(shaped.band.heights[1], a.band.heights[1]);
+    assert.ok(Math.abs(shaped.band.heights[1] - a.band.heights[1]) < 0.005, `${shaped.band.heights[1]} m`);
     assert.ok(shaped.toJSON().band);
 });
 

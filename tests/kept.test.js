@@ -48,8 +48,6 @@ function useCaches(t, store) {
     t.after(() => delete globalThis.caches);
 }
 
-const settled = () => new Promise(r => setTimeout(r, 10));
-
 test('a file is fetched once, revalidated, then answered from its version cache; a new version deletes the old', async t => {
     const store = fakeCaches();
     const { f, asked } = fakeFetch({ 'https://site/try/stock/a.mdl': 'model a' });
@@ -59,7 +57,7 @@ test('a file is fetched once, revalidated, then answered from its version cache;
 
     const first = await Kept.open('stock', 'v1');
     assert.equal(await (await first.get(url)).text(), 'model a');
-    await settled();
+    await first.idle();
     assert.deepEqual(asked, [[url.href, 'no-cache']]);
 
     const again = await Kept.open('stock', 'v1');
@@ -75,7 +73,7 @@ test('a file is fetched once, revalidated, then answered from its version cache;
 
     // A failed fetch is not kept; without a version, nothing is kept and the old versions go.
     await next.get(new URL('https://site/try/stock/missing.mdl'));
-    await settled();
+    await next.idle();
     assert.equal(store.all.get('landscaper-stock-v2').size, 1);
     const none = await Kept.open('stock', undefined);
     assert.equal(none.cache, null);
@@ -94,13 +92,13 @@ test("the engine is kept only when its SHA-256 is site.json's, as application/wa
     const wrong = await Kept.open('engine', 'f'.repeat(64), line => logged.push(line));
     const check = hash => async bytes => (await sha256(bytes)) === hash;
     assert.equal(await (await wrong.get(url, check('f'.repeat(64)))).text(), 'engine bytes', 'still answered');
-    await settled();
+    await wrong.idle();
     assert.equal(store.all.get(`landscaper-engine-${'f'.repeat(64)}`).size, 0);
     assert.match(logged[0], /not the version site.json names/);
 
     const right = await Kept.open('engine', good);
     await right.get(url, check(good));
-    await settled();
+    await right.idle();
     const hit = await (await Kept.open('engine', good)).get(url, check(good));
     assert.equal(hit.headers.get('Content-Type'), 'application/wasm');
     assert.equal(await hit.text(), 'engine bytes');
