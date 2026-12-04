@@ -12,7 +12,7 @@ import { THING_COLOURS } from './thingcolours.js';
 import * as THREE from 'three';
 import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { SPACING, TILE, VOID_BELOW, WALKABLE_NZ, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
+import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
 import { REACH, groundNormals } from './normals.js';
 import { fogRange, waterView, workShare } from './atmosphere.js';
@@ -159,7 +159,7 @@ ${triplanarGlsl('vNormalArea', 'vArea', 'vUp')}
         // (metres a pixel: worked out here, where every pixel of the ground takes the same branch)
         float softPx = length(fwidth(vArea));
         vec4 splat;
-        if (upright || vNormalUp < ${WALKABLE_NZ.toFixed(2)}) {
+        if (upright || vNormalUp < footSteepUp(vArea)) {
             float wq[4] = float[4]((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
             float mq[4] = float[4](m00, m10, m01, m11);
             float heaviest = m00, most = -1.0;
@@ -319,6 +319,9 @@ export class View {
             uSoft: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) },
             uSoftN: { value: new THREE.Vector2(2, 2) },
             uSoftOrigin: { value: 0 },
+            // How near each of the soft grid's samples is to a foot the smoothing repainted (SoftGrid.near): there the export
+            // draws ground under about 40 degrees as steep, easing to its 50 degree limit at FOOT_REACH (footSteepUp).
+            uFootNear: { value: footNearTexture(new Uint8Array([255]), 1, 1) },
             // One texel a palette index: its edge (r: 1 broken), mean luminance (g) and noise seed (b, a: its low and high 16 bits).
             uLayers: { value: layersTexture() },
             // Baked shadows (shade.js): a grid SHADE_STEP apart over the area.
@@ -624,7 +627,7 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}`,
                 )
                 .replace('#include <color_fragment>', `#include <color_fragment>${SPLAT_FRAGMENT}${SHADE_FRAGMENT}`)
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
@@ -1141,6 +1144,8 @@ export class View {
         this.uniforms.uSoft.value = tex;
         this.uniforms.uSoftN.value.set(nx, ny);
         this.uniforms.uSoftOrigin.value = origin;
+        this.uniforms.uFootNear.value.dispose();
+        this.uniforms.uFootNear.value = footNearTexture(this.soft.near, nx, ny);
     }
 
     /** The paint changed over area samples `r` (null: anywhere in the band): smoothed again as far as it reaches, and only that
@@ -1150,7 +1155,14 @@ export class View {
             this.buildSoft();
             return;
         }
-        const s = this.soft.refresh(r);
+        const s = this.soft.refresh(r),
+            m = this.soft.nearChanged;
+        if (m) {
+            const tex = this.uniforms.uFootNear.value,
+                { nx } = this.soft;
+            tex.needsUpdate = true;
+            if (!wholeLeft(tex, false)) for (let j = m.j0; j <= m.j1; j++) tex.addUpdateRange(j * nx + m.i0, m.i1 - m.i0 + 1);
+        }
         if (!s) return;
         const tex = this.uniforms.uSoft.value,
             { nx, ny } = this.soft;
@@ -2722,6 +2734,14 @@ export class View {
         this.showMarkers = on;
         if (this.markers) this.markers.visible = on;
     }
+}
+
+/** A texture of SoftGrid.near (a byte a sample, `nx` by `ny`), read texel by texel (footSteepUp). */
+function footNearTexture(near, nx, ny) {
+    const tex = new THREE.DataTexture(near, nx, ny, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.minFilter = tex.magFilter = THREE.NearestFilter;
+    tex.needsUpdate = true;
+    return tex;
 }
 
 /**
