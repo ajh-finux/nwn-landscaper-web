@@ -364,6 +364,11 @@ input[type="radio"] {
 #statusMsg {
     max-width: 35%;
 }
+#statusFolder {
+    margin-left: -6px;
+    padding: 1px 8px;
+    font-size: 12px;
+}
 
 #report {
     position: absolute;

@@ -11,7 +11,8 @@ import { ask } from './ask.js';
 import { $, say } from './dom.js';
 import { showError } from './report.js';
 import { flushSave, loadArea } from './save.js';
-import { download, web } from './web.js';
+import { offerFolder, saveToComputer, savedWhere } from './savefile.js';
+import { web } from './web.js';
 
 /** The file's extension. */
 export const EXT = 'lsarea';
@@ -26,8 +27,19 @@ async function saveFile(ctx) {
         showError(await failure(res), "Couldn't save the area file");
         return;
     }
-    download(`${a.name}.${EXT}`, new Uint8Array(await res.arrayBuffer()), 'application/zip');
-    say(`Saved ${a.name}.${EXT}. Open it on the Forge, or on another Landscaper, with File ▸ Open area file.`);
+    let saved;
+    try {
+        saved = await saveToComputer(`${a.name}.${EXT}`, await res.blob(), 'application/zip');
+    } catch (err) {
+        showError(err.message, "Couldn't save the area file");
+        return;
+    }
+    if (!saved) {
+        say('Not saved.');
+        return;
+    }
+    say(`Saved ${savedWhere(saved)}. Open it on the Forge, or on another Landscaper, with File ▸ Open area file.`);
+    offerFolder(saved, $('statusFolder'));
 }
 
 /** Sends `file`'s `bytes` to the engine, which opens it as area `as` (its own name when empty); resolves to the Response. */
