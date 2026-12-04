@@ -144,6 +144,15 @@ test('steep ground’s paint stops at its foot for the ground beside it, as the 
     );
 });
 
+test('near the walkable limit the ground before a foot is left alone, as the engine’s rule (soft.rs foot_paint)', () => {
+    // soft.rs's case: `stepped` with the ground before the step rising 0.6 m a sample (44 degrees: walkable, not gentle) to a
+    // step up to 8 m. No foot is repainted, so the export's walkable and steep faces along it keep one paint.
+    const { nx, ny, mats, blend } = stepped(),
+        step = j => (j >= 5 ? 7 : 6);
+    const heights = Float32Array.from({ length: nx * ny }, (_, k) => (k % nx >= step((k / nx) | 0) ? 8 : 0.6 * (k % nx)));
+    assert.deepEqual(footPaint(mats, heights, blend, nx, ny), []);
+});
+
 test('inside a brush’s fade a foot takes the ground’s weights beside it, as the engine’s rule (soft.rs foot_paint)', () => {
     // soft.rs `faded_foot`: rows 6 to 8 faded at the foot, the ground before it (column 5) grass with rock at 40 and the foot
     // (column 6) rock with grass at 60.

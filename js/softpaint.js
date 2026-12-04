@@ -61,27 +61,37 @@ export function kernel(spacing, sigma = SOFT.sigma) {
 /** The export's limit of walkable ground: a face's unit normal's up part (landscaper's WALKABLE_NZ, an f32). */
 const WALKABLE_NZ = Math.fround(0.64);
 
-/** Whether cell (i, j) of heights `h` (`nx` a row, `s` apart) is too steep to walk: either triangle, split as the export's
- *  render grid splits its cells (soft.rs steep_cell, in doubles as it reckons it). */
-function steepCell(h, nx, s, i, j) {
+/** The up part every walkable cell at a foot has for footPaintAt to repaint it: ground under about 40 degrees (landscaper's
+ *  FOOT_GENTLE_NZ, an f32). */
+const FOOT_GENTLE_NZ = Math.fround(0.766);
+
+/** The lesser up part of cell (i, j)'s two unit normals (heights `h`, `nx` a row, `s` apart), split as the export's render
+ *  grid splits its cells (soft.rs cell_up, in doubles as it reckons it). */
+function cellUp(h, nx, s, i, j) {
     const h00 = h[j * nx + i],
         h10 = h[j * nx + i + 1],
         h11 = h[(j + 1) * nx + i + 1],
         h01 = h[(j + 1) * nx + i],
         up = (a, b) => s / Math.sqrt(a * a + b * b + s * s);
-    return up(h10 - h00, h11 - h10) < WALKABLE_NZ || up(h11 - h01, h01 - h00) < WALKABLE_NZ;
+    return Math.min(up(h10 - h00, h11 - h10), up(h11 - h01, h01 - h00));
+}
+
+/** Whether cell (i, j) is too steep to walk: either triangle's up part under the export's limit (soft.rs steep_cell). */
+function steepCell(h, nx, s, i, j) {
+    return cellUp(h, nx, s, i, j) < WALKABLE_NZ;
 }
 
 /**
  * The paint and blend layer the ground's smoothing reads at area sample (i, j) (`mats`, `heights` and `blend` the area's, `nx`
  * by `ny`), `[paint, layer]` (layer as blend.js packs it), as landscaper's soft.rs foot_paint: a sample at a face's foot (a
- * corner of both steep and walkable cells, each steep cell rising from it) takes the walkable ground's beside it (its eight
- * neighbours that are corners of no steep cell): where none of them has a brush's two textures, the paint most of them have (a
- * tie to the lower palette index) and no layer; else their textures' weights together (each 255 a sample: a layered one
- * `255 - w` its paint's and `w` its second's), the heaviest its paint and the next its layer at its share, so a fade runs on
- * to the foot as the brush gave it beside it. The face keeps its paint (it is drawn from the paint itself), so the ground's
- * edge lands at its foot: smoothed as it was, a cliff's rock reached 0.3 m onto the grass before its foot, lying flat, a kerb
- * along every face in the game. Not at its top, where the ground rolls over into the face and grass there read as a dark band.
+ * corner of both steep and walkable cells, each steep cell rising from it, each walkable one under about 40 degrees) takes the
+ * walkable ground's beside it (its eight neighbours that are corners of no steep cell): where none of them has a brush's two
+ * textures, the paint most of them have (a tie to the lower palette index) and no layer; else their textures' weights together
+ * (each 255 a sample: a layered one `255 - w` its paint's and `w` its second's), the heaviest its paint and the next its layer
+ * at its share, so a fade runs on to the foot as the brush gave it beside it. The face keeps its paint (it is drawn from the
+ * paint itself), so the ground's edge lands at its foot: smoothed as it was, a cliff's rock reached 0.3 m onto the grass
+ * before its foot, lying flat, a kerb along every face in the game. Not at its top, where the ground rolls over into the face
+ * and grass there read as a dark band.
  */
 export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
     const k = j * nx + i,
@@ -107,6 +117,14 @@ export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
             if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1 || !steepCell(heights, nx, s, cx, cy)) continue;
             const c = [heights[cy * nx + cx], heights[cy * nx + cx + 1], heights[(cy + 1) * nx + cx], heights[(cy + 1) * nx + cx + 1]];
             if (!(Math.max(...c) - h0 > h0 - Math.min(...c))) return same;
+        }
+    // (and the ground before it gentle: each walkable cell it is a corner of; near the walkable limit the export's walkable and
+    // steep faces interleave along the foot, and the ground's paint there cut grass teeth into the face)
+    for (let cy = j - 1; cy <= j; cy++)
+        for (let cx = i - 1; cx <= i; cx++) {
+            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
+            const u = cellUp(heights, nx, s, cx, cy);
+            if (u >= WALKABLE_NZ && u < FOOT_GENTLE_NZ) return same;
         }
     // (a brush's two textures, as soften fades them: a second texture of some weight but not all)
     const two = n => {
