@@ -114,6 +114,90 @@ function steepCell(h, nx, s, i, j) {
     return cellUp(h, nx, s, i, j) < WALKABLE_NZ;
 }
 
+/** Whether sample (x, y) is a corner of a steep cell, and of a walkable one: `[steep, walk]`. */
+function cornerOf(heights, nx, ny, s, x, y) {
+    let steep = false,
+        walk = false;
+    for (let cy = y - 1; cy <= y; cy++)
+        for (let cx = x - 1; cx <= x; cx++) {
+            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
+            if (steepCell(heights, nx, s, cx, cy)) steep = true;
+            else walk = true;
+        }
+    return [steep, walk];
+}
+
+/** Sample (i, j) as soft.rs foot_paint marks it: 0 no foot, 1 a foot that keeps the smoothed paint, 2 one repainted. */
+function footKind(heights, nx, ny, s, i, j) {
+    if (i < 0 || j < 0 || i >= nx || j >= ny) return 0;
+    const [steep, walk] = cornerOf(heights, nx, ny, s, i, j);
+    if (!steep || !walk) return 0;
+    // (a foot: each steep cell it is a corner of rises from it, its highest corner further above it than its lowest below)
+    const h0 = heights[j * nx + i];
+    for (let cy = j - 1; cy <= j; cy++)
+        for (let cx = i - 1; cx <= i; cx++) {
+            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1 || !steepCell(heights, nx, s, cx, cy)) continue;
+            const c = [heights[cy * nx + cx], heights[cy * nx + cx + 1], heights[(cy + 1) * nx + cx], heights[(cy + 1) * nx + cx + 1]];
+            if (!(Math.max(...c) - h0 > h0 - Math.min(...c))) return 0;
+        }
+    // (and the ground before it gentle: each walkable cell it is a corner of; near the walkable limit the export's walkable and
+    // steep faces interleave along the foot, and the ground's paint there cut grass teeth into the face)
+    for (let cy = j - 1; cy <= j; cy++)
+        for (let cx = i - 1; cx <= i; cx++) {
+            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
+            const u = cellUp(heights, nx, s, cx, cy);
+            if (u >= WALKABLE_NZ && u < FOOT_GENTLE_NZ) return 1;
+        }
+    // (and a straight wall: each steep cell within FOOT_CLEAN samples of it steeper than FOOT_WALL_NZ)
+    for (let cy = j - FOOT_CLEAN; cy < j + FOOT_CLEAN; cy++)
+        for (let cx = i - FOOT_CLEAN; cx < i + FOOT_CLEAN; cx++) {
+            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
+            const u = cellUp(heights, nx, s, cx, cy);
+            if (u < WALKABLE_NZ && u >= FOOT_WALL_NZ) return 1;
+        }
+    return 2;
+}
+
+/** How far along a foot (samples) footPaintAt eases its paint in from a foot that keeps the smoothed paint (landscaper's
+ *  FOOT_TAPER): the face's skirt there fades into the repainted foot's clean edge. */
+const FOOT_TAPER = 3;
+
+/** The share of the ground's paint repainted foot (i, j) takes, as soft.rs foot_taper: its distance along the foot (through
+ *  repainted feet, 8 ways, a diagonal step √2) to the nearest foot that keeps the smoothed paint, over FOOT_TAPER; 1 at that or
+ *  further. */
+function footTaper(heights, nx, ny, s, i, j) {
+    const r = FOOT_TAPER,
+        side = 2 * r + 1,
+        kinds = new Uint8Array(side * side),
+        d = new Float64Array(side * side).fill(Infinity),
+        at = (dx, dy) => kinds[(dy + r) * side + dx + r];
+    for (let dy = -r; dy <= r; dy++)
+        for (let dx = -r; dx <= r; dx++) kinds[(dy + r) * side + dx + r] = footKind(heights, nx, ny, s, i + dx, j + dy);
+    d[r * side + r] = 0;
+    // (a few rounds of relaxing the window's steps settle every path inside it)
+    for (let round = 0; round < side * 2; round++)
+        for (let dy = -r; dy <= r; dy++)
+            for (let dx = -r; dx <= r; dx++) {
+                if (at(dx, dy) === 0 || (!dx && !dy)) continue;
+                const here = (dy + r) * side + dx + r;
+                for (let sy = -1; sy <= 1; sy++)
+                    for (let sx = -1; sx <= 1; sx++) {
+                        if (!sx && !sy) continue;
+                        const fx = dx + sx,
+                            fy = dy + sy;
+                        if (Math.abs(fx) > r || Math.abs(fy) > r) continue;
+                        // (through feet that are repainted only: a foot that keeps it ends the path)
+                        if ((fx || fy) && at(fx, fy) !== 2) continue;
+                        const step = sx && sy ? Math.SQRT2 : 1;
+                        d[here] = Math.min(d[here], d[(fy + r) * side + fx + r] + step);
+                    }
+            }
+    let best = r;
+    for (let dy = -r; dy <= r; dy++)
+        for (let dx = -r; dx <= r; dx++) if (at(dx, dy) === 1) best = Math.min(best, d[(dy + r) * side + dx + r]);
+    return best / r;
+}
+
 /**
  * The paint and blend layer the ground's smoothing reads at area sample (i, j) (`mats`, `heights` and `blend` the area's, `nx`
  * by `ny`), `[paint, layer]` (layer as blend.js packs it), as landscaper's soft.rs foot_paint: a sample at a face's foot (a
@@ -130,43 +214,8 @@ function steepCell(h, nx, s, i, j) {
 export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
     const k = j * nx + i,
         same = [mats[k], blend ? blend[k] : 0];
-    // (whether each of the samples round (i, j) is a corner of a steep cell, and of a walkable one)
-    const corner = (x, y) => {
-        let steep = false,
-            walk = false;
-        for (let cy = y - 1; cy <= y; cy++)
-            for (let cx = x - 1; cx <= x; cx++) {
-                if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
-                if (steepCell(heights, nx, s, cx, cy)) steep = true;
-                else walk = true;
-            }
-        return [steep, walk];
-    };
-    const [steep, walk] = corner(i, j);
-    if (!steep || !walk) return same;
-    // (a foot: each steep cell it is a corner of rises from it, its highest corner further above it than its lowest below)
-    const h0 = heights[k];
-    for (let cy = j - 1; cy <= j; cy++)
-        for (let cx = i - 1; cx <= i; cx++) {
-            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1 || !steepCell(heights, nx, s, cx, cy)) continue;
-            const c = [heights[cy * nx + cx], heights[cy * nx + cx + 1], heights[(cy + 1) * nx + cx], heights[(cy + 1) * nx + cx + 1]];
-            if (!(Math.max(...c) - h0 > h0 - Math.min(...c))) return same;
-        }
-    // (and the ground before it gentle: each walkable cell it is a corner of; near the walkable limit the export's walkable and
-    // steep faces interleave along the foot, and the ground's paint there cut grass teeth into the face)
-    for (let cy = j - 1; cy <= j; cy++)
-        for (let cx = i - 1; cx <= i; cx++) {
-            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
-            const u = cellUp(heights, nx, s, cx, cy);
-            if (u >= WALKABLE_NZ && u < FOOT_GENTLE_NZ) return same;
-        }
-    // (and a straight wall: each steep cell within FOOT_CLEAN samples of it steeper than FOOT_WALL_NZ)
-    for (let cy = j - FOOT_CLEAN; cy < j + FOOT_CLEAN; cy++)
-        for (let cx = i - FOOT_CLEAN; cx < i + FOOT_CLEAN; cx++) {
-            if (cx < 0 || cy < 0 || cx >= nx - 1 || cy >= ny - 1) continue;
-            const u = cellUp(heights, nx, s, cx, cy);
-            if (u < WALKABLE_NZ && u >= FOOT_WALL_NZ) return same;
-        }
+    const corner = (x, y) => cornerOf(heights, nx, ny, s, x, y);
+    if (footKind(heights, nx, ny, s, i, j) !== 2) return same;
     // (a brush's two textures, as soften fades them: a second texture of some weight but not all)
     const two = n => {
         const v = blend ? blend[n] : 0,
@@ -198,6 +247,13 @@ export function footPaintAt(mats, heights, blend, nx, ny, i, j, s = SPACING) {
             b = order[1][1],
             q = Math.floor((510 * b + a + b) / (2 * (a + b)));
         if (q) got = [order[0][0], (q << 8) | order[1][0]];
+    } else if (mats[k] !== order[0][0]) {
+        // (near a foot that keeps the smoothed paint, the face's paint at FOOT_TAPER's share: its skirt fades out)
+        const t = footTaper(heights, nx, ny, s, i, j);
+        if (t < 1) {
+            const w = Math.round(255 * (1 - t));
+            if (w) got = [order[0][0], (w << 8) | mats[k]];
+        }
     }
     // (unchanged where the foot already has the ground's paint and no brush's two textures of its own)
     if ((got[0] === mats[k] && !two(k) && !brushed) || (got[0] === same[0] && got[1] === same[1])) return same;
@@ -431,15 +487,16 @@ export class SoftGrid {
      *  reaches. The grid samples whose soft paint changed, or null. */
     refresh(r) {
         const { nx, ny, origin: n } = this;
-        // (a sample's foot paint reads the cells two samples round it: footPaintAt)
-        const read = r
-            ? {
-                  i0: Math.max(0, r.i0 - 2 + n),
-                  i1: Math.min(nx - 1, r.i1 + 2 + n),
-                  j0: Math.max(0, r.j0 - 2 + n),
-                  j1: Math.min(ny - 1, r.j1 + 2 + n),
-              }
-            : { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
+        // (a sample's foot paint reads the cells two samples round it, and the feet FOOT_TAPER round it theirs: footPaintAt)
+        const m = 2 + FOOT_TAPER,
+            read = r
+                ? {
+                      i0: Math.max(0, r.i0 - m + n),
+                      i1: Math.min(nx - 1, r.i1 + m + n),
+                      j0: Math.max(0, r.j0 - m + n),
+                      j1: Math.min(ny - 1, r.j1 + m + n),
+                  }
+                : { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
         this.feetChanged = false;
         this.nearChanged = null;
         const changed = this.read(read.i0, read.i1, read.j0, read.j1);

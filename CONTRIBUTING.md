@@ -45,7 +45,8 @@ The view follows the export closely; these are the parts that decide what a buil
   faces take the ground's paint smoothed (`soft.rs`, this repository's `softpaint.js`), drawn from above.
 - **The smoothing** is a Gaussian of 0.6 m over the paint as `soft.rs` reads it: at a face's foot (a sample at a corner of
   both steep and walkable cells, the steep ones rising from it, the walkable ones under about 40 degrees,
-  the steep ones within 1.25 m steeper than 65 degrees) the walkable
+  the steep ones within 1.25 m steeper than 65 degrees; eased in over
+  1.9 m along the foot from a foot that keeps it) the walkable
   ground's paint beside it, and inside a brush's fade its weights too (`foot_paint`, `footPaintAt` here), so a face's
   texture doesn't lie on the ground at its foot. Within 1.25 m of such a foot the export cuts its faces where the ground turns
   steeper than about 40 degrees at the foot, easing to 50 at 1.25 m (`foot_cut.rs`); the view draws steep by the same limit

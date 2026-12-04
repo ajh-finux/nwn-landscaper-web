@@ -166,6 +166,26 @@ test('a wall whose lower part slopes gently is left as it was, as the engine’s
     assert.deepEqual(footPaint(mats, heights, blend, nx, ny), []);
 });
 
+test('a repainted run eases in from a foot that keeps the smoothed paint, as the engine’s rule (soft.rs foot_paint)', () => {
+    // soft.rs `half_sloped`: `stepped` on a 3.9 m plateau, its step's first sample 0.9 m up in rows 0 to 2. Rows 0 to 3 keep
+    // the smoothed paint; the next foot takes the face's rock (1) under the ground's paint at 170, the one after at 50.
+    const { nx, ny, mats, blend } = stepped(),
+        step = j => (j >= 5 ? 7 : 6);
+    const heights = Float32Array.from({ length: nx * ny }, (_, k) => {
+        const i = k % nx,
+            j = (k / nx) | 0;
+        return i > step(j) || (i === step(j) && j > 2) ? 3.9 : i === step(j) ? 0.9 : 0.02 * i;
+    });
+    assert.deepEqual(footPaint(mats, heights, blend, nx, ny), [
+        [61, 0, (170 << 8) | 1],
+        [76, 0, (50 << 8) | 1],
+        [90, 0, 0],
+        [104, 0, 0],
+        [118, 0, 0],
+        [132, 0, 0],
+    ]);
+});
+
 test('inside a brush’s fade a foot takes the ground’s weights beside it, as the engine’s rule (soft.rs foot_paint)', () => {
     // soft.rs `faded_foot`: rows 6 to 8 faded at the foot, the ground before it (column 5) grass with rock at 40 and the foot
     // (column 6) rock with grass at 60.
