@@ -22,7 +22,7 @@
 // `fade` metres, laid and owned as a road's paint is (roads.js paintRoad, its `runs`): changing or removing the stream puts back
 // the paint it still shows, and paint laid over it by any tool is the builder's from then on.
 
-import { SPACING, TILE } from './area.js';
+import { MAX_RISE, SPACING, TILE } from './area.js';
 import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt, curveProfile, curveName, curveNoun } from './roads.js';
 import { checkSections, profileReach, widest, gentlest } from './sections.js';
 
@@ -50,6 +50,47 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
 export function bedDepth(d, width, depth) {
     const r = width / 2;
     return depth * Math.max(0, 1 - (d / r) ** 2);
+}
+
+/** A little under the walk limit, so a bank eased to it stays walkable once its heights are rounded. (A function: area.js
+ *  imports this file.) */
+const walkRise = () => MAX_RISE - 0.01;
+
+/**
+ * Eases dry bed `bed` (cutStream's, written into `ground`; `cut`: how deep each sample was cut) so it leaves no ground
+ * unwalkable that was walkable: on a hillside its uphill bank, the hill's slope and the bed's own added together, passed the
+ * walk limit in a thin line along the bank, which the editor shows red. A sample is raised (cut less, never above the ground
+ * it was) until no neighbour rises over the limit from it, or over the bed's own step between the two where the stream
+ * chosen is that steep anyway (a narrow, deep ditch is as steep as on flat ground). Only streams with `walk` (drawn or
+ * changed since it came in): an older stream's bed stays as it was cut.
+ */
+function walkableBed(ground, bed, cut) {
+    const h = ground.heights,
+        n = ground.nx,
+        ny = ground.ny,
+        under = new Map(bed.map(e => [e[0], e[1]])),
+        limit = walkRise();
+    for (let round = 0; round < 64; round++) {
+        let moved = false;
+        for (const e of bed) {
+            const k = e[0],
+                i = k % n,
+                j = (k - i) / n;
+            let low = h[k];
+            for (const q of [i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, j > 0 ? k - n : -1, j < ny - 1 ? k + n : -1]) {
+                if (q < 0) continue;
+                const step = Math.max(limit, Math.abs(cut.get(k) - (cut.get(q) ?? 0)));
+                if (h[q] - step > low) low = h[q] - step;
+            }
+            const to = Math.fround(Math.min(under.get(k), low));
+            if (to > h[k]) {
+                h[k] = to;
+                e[2] = to;
+                moved = true;
+            }
+        }
+        if (!moved) break;
+    }
 }
 
 /** The stream's curves of `area`. */
@@ -162,13 +203,16 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
             );
         return true;
     };
+    const cut = new Map();
     for (const [k, v] of foot) {
         if (!cuts(k, 'bed lies')) continue;
         const under = ground.heights[k],
             owned = Math.fround(Math.min(under, (wet ? level : under) - bedDepth(v.d, 2 * v.r, v.depth)));
         bed.push([k, under, owned]);
+        cut.set(k, under - owned);
         ground.heights[k] = owned;
     }
+    if (!wet && s.walk) walkableBed(ground, bed, cut);
     // A wet stream's banks: past its width, the ground over the water slopes down to it instead of standing as a wall.
     if (wet) {
         // (sections' banks differ: the gentlest reaches furthest)
@@ -309,6 +353,7 @@ export function validStream(c, samples) {
     const painted = typeof c.texture === 'string' || Array.isArray(c.mix?.textures);
     if (painted ? !validRuns(c.runs, samples) : c.runs !== undefined) return false;
     if (c.fade !== undefined && !(finite(c.fade) && c.fade >= 0)) return false;
+    if (c.walk !== undefined && c.walk !== true) return false;
     let last = -1;
     for (const e of c.bed) {
         if (!Array.isArray(e) || !Number.isInteger(e[0]) || e[0] <= last || e[0] >= samples) return false;
