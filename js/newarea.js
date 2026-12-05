@@ -204,6 +204,7 @@ async function create(name, form) {
         else seedTerrain(created, terrain, base, library);
     }
     created.module = $('newModule').value.trim().toLowerCase() || created.name;
+    created.origin = { kind: 'new' };
     // A new area starts with the project's template (the standard scripts and so on; the server's, or a plain one).
     const meta = await ctx.thingsTool.loadMeta();
     created.settings = { ...structuredClone(meta.template ?? {}), tag: created.name };

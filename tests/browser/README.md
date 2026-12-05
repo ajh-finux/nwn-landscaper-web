@@ -99,6 +99,13 @@ node tests/browser/keys-dialog.js             # keys-*.png in tests/browser/out/
 `keys-dialog.js` opens Help > Keyboard shortcuts with F1 in a 1920 by 1080 window and checks it fits, that a clash is refused
 with its line, that a tool rebound to F2 works, shows on its button and survives a reload, and that Defaults puts it back.
 
+```sh
+node tests/browser/area-links.js              # area-links-*.png in tests/browser/out/
+```
+
+`area-links.js` checks Open's origins and Go to linked area: one match, two, the area's edit saved before going, and an area
+made again under its name since the list was read, which isn't opened. It needs an engine with `/api/links?all=1`.
+
 ## Use
 
 Copy `draw-example.js` and change the middle. The shape of a script:

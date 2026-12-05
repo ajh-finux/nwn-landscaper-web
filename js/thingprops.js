@@ -14,6 +14,7 @@ import { conversationPicker } from './dialogs.js';
 import { api, json } from './api.js';
 import { edit } from './edits.js';
 import { recordChanges } from './commands.js';
+import { goToButtons, linkedAreas } from './arealinks.js';
 
 const BOOLEAN = new Set([
     'HasMapNote',
@@ -461,7 +462,10 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                         list.appendChild(Object.assign(document.createElement('option'), { value: tag }));
                     input.setAttribute('list', list.id);
                     input.after(list);
-                    list.after(this.destinationPicker(t, input));
+                    list.after(
+                        this.destinationPicker(t, input),
+                        goToButtons(linkedAreas(t.fields, this.allLinks, this.area().name), this.ctx.goTo),
+                    );
                 }
             }
         }

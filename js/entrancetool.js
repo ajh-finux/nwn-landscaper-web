@@ -11,6 +11,7 @@ import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
 import { showWater } from './water.js';
 import { edit } from './edits.js';
+import { entranceAreas, goToButtons } from './arealinks.js';
 
 /** What app.js gives this file (initEntranceTool): `area()`, `view`, the texture `library` and the brush's `sizeIn` slider. */
 let ctx = null;
@@ -25,9 +26,12 @@ export async function showEntrances() {
         box.innerHTML = '<p class="note">No entrances yet.</p>';
         return;
     }
-    let doors = [];
+    let doors = [],
+        links = [];
     try {
         doors = (await (await api(`/api/doors?module=${encodeURIComponent(ctx.area().module || ctx.area().name)}`)).json()).doors ?? [];
+        // (the builder's own areas a door leads into, to go to: arealinks.js)
+        links = (await (await api('/api/links?all=1')).json()).links ?? [];
     } catch {
         /* none */
     }
@@ -46,6 +50,7 @@ export async function showEntrances() {
             el('b', { textContent: `Entrance ${e.id}` }),
             el('span', {}, 'door ', el('code', { textContent: tag }), ' leads to'),
             select,
+            goToButtons(entranceAreas(e.link, links, ctx.area().name), ctx.goTo),
         );
         select.onchange = ev => {
             // The area's own entrance of this id: `e` may be a copy it no longer holds (an undo, redo or another area since).
@@ -57,6 +62,8 @@ export async function showEntrances() {
             const path = ['entrances', { id: e.id }, 'link'];
             edit(ctx.area(), { type: 'set', changes: [ev.target.value ? { path, value: ev.target.value } : { path }] });
             saveSoon();
+            // (its Go to follows the new link)
+            showEntrances();
         };
         box.appendChild(row);
     });

@@ -180,6 +180,9 @@ export class Area {
         // its saved copy's, which is another area of the same name made since (from another tab or computer). null for an
         // area made before ids, or by the engine (an import).
         this.created = null;
+        // How the area was made, for Open's list (openlist.js originText): { kind: 'new' | 'showcase' | 'file', from }, set when it is
+        // made and never changed. null: not recorded (an older area, or an import, whose engine note says where it came from).
+        this.origin = null;
         // Undo and redo: steps of the old values of what each changed (beginStroke), and the grids and fields as they were
         // when the last one began, to find what the next one changes (settle). null until the first step.
         this.undoStack = [];
@@ -962,6 +965,8 @@ export class Area {
             settings: this.settings,
             originals: this.originals,
             created: this.created,
+            // (no key for an area made before origins were recorded)
+            ...(this.origin && { origin: this.origin }),
             underlay: this.underlay,
             band: this.band?.toJSON(this) ?? null,
             // (no keys at all for an area that never had a curve, so its file is as before)
@@ -999,6 +1004,7 @@ export class Area {
         }
         if (o.module) area.module = o.module;
         if (typeof o.created === 'string' && o.created) area.created = o.created;
+        if (o.origin && typeof o.origin === 'object' && typeof o.origin.kind === 'string') area.origin = o.origin;
         if (Array.isArray(o.things)) area.things = o.things;
         area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
         if (validCurves(o.curves, area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND))) area.curves = o.curves;

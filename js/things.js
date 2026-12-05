@@ -155,19 +155,24 @@ export class ThingsTool {
         return this.meta ?? { kinds: [], template: {} };
     }
 
-    /** The waypoints and doors the other areas of this area's module have. */
+    /** The waypoints and doors of the builder's areas (`allLinks`, for Go to linked area: arealinks.js), and of those in this
+     *  area's module (`moduleLinks`, what its doors and transitions are offered to lead to). */
     async loadLinks() {
         const a = this.area();
         this.moduleLinks = [];
+        this.allLinks = [];
         if (!a) return;
         let list = [];
         try {
-            const r = await api(`/api/links?module=${encodeURIComponent(a.module || a.name)}`);
+            const r = await api('/api/links?all=1');
             if (r.ok) list = (await r.json()).links ?? [];
         } catch {
             /* none */
         }
-        if (this.area() === a) this.moduleLinks = list;
+        if (this.area() !== a) return;
+        this.allLinks = list;
+        this.moduleLinks = list.filter(l => l.module === (a.module || a.name));
+        if (this.active) this.renderProps();
     }
 
     /** An imported area's own objects (the server reads them from the kept original). */
@@ -181,6 +186,8 @@ export class ThingsTool {
         this.redrawing = null;
         this.drag = null;
         if (!a) return;
+        // (this area's links, not the last one's: what its doors lead to is offered and gone to from them)
+        if (this.active) this.loadLinks();
         const name = a.name;
         let list = [];
         try {
@@ -901,11 +908,12 @@ export class ThingsTool {
         this.lockReadOnly();
     }
 
-    /** A read-only session (someone else's workspace) can look but not change: the tool's controls are turned off. */
+    /** A read-only session (someone else's workspace) can look but not change: the tool's controls are turned off (not Go to
+     *  linked area, which only opens another area, as Open does). */
     lockReadOnly() {
         if (!this.ctx.readOnly?.()) return;
         for (const el of document.querySelectorAll(
-            '#thingProps input, #thingProps select, #thingProps textarea, #thingProps button, #thingOrigs button, #thingMake button, #thingFinish, #thingDelete',
+            '#thingProps input, #thingProps select, #thingProps textarea, #thingProps button:not(.goto), #thingOrigs button, #thingMake button, #thingFinish, #thingDelete',
         ))
             el.disabled = true;
     }

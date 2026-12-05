@@ -89,7 +89,8 @@ import {
     deleteListed,
 } from './save.js';
 import { guest } from './guest.js';
-import { emptyText } from './openlist.js';
+import { emptyText, originText } from './openlist.js';
+import { goRefusal, isTarget } from './arealinks.js';
 import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
 import { canvasShown, initCanvas } from './canvasui.js';
 import { initPieces, piecesShown } from './piecesui.js';
@@ -138,7 +139,7 @@ let brushSettings = null;
 // Edits wait while a live session can't take them (share.js): disconnected, or loading the area. Editing
 // someone's area by invite, nothing changes it outside its live session.
 const locked = () => readOnly || !!share?.blocked() || (!!guest.owner && share?.status === 'off');
-const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: locked, view };
+const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: locked, view, goTo: goToArea };
 
 for (const [id, t] of Object.entries(TOOLS)) {
     const b = document.createElement('button');
@@ -240,6 +241,7 @@ const thingsTool = new ThingsTool({
     readOnly: locked,
     saveSoon: () => saveSoon(),
     say,
+    goTo: goToArea,
 });
 selectTool('raise');
 
@@ -529,9 +531,10 @@ $('btnOpen').onclick = async () => {
         const b = document.createElement('button');
         b.type = 'button';
         const kind = a.kind === 'underground' ? ' cave' : a.kind === 'interior' ? ' interior' : '';
+        const from = originText(a.origin);
         const what = a.local
             ? 'only in this browser'
-            : `${a.tiles}×${a.tilesY ?? a.tiles}${kind} · module ${a.module}${a.exported ? '' : ' · not exported yet'}`;
+            : `${a.tiles}×${a.tilesY ?? a.tiles}${kind} · module ${a.module}${from ? ` · ${from}` : ''}${a.exported ? '' : ' · not exported yet'}`;
         b.append(
             el('span', {}, el('b', { textContent: a.name }), !guest.owner && a.name === area.name && ' (open)'),
             el('small', { textContent: what }),
@@ -618,6 +621,43 @@ async function openArea(a, settle = true) {
         joinIfLive(opened);
     } catch (err) {
         showError(`Couldn't open ${a.name}: ${err.message}`, 'Open failed');
+    }
+}
+
+/** Go to linked area (arealinks.js): opens `target` ({ area, created }, a door's or transition's destination) once nothing of
+ *  the area open can be lost, and keeps it only if it is the area offered, not another made under its name since. */
+async function goToArea(target) {
+    const live = share?.has(area) ? { status: share.status, pending: share.pending.length } : null;
+    const failed = () => !readOnly && !!$('statusMsg').dataset.saveFailed;
+    const why = saving =>
+        goRefusal({
+            owner: guest.owner,
+            live,
+            stroke: !!currentStroke(),
+            unsaved: saving && !readOnly && unsaved(area),
+            saveFailed: failed(),
+        });
+    // (a save waiting for its moment goes now; only one still unanswered after that keeps the area here)
+    if (why(false)) return say(why(false));
+    const from = area;
+    await flushSave();
+    if (area !== from) return;
+    if (why(true)) return say(why(true));
+    const mine = ++opening;
+    try {
+        const opened = await loadArea(target.area);
+        if (mine !== opening || area !== from) return;
+        if (!isTarget(opened, target))
+            return showError(
+                `${target.area} was replaced by another area of that name since this list was made: it wasn't opened.`,
+                'Not opened',
+            );
+        setArea(opened);
+        noteOpen(area.name);
+        say(`Opened ${area.name} (module ${area.module}), where ${from.name}'s link leads.`);
+        joinIfLive(opened);
+    } catch (err) {
+        showError(`Couldn't open ${target.area}: ${err.message}`, 'Open failed');
     }
 }
 
