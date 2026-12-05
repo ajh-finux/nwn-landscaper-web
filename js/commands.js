@@ -41,7 +41,7 @@ import { checkForest, drawForest, removeForest, forestsOwning, followTrees } fro
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
-import { pointsOnBase, firmUnder, groundOf, followGround } from './footing.js';
+import { pointsOnBase, firmUnder, groundOf, followGround, standing, followFrom } from './footing.js';
 import { carryChange, revert } from './revert.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
@@ -50,6 +50,9 @@ const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
 const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chasm']);
 /** What a `set` may change: the fields undo brings back, and the underlay (which undo leaves alone, as before). */
 const SETTABLE = new Set([...UNDO_FIELDS, 'underlay']);
+/** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
+ *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
+const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'heights']);
 /** The commands that leave the roads' ground to the roads (roads.js watchCurves): theirs, and those that put a state back. */
 const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'undo', 'redo', 'revert', 'set']);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
@@ -93,7 +96,8 @@ export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
         if (cmd.type !== 'set') throw new Error('only a set can wait for its undo step');
         run.before = area.snapshot();
     } else if (takesStep(cmd)) area.beginStroke();
-    run.result = watched(area, run.cmd, () => h.apply(area, run.cmd, run.state, env));
+    const apply = () => h.apply(area, run.cmd, run.state, env);
+    run.result = watched(area, run.cmd, MOVES_GROUND.has(cmd.type) ? () => grounded(area, apply) : apply);
     return run;
 }
 
@@ -221,6 +225,13 @@ function strokeState(area, cmd, state) {
 /** Applies stroke `cmd`'s points from `from` on, with the stroke's `state` (strokeState's). Returns what they changed: `rect`,
  *  `band`, the objects `added` and `removed` (scatter), and `changed` (light, ambience). */
 export function applyStrokePoints(area, cmd, from, state) {
+    // (the objects standing on the ground a brush moves move with it, point by point, so they never sink in the view)
+    if (MOVE_GROUND.has(cmd.tool)) return grounded(area, () => stampPoints(area, cmd, from, state), state);
+    return stampPoints(area, cmd, from, state);
+}
+
+/** applyStrokePoints without the objects following the ground. */
+function stampPoints(area, cmd, from, state) {
     const out = { rect: null, band: false, added: [], removed: [], changed: false };
     for (let n = from; n < cmd.points.length; n++) {
         const p = cmd.points[n],
@@ -266,6 +277,22 @@ export function applyStrokePoints(area, cmd, from, state) {
         releaseCurves(area, box, covers);
     }
     return out;
+}
+
+/** Runs `f`, a part of an edit that moves the ground, and moves the objects standing on it with it (footing.js followFrom), a
+ *  forest's trees staying its own. `run`: a stroke's state, which keeps where they stood when it began. Returns what `f`
+ *  returned, with `objects` the objects moved, when any. */
+function grounded(area, f, run = {}) {
+    if (!run.standing) {
+        if (!area.objects.length) return f();
+        run.standing = standing(area);
+        run.owning = forestsOwning(area);
+    }
+    const out = f();
+    const objects = followFrom(area, run.standing);
+    if (!objects.length) return out;
+    followTrees(area, run.owning, objects);
+    return { ...out, objects };
 }
 
 /** Stamps the band beyond the area's edge with the stroke's brush at point `p`, as the area was stamped. Whether it changed. */
@@ -364,7 +391,18 @@ const HANDLERS = {
             strokeState(area, cmd, state);
             return applyStrokePoints(area, cmd, 0, state);
         },
-        end: (area, cmd) => ({ wet: MOVE_GROUND.has(cmd.tool) ? reflood(area) : null }),
+        end(area, cmd, state) {
+            if (!MOVE_GROUND.has(cmd.tool)) return { wet: null };
+            // (the band's heights to the centimetre, as the end's asSaved rounds them, before its objects follow them a last time)
+            return grounded(
+                area,
+                () => {
+                    area.band?.asSaved(area);
+                    return { wet: reflood(area) };
+                },
+                state,
+            );
+        },
     },
     /** `{ points: [{ x, y }, ...], fade, texture | mix, strength? }`: Paint's Fill a shape (shapefill.js), the ground inside the
      *  outline `points` (area metres, closed back to the first) painted `texture`, fading in over `fade` metres inside the

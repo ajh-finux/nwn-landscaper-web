@@ -287,7 +287,8 @@ export const TOOLS = {
             'A brush stroke along `points`, as the editor’s brushes make one. raise and lower move the ground under the brush’s ' +
             'middle by 0.4 × strength m a point, less towards its rim (so a 6 m hill is 15 points on one spot at strength 1, or ' +
             '`repeat`); smooth evens it out; flatten pulls it to `flatten_to` m; paint lays `texture` (`softness` 0 hard to 1 soft ' +
-            'edge); dig cuts a floor at `flatten_to` painted `texture`; chasm drops the ground away (`fill` true fills it in).',
+            'edge); dig cuts a floor at `flatten_to` painted `texture`; chasm drops the ground away (`fill` true fills it in). ' +
+            'Objects standing on the ground it moves move up or down with it.',
         input: {
             tool: z.enum(['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig', 'chasm']),
             points: z.array(point).min(1).max(LIMITS.points),

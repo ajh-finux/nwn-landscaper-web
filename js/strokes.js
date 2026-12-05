@@ -153,7 +153,9 @@ export const endStroke = () => {
     if (!stroke) return;
     const a = ctx.area();
     // (a brush's end floods the water again where it moved the ground)
-    let wet = stroke.live?.end()?.wet ?? null;
+    const ended = stroke.live?.end();
+    let wet = ended?.wet ?? null;
+    if (ended?.objects) ctx.view.syncObjects();
     if (stroke.ramp) {
         const r = edit(a, {
             type: 'ramp',
@@ -165,6 +167,7 @@ export const endStroke = () => {
             carve: $('rampCarve').checked,
         });
         if (r.rect) ctx.view.markDirty(r.rect);
+        if (r.objects) ctx.view.syncObjects();
         wet = r.wet;
         ctx.view.setRampPreview(null);
         say(
@@ -188,6 +191,7 @@ export const endStroke = () => {
         } else {
             ctx.view.markDirty(r.rect);
             ctx.view.syncPalette();
+            if (r.objects) ctx.view.syncObjects();
             wet = r.wet;
             say(
                 `A descent of ${r.plan.floors} floors, down to ${r.plan.bottom.toFixed(1)} m.` +
@@ -198,6 +202,7 @@ export const endStroke = () => {
     if (stroke.room) {
         const r = edit(a, { type: 'room', from: spot(stroke.room.from), to: spot(stroke.room.to), texture: stroke.room.texture });
         ctx.view.markDirty(r.rect);
+        if (r.objects) ctx.view.syncObjects();
         wet = r.wet;
         ctx.view.setRoomOutline(null);
         ctx.view.syncPalette();
@@ -263,6 +268,7 @@ export function initStrokes(c) {
         if (!a || ctx.readOnly() || currentStroke()) return;
         const r = edit(a, { type: 'chasmEdge', width: +ctx.sizeIn.value });
         ctx.view.markDirty(r.rect);
+        if (r.objects) ctx.view.syncObjects();
         ctx.view.updateShade();
         if (a.water.length) showWater(r.wet);
         saveSoon();
@@ -649,6 +655,8 @@ export function initStrokes(c) {
             else if (r) {
                 ctx.view.markDirty(r.rect, stroke.tool !== 'paint');
                 if (r.band) ctx.view.markBand();
+                // (the objects standing on the ground it moved, moved with it)
+                if (r.objects) ctx.view.syncObjects();
             }
             dbg.stamps++;
             if (dbg.stamps % 10 === 0) showDebug();

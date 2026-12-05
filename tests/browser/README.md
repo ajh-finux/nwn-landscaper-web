@@ -77,6 +77,14 @@ NWN_HOME=<user folder> LANDSCAPER_HAKS=<haks> node tests/browser/place-chips.js 
 tapestry or banner of a tree and every placeable named a tree. The haks give it the paintings to pass over; without them it
 checks the game's own placeables.
 
+```sh
+node tests/browser/objects-follow-ground.js   # follow-*.png in tests/browser/out/
+```
+
+`objects-follow-ground.js` scatters trees and puts down a placeable, raises and lowers the ground under them, takes the lowering
+back with Ctrl+Z and reloads the page, checking each time that every object stands on the ground. It prints the saved area's
+file, kept for `landscaper export`.
+
 ## Use
 
 Copy `draw-example.js` and change the middle. The shape of a script:

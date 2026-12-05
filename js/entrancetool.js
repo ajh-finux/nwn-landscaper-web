@@ -137,6 +137,7 @@ export function entranceDown(e, p) {
     ent.rock = rockFor(ctx.library.byId.get(ground)?.category, ground, id => ctx.library.byId.has(id));
     const r = edit(a, { type: 'entranceAdd', entrance: ent });
     ctx.view.markDirty(r.rect);
+    if (r.objects) ctx.view.syncObjects();
     ctx.view.syncPalette();
     if (a.water.length) showWater(r.wet);
     ctx.view.updateEntrances();

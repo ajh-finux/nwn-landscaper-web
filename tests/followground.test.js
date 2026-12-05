@@ -3,7 +3,7 @@
 
 // Objects follow the ground a Draw curve changes (commands.js stacked, footing.js followGround): a cliff, a levelled road or a
 // stream drawn, reshaped or removed under an object standing on the ground moves it up or down with it, one above the ground
-// stays; a forest's trees stay its own; undo and redo put them back. And messages name the curve by its kind.
+// keeping its gap; a forest's trees stay its own; undo and redo put them back. And messages name the curve by its kind.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,6 +36,7 @@ const put = (a, id, x, y, z) => {
     });
 };
 const zOf = (a, id) => a.objects.find(o => o.id === id).z;
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) <= 1.5e-3, `${msg}: ${a} against ${b}`);
 /** A cliff along y = `y`, west to east, raising its north `width` metres by `height`, sheer and smooth. */
 const cliff = (y, more = {}) => ({
     type: 'curve',
@@ -55,16 +56,19 @@ const cliff = (y, more = {}) => ({
 test('a cliff raised under an object standing on the ground lifts it; reshaped away or removed, it comes back down; undo too', () => {
     const a = fresh();
     put(a, 1, 20, 24, 5);
-    put(a, 2, 22, 24, 12); // (hung 7 m above the ground: not standing on it)
+    put(a, 2, 22, 24, 12); // (hung 7 m above the ground)
     put(a, 3, 20, 10, 5);
-    const was = state(a);
+    const was = state(a),
+        g2 = a.groundAt(22, 24);
     const r = applyCommand(a, cliff(20));
+    const d2 = a.groundAt(22, 24) - g2;
     assert.equal(zOf(a, 1), 8, 'lifted with the ground');
-    assert.equal(zOf(a, 2), 12, 'above the ground: stays');
+    assert.ok(d2 > 0, `the ground rose under the hung one: ${d2}`);
+    near(zOf(a, 2), 12 + d2, 'above the ground: keeps its gap');
     assert.equal(zOf(a, 3), 5, 'off the cliff: stays');
     assert.deepEqual(
         r.objects.map(o => o.id),
-        [1],
+        [1, 2],
     );
     const raised = state(a);
     applyCommand(a, { type: 'undo' });
