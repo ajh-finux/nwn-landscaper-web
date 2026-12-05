@@ -216,6 +216,7 @@ async function handle(url, opts = {}) {
     if (u.pathname === '/api/areas')
         return answer({ areas: [...engine.areas.keys()].map(n => ({ name: n, tiles: 3, module: n, saved: engine.saved.get(n) })) });
     if (u.pathname === '/api/area' && method === 'DELETE') {
+        if (engine.live.has(name)) return answer({ error: `${name} is being edited live`, live: true }, 409);
         if (!engine.areas.has(name)) return answer({ error: `there is no area called ${name}` }, 404);
         if (u.searchParams.get('base') !== engine.version(name))
             return answer(

@@ -510,41 +510,42 @@ export async function deleteArea(a) {
     if (lastOpen() === a.name) store.remove(currentKey());
 }
 
-/** Delete area: asks, naming the area open, deletes it (deleteArea), then opens the newest other area, or a blank one when
- *  there is none. */
-async function deleteOpenArea() {
-    const a = ctx.area();
-    if (ctx.readOnly() || !a) return;
+/** Asks whether to delete area `name`, as Delete area and Open's Delete both do: true when the builder agrees. */
+async function askDelete(name) {
     // (In the browser page the data folder is the browser's own storage, out of reach: nothing there brings it back.)
     const text = web.on
-        ? `${a.name} leaves this browser's storage, and its name is free again. Nothing on this page can bring it back: to keep it, cancel and use File, Download area first.`
-        : `${a.name} leaves your areas, with its export, and its name is free again. ${
+        ? `${name} leaves this browser's storage, and its name is free again. Nothing on this page can bring it back: to keep it, cancel and use File, Download area first.`
+        : `${name} leaves your areas, with its export, and its name is free again. ${
               ctx.me().team
                   ? 'The server keeps its last copy, which an admin can bring back.'
                   : "Its last copy is kept in the Landscaper's data folder (deleted/), from where you can bring it back."
           }\n\nThe module it was exported into, and its hak, stay as they are.`;
-    const yes = await ask({
-        title: `Delete ${a.name}?`,
-        text,
-        ok: `Delete ${a.name}`,
-        danger: true,
-    });
-    if (yes !== true) return;
+    return (await ask({ title: `Delete ${name}?`, text, ok: `Delete ${name}`, danger: true })) === true;
+}
+
+/** The status line for a delete of area `name` the engine refused with `err` (deleteArea). */
+const notDeleted = (name, err) =>
+    err.moved
+        ? `${name} wasn't deleted: another tab or computer saved it after this tab opened it. Open it again to see that copy first.`
+        : `Couldn't delete ${name}: ${err.message}`;
+
+/** Delete area: asks, naming the area open, deletes it (deleteArea), then opens the newest other area, or a blank one when
+ *  there is none. Resolves true once deleted. */
+async function deleteOpenArea() {
+    const a = ctx.area();
+    if (ctx.readOnly() || !a) return false;
+    if (!(await askDelete(a.name))) return false;
     say(`Deleting ${a.name}…`);
     try {
         await deleteArea(a);
     } catch (err) {
-        say(
-            err.moved
-                ? `${a.name} wasn't deleted: another tab or computer saved it after this tab opened it. Open it again to see that copy first.`
-                : `Couldn't delete ${a.name}: ${err.message}`,
-        );
-        return;
+        say(notDeleted(a.name, err));
+        return false;
     }
     // (another area opened meanwhile stays open)
     if (ctx.area() !== a) {
         say(`Deleted ${a.name}.`);
-        return;
+        return true;
     }
     let next = null;
     try {
@@ -555,7 +556,42 @@ async function deleteOpenArea() {
     }
     if (next) await ctx.open(next.name);
     else ctx.blank();
-    say(`Deleted ${a.name}${next ? `; opened ${next.name}` : ''}.`);
+    say(`Deleted ${a.name}${next ? `; opened ${next.name} in its place` : ''}.`);
+    return true;
+}
+
+/**
+ * Open's Delete on the row of area `row` (an entry of Open's list: its `name`, and `local` when it lives only in this browser).
+ * The area open goes as Delete area does it. Another one is asked about the same way and deleted with the version the engine
+ * has now (read as opening it does), and the area open stays; one only in this browser loses its copy here, and the engine
+ * isn't asked. Resolves true once deleted.
+ */
+export async function deleteListed(row) {
+    if (ctx.readOnly()) return false;
+    const { name } = row;
+    if (ctx.area()?.name === name) return deleteOpenArea();
+    if (!(await askDelete(name))) return false;
+    say(`Deleting ${name}…`);
+    try {
+        if (row.local) {
+            dropCopy(name);
+            engineVersion.delete(name);
+            if (lastOpen() === name) store.remove(currentKey());
+        } else {
+            // (after the saves before it: its version is the one the delete must name)
+            await flushSave();
+            const res = await inTurn(() => api(`/api/area?name=${encodeURIComponent(name)}`));
+            if (!res.ok && res.status !== 404) throw new Error(await failure(res));
+            const version = res.ok && res.headers.get('X-Landscaper-Version');
+            if (version) engineVersion.set(name, version);
+            await deleteArea({ name });
+        }
+    } catch (err) {
+        say(notDeleted(name, err));
+        return false;
+    }
+    say(`Deleted ${name}.`);
+    return true;
 }
 
 /** Sets up the Save a version and Delete area buttons, and keeping a waiting autosave when the page goes away. */
