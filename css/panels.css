@@ -374,18 +374,42 @@ input[type="color"] {
 /* (the Draw tool shows Paint's panel without its Brush and Fill a shape, and a new road without Keep its texture) */
 #paintModes[hidden],
 #drawOwnRow[hidden],
-#drawFadeRow[hidden],
-#drawLevelRow[hidden],
-#drawFordRow[hidden],
-#drawStreamRow[hidden],
+#drawFields [hidden],
 #drawSectionRow[hidden],
 #drawSectionFields[hidden],
 #drawSecDepthRow[hidden],
-#drawSecBankRow[hidden],
-#drawSideRow[hidden],
-#drawCliffRow[hidden],
-#drawForestRow[hidden] {
+#drawSecBankRow[hidden] {
     display: none;
+}
+/* (one line per kind; the fields under it in one grid, with the same order in every kind) */
+/* (its children's margins inside it, so its measured height is all it takes) */
+#drawFields {
+    display: flow-root;
+}
+#drawBox {
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #000;
+}
+#drawFields .draw-note {
+    margin: 0 0 8px;
+}
+#drawFields .numgrid,
+#drawSectionFields {
+    margin: 0 0 4px;
+}
+.numgrid label > span {
+    white-space: nowrap;
+}
+.numgrid select:not([multiple]):not([size]) {
+    width: 100%;
+    padding: 5px 6px;
+    font: inherit;
+    font-size: 14px;
+}
+.numgrid input:disabled,
+.numgrid select:disabled {
+    opacity: 0.5;
 }
 /* (a stream that paints nothing: Draw shows its box alone) */
 #palette.draw-stream > :not(h3, #drawBox) {
