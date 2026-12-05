@@ -137,9 +137,34 @@ export async function startEngine(opts = {}) {
     return { url, data: join(data, 'landscaper'), base, log, pid: child.pid, stop };
 }
 
-/** An X display nobody uses, for Xvfb. */
-function freeDisplay() {
-    for (let n = 90; n < 200; n++) if (!existsSync(`/tmp/.X${n}-lock`) && !existsSync(`/tmp/.X11-unix/X${n}`)) return n;
+/** Whether process `pid` is running (one of another user's counts: signalling it is refused, not missing). */
+function running(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        return err.code === 'EPERM';
+    }
+}
+
+/** An X display nobody uses, for Xvfb. A lock whose server is gone (killed with the run that started it) is cleared and its
+ *  display taken: left, such locks filled every display on a shared machine and the runs fell back to slow software GL. */
+export function freeDisplay(dir = '/tmp') {
+    for (let n = 90; n < 200; n++) {
+        const lock = `${dir}/.X${n}-lock`,
+            socket = `${dir}/.X11-unix/X${n}`;
+        if (existsSync(lock)) {
+            const pid = Number.parseInt(readFileSync(lock, 'utf8').trim(), 10);
+            if (!(pid > 0) || running(pid)) continue;
+            try {
+                rmSync(lock, { force: true });
+                rmSync(socket, { force: true });
+            } catch {
+                continue; // (another user's, in a sticky /tmp)
+            }
+        } else if (existsSync(socket)) continue;
+        if (!existsSync(lock) && !existsSync(socket)) return n;
+    }
     throw new Error('no free X display between :90 and :199');
 }
 
