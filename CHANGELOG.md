@@ -5,6 +5,41 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.12.0
+
+- **Open says where each area came from; Go to linked area.** Each row of Open says how the area was made, as recorded:
+  imported from the module or your own file, made new, a copy of a showcase area, opened from an area file or cut from a canvas.
+  A door, transition or cave entrance that leads to a door or waypoint in another of your areas (the same tag exactly) gets **Go
+  to linked area**: it saves the area open first, waits while a live session still has your edits on their way, and opens the
+  area only if it is still the one offered. From ajh-finux's fork.
+- The brush ring under the pointer no longer disappears after the camera moves away from where it was first drawn. The view
+  kept the ring's first place as the place to draw it from, so the ring was hidden anywhere that place was off screen
+  (plenarius/nwn-landscaper#247).
+- A brush stroke ends when its button comes up anywhere on the page. A right-click in the middle of a stroke, then letting go
+  over a panel, left the stroke running: it went on painting or sculpting wherever the pointer went, with no button held.
+- **Help > Keyboard shortcuts…** (or F1) lists every shortcut, and you can give each one other keys: type them in its box
+  (`Ctrl+Shift+Z`, `G`, `Left`, `F2`), or leave it empty for none. A key another shortcut already uses where both work is
+  refused with a line naming that shortcut; so are the fixed keys (F1, F5, Ctrl+S, Enter, Escape) and the browser's own
+  (Ctrl+W, Ctrl+T, Ctrl+C...). **Defaults** puts every key back. Your keys are yours: kept in this browser, one set for the
+  local editor and one per person on a team server. The tool buttons, menus and status line name the keys you chose. The
+  fixed keys and the mouse are listed under the shortcuts. From ajh-finux's fork.
+- **Area > Clear the original tiles…:** on an imported outdoor area, the original tileset's ground painted over with a grass
+  texture you pick, the objects cut from its tiles taken out, or both. A preview counts what changes and lists each object that
+  goes or stays; Apply is one undo step, in a live session too. Your paint, roads, streams, heights, water, doors, things and
+  objects stay, and a road over the old ground keeps grass under it. **Show > Original ground only**, **Imported ground
+  picture** and **Imported tile objects** show an import's picture over your paint, plain green in its place, or the area without
+  its tiles' objects, in the view only. From ajh-finux's fork.
+- **Raise, Lower, Smooth, Flatten, Dig and Chasm:** trees, rocks and placeables standing on the ground a brush moves now move up or
+  down with it as you brush, instead of ending up buried or floating; so do they under a ramp, a room, a descent, a cave entrance,
+  a chasm along the edge and an imported heightmap. One above the ground (on a bridge, hung on a wall) keeps its height above it,
+  under Draw's curves too, and Ctrl+Z puts them back. Areas saved before open as they were.
+  ([nwn-landscaper#257](https://github.com/plenarius/nwn-landscaper/issues/257))
+- **Place's quick buttons find what a thing is:** **tree** no longer lists paintings, tapestries, banners or a folding screen
+  that show trees, **boulder** no longer lists a statue of a man carrying one, and **rock**, **pillar**, **statue** and **ruin**
+  pass over a tree on a rock, a statue on a pillar or a shrine with a statue. A name that starts with a picture, banner or
+  statue names that thing, and words after "on" or "with" name what it stands on or carries. A typed search still matches any
+  word.
+
 ## 0.11.0
 
 - **Draw: a causeway's faces are the road's.** Where a levelled road stands on faces in a stream's bed, the faces take the
