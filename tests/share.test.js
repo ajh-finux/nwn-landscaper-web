@@ -13,6 +13,7 @@ import './browser.js';
 const { Area, toBase64 } = await import('../js/area.js');
 const { applyCommand, startCommand, extendStroke, endCommand, counters } = await import('../js/commands.js');
 const { Share, fingerprint, canonical } = await import('../js/share.js');
+const { planPurge } = await import('../js/legacy-purge.js');
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 const tick = () => new Promise(r => setImmediate(r));
@@ -193,7 +194,10 @@ const stroke = (tool, x, y, more = {}) => ({
 });
 
 async function session(...names) {
-    const start = Area.create('cc', 4, 'flat', 5);
+    return sessionOf(Area.create('cc', 4, 'flat', 5), ...names);
+}
+
+async function sessionOf(start, ...names) {
     const engine = new Engine(start);
     const eds = names.map(n => editor(engine, n));
     for (const c of eds) await c.share.start(c.name);
@@ -813,4 +817,46 @@ test("someone else's command is applied in an editor that draws nothing (no refr
     edit(ann, stroke('raise', 8, 8));
     await converge(engine, eds);
     await stopAll([ann, bob]);
+});
+
+test("a legacy tile purge in a live session keeps someone else's paint made meanwhile, and its undo is its own", async () => {
+    const start = Area.create('imp', 2, 'flat', 5);
+    start.palette = ['@import:imp'];
+    start.materials.fill(0);
+    start.objects = ['0000', '0100'].map((key, n) => ({
+        id: n + 1,
+        model: `@import:imp:${key}`,
+        x: 4 + n,
+        y: 4,
+        z: 5,
+        bearing: 0,
+        scale: 1,
+        solid: true,
+        baked: true,
+    }));
+    start.nextObjectId = 3;
+    const { engine, eds } = await sessionOf(start, 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    const plan = planPurge(
+        ann.area,
+        { name: 'imp', available: true, kind: 'surface', tiles: 2, tilesY: 2, keys: ['0000', '0100'] },
+        {
+            grass: 'grass1',
+            scenery: true,
+        },
+    );
+    // Bob paints before Ann's purge reaches the engine: his paint is applied first, and the purge leaves it.
+    edit(bob, stroke('paint', 9, 10, { texture: 'dirt', softness: 0 }));
+    edit(ann, plan.command);
+    await converge(engine, eds);
+    const dirt = ann.area.palette.indexOf('dirt'),
+        grass = ann.area.palette.indexOf('grass1');
+    assert.ok(ann.area.materials.includes(dirt) && ann.area.materials.includes(grass) && !ann.area.materials.includes(0));
+    assert.equal(ann.area.objects.length, 0);
+    // Ann's undo takes back her purge alone: the picture and the objects back, Bob's paint kept.
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    assert.ok(ann.area.materials.includes(dirt) && ann.area.materials.includes(0) && !ann.area.materials.includes(grass));
+    assert.equal(bob.area.objects.length, 2);
+    await stopAll(eds);
 });

@@ -156,6 +156,9 @@ ${triplanarGlsl('vNormalArea', 'vArea', 'vUp')}
             }
         }
         vec4 imported = texture2D(uImport, folded / uSize);
+        vec4 original = imported;
+        // (Show > Imported ground picture unticked: plain green in its place)
+        if (uImportMode == 1) imported = vec4(0.31, 0.48, 0.20, 1.0);
         // (metres a pixel: worked out here, where every pixel of the ground takes the same branch)
         float softPx = length(fwidth(vArea));
         vec4 splat;
@@ -177,6 +180,8 @@ ${triplanarGlsl('vNormalArea', 'vArea', 'vUp')}
             #define SPLAT(l) ((l) == uImportLayer ? imported : TRIPLANAR(l))
             SOFT_SPLAT(vArea, softPx, splat)
         }
+        // (Show > Original ground only: the picture over every paint)
+        if (uImportMode == 2 && uImportLayer >= 0.0) splat = original;
         diffuseColor.rgb *= splat.rgb;
     }`;
 
@@ -334,6 +339,8 @@ export class View {
             // An imported area's picture, and its palette index (-1: none).
             uImport: { value: null },
             uImportLayer: { value: -1 },
+            // 0: an import's ground picture as painted; 1: plain green in its place; 2: it alone, over every paint (view only).
+            uImportMode: { value: 0 },
             // The tiles' lights (updateLights): one texel a tile, and whether any is lit.
             uLights: { value: new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType) },
             uLightTiles: { value: new THREE.Vector2(1, 1) },
@@ -627,7 +634,7 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}`,
                 )
                 .replace('#include <color_fragment>', `#include <color_fragment>${SPLAT_FRAGMENT}${SHADE_FRAGMENT}`)
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
@@ -744,6 +751,7 @@ export class View {
     /** Puts a copy of object `o`'s model where it stands; a baked one casts a shadow, a placeable (object mode) none, as the
      *  engine bakes them. */
     place(inst, o) {
+        inst.visible = this.objectVisible(o);
         inst.position.set(o.x, o.z, this.area.sizeY - o.y);
         inst.rotation.y = o.bearing;
         inst.scale.setScalar(o.scale);
@@ -1466,6 +1474,7 @@ export class View {
         mesh.renderOrder = 1;
         mesh.userData.object = o;
         mesh.userData.decal = true;
+        mesh.visible = this.objectVisible(o);
         group.add(mesh);
     }
 
@@ -1989,7 +1998,11 @@ export class View {
     pickObject(clientX, clientY) {
         if (!this.objectGroup?.visible) return null;
         this.aim(clientX, clientY);
-        const hit = this.raycaster.intersectObject(this.objectGroup, true)[0];
+        // (a hidden object can't be picked: three.js casts through visibility)
+        const hit = this.raycaster.intersectObjects(
+            this.objectGroup.children.filter(c => c.visible),
+            true,
+        )[0];
         let n = hit?.object;
         while (n && !n.userData.object) n = n.parent;
         return n?.userData.object ?? null;
@@ -2005,6 +2018,7 @@ export class View {
 
     /** The selection box round `inst`: one box, fitted again on each move of a drag (a new one each move kept its material). */
     showSelection(inst) {
+        if (!inst.visible) return;
         if (!this.selectionBox) {
             this.selectionBox = new THREE.BoxHelper(inst);
             this.scene.add(this.selectionBox);
@@ -2722,6 +2736,27 @@ export class View {
         }
         this.markers.visible = this.showMarkers !== false;
         this.scene.add(this.markers);
+    }
+
+    /** An imported area's ground picture in the view only: `only`, it alone over every paint; `shown` false, plain green in its
+     *  place (`only` wins). Each keeps its own setting. */
+    setImportGround({ only = this.importOnly ?? false, shown = this.importShown ?? true } = {}) {
+        this.importOnly = only;
+        this.importShown = shown;
+        this.uniforms.uImportMode.value = only ? 2 : shown ? 0 : 1;
+    }
+
+    /** Shows or hides the objects cut from an imported area's tiles, with their ground patches, in the view only. */
+    setLegacyTiles(on) {
+        this.showLegacyTiles = on;
+        for (const c of this.objectGroup?.children ?? []) c.visible = this.objectVisible(c.userData.object);
+        if (this.selectionBox && this.selected && !this.objectVisible(this.selected)) this.selectionBox.visible = false;
+        this.updateObjectShadows();
+    }
+
+    /** Whether object `o` shows (Show > Imported tile objects). */
+    objectVisible(o) {
+        return this.showLegacyTiles !== false || !o?.model?.startsWith('@import:');
     }
 
     /** Shows or hides the placed objects (Place and Scatter) with their ground patches and shadows: in the view only. */

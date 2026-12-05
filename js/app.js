@@ -59,6 +59,8 @@ import { initNewArea } from './newarea.js';
 import { initShowcase } from './showcase.js';
 import { unlistedOf, unlistedRows } from './unlisted.js';
 import { initHeightmap } from './heightmap.js';
+import { initLegacyPurge } from './legacy-purge-ui.js';
+import { purgeRefusal } from './legacy-purge.js';
 import { initUnderlay, underlayAreaChanged, underlayEscape, toggleUnderlay, showUnderlay, hideUnderlay } from './underlay.js';
 import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables, models } from './place.js';
 import { initScatter, showScatterables } from './scatter.js';
@@ -698,6 +700,13 @@ initLightTool({ ...editor, night: skyShowsNight, saveSoon: () => saveSoon(), say
         }
         setScenery(on);
     };
+    // An imported area's ground picture and tile objects, shown or hidden in the view only (ported from ajh-finux's fork).
+    $('showOriginalGround').onchange = () => view.setImportGround({ only: $('showOriginalGround').checked });
+    $('showImportedBase').onchange = () => view.setImportGround({ shown: $('showImportedBase').checked });
+    $('showLegacyTiles').onchange = () => {
+        view.setLegacyTiles($('showLegacyTiles').checked);
+        if (view.selected && !view.objectVisible(view.selected)) selectObject(null);
+    };
     // Imported buildings: cut the roofs and upper floors away to see inside (the height is kept in this browser).
     const cutOn = $('showCut'),
         cutH = $('cutHeight'),
@@ -955,6 +964,7 @@ $('menuArea')
     .addEventListener('click', () => {
         $('btnCeiling').hidden = !area?.enclosed();
         $('btnHeightmap').hidden = !area || area.enclosed();
+        $('btnPurge').hidden = !!purgeRefusal(area);
     });
 $('btnCeiling').onclick = async () => {
     if (!area?.enclosed() || locked()) return;
@@ -997,6 +1007,18 @@ initHeightmap({
     changed: () => {
         area.lastChange = null;
         refreshAll();
+    },
+});
+
+// Clear the original tiles (legacy-purge-ui.js): ground and objects change, so all of it is redrawn and saved.
+initLegacyPurge({
+    area: () => area,
+    readOnly: locked,
+    catalog: () => library.catalog,
+    changed: () => {
+        area.lastChange = null;
+        refreshAll();
+        saveSoon();
     },
 });
 

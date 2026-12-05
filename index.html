@@ -81,6 +81,7 @@
                 <button type="button" class="menu-item" id="btnHaks" hidden title="Your module's haks: Place and Scatter offer their placeables, and exports bake them"><span>Module haks…</span></button>
                 <button type="button" class="menu-item" id="btnHeightmap" title="Replace this area's ground with a greyscale heightmap image"><span>Import heightmap…</span></button>
                 <button type="button" class="menu-item" id="btnUnderlay" title="A see-through picture laid flat over the ground to trace over: a battlemat or a map"><span>Underlay…</span></button>
+                <button type="button" class="menu-item" id="btnPurge" hidden title="An imported outdoor area: its tileset's ground painted over with grass, the objects cut from its tiles taken out"><span>Clear the original tiles…</span></button>
             </div>
         </div>
         <div class="mode-switch" id="modeSwitch" hidden role="group" aria-label="Canvas mode">
@@ -114,6 +115,9 @@
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="door"><span class="dot"></span><span>Doors</span></label>
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="placeable"><span class="dot"></span><span>Placeables</span></label>
                 <hr class="menu-sep">
+                <label class="menu-item" data-stay title="An imported area: its original ground picture everywhere, over your paint, in the view only"><input type="checkbox" id="showOriginalGround"><span>Original ground only</span></label>
+                <label class="menu-item" data-stay title="An imported area: its ground picture, or plain green in its place, in the view only"><input type="checkbox" id="showImportedBase" checked><span>Imported ground picture</span></label>
+                <label class="menu-item" data-stay title="An imported area: the objects cut from its tiles, with their ground patches, in the view only"><input type="checkbox" id="showLegacyTiles" checked><span>Imported tile objects</span></label>
                 <label class="menu-item" data-stay title="For an imported building: hide what is above this height, to look inside"><input type="checkbox" id="showCut"><span>Cut away roofs and upper floors</span></label>
                 <div class="menu-item" data-stay id="cutRow"><label for="cutHeight">Cut at</label><input type="range" id="cutHeight" min="1" max="8" step="0.25" value="3"><output id="cutOut">3 m</output></div>
                 <hr class="menu-sep">
@@ -875,6 +879,23 @@
             <p id="problemError" class="note err" hidden></p>
             <p id="problemSent" class="note good" hidden></p>
             <div class="dialog-buttons"><button type="button" id="problemSend">Send</button><button type="submit" value="cancel" id="problemCancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="purgeDialog" aria-labelledby="purgeTitle">
+        <form method="dialog">
+            <h2 id="purgeTitle">Clear the original tiles</h2>
+            <p class="note">For an imported outdoor area. Your paint, roads, streams, heights, water, doors, things and objects stay.</p>
+            <label class="check"><input type="checkbox" id="purgeGround" checked> Paint the original ground over with</label>
+            <select id="purgeGrass" aria-label="Grass texture"></select>
+            <label class="check"><input type="checkbox" id="purgeScenery" checked> Take out the objects cut from the tiles <small>(trees, rocks, walls and their ground patches)</small></label>
+            <div id="purgeReport" class="purge-report"></div>
+            <p id="purgeNote" class="note"></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" formnovalidate>Cancel</button>
+                <button type="button" id="purgePreview">Preview</button>
+                <button type="button" id="purgeApply" class="primary" disabled>Apply</button>
+            </div>
         </form>
     </dialog>
 
