@@ -11,7 +11,7 @@ import './browser.js';
 
 const { Area, WET_DEPTH } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { bedDepth, STREAM_SAMPLES_MAX } = await import('../js/streams.js');
+const { bedDepth, cutStream, STREAM_SAMPLES_MAX } = await import('../js/streams.js');
 
 const S = 0.625;
 /** A 4-tile area sloping down to the east, 10 m at x = 0, 0.1 m lower each metre; `f(x, y)` instead when given. */
@@ -648,4 +648,32 @@ test("a wet stream's banks slope from its water up to the ground, owned and give
     assert.equal(h(d, 12, 20 + r + S), was[k(d, 12, 20 + r + S)]);
     applyCommand(d, { type: 'curveRemove', id: 1 });
     assert.deepEqual(Array.from(d.heights), Array.from(was));
+});
+
+test("a dry stream across a hillside eases its uphill bank: it leaves no walkable ground unwalkable; one saved before doesn't", () => {
+    // (0.9 m a metre up to the north: walkable, but the bed's own 45 degrees at its bank added to it is not)
+    const blocked = a => {
+        let n = 0;
+        for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) if (!a.walkable(i, j)) n++;
+        return n;
+    };
+    const hill = () => slope((_x, y) => 5 + 0.9 * y);
+    assert.equal(blocked(hill()), 0);
+    const a = hill(),
+        was = a.heights.slice();
+    applyCommand(a, across({ width: 4 }));
+    assert.equal(a.curves[0].walk, true, 'a stream drawn now eases its banks');
+    assert.equal(blocked(a), 0);
+    assert.ok(was[k(a, 20, 20)] - h(a, 20, 20) > 0.5, `still a bed at its line (${was[k(a, 20, 20)] - h(a, 20, 20)} m)`);
+    for (let n = 0; n < a.heights.length; n++) assert.ok(a.heights[n] <= was[n], 'the ground only goes down');
+    // (cut as before this change: the line through its bank too steep to walk)
+    const old = hill();
+    cutStream(old, { anchors: across().anchors, width: 4, depth: 1 });
+    assert.ok(blocked(old) > 0, 'an older stream, without walk, keeps the bed it was cut with');
+    // (a narrow, deep ditch is as steep as its own shape makes it, as on flat ground)
+    const ditch = slope(() => 5);
+    applyCommand(ditch, across({ width: 2, depth: 2 }));
+    const flat = slope(() => 5);
+    cutStream(flat, { anchors: across().anchors, width: 2, depth: 2 });
+    assert.deepEqual([...ditch.heights], [...flat.heights], 'on flat ground the bed is cut as before');
 });
