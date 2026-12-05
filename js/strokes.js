@@ -531,6 +531,8 @@ export function initStrokes(c) {
 
     canvas.addEventListener('pointermove', e => {
         mouse = { x: e.clientX, y: e.clientY };
+        // No button held: its release never came (let go outside the window), so the stroke ends here rather than follow the pointer.
+        if (stroke && e.buttons === 0 && e.pointerType === 'mouse') endStroke();
         // A marker you can click shows a pointer, whichever tool is on.
         if (ctx.tool() !== 'things' && ctx.tool() !== 'place' && !stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0)
             canvas.style.cursor = ctx.view.pickThing(e.clientX, e.clientY, true) != null ? 'pointer' : '';
@@ -583,14 +585,20 @@ export function initStrokes(c) {
         ctx.view.setCursor(null);
         $('statusPos').textContent = '';
     });
-    canvas.addEventListener('pointerup', () => {
-        if (shapeUp() || drawUp()) return;
-        if (moving()?.held) {
-            moving().confirm();
-            return;
-        }
-        endStroke();
-    });
+    // On the document: a release over a panel ends the drag too. Capture can be gone by then (the view's orbit releases it when
+    // the right button comes up mid-stroke), and the stroke went on painting under the pointer with no button held.
+    document.addEventListener(
+        'pointerup',
+        () => {
+            if (shapeUp() || drawUp()) return;
+            if (moving()?.held) {
+                moving().confirm();
+                return;
+            }
+            endStroke();
+        },
+        true,
+    );
     canvas.addEventListener('pointercancel', () => {
         if (moving()?.held) {
             moving().cancel();

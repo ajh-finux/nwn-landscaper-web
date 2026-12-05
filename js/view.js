@@ -2687,6 +2687,8 @@ export class View {
             pts.push(new THREE.Vector3(x, this.area.heightAt(x, y) + 0.15, this.area.sizeY - y));
         }
         this.cursor.geometry.setFromPoints(pts);
+        // three.js keeps the sphere it culls by from the ring's first place: stale, it hid the ring anywhere off screen from there.
+        this.cursor.geometry.computeBoundingSphere();
         this.cursor.visible = true;
     }
 

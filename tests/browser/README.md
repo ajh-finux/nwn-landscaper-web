@@ -85,6 +85,13 @@ node tests/browser/objects-follow-ground.js   # follow-*.png in tests/browser/ou
 back with Ctrl+Z and reloads the page, checking each time that every object stands on the ground. It prints the saved area's
 file, kept for `landscaper export`.
 
+```sh
+node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
+```
+
+`brush-ring.js` moves the pointer and the camera across an area and checks three.js draws the brush ring each time, then lets
+a stroke go over the tool panel, once with a right-click in the middle of it, and checks the stroke ended there.
+
 ## Use
 
 Copy `draw-example.js` and change the middle. The shape of a script:
