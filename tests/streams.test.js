@@ -677,3 +677,48 @@ test("a dry stream across a hillside eases its uphill bank: it leaves no walkabl
     cutStream(flat, { anchors: across().anchors, width: 2, depth: 2 });
     assert.deepEqual([...ditch.heights], [...flat.heights], 'on flat ground the bed is cut as before');
 });
+
+test('a stream with a section at its own level steps down at a cliff: two waters, a lip holding the upper, a groove down the face', () => {
+    // A valley along y = 20 with a cliff across it: 10 m west of x = 20, 3 m east of x = 22.
+    const cliff = x => (x < 20 ? 10 : x < 22 ? 10 - 3.5 * (x - 20) : 3);
+    const a = slope((x, y) => cliff(x) + 0.5 * Math.abs(y - 20));
+    const anchors = [
+        { x: 5, y: 20 },
+        { x: 20, y: 20, section: { level: 2.5 } },
+        { x: 35, y: 20 },
+    ];
+    const r = applyCommand(a, across({ anchors, level: 9.5, depth: 1, width: 3 }));
+    assert.ok(r.wet);
+    const c = a.curves[0];
+    assert.deepEqual(
+        [...new Set(a.water.map(b => b.level))].sort((x, y) => x - y),
+        [2.5, 9.5],
+        'water at both levels',
+    );
+    assert.equal(a.waterLevel[k(a, 10, 20)], 9.5, 'the upper water above the cliff');
+    assert.equal(a.waterLevel[k(a, 30, 20)], 2.5, 'the lower water below it');
+    // The lip: the first sample past the step stands over the upper water, so it holds.
+    assert.ok(h(a, 20, 20) >= 9.5, `the lip at ${h(a, 20, 20)}`);
+    assert.ok(Number.isNaN(a.waterLevel[k(a, 20.625, 20)]) && Number.isNaN(a.waterLevel[k(a, 21.25, 20)]), 'the face dry');
+    // Down the face a groove its depth deep, not a canyon to the lower water.
+    for (const x of [20.625, 21.25]) assert.ok(Math.abs(h(a, x, 20) - (cliff(x) - 1)) < 1e-4, `groove at ${x}: ${h(a, x, 20)}`);
+    // Saved and opened again, unchanged; removed, the ground comes back.
+    const b = Area.fromJSON(JSON.parse(json(a)));
+    assert.equal(json(b), json(a));
+    applyCommand(a, { type: 'curveRemove', id: c.id });
+    assert.equal(a.water.length, 0);
+    assert.ok(Math.abs(h(a, 21.25, 20) - cliff(21.25)) < 1e-4);
+});
+
+test("a stepped stream is refused where its lower water can't hold back the upper, and a dry stream's section has no level", () => {
+    const a = slope((x, y) => 6 - 0.05 * x + 0.5 * Math.abs(y - 20));
+    const anchors = level => [
+        { x: 5, y: 20 },
+        { x: 20, y: 20, section: { level } },
+        { x: 35, y: 20 },
+    ];
+    // (the ground at the step is under the upper water: nothing to hold it)
+    assert.throws(() => applyCommand(a, across({ anchors: anchors(3), level: 5.6, depth: 0.6, width: 3 })), /step/);
+    assert.throws(() => applyCommand(a, across({ anchors: anchors(3) })), /dry stream's sections/);
+    assert.equal(a.curves.length, 0);
+});

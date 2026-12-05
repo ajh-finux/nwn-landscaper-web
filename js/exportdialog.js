@@ -16,6 +16,7 @@ const GROUPS = {
     picture: 'exportPicture',
     trees: 'exportTrees',
     deep_water: 'exportDeepWater',
+    fall_sounds: 'exportFallSounds',
 };
 /** Each option's row, hidden where it makes no difference (its note null). */
 const ROWS = {
@@ -26,6 +27,7 @@ const ROWS = {
     picture: 'exportPictureRow',
     trees: 'exportTreesRow',
     deep_water: 'exportDeepWaterOption',
+    fall_sounds: 'exportFallSoundsRow',
 };
 const NOTES = {
     ground: 'exportGroundNote',
@@ -36,6 +38,7 @@ const NOTES = {
     trees: 'exportTreesNote',
     deep_water: 'exportDeepWaterNote',
     deep_water_module: 'exportDeepWaterModule',
+    fall_sounds: 'exportFallSoundsNote',
 };
 
 /** The settings the dialog shows. */
@@ -43,7 +46,7 @@ function chosen() {
     const s = {};
     for (const [key, name] of Object.entries(GROUPS)) {
         const v = document.querySelector(`[name=${name}]:checked`)?.value;
-        s[key] = key === 'picture' ? Number(v) : v;
+        s[key] = key === 'picture' ? Number(v) : key === 'fall_sounds' ? v !== 'false' : v;
     }
     s.deep_water_surface = surfaceRow(Number($('exportDeepWaterSurface').value));
     return s;

@@ -14,6 +14,7 @@ import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
+import { FLOW_SPEED, fallColumns, fallStrips, flowTexture } from './falls.js';
 import { REACH, groundNormals } from './normals.js';
 import { fogRange, waterView, workShare } from './atmosphere.js';
 import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
@@ -371,6 +372,8 @@ export class View {
             this.updateFog();
             const px = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
             this.ambience.frame(performance.now() / 1000, px);
+            // (the falls' streaks run down as the game's do)
+            if (this.falls) this.falls.material.map.offset.y = ((performance.now() / 1000) * FLOW_SPEED) % 1;
             // (nothing to draw while Pieces mode covers the view)
             if (!this.covered) this.renderer.render(this.scene, this.camera);
         };
@@ -2269,7 +2272,10 @@ export class View {
         }
         this.water = null;
         const { pos, depth } = waterMesh(this.area, this.drawn ?? this.area.heights);
-        if (!pos.length) return;
+        if (!pos.length) {
+            this.updateFalls();
+            return;
+        }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(depth, 1));
@@ -2301,6 +2307,62 @@ export class View {
         this.water = new THREE.Mesh(geo, material);
         this.water.renderOrder = 1;
         this.scene.add(this.water);
+        this.updateFalls();
+    }
+
+    /** The falling water (falls.js): where water spills over a drop into lower water, and along the lips drawn with Draw >
+     *  Waterfall, a sheet of white water tinted by the area's water colour, its streaks running down as the game's do. After
+     *  the water changes. */
+    updateFalls() {
+        if (this.falls) {
+            this.scene.remove(this.falls);
+            this.falls.geometry.dispose();
+            this.falls.material.dispose();
+        }
+        this.falls = null;
+        const { pos, v, uv } = fallStrips(fallColumns(this.area), this.area.sizeY);
+        if (!pos.length) return;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        // (the water's colour at the lip, whitening to foam at the foot)
+        const lip = new THREE.Color(waterView(this.area.atmosphere).color).lerp(new THREE.Color(0xffffff), 0.55),
+            white = new THREE.Color(0xffffff),
+            colors = new Float32Array(v.length * 3),
+            c = new THREE.Color();
+        for (let k = 0; k < v.length; k++)
+            c.copy(lip)
+                .lerp(white, v[k] ** 2)
+                .toArray(colors, k * 3);
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        if (!this.flowMap) {
+            this.flowMap = new THREE.DataTexture(flowTexture(), 128, 256, THREE.RGBAFormat);
+            this.flowMap.wrapS = this.flowMap.wrapT = THREE.RepeatWrapping;
+            this.flowMap.magFilter = THREE.LinearFilter;
+            this.flowMap.minFilter = THREE.LinearMipmapLinearFilter;
+            this.flowMap.generateMipmaps = true;
+            this.flowMap.colorSpace = THREE.SRGBColorSpace;
+            this.flowMap.needsUpdate = true;
+        }
+        this.falls = new THREE.Mesh(
+            geo,
+            new THREE.MeshBasicMaterial({
+                map: this.flowMap,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.95,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+            }),
+        );
+        this.falls.renderOrder = 2;
+        this.scene.add(this.falls);
+    }
+
+    /** The falls again (a waterfall drawn, changed or removed). */
+    syncFalls() {
+        this.updateFalls();
+        this.frame?.();
     }
 
     setShowWalkability(on) {

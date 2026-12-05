@@ -63,6 +63,13 @@ black (the view's textures, and the pixels on the road and beside it), takes it 
 `tests/fixtures/draw-before-cliffs.json` from the file, under its own name and another.
 
 ```sh
+node tests/browser/draw-waterfalls.js         # waterfalls-*.png in tests/browser/out/
+```
+
+`draw-waterfalls.js` raises a plateau, cuts a stream with water down its edge (a section at its own level), draws a waterfall
+on the edge with Draw > Waterfall, checks the water and the view's falls, and takes the waterfall back with Ctrl+Z.
+
+```sh
 node tests/browser/open-delete.js             # open-delete-*.png in tests/browser/out/
 ```
 

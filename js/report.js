@@ -166,6 +166,7 @@ export function settingsLine(s) {
     const row = Number.isInteger(s.deep_water_surface) && s.deep_water_surface !== 17 ? ` (surface row ${s.deep_water_surface})` : '';
     if (s.deep_water === 'walkable') said.push(`deep water walkable${row}`);
     if (s.deep_water === 'swim') said.push(`deep water walked at swim depth${row}`);
+    if (s.fall_sounds === false) said.push('waterfalls silent');
     const switches = s.switches?.length ? ` Debugging switches set: ${s.switches.join(', ')}, over the area's choices.` : '';
     if (!said.length && !switches) return null;
     const text = said.length ? `Export settings: ${said.join(', ')}.${switches}` : switches.trim();

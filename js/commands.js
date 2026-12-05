@@ -38,6 +38,7 @@ import { planStack } from './stack.js';
 import { checkSections, widest } from './sections.js';
 import { checkCliff, cliffRecord } from './cliffs.js';
 import { checkForest, drawForest, removeForest, forestsOwning, followTrees } from './forests.js';
+import { waterfallRecord } from './waterfalls.js';
 import { carve } from './entrance.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
@@ -453,7 +454,9 @@ const HANDLERS = {
      *    painted.
      *  - `forest-edge` (forests.js), `{ closed?, side?, width, spacing, density, seed, models, min?, max?, solid?, steep? }`: the
      *    `models` (Scatter's) placed beside it, or with `closed` inside the outline, a cell `spacing` metres apart, `density` of
-     *    the cells kept by `seed`. No heights: it owns the objects it placed. */
+     *    the cells kept by `seed`. No heights: it owns the objects it placed.
+     *  - `waterfall` (waterfalls.js), `{ height?, sound? }`: a fall poured over its line (the lip) in the export, dropping to the
+     *    ground or `height` metres, with the game's waterfall sound at its foot unless `sound` is false. No heights or paint. */
     curve: {
         check(area, cmd, state) {
             if (!CURVE_KINDS.includes(cmd.featureKind)) throw new Error(`no such curve: ${cmd.featureKind}`);
@@ -465,6 +468,10 @@ const HANDLERS = {
             const id = old?.id ?? area.nextCurveId;
             if (cmd.featureKind === 'forest-edge') {
                 Object.assign(state, { old, id, anchors: checkForest(cmd) });
+                return;
+            }
+            if (cmd.featureKind === 'waterfall') {
+                Object.assign(state, { old, id, fall: waterfallRecord(area, cmd, id) });
                 return;
             }
             let curve;
@@ -515,6 +522,10 @@ const HANDLERS = {
         apply(area, cmd, state) {
             if (!state.old) area.nextCurveId++;
             if (cmd.featureKind === 'forest-edge') return { ...drawForest(area, cmd, state.anchors, state.old, state.id), curve: state.id };
+            if (state.fall) {
+                area.curves = state.old ? area.curves.map(c => (c === state.old ? state.fall : c)) : [...area.curves, state.fall];
+                return { curve: state.id, fall: true };
+            }
             return stacked(area, state, state.id);
         },
     },
@@ -528,6 +539,10 @@ const HANDLERS = {
                 state.forest = old;
                 return;
             }
+            if (old.featureKind === 'waterfall') {
+                state.fall = old;
+                return;
+            }
             Object.assign(state, {
                 old,
                 plan: planStack(
@@ -538,7 +553,13 @@ const HANDLERS = {
                 ),
             });
         },
-        apply: (area, _cmd, state) => (state.forest ? { added: [], removed: removeForest(area, state.forest) } : stacked(area, state)),
+        apply(area, _cmd, state) {
+            if (state.fall) {
+                area.curves = area.curves.filter(c => c !== state.fall);
+                return { fall: true };
+            }
+            return state.forest ? { added: [], removed: removeForest(area, state.forest) } : stacked(area, state);
+        },
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */
     chasmEdge: {

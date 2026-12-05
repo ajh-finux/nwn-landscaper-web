@@ -35,6 +35,7 @@ import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
 import { linePath, lineHandles, sideReach } from './sides.js';
 import { CLIFF_WIDTH_MAX, CLIFF_HEIGHT_MAX, CLIFF_FALLOFF_MAX, OUTLINE_MIN } from './cliffs.js';
 import { FOREST_SPACING_MIN, FOREST_SPACING_MAX } from './forests.js';
+import { FALL_HEIGHT_MAX } from './waterfalls.js';
 import { scatterMix, scatterCommand, newSeed } from './scatter.js';
 import { models } from './place.js';
 
@@ -49,9 +50,9 @@ let source = null;
 /** The curve being drawn or reshaped: `{ area, id (null: a new one), anchors, own (a saved road's or stream's texture or mix,
  *  null for a stream with none), chosen (the anchor Backspace takes out; null: the last) }`, or null. */
 let draft = null;
-/** What Draw draws: 'road', 'stream', 'cliff' or 'forest-edge' (a curve's featureKind). */
+/** What Draw draws: 'road', 'stream', 'cliff', 'forest-edge' or 'waterfall' (a curve's featureKind). */
 let kind = 'road';
-const NOUNS = { road: 'road', stream: 'stream', cliff: 'cliff', 'forest-edge': 'forest edge' };
+const NOUNS = { road: 'road', stream: 'stream', cliff: 'cliff', 'forest-edge': 'forest edge', waterfall: 'waterfall' };
 const noun = () => NOUNS[kind];
 /** Whether the kind being drawn has a side and may close round an outline. */
 const sided = () => kind === 'cliff' || kind === 'forest-edge';
@@ -136,6 +137,7 @@ function onTop(a, c, path) {
 /** The outline of the ground the draft covers along `path`, for the view: a road's or stream's two edges; a cliff's or a forest's
  *  strip on its side (the line itself one edge of it); none round a closed outline. */
 function edgesOf(path, ring, anchors) {
+    if (kind === 'waterfall') return [];
     if (!sided()) return roadEdges(path, width(), curveProfile({ width: width(), depth: depth(), anchors }));
     if (ring) return [];
     const side = $('drawSide').value,
@@ -180,6 +182,7 @@ function showSection() {
     $('drawSectionFields').hidden = !v;
     $('drawSecDepthRow').hidden = !stream;
     $('drawSecBankRow').hidden = !(stream && $('drawWet').checked);
+    $('drawSecLevelRow').hidden = !(stream && $('drawWet').checked);
     if (!v || draft.shownSection === k) return;
     // (filled in when a point is chosen, not as its fields are typed in)
     draft.shownSection = k;
@@ -187,6 +190,7 @@ function showSection() {
     $('drawSecDepth').value = v.depth ?? depth();
     $('drawSecBank').value = v.bank ?? 1;
     $('drawSecEase').value = v.ease ?? '';
+    $('drawSecLevel').value = v.level ?? '';
 }
 
 /** The chosen point's section from the panel's fields, each kept in its range. */
@@ -211,6 +215,7 @@ function readSection() {
                 v.depth = clamp('drawSecDepth', L.depth, was.depth ?? depth());
                 if ($('drawWet').checked) v.bank = clamp('drawSecBank', L.bank, was.bank ?? 1);
                 else if (was.bank != null) v.bank = was.bank;
+                if ($('drawWet').checked && $('drawSecLevel').value !== '') v.level = clamp('drawSecLevel', L.level, 0);
             }
             if ($('drawSecEase').value !== '') v.ease = clamp('drawSecEase', [0, EASE_MAX], 0);
             draft.anchors[k].section = v;
@@ -225,9 +230,13 @@ function showButtons() {
         stream = kind === 'stream',
         forest = kind === 'forest-edge';
     $('drawApply').disabled = n < (closed() ? OUTLINE_MIN : 2);
-    $('drawApply').title = { road: 'Paint the road', stream: 'Cut the stream', cliff: 'Raise the cliff', 'forest-edge': 'Plant the trees' }[
-        kind
-    ].concat(' (Enter)');
+    $('drawApply').title = {
+        road: 'Paint the road',
+        stream: 'Cut the stream',
+        cliff: 'Raise the cliff',
+        'forest-edge': 'Plant the trees',
+        waterfall: 'Pour the waterfall',
+    }[kind].concat(' (Enter)');
     $('drawCancel').disabled = !draft;
     $('drawDelete').hidden = draft?.id == null;
     $('drawDelete').textContent = `Delete ${noun()}`;
@@ -250,6 +259,7 @@ function showButtons() {
         ['drawStream', 'stream'],
         ['drawCliff', 'cliff'],
         ['drawForest', 'forest-edge'],
+        ['drawFall', 'waterfall'],
     ]) {
         $(id).classList.toggle('active', kind === k);
         $(id).setAttribute('aria-pressed', String(kind === k));
@@ -272,6 +282,7 @@ const FIELDS = {
         'drawCliffNote',
     ],
     'forest-edge': ['drawWidthRow', 'drawSpacingRow', 'drawDensityRow', 'drawSideRow', 'drawClosedRow', 'drawTrees', 'drawForestNote'],
+    waterfall: ['drawFallHeightRow', 'drawFallSoundRow', 'drawFallNote'],
 };
 const ALL_FIELDS = [...new Set(Object.values(FIELDS).flat())];
 
@@ -366,7 +377,7 @@ export function initDrawTool(c, paintSource) {
     $('drawBed').onchange = showButtons;
     $('drawLevelGround').onchange = showButtons;
     $('drawSection').onchange = readSection;
-    for (const id of ['drawSecWidth', 'drawSecDepth', 'drawSecBank', 'drawSecEase']) $(id).oninput = readSection;
+    for (const id of ['drawSecWidth', 'drawSecDepth', 'drawSecBank', 'drawSecEase', 'drawSecLevel']) $(id).oninput = readSection;
     // (Enter and Escape in the panel's own fields apply and drop too: the editor's keys pass over a field being typed in)
     $('drawBox').addEventListener('keydown', e => {
         if (!e.target.matches('input') || (e.key !== 'Enter' && e.key !== 'Escape')) return;
@@ -381,6 +392,7 @@ export function initDrawTool(c, paintSource) {
     $('drawStream').onclick = () => setKind('stream');
     $('drawCliff').onclick = () => setKind('cliff');
     $('drawForest').onclick = () => setKind('forest-edge');
+    $('drawFall').onclick = () => setKind('waterfall');
     $('drawSide').onchange = refreshDraw;
     $('drawClosed').onchange = () => {
         refreshDraw();
@@ -518,6 +530,10 @@ export function drawDown(e, p) {
                 $('drawSpacing').value = c.spacing;
                 $('drawDensity').value = c.density;
             }
+            if (kind === 'waterfall') {
+                $('drawFallHeight').value = c.height ?? '';
+                $('drawFallSound').checked = c.sound !== false;
+            }
             if (kind === 'road') {
                 $('drawLevelGround').checked = !!c.level;
                 $('drawFord').checked = !!c.ford;
@@ -631,6 +647,10 @@ function apply() {
         applyForest();
         return;
     }
+    if (kind === 'waterfall') {
+        applyFall();
+        return;
+    }
     const a = ctx.area();
     const src = draft.id != null && $('drawOwn').checked ? draft.own : source();
     if (src.error) {
@@ -665,6 +685,8 @@ function apply() {
     say(`${was != null ? `Road ${was} redrawn` : `Road ${r.curve} drawn`}. Click it to change it again; Ctrl+Z takes it back.`);
 }
 
+const dropLevel = ({ level: _, ...rest }) => rest;
+
 /** Cuts the draft stream as one edit: a new one, or the open one cut anew. */
 function applyStream() {
     const a = ctx.area();
@@ -683,7 +705,10 @@ function applyStream() {
     const cmd = {
         type: 'curve',
         featureKind: 'stream',
-        anchors: sent(draft.anchors),
+        // (a dry stream holds no water: its sections' levels are left out)
+        anchors: wet
+            ? sent(draft.anchors)
+            : sent(draft.anchors).map(p => (p.section?.level == null ? p : { ...p, section: dropLevel(p.section) })),
         width: roadWidth(),
         depth: depth(),
         ...(wet && { level }),
@@ -725,6 +750,7 @@ function remove() {
         showWater(r.wet);
         if (r.objects) ctx.view.syncObjects();
     } else if (was === 'forest-edge') showObjects(r);
+    else if (was === 'waterfall') ctx.view.syncFalls?.();
     else shown(r);
     saveSoon();
     refreshDraw();
@@ -734,6 +760,7 @@ function remove() {
             road: `Road ${id} removed: the ground under it is back, but where it was painted over. Ctrl+Z takes it back.`,
             cliff: `Cliff ${id} removed: the ground under it is back, but where you changed it since. Ctrl+Z takes it back.`,
             'forest-edge': `Forest edge ${id} removed with its trees, but those you moved or changed: they stay. Ctrl+Z takes it back.`,
+            waterfall: `Waterfall ${id} removed. Ctrl+Z takes it back.`,
         }[was],
     );
 }
@@ -838,6 +865,36 @@ async function applyForest() {
     refreshDraw();
     say(
         `${was != null ? `Forest edge ${was} planted anew` : `Forest edge ${r.curve} planted`}: ${r.added.length} trees. Click its line to change it again; Ctrl+Z takes it back.`,
+    );
+}
+
+/** Pours the draft waterfall as one edit: a new one, or the open one again. */
+function applyFall() {
+    const a = ctx.area(),
+        height = clampTo(+$('drawFallHeight').value, 0, FALL_HEIGHT_MAX, 0);
+    const cmd = {
+        type: 'curve',
+        featureKind: 'waterfall',
+        anchors: draft.anchors.map(({ section: _, ...p }) => p),
+        ...(height > 0 && { height }),
+        ...(!$('drawFallSound').checked && { sound: false }),
+        ...(draft.id != null && { id: draft.id }),
+    };
+    let r;
+    try {
+        r = edit(a, cmd);
+    } catch (err) {
+        say(`The waterfall wasn't poured: ${err.message}.`);
+        return;
+    }
+    const was = draft.id;
+    draft = null;
+    hover = null;
+    ctx.view.syncFalls?.();
+    saveSoon();
+    refreshDraw();
+    say(
+        `${was != null ? `Waterfall ${was} poured anew` : `Waterfall ${r.curve} poured`}: it shows in the export. Click its line to change it; Ctrl+Z takes it back.`,
     );
 }
 

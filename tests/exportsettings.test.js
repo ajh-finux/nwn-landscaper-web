@@ -40,6 +40,7 @@ test('an area that never chose exports with the defaults, and saves no settings'
         trees: 'placeables',
         deep_water: 'blocked',
         deep_water_surface: 17,
+        fall_sounds: true,
     });
     assert.equal('export' in a.toJSON(), false);
     assert.equal('lastExport' in a.toJSON(), false);
@@ -56,6 +57,7 @@ test('the settings are saved with the area and read back', () => {
         trees: 'placeables',
         deep_water: 'walkable',
         deep_water_surface: 24,
+        fall_sounds: false,
     };
     S.saveSettings(a, s);
     a.lastExport = { hakBytes: 1234, seconds: 9.5, settings: { ...s } };
@@ -72,6 +74,7 @@ test('the settings are saved with the area and read back', () => {
         trees: true,
         deep_water: 'deep',
         deep_water_surface: 256,
+        fall_sounds: 'no',
     };
     assert.deepEqual(S.settingsOf(back), S.DEFAULTS);
 });

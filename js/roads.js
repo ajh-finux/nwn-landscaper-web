@@ -24,10 +24,11 @@ import { validStream } from './streams.js';
 import { checkSections, profileOf, profileReach } from './sections.js';
 import { validCliff, paintCliff } from './cliffs.js';
 import { validForest } from './forests.js';
+import { validWaterfall } from './waterfalls.js';
 
 /** The kinds of curve the Draw tool makes (a stream's are in streams.js, a cliff's in cliffs.js, a forest edge's in forests.js).
  *  Lakes and design lines come later. */
-export const CURVE_KINDS = ['road', 'stream', 'cliff', 'forest-edge'];
+export const CURVE_KINDS = ['road', 'stream', 'cliff', 'forest-edge', 'waterfall'];
 
 /** What the builder calls a curve (or a curve command) of its kind: "road", "forest edge". */
 export const curveNoun = c => (c.featureKind ?? 'road').replace('-', ' ');
@@ -1067,6 +1068,7 @@ export function validCurves(v, samples, bandSamples = 0) {
             (c?.featureKind === 'stream' && validStream(c, samples)) ||
             (c?.featureKind === 'cliff' && validCliff(c, samples, bandSamples)) ||
             (c?.featureKind === 'forest-edge' && validForest(c)) ||
+            (c?.featureKind === 'waterfall' && validWaterfall(c)) ||
             (c?.featureKind === 'road' &&
                 Number.isInteger(c.id) &&
                 c.id > 0 &&
@@ -1105,6 +1107,7 @@ export function curvesOnto(area, nx, ny, off) {
         delete out.bandHeights;
         // (a stream's bed lies in the area, so it all lands)
         if (c.bed) out.bed = c.bed.map(([k, ...rest]) => [onto(area.nx, off, k), ...rest]);
+        if (c.lip) out.lip = c.lip.map(([x, y]) => [x + metres, y + metres]);
         // (a forest edge's trees move with the objects they are)
         if (c.trees) out.trees = c.trees.map(([id, x, y, ...rest]) => [id, x + metres, y + metres, ...rest]);
         for (const [L, B] of [

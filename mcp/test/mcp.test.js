@@ -105,6 +105,8 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'remove_cliff',
         'draw_forest_edge',
         'remove_forest_edge',
+        'draw_waterfall',
+        'remove_waterfall',
         'place_objects',
         'scatter',
         'add_things',
@@ -363,6 +365,28 @@ test('draw_cliff raises a cliff and a plateau for everyone, and remove_cliff giv
         id = pc.id;
     assert.deepEqual([pc.falloff, pc.rough], [0, 1], 'a plateau: sheer and rough unless told');
     assert.equal((await call('remove_cliff', { id })).changed, true);
+    await sync();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+});
+
+test('draw_waterfall pours a waterfall for everyone, and remove_waterfall takes it away', async () => {
+    const sync = () => until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    const r = await call('draw_waterfall', {
+        anchors: [
+            { x: 4, y: 20 },
+            { x: 8, y: 20 },
+        ],
+        height: 3,
+        sound: false,
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await sync();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    const w = (await call('session_info', {})).waterfalls.at(-1);
+    assert.deepEqual([w.height, w.sound, w.anchors.length], [3, false, 2]);
+    assert.equal(human.share.area.curves.find(c => c.id === w.id).lip.length, 9);
+    assert.match((await call('remove_waterfall', { id: 999 })).error ?? '', /no waterfall/);
+    assert.equal((await call('remove_waterfall', { id: w.id })).changed, true);
     await sync();
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
 });

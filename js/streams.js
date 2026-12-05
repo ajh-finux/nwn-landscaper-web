@@ -26,6 +26,8 @@ import { MAX_RISE, SPACING, TILE } from './area.js';
 import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt, curveProfile, curveName, curveNoun } from './roads.js';
 import { checkSections, profileReach, widest, gentlest } from './sections.js';
 
+/** How far a step's lip stands over the higher water, so it holds that water (m). */
+const SILL = 0.02;
 /** A stream's width and depth (m), at least and at most. */
 export const STREAM_WIDTH_MIN = 1.25;
 export const STREAM_WIDTH_MAX = 30;
@@ -140,8 +142,46 @@ export function checkStream(area, spec) {
         throw new Error(`a stream is ${STREAM_DEPTH_MIN} to ${STREAM_DEPTH_MAX} m deep`);
     if (spec.level != null && !(finite(spec.level) && Math.abs(spec.level) <= 1000))
         throw new Error("a stream's water level is a height in metres");
+    if (spec.level == null && anchors.some(p => p.section?.level != null))
+        throw new Error("a dry stream's sections hold no water: give the stream a water level first");
     if (!(pathLength(curvePath(anchors)) > 0)) throw new Error('a stream runs between two different points');
     return anchors;
+}
+
+/** Whether stream `s` steps: a section of it holds its water at a level of its own, so it falls from one to the next. */
+export const stepped = s => s.level != null && s.anchors.some(p => p.section?.level != null && p.section.level !== Math.fround(s.level));
+
+/**
+ * The water level of stepped stream `s` at each sample of `grid` asked: its section's where the line is nearest the sample.
+ * A function of the sample, remembering what it found. (`path`, `prof`: the stream's, when known.)
+ */
+export function levelsOf(grid, s, path = curvePath(s.anchors), prof = curveProfile(s)) {
+    const along = [0];
+    for (let k = 1; k < path.length; k++) along.push(along[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y));
+    const seen = new Map();
+    return k => {
+        let v = seen.get(k);
+        if (v !== undefined) return v;
+        const x = (k % grid.nx) * SPACING,
+            y = Math.floor(k / grid.nx) * SPACING;
+        let best = Infinity,
+            at = 0;
+        for (let q = 0; q + 1 < path.length; q++) {
+            const a = path[q],
+                dx = path[q + 1].x - a.x,
+                dy = path[q + 1].y - a.y,
+                len = dx * dx + dy * dy,
+                t = len > 0 ? Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / len)) : 0,
+                d = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+            if (d < best) {
+                best = d;
+                at = along[q] + t * (along[q + 1] - along[q]);
+            }
+        }
+        v = Math.fround(prof.at(at).level);
+        seen.set(k, v);
+        return v;
+    };
 }
 
 /** The most metres from its line stream `s` cuts: half its widest, and with water its gentlest banks' furthest reach. */
@@ -184,6 +224,11 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
         prof = curveProfile(s);
     const foot = footOf(ground, path, s, prof, 0);
     if (!foot.size) throw new Error('the stream lies outside the area');
+    // (a stepped stream's level is its section's; where the ground stands over that water, down a fall's face, it cuts a
+    // groove as a dry bed does rather than a canyon down to the water)
+    const step = stepped(s),
+        levelAt = step ? levelsOf(ground, s, path, prof) : () => level,
+        face = (k, v, under) => step && under > levelAt(k) + v.depth;
     const bed = [];
     /** Whether it cuts sample `k` (`what`: its bed's or its banks'), refusing one it can't. */
     const cuts = (k, what) => {
@@ -207,7 +252,7 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
     for (const [k, v] of foot) {
         if (!cuts(k, 'bed lies')) continue;
         const under = ground.heights[k],
-            owned = Math.fround(Math.min(under, (wet ? level : under) - bedDepth(v.d, 2 * v.r, v.depth)));
+            owned = Math.fround(Math.min(under, (wet && !face(k, v, under) ? levelAt(k) : under) - bedDepth(v.d, 2 * v.r, v.depth)));
         bed.push([k, under, owned]);
         cut.set(k, under - owned);
         ground.heights[k] = owned;
@@ -219,13 +264,14 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
         const slope = prof ? prof.bankMin : BANK_SLOPE,
             most = (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / slope;
         // (as far out as the slope takes to meet the ground: a bank rising to ground that rises too reaches further)
-        let reach = Math.min(most, Math.max(0, ...bed.map(e => e[1] - level)) / slope),
+        let reach = Math.min(most, Math.max(0, ...bed.map(e => (face(e[0], foot.get(e[0]), e[1]) ? 0 : e[1] - levelAt(e[0])))) / slope),
             wide = new Map();
         for (let round = 0; reach > 0 && round < 8; round++) {
             wide = footOf(ground, path, s, prof, reach);
             let short = 0;
             for (const [k, v] of wide)
-                if (v.d > v.r + reach - SPACING) short = Math.max(short, ground.heights[k] - (level + (v.d - v.r) * v.bank));
+                if (v.d > v.r + reach - SPACING && !face(k, v, ground.heights[k]))
+                    short = Math.max(short, ground.heights[k] - (levelAt(k) + (v.d - v.r) * v.bank));
             if (!(short > 0) || reach >= most) break;
             reach = Math.min(most, reach + short / slope + SPACING);
         }
@@ -233,15 +279,35 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
             for (const [k, v] of wide) {
                 if (foot.has(k)) continue;
                 const under = ground.heights[k],
-                    owned = Math.fround(level + (v.d - v.r) * v.bank);
-                if (!(owned < under) || !cuts(k, 'banks lie')) continue;
+                    owned = Math.fround(levelAt(k) + (v.d - v.r) * v.bank);
+                if (!(owned < under) || face(k, v, under) || !cuts(k, 'banks lie')) continue;
                 bed.push([k, under, owned]);
                 ground.heights[k] = owned;
             }
+        if (step) sills(ground, bed, levelAt);
         if (bed.some(e => e[1] - e[2] > STREAM_DEPTH_MAX + CUT_BELOW_MAX))
             throw new Error("the stream's level is far below the ground: it would cut a canyon, raise it");
     }
     return bed.sort((a, b) => a[0] - b[0]);
+}
+
+/** Where stepped stream's water at one level meets its bed at a lower one, that bed rises a little over the higher water (never
+ *  over the ground it was), the lip it falls over, so each level's water stays its own. */
+function sills(ground, bed, levelAt) {
+    const n = ground.nx,
+        h = ground.heights,
+        at = new Map(bed.map(e => [e[0], e]));
+    for (const e of bed) {
+        const k = e[0],
+            top = levelAt(k);
+        if (!(h[k] < top)) continue;
+        for (const m of [k - 1, k + 1, k - n, k + n]) {
+            const f = at.get(m);
+            if (!f || !(levelAt(m) < top)) continue;
+            const to = Math.fround(Math.min(f[1], top + SILL));
+            if (to > h[m]) h[m] = f[2] = to;
+        }
+    }
 }
 
 /**
@@ -253,16 +319,24 @@ export function cutStream(ground, s, { take = () => true, released = new Set(), 
 export function streamBodies(ground, s, roadAt = () => null) {
     if (s.level == null) return [];
     const n = ground.nx,
-        level = s.level,
+        levelAt = stepped(s) ? levelsOf(ground, s) : () => s.level,
         keys = new Set(s.bed.map(e => e[0])),
-        below = new Set([...keys].filter(k => ground.heights[k] < level));
+        below = new Set([...keys].filter(k => ground.heights[k] < levelAt(k)));
     for (const k of below) {
+        const level = levelAt(k);
         const i = k % n,
             j = (k / n) | 0;
         if (i === 0 || j === 0 || i === n - 1 || j === ground.ny - 1)
             throw new Error("the stream's water reaches the area's edge: keep it dry there, or end it sooner");
         for (const m of [k - 1, k + 1, k - n, k + n]) {
-            if (keys.has(m) || !(ground.heights[m] < level)) continue;
+            if (!(ground.heights[m] < level)) continue;
+            if (keys.has(m)) {
+                if (levelAt(m) < level)
+                    throw new Error(
+                        `stream ${s.id}'s water runs over its step where the ground is lower than the water above it: raise the lower section's level, or move its point`,
+                    );
+                continue;
+            }
             const by = roadAt(m) ?? roadAt(k);
             if (by) {
                 const road = curveNoun(by) === 'road',
@@ -275,7 +349,8 @@ export function streamBodies(ground, s, roadAt = () => null) {
             throw new Error("the stream's water would spill out of its bed: lower its level, or keep it dry");
         }
     }
-    const bodies = patches(ground, below, level);
+    const levels = [...new Set([...below].map(levelAt))].sort((a, b) => b - a),
+        bodies = levels.flatMap(l => patches(ground, new Set([...below].filter(k => levelAt(k) === l)), l));
     if (bodies.length > STREAM_BODIES_MAX) throw new Error('the stream needs too many pieces of water: draw it in shorter pieces');
     return bodies;
 }

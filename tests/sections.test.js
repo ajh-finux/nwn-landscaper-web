@@ -317,3 +317,50 @@ test("a mix road's soft edge is each part's own: cut short by a narrow section, 
         'nothing blended',
     );
 });
+
+test("a stream's section may hold its water at its own level: a step at its point, never eased; a road's has none", () => {
+    const anchors = [
+        { x: 0, y: 0 },
+        { x: 10, y: 0, section: { level: 2.3, ease: 8 } },
+        { x: 20, y: 0 },
+    ];
+    checkSections(anchors, 'stream');
+    assert.equal(anchors[1].section.level, Math.fround(2.3));
+    const prof = profileOf({ width: 3, depth: 1, level: 6, anchors }, anchorsAlong(anchors));
+    assert.equal(prof.at(9.9).level, 6);
+    assert.equal(prof.at(10).level, Math.fround(2.3));
+    assert.equal(prof.at(19).level, Math.fround(2.3));
+    // A section below the step with only a width of its own keeps the step's level, not the stream's.
+    const wider = [
+        { x: 0, y: 0 },
+        { x: 10, y: 0, section: { level: 2.3 } },
+        { x: 20, y: 0, section: { width: 5 } },
+        { x: 30, y: 0 },
+    ];
+    checkSections(wider, 'stream');
+    assert.equal(profileOf({ width: 3, depth: 1, level: 6, anchors: wider }, anchorsAlong(wider)).at(25).level, Math.fround(2.3));
+    assert.throws(
+        () =>
+            checkSections(
+                [
+                    { x: 0, y: 0 },
+                    { x: 10, y: 0, section: { level: 2 } },
+                    { x: 20, y: 0 },
+                ],
+                'road',
+            ),
+        /no level/,
+    );
+    assert.throws(
+        () =>
+            checkSections(
+                [
+                    { x: 0, y: 0 },
+                    { x: 10, y: 0, section: { level: 5000 } },
+                    { x: 20, y: 0 },
+                ],
+                'stream',
+            ),
+        /level/,
+    );
+});

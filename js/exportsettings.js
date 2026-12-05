@@ -8,6 +8,7 @@
 
 import { mixedTiles, BAKED_BYTES } from './ground.js';
 import { SHALLOW } from './area.js';
+import { fallColumns } from './falls.js';
 
 /** Each setting's default: what an area exports with when it never chose (an import's edge: `original`, IMPORT_EDGE). */
 export const DEFAULTS = Object.freeze({
@@ -19,6 +20,7 @@ export const DEFAULTS = Object.freeze({
     trees: 'placeables',
     deep_water: 'blocked',
     deep_water_surface: 17,
+    fall_sounds: true,
 });
 /** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
 export const IMPORT_EDGE = 'original';
@@ -62,6 +64,7 @@ export function settingsOf(area) {
         trees: pick('trees', ['baked', 'placeables'], false),
         deep_water: pick('deep_water', ['blocked', 'walkable', 'swim'], false),
         deep_water_surface: surfaceRow(e.deep_water_surface),
+        fall_sounds: e.fall_sounds !== false,
     };
 }
 
@@ -131,6 +134,8 @@ export function factsOf(area, kept = null) {
         far,
         inside,
         deep: deepWater(area),
+        // (whether any water falls: the export's sounds go at their feet)
+        falls: fallColumns(area).length > 0,
         // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
         edgeArea: area.enclosed()
             ? 0
@@ -273,6 +278,12 @@ export function costs(f, s, last = null) {
         out.deep_water == null || s.deep_water === 'blocked'
             ? null
             : `The module must set Walk = 1 on surfacemat.2da row ${surfaceRow(s.deep_water_surface)}.`;
+    // Waterfall sounds (the engine's falls.rs sounds): the game's own, so nothing in the hak.
+    out.fall_sounds = !f.falls
+        ? null
+        : s.fall_sounds
+          ? "The game's waterfall sound at each fall's foot; a sound you place near one stands for it."
+          : 'Falls are silent unless you place a sound.';
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {

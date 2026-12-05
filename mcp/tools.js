@@ -181,6 +181,9 @@ export const TOOLS = {
                         trees: c.trees.length,
                         anchors: c.anchors,
                     })),
+                waterfalls: a.curves
+                    .filter(c => c.featureKind === 'waterfall')
+                    .map(c => ({ id: c.id, height: c.height ?? 0, sound: c.sound !== false, anchors: c.anchors })),
                 fingerprint: fingerprint(a),
                 chat: s.chat.slice(-10).map(m => ({ by: m.by, kind: m.kind, text: m.text })),
             });
@@ -415,7 +418,8 @@ export const TOOLS = {
             'heights and paint, except where someone changed them since; it stays under the roads drawn over it, which fill ' +
             'its new bed (or ford it). A stream that crosses a road with `ford` goes under that road, whenever it is drawn. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
             '`width`, `depth` and `bank` slope (a pool, a narrows), eased in over `ease` metres centred on the anchor; ' +
-            '`section: {}` goes back to the stream’s own.',
+            '`section: {}` goes back to the stream’s own. A section’s own `level` (with water) steps the stream there: down a ' +
+            'drop of 1 m or more, it falls (the first ground past the step stands 2 cm over the water above, holding it).',
         input: {
             anchors: z
                 .array(
@@ -434,6 +438,12 @@ export const TOOLS = {
                                     .max(4)
                                     .optional()
                                     .describe('How steep its banks rise above the water: metres up a metre out (default 1, 45 degrees)'),
+                                level: z
+                                    .number()
+                                    .min(-1000)
+                                    .max(1000)
+                                    .optional()
+                                    .describe('Its own water level, a step at this point (a stream with water only)'),
                                 ease: ease.optional(),
                             })
                             .optional()
@@ -608,6 +618,44 @@ export const TOOLS = {
         input: { id: z.number().int().min(1) },
         async run(ctx, { id }) {
             if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'forest-edge') throw new Error(`no forest edge ${id}`);
+            return editing(ctx, { type: 'curveRemove', id });
+        },
+    },
+    draw_waterfall: {
+        title: 'Pour a waterfall',
+        description:
+            'Pours a waterfall over a line through `anchors` (as draw_road’s), the lip of a drop, as the Draw tool’s Waterfall ' +
+            'does: the export throws water over it to the side whose ground is lower, down to level ground or `height` metres ' +
+            '(0 or none: to the ground), with the game’s waterfall sound at its foot unless `sound` is false. It changes no ' +
+            'ground or paint. Water spilling over a drop into water 1 m lower falls by itself; this is for a fall anywhere else. ' +
+            'With `id` (from session_info’s waterfalls), that waterfall is poured anew.',
+        input: {
+            anchors: z
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }).strict())
+                .min(2)
+                .max(64),
+            height: z.number().min(0).max(200).optional().describe('Metres it drops (0 or none: to the ground)'),
+            sound: z.boolean().optional().describe('The game’s waterfall sound at its foot (default true)'),
+            id: z.number().int().min(1).optional().describe('A waterfall to pour anew'),
+        },
+        async run(ctx, { anchors, height, sound, id }) {
+            onArea(areaOf(ctx), anchors);
+            return editing(ctx, {
+                type: 'curve',
+                featureKind: 'waterfall',
+                anchors,
+                ...(height > 0 && { height }),
+                ...(sound === false && { sound: false }),
+                ...(id !== undefined && { id }),
+            });
+        },
+    },
+    remove_waterfall: {
+        title: 'Remove a waterfall',
+        description: 'Takes waterfall `id` (drawn with draw_waterfall or the Draw tool) away.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'waterfall') throw new Error(`no waterfall ${id}`);
             return editing(ctx, { type: 'curveRemove', id });
         },
     },

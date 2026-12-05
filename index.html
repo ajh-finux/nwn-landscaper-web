@@ -441,16 +441,18 @@
         <section id="palette" class="side-panel" hidden>
             <h3 id="paletteTitle">Textures</h3>
             <div id="drawBox" hidden>
-                <div class="chips" role="group" aria-label="What Draw draws"><button id="drawRoad" type="button" class="active" aria-pressed="true" title="A road painted along a curve">Road</button><button id="drawStream" type="button" aria-pressed="false" title="A stream bed cut along a curve, dry or holding water">Stream</button><button id="drawCliff" type="button" aria-pressed="false" title="The ground on one side of a curve raised, or a plateau inside an outline">Cliff</button><button id="drawForest" type="button" aria-pressed="false" title="Trees (Scatter's mix) along a curve, or all over the inside of an outline">Forest edge</button></div>
+                <div class="chips" role="group" aria-label="What Draw draws"><button id="drawRoad" type="button" class="active" aria-pressed="true" title="A road painted along a curve">Road</button><button id="drawStream" type="button" aria-pressed="false" title="A stream bed cut along a curve, dry or holding water">Stream</button><button id="drawCliff" type="button" aria-pressed="false" title="The ground on one side of a curve raised, or a plateau inside an outline">Cliff</button><button id="drawForest" type="button" aria-pressed="false" title="Trees (Scatter's mix) along a curve, or all over the inside of an outline">Forest edge</button><button id="drawFall" type="button" aria-pressed="false" title="A waterfall poured over a line you draw on the lip of a drop">Waterfall</button></div>
                 <div id="drawFields">
                 <p class="note draw-note" id="drawRoadNote">Click points along the road, drag to curve it; Enter paints it. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#draw-a-road" target="_blank" rel="noopener" title="Roads in the handbook" aria-label="Roads in the handbook">?</a></p>
                 <p class="note draw-note" id="drawStreamNote" hidden>Click points along the stream; Enter cuts its bed. <a class="export-help" href="https://landscaper.layonara.com/handbook/terrain/#streams" target="_blank" rel="noopener" title="Streams in the handbook" aria-label="Streams in the handbook">?</a></p>
                 <p class="note draw-note" id="drawCliffNote" hidden>Click points along the cliff's top; Enter raises the ground on its side. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#cliffs" target="_blank" rel="noopener" title="Cliffs in the handbook" aria-label="Cliffs in the handbook">?</a></p>
+                <p class="note draw-note" id="drawFallNote" hidden>Click points along the lip; Enter pours water over it, down to the lower side. Falls where water spills into lower water come by themselves. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#waterfalls" target="_blank" rel="noopener" title="Waterfalls in the handbook" aria-label="Waterfalls in the handbook">?</a></p>
                 <p class="note draw-note" id="drawForestNote" hidden>Click points along the edge; Enter plants Scatter's trees beside it. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#forest-edges" target="_blank" rel="noopener" title="Forest edges in the handbook" aria-label="Forest edges in the handbook">?</a></p>
                     <div class="numgrid">
                         <label id="drawWidthRow" title="Road and stream: across. Cliff and forest edge: the strip beside the line"><span>Width <small>m</small></span><input id="drawWidth" type="number" min="1" max="30" step="0.5" value="4"></label>
                         <label id="drawDepthRow" hidden title="How deep the bed is at its line"><span>Depth <small>m</small></span><input id="drawDepth" type="number" min="0.25" max="10" step="0.25" value="1"></label>
                         <label id="drawHeightRow" hidden title="How far its side is raised; below zero, lowered"><span>Height <small>m</small></span><input id="drawHeight" type="number" min="-50" max="50" step="0.25" value="4"></label>
+                        <label id="drawFallHeightRow" hidden title="How far it drops; 0 or empty: down to the ground"><span>Drop <small>m</small></span><input id="drawFallHeight" type="number" min="0" max="200" step="0.5" placeholder="to ground"></label>
                         <label id="drawSpacingRow" hidden title="Metres between the cells a tree may stand in"><span>Spacing <small>m</small></span><input id="drawSpacing" type="number" min="0.625" max="20" step="0.125" value="4"></label>
                         <label id="drawWaterLevelRow" hidden title="The water's height, with Water ticked"><span>Water level <small>m</small></span><input id="drawWaterLevel" type="number" min="-1000" max="1000" step="0.1" disabled></label>
                         <label id="drawFalloffRow" hidden title="How far the ground behind its top eases back down. Empty: three times its height (a plateau: sheer)"><span>Falloff <small>m</small></span><input id="drawFalloff" type="number" min="0" max="100" step="0.5" value="" placeholder="auto"></label>
@@ -464,6 +466,7 @@
                     <label class="check" id="drawLevelRow" title="Flat across the road, smooth along it"><input type="checkbox" id="drawLevelGround"> Level the ground under it</label>
                     <label class="check" id="drawFordRow" title="With level ground: the road dips through the streams it crosses, and their water runs over it"><input type="checkbox" id="drawFord"> Ford the streams it crosses</label>
                     <label class="check" id="drawBedRow" hidden title="Paint the bed, bank to bank, with the texture or mix chosen below"><input type="checkbox" id="drawBed"> Paint its bed</label>
+                    <label class="check" id="drawFallSoundRow" hidden title="The game's waterfall sound at its foot"><input type="checkbox" id="drawFallSound" checked> Sound</label>
                     <label class="check" id="drawFaceRow" hidden title="Paint its steep face with the texture or mix chosen below"><input type="checkbox" id="drawFace"> Paint its face</label>
                     <p class="note" id="drawTrees" hidden></p>
                 </div>
@@ -473,6 +476,7 @@
                         <label title="The section's width"><span>Width <small>m</small></span><input id="drawSecWidth" type="number" min="1" max="30" step="0.5"></label>
                         <label id="drawSecDepthRow" title="How deep the section's bed is at its line"><span>Depth <small>m</small></span><input id="drawSecDepth" type="number" min="0.25" max="10" step="0.25"></label>
                         <label id="drawSecBankRow" title="How steep its banks rise from the water: metres up a metre out (1 is 45°)"><span>Banks <small>m per m</small></span><input id="drawSecBank" type="number" min="0.25" max="4" step="0.25"></label>
+                        <label id="drawSecLevelRow" title="The section's own water level: lower than the water before it, the stream falls here (a waterfall). Empty: the stream's level"><span>Water <small>m</small></span><input id="drawSecLevel" type="number" min="-1000" max="1000" step="0.1" placeholder="same"></label>
                         <label title="Metres it eases in over from the part before, centred on this point: 0 is a step; empty, as far as the width changes"><span>Ease <small>m</small></span><input id="drawSecEase" type="number" min="0" max="60" step="0.5" placeholder="auto"></label>
                     </div>
                 </div>
@@ -873,6 +877,14 @@
                     </div>
                     <p class="note" id="exportDeepWaterNote"></p>
                     <p class="note" id="exportDeepWaterModule"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName8" id="exportFallSoundsRow">
+                    <span class="export-name"><span id="exportName8">Waterfall sounds</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#waterfalls" target="_blank" rel="noopener" title="Waterfalls in the handbook" aria-label="Waterfalls in the handbook">?</a></span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportFallSounds" value="false"> Off</label>
+                        <label><input type="radio" name="exportFallSounds" value="true"> On</label>
+                    </div>
+                    <p class="note" id="exportFallSoundsNote"></p>
                 </div>
             </div>
             <p class="export-total" id="exportTotal" role="status" aria-live="polite"></p>

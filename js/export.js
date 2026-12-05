@@ -6,6 +6,7 @@
 
 import { thingsForExport } from './things.js';
 import { ambienceForExport } from './ambience.js';
+import { fallsForExport } from './waterfalls.js';
 import { api, engine, failure } from './api.js';
 import { $, el, say } from './dom.js';
 import { exportProgressOf } from './exportjob.js';
@@ -24,7 +25,7 @@ let ctx = null;
 
 /** The area open, as landscaper serve takes it: the query string has its name and simple settings (tiles, shadow, kind, roof,
  *  clearance, module, halo: its band's samples a side); the body is its heights (its band's, with one) (f32 a sample), each sample's palette index (u8), then JSON with its lists and
- *  objects (palette, water, chasm, lights, entrances, atmosphere, objects, things, settings, originals, ambience, and the
+ *  objects (palette, water, chasm, lights, entrances, atmosphere, objects, things, settings, originals, ambience, drawn waterfalls, and the
  *  blend layer when any sample has a weight). */
 export function areaRequest() {
     const a = ctx.area();
@@ -49,6 +50,7 @@ export function areaRequest() {
             // (kept in the export's header with the area's objects; none for an area without them, so its request is as before)
             groups: a.groups.length ? a.groups : undefined,
             ambience: ambienceForExport(a),
+            falls: fallsForExport(a),
             // (as saved, none when never chosen: the engine reads an older area's ground and download from its atmosphere)
             export: a.export ?? undefined,
             // (in the JSON, not after the paint: an engine from before the layer reads all that follows the paint as JSON)

@@ -18,7 +18,7 @@ import { SPACING } from './area.js';
  *  kind not here has no sections: checkSections refuses one, and Draw doesn't offer them. */
 export const SECTION_LIMITS = {
     road: { width: [1, 30] },
-    stream: { width: [1.25, 30], depth: [0.25, 10], bank: [0.25, 4] },
+    stream: { width: [1.25, 30], depth: [0.25, 10], bank: [0.25, 4], level: [-1000, 1000] },
 };
 /** The longest an ease from one section to the next is, metres. */
 export const EASE_MAX = 60;
@@ -32,18 +32,18 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
  * each in its range. Nothing else is kept.
  */
 export function checkSection(v, kind) {
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('a section is { width?, depth?, bank?, ease? }');
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('a section is { width?, depth?, bank?, level?, ease? }');
     const noun = kind.replace('-', ' '),
         limits = SECTION_LIMITS[kind],
         out = {};
     if (!limits) throw new Error(`a ${noun} has no sections`);
-    for (const key of ['width', 'depth', 'bank']) {
+    for (const key of ['width', 'depth', 'bank', 'level']) {
         if (v[key] == null) continue;
         const range = limits[key];
         if (!range) throw new Error(`a ${noun}'s section has no ${key}`);
         if (!(finite(v[key]) && v[key] >= range[0] && v[key] <= range[1]))
             throw new Error(`a ${noun}'s section ${key} is ${range[0]} to ${range[1]}${key === 'bank' ? '' : ' m'}`);
-        out[key] = v[key];
+        out[key] = key === 'level' ? Math.fround(v[key]) : v[key];
     }
     if (v.ease != null) {
         if (!(finite(v.ease) && v.ease >= 0 && v.ease <= EASE_MAX)) throw new Error(`a section eases in over 0 to ${EASE_MAX} m`);
@@ -65,12 +65,12 @@ export function checkSections(anchors, kind) {
 /** Whether `curve` has sections. */
 export const hasSections = curve => curve.anchors.some(p => p.section !== undefined);
 
-/** The curve's own values, as a section's: `{ width, depth, bank }`. */
-const own = curve => ({ width: curve.width, depth: curve.depth ?? 0, bank: BANK });
+/** The curve's own values, as a section's: `{ width, depth, bank, level }`. */
+const own = curve => ({ width: curve.width, depth: curve.depth ?? 0, bank: BANK, level: curve.level ?? null });
 
 /**
- * The curve's profile along its path: `at(s)` its `{ r (half width), depth, bank }` at `s` metres along it, eased between
- * sections; `rMax` the most half width anywhere; `bankMin` the gentlest bank. `along`: metres along the path at each anchor
+ * The curve's profile along its path: `at(s)` its `{ r (half width), depth, bank, level }` at `s` metres along it, eased between
+ * sections (a stream's water `level` steps at the section's point, never eased: a fall, streams.js); `rMax` the most half width anywhere; `bankMin` the gentlest bank. `along`: metres along the path at each anchor
  * (roads.js anchorsAlong). Null when the curve has no sections: its values are the curve's own all along.
  */
 export function profileOf(curve, along) {
@@ -81,20 +81,29 @@ export function profileOf(curve, along) {
     for (let k = 1; k < curve.anchors.length - 1; k++) {
         const v = curve.anchors[k].section;
         if (v === undefined) continue;
-        const next = { width: v.width ?? base.width, depth: v.depth ?? base.depth, bank: v.bank ?? base.bank };
+        const next = {
+            width: v.width ?? base.width,
+            depth: v.depth ?? base.depth,
+            bank: v.bank ?? base.bank,
+            // (a section without its own water level keeps the one above it: a step stays a step)
+            level: v.level ?? prev.level,
+        };
         const ease = v.ease ?? Math.max(2, Math.abs(next.width - prev.width));
         steps.push({
             s: along[k],
             ease,
             d: { width: next.width - prev.width, depth: next.depth - prev.depth, bank: next.bank - prev.bank },
+            level: next.level,
         });
         prev = next;
     }
     const at = s => {
         let width = base.width,
             depth = base.depth,
-            bank = base.bank;
+            bank = base.bank,
+            level = base.level;
         for (const st of steps) {
+            if (s >= st.s) level = st.level;
             const t = st.ease > 0 ? Math.min(1, Math.max(0, (s - st.s) / st.ease + 0.5)) : s >= st.s ? 1 : 0;
             if (!t) continue;
             const w = t * t * (3 - 2 * t);
@@ -102,7 +111,7 @@ export function profileOf(curve, along) {
             depth += st.d.depth * w;
             bank += st.d.bank * w;
         }
-        return { r: width / 2, depth, bank };
+        return { r: width / 2, depth, bank, level };
     };
     // (eased values lie between the sections', so the extremes are the sections' own)
     let wMax = base.width,
