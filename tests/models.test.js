@@ -240,3 +240,47 @@ test("a quick button's word matches whole words only: rock finds rocks, not a ro
         [3],
     );
 });
+
+test('a quick button finds what a thing is, not what it shows or stands on (#254)', () => {
+    // Rows of a large persistent world's placeables.2da, as the engine gives them.
+    const rows = [
+        'Tree, Pine, Snowy 1|plc_x0_pn1',
+        'Palm Tree 1|plc_palm01',
+        'Bonsai-style tree, large (A)|plc_tn1_10',
+        'Desert plant 8, dragon tree|nwp_gades_08',
+        'Tree A, Large|tnp_tree_ta1',
+        'Painting, burning tree (81)|sp_022',
+        'Painting 2, trees and sky|plc_core_0218',
+        'Tapestry 57, tree|banner_57',
+        'Wall banner 5, teal with tree|plc_core_0240',
+        'Folding screen, heron and trees (6)|ori_s06',
+        'Jungle tree on standing rock|plc_core_0672',
+        'Rock 3, boulder|xpo_rock_03',
+        'Statue, man carrying a boulder|statue_20',
+        'Owl statue on a pillar|nwp_gamix_10',
+        'Roofed shrine with statue|km_plc_04',
+        'Statue of a woman with sword, medium|zlc_w09',
+        'Bush11a|ptm_bush11a',
+        'Rocking chair|plc_rockchair',
+    ].map((r, row) => {
+        const [name, model] = r.split('|');
+        return { row, label: name, name, model, source: 'game' };
+    });
+    const m = library(rows);
+    const names = q => m.search(q, { limit: 1e6 }).results.map(p => p.name);
+    assert.deepEqual(names('tree'), [
+        'Tree, Pine, Snowy 1',
+        'Palm Tree 1',
+        'Bonsai-style tree, large (A)',
+        'Desert plant 8, dragon tree',
+        'Tree A, Large',
+        'Jungle tree on standing rock',
+    ]);
+    assert.deepEqual(names('rock'), ['Rock 3, boulder']);
+    assert.deepEqual(names('boulder'), ['Rock 3, boulder']);
+    assert.deepEqual(names('statue'), ['Statue, man carrying a boulder', 'Owl statue on a pillar', 'Statue of a woman with sword, medium']);
+    assert.deepEqual(names('pillar'), []);
+    assert.deepEqual(names('bush'), ['Bush11a']);
+    // Typed words still match anywhere: a search for "painting tree" finds the paintings.
+    assert.deepEqual(names('painting tree'), ['Painting, burning tree (81)', 'Painting 2, trees and sky']);
+});

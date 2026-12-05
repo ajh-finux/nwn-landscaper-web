@@ -32,6 +32,43 @@ export const WHOLE = {
     statue: ['statue', 'statues'],
     fence: ['fence', 'fences', 'fencing'],
 };
+/** Things that show something else: a placeable named for one of these is that thing, not what it shows, so a quick button
+ *  passes over "Painting, burning tree" and "Statue, man carrying a boulder" (#254). */
+const SHOWS = new Set(
+    [
+        'painting paintings portrait portraits tapestry tapestries banner banners pennant pennants flag flags screen screens',
+        'sign signs signpost plaque plaques poster posters map maps rug rugs carpet carpets curtain curtains window windows',
+        'mural murals drawing drawings relief reliefs sculpture sculptures statue statues statuette bust busts idol idols',
+        'icon icons emblem emblems shield shields',
+    ]
+        .join(' ')
+        .split(' '),
+);
+/** Words that start what a thing stands on or carries: "Jungle tree on standing rock" is a tree, "Roofed shrine with statue" a
+ *  shrine. */
+const BESIDE = /\b(?:on|with|carrying|holding|before|atop|beside|behind|under|near)\b.*/;
+const wordsOf = s => s.split(/[^a-z]+/).filter(Boolean);
+
+/** What a placeable's name and label say it is, for the quick buttons: `own`, the words naming the thing (each comma part up
+ *  to an "on" or "with", and the model's), and `head`, the words before the first comma ("Painting" in "Painting, tree"). */
+export function kindWords({ name = '', label = '', model = '' }) {
+    const own = new Set(wordsOf(String(model).toLowerCase()));
+    const head = new Set();
+    for (const text of [name, label]) {
+        const parts = String(text ?? '')
+            .toLowerCase()
+            .split(/[,(]/);
+        for (const w of wordsOf(parts[0])) head.add(w);
+        for (const part of parts) for (const w of wordsOf(part.replace(BESIDE, ''))) own.add(w);
+    }
+    return { own, head };
+}
+
+/** Whether a placeable of kind `kind` ([`kindWords`]) is one of quick button `forms` (a [`WHOLE`] entry): a word naming it is one
+ *  of them, and it isn't a painting, banner or statue of one. */
+export function isKind(kind, forms) {
+    return forms.some(w => kind.own.has(w)) && ![...kind.head].some(w => SHOWS.has(w) && !forms.includes(w));
+}
 
 /** At most this many models in the mix a group's chip gives Scatter: enough variety, few enough to see and change. */
 export const MIX = 12;
@@ -119,7 +156,7 @@ export class ModelLibrary {
             if (p.source === null || seen.has(p.model)) continue;
             seen.add(p.model);
             const source = p.source ?? 'game';
-            this.index.push({ p, source, text: `${p.name} ${p.label} ${p.model}`.toLowerCase() });
+            this.index.push({ p, source, text: `${p.name} ${p.label} ${p.model}`.toLowerCase(), kind: kindWords(p) });
         }
     }
 
@@ -191,7 +228,7 @@ export class ModelLibrary {
     search(query, { offset = 0, limit = PAGE, source = '', first = null } = {}) {
         const group = GROUPS[query.trim().toLowerCase()];
         const whole = WHOLE[query.trim().toLowerCase()];
-        const matches = whole ? e => e.text.split(/[^a-z]+/).some(w => whole.includes(w)) : e => words.every(w => e.text.includes(w));
+        const matches = whole ? e => isKind(e.kind, whole) : e => words.every(w => e.text.includes(w));
         // (An underscore parts words, as a space does: "saguaro_cactus" finds the label Saguaro_Cactus and the name "Saguaro cactus".)
         const words = group
             ? []

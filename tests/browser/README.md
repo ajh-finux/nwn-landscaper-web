@@ -69,6 +69,14 @@ node tests/browser/open-delete.js             # open-delete-*.png in tests/brows
 `open-delete.js` deletes areas from Open's list: another area while one stays open, one kept only in this browser, the area open
 after another tab saved it (refused), the area open (another opens), and checks a read-only workspace shows no Delete.
 
+```sh
+NWN_HOME=<user folder> LANDSCAPER_HAKS=<haks> node tests/browser/place-chips.js   # place-chips-tree.png
+```
+
+`place-chips.js` clicks each of Place's quick buttons and prints how many each lists, then checks **tree** lists no painting,
+tapestry or banner of a tree and every placeable named a tree. The haks give it the paintings to pass over; without them it
+checks the game's own placeables.
+
 ## Use
 
 Copy `draw-example.js` and change the middle. The shape of a script:
