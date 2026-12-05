@@ -261,7 +261,16 @@ function showButtons() {
 const FIELDS = {
     road: ['drawWidthRow', 'drawFadeRow', 'drawLevelRow', 'drawFordRow', 'drawRoadNote'],
     stream: ['drawWidthRow', 'drawDepthRow', 'drawWaterLevelRow', 'drawFadeRow', 'drawWetRow', 'drawBedRow', 'drawStreamNote'],
-    cliff: ['drawWidthRow', 'drawHeightRow', 'drawFalloffRow', 'drawRoughRow', 'drawSideRow', 'drawClosedRow', 'drawFaceRow', 'drawCliffNote'],
+    cliff: [
+        'drawWidthRow',
+        'drawHeightRow',
+        'drawFalloffRow',
+        'drawRoughRow',
+        'drawSideRow',
+        'drawClosedRow',
+        'drawFaceRow',
+        'drawCliffNote',
+    ],
     'forest-edge': ['drawWidthRow', 'drawSpacingRow', 'drawDensityRow', 'drawSideRow', 'drawClosedRow', 'drawTrees', 'drawForestNote'],
 };
 const ALL_FIELDS = [...new Set(Object.values(FIELDS).flat())];
