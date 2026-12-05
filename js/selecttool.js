@@ -1,0 +1,758 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// The Select tool: a box, circle or lasso round placed and scattered objects, things and an imported area's own objects, then
+// move, turn or delete them together, each as one edit (one undo step, sent to a live session as any edit is); or, with Lines, a
+// Draw curve or a body of water to open or delete. ajh-finux's Select tool (Finux contributors), from his fork's
+// select-objects.js, select-spines.js, selection-panel.js and select-feedback.js, on this editor's edit commands, keys and panels.
+// `members` is a plain set of identities; his saved groups would hook in at expand() (what a hit takes) and pivot() (what a
+// turn turns round).
+
+import { $, el, say } from './dom.js';
+import { keymap } from './keys.js';
+import { SPACING } from './area.js';
+import { linePath } from './sides.js';
+import { streamWater } from './streams.js';
+import { curveNoun } from './roads.js';
+import {
+    SELECT_MAX,
+    boundedDelta,
+    combine,
+    hitsOf,
+    marquee,
+    matching,
+    moveCommand,
+    destinations,
+    pivotOf,
+    precisionStep,
+    removeCommand,
+    selectables,
+    unchanged,
+} from './selection.js';
+import { projectedOutlines, drawnIdentities, focusSelection } from './selectview.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const DEG = Math.PI / 180;
+const PREFS = 'landscaper.select';
+const YELLOW = '#ffe17c',
+    CYAN = '#61e5ea',
+    LINE = '#7da9a4',
+    WATER = '#6598b5';
+/** How near a curve's point (px) or line (px) a click takes it. */
+const NEAR_POINT = 10,
+    NEAR_LINE = 7;
+
+/**
+ * Sets the tool up. `ctx`: `area()`, `tool()`, `view`, `readOnly()`, `thingsTool`, `apply(cmd)` (an edit, everything redrawn after),
+ * `selectTool(id)`, `store`, `footing(o)` (an object's height where it stands, place.js) and `openCurve(id)` (drawtool.js).
+ */
+export function initSelectTool(ctx) {
+    const view = ctx.view,
+        canvas = view.renderer.domElement;
+    let on = false,
+        area = null,
+        members = new Set(),
+        gesture = null,
+        pending = false,
+        chosen = null, // Lines: { kind: 'curve' | 'water', id }
+        dismissed = false,
+        svg = null,
+        rmb = null;
+    const shapeButtons = [...$('selectShape').children];
+    const fields = {
+        action: $('selectAction'),
+        operation: $('selectOperation'),
+        match: $('selectMatch'),
+        dx: $('selectDx'),
+        dy: $('selectDy'),
+        turn: $('selectTurn'),
+        nudge: $('selectNudge'),
+        axis: $('selectAxis'),
+        snap: $('selectSnap'),
+        grid: $('selectGrid'),
+    };
+    // The choices are kept in this browser, as the brush settings are; the offsets aren't.
+    let shape = 'box';
+    {
+        let p = null;
+        try {
+            p = JSON.parse(ctx.store.get(PREFS) ?? 'null');
+        } catch {
+            /* none kept */
+        }
+        if (['lines', 'box', 'circle', 'lasso'].includes(p?.shape)) shape = p.shape;
+        for (const k of ['operation', 'match', 'axis']) if (p && [...fields[k].options].some(o => o.value === p[k])) fields[k].value = p[k];
+        if (p?.snap !== undefined) fields.snap.checked = !!p.snap;
+        for (const k of ['grid', 'nudge']) if (Number.isFinite(p?.[k])) fields[k].value = p[k];
+    }
+    function remember() {
+        ctx.store.set(
+            PREFS,
+            JSON.stringify({
+                shape,
+                operation: fields.operation.value,
+                match: fields.match.value,
+                axis: fields.axis.value,
+                snap: fields.snap.checked,
+                grid: +fields.grid.value,
+                nudge: +fields.nudge.value,
+            }),
+        );
+    }
+
+    const editable = () => !ctx.readOnly();
+    const lines = () => shape === 'lines';
+
+    /** Everything there is to select, the selection kept to what is still there (undo, someone else's edit in a live session). */
+    function state() {
+        const a = ctx.area();
+        if (a !== area) {
+            area = a;
+            members = new Set();
+            chosen = null;
+            gesture = null;
+            resetDelta();
+        }
+        if (!a) return { all: [], chosen: [] };
+        const all = selectables(a, ctx.thingsTool.ghosts());
+        const by = new Map(all.map(s => [s.identity, s]));
+        for (const id of members) if (!by.has(id)) members.delete(id);
+        return { all, by, chosen: [...members].map(id => by.get(id)) };
+    }
+
+    // --- Extension points for saved groups (later) --------------------------------------------------------------------
+    /** The identities a hit on `ids` takes: themselves (a saved group would add its other members). */
+    const expand = ids => ids;
+    /** What a selection turns round: the middle of where its members stand (a saved group would give its own). */
+    const pivot = chosenList => pivotOf(chosenList);
+
+    // --- Move and turn ------------------------------------------------------------------------------------------------
+    function resetDelta() {
+        fields.dx.value = fields.dy.value = fields.turn.value = '0';
+    }
+    const raw = () => ({ dx: Number(fields.dx.value), dy: Number(fields.dy.value), angle: Number(fields.turn.value) * DEG });
+    /** The move the panel asks for, bounded to where the selection may go: `{ dx, dy, angle, pivot }`, or `{ error }`. */
+    function delta(list, r = raw()) {
+        try {
+            if (Math.abs(r.angle) > 2 * Math.PI + 1e-9) throw new Error('Enter a turn of -360 to 360 degrees.');
+            const p = pivot(list);
+            const d = boundedDelta(ctx.area(), list, {
+                ...r,
+                pivot: p,
+                axis: fields.axis.value,
+                snap: fields.snap.checked,
+                spacing: fields.grid.value,
+            });
+            return { ...d, angle: r.angle, pivot: p };
+        } catch (err) {
+            return { error: err.message };
+        }
+    }
+    const moves = d => !d.error && (d.dx !== 0 || d.dy !== 0 || d.angle !== 0);
+
+    /** Moves (and turns) the selection by `d` (delta()) as one edit. */
+    async function commit(d) {
+        const { chosen: list } = state();
+        if (pending || !list.length || !moves(d) || !editable()) return false;
+        pending = true;
+        refresh();
+        try {
+            const a = ctx.area(),
+                where = destinations(list, d);
+            // Each object stands on the ground where it goes, as Place stands it (footing.js).
+            const heights = new Map();
+            await Promise.all(
+                list
+                    .filter(s => s.kind === 'object')
+                    .map(async s => {
+                        const w = where.get(s.identity);
+                        try {
+                            heights.set(s.identity, await ctx.footing({ ...s.record, x: w.x, y: w.y, bearing: w.bearing }));
+                        } catch {
+                            /* its model unread: it keeps its height */
+                        }
+                    }),
+            );
+            // (another area opened, or the selection changed under it, while the models were read)
+            if (ctx.area() !== a) return false;
+            const now = state().chosen;
+            if (!unchanged(list, now)) {
+                say('The selection changed while it was being moved: nothing moved. Try again.');
+                return false;
+            }
+            ctx.apply(moveCommand(a, list, d, s => heights.get(s.identity)));
+            say(`Moved ${list.length === 1 ? 'one object' : `${list.length} objects`}. Ctrl+Z takes it back.`);
+            return true;
+        } catch (err) {
+            say(err.message);
+            return false;
+        } finally {
+            pending = false;
+            refresh();
+        }
+    }
+    async function applyPanel() {
+        const { chosen: list } = state(),
+            d = delta(list);
+        if (d.error) return say(d.error);
+        if (await commit(d)) resetDelta();
+        refresh();
+    }
+    function nudge(x, y) {
+        try {
+            const step = precisionStep(fields.nudge.value, 'Nudge');
+            fields.dx.value = String(Number(fields.dx.value) + x * step);
+            fields.dy.value = String(Number(fields.dy.value) + y * step);
+            const d = delta(state().chosen);
+            if (!d.error) {
+                fields.dx.value = String(d.dx);
+                fields.dy.value = String(d.dy);
+            }
+        } catch (err) {
+            say(err.message);
+        }
+        refresh();
+    }
+
+    // --- Delete, match, focus -----------------------------------------------------------------------------------------
+    function remove() {
+        const { chosen: list } = state();
+        if (pending || gesture || !list.length || !editable()) return;
+        ctx.apply(removeCommand(list));
+        members = new Set();
+        resetDelta();
+        say(`Removed ${list.length === 1 ? 'one object' : `${list.length} objects`}. Ctrl+Z puts them back.`);
+        refresh();
+    }
+    function same(criterion) {
+        const { all } = state();
+        if (pending || !members.size) return;
+        const hits = matching(all, members, drawnIdentities(view), criterion);
+        if (!hits.length) return say(`Nothing shown has the same ${criterion} as the selection.`);
+        const next = combine(members, expand(hits), fields.operation.value);
+        if (!next) return say(`At most ${SELECT_MAX} at a time: narrow the selection first.`);
+        members = next;
+        resetDelta();
+        say(`${hits.length} shown with the same ${criterion}, across the whole area.`);
+        refresh();
+    }
+    function focus() {
+        if (!members.size || gesture) return;
+        const r = focusSelection(view, members);
+        if (!r.count) say('None of the selection is shown.');
+        else if (!r.moved) say('The selection is too big for the camera to show at once.');
+        else
+            say(
+                `Showing ${r.count === 1 ? 'the selected object' : `the ${r.count} selected`}${r.count < members.size ? ` (${members.size - r.count} not shown)` : ''}.`,
+            );
+        refresh();
+    }
+    function clear() {
+        if (pending) return;
+        members = new Set();
+        gesture = null;
+        resetDelta();
+        refresh();
+    }
+
+    // --- Lines: Draw curves and bodies of water -----------------------------------------------------------------------
+    /** The curves and bodies of water to pick, each `{ kind, id, label, lines: [[{x, y}]], points: [{x, y}] }` in area metres. */
+    function lineEntries() {
+        const a = ctx.area();
+        if (!a) return [];
+        const out = a.curves.map((c, k) => ({
+            kind: 'curve',
+            id: c.id,
+            label: `${curveNoun(c)[0].toUpperCase()}${curveNoun(c).slice(1)} ${c.id}`,
+            lines: [linePath(c.anchors, !!c.closed)],
+            points: c.anchors.map(p => ({ x: p.x, y: p.y })),
+            order: k,
+        }));
+        a.water.forEach((b, k) => {
+            if (streamWater(a, b)) return; // (a stream's water is its curve's)
+            out.push({
+                kind: 'water',
+                id: b.id,
+                label: `Water ${k + 1}, level ${b.level.toFixed(2)} m`,
+                lines: [],
+                points: [{ x: b.i * SPACING, y: b.j * SPACING }],
+            });
+        });
+        return out;
+    }
+    const screen = p => view.screenAt(p.x, p.y);
+    function nearestLine(e) {
+        const at = { x: e.clientX, y: e.clientY },
+            entries = lineEntries();
+        let hit = null,
+            best = NEAR_POINT;
+        for (const en of entries)
+            for (const p of en.points) {
+                const s = screen(p),
+                    d = s ? Math.hypot(s.x - at.x, s.y - at.y) : Infinity;
+                if (d < best) [best, hit] = [d, en];
+            }
+        if (hit) return hit;
+        best = NEAR_LINE;
+        for (const en of entries)
+            for (const path of en.lines)
+                for (let k = 1; k < path.length; k++) {
+                    const s0 = screen(path[k - 1]),
+                        s1 = screen(path[k]);
+                    if (!s0 || !s1) continue;
+                    const vx = s1.x - s0.x,
+                        vy = s1.y - s0.y,
+                        t = Math.max(0, Math.min(1, ((at.x - s0.x) * vx + (at.y - s0.y) * vy) / (vx * vx + vy * vy || 1)));
+                    const d = Math.hypot(s0.x + vx * t - at.x, s0.y + vy * t - at.y);
+                    if (d < best) [best, hit] = [d, en];
+                }
+        return hit;
+    }
+    const chosenEntry = () => (chosen ? lineEntries().find(en => en.kind === chosen.kind && en.id === chosen.id) : null);
+    function openLine() {
+        const en = chosenEntry();
+        if (!en) return;
+        if (en.kind === 'curve') {
+            ctx.selectTool('draw');
+            ctx.openCurve(en.id);
+        } else {
+            ctx.selectTool('water');
+            say('Drag on the water to change its level; Shift-click it to drain it.');
+        }
+    }
+    function deleteLine() {
+        const en = chosenEntry(),
+            a = ctx.area();
+        if (!en || !editable()) return;
+        if (en.kind === 'curve') {
+            ctx.apply({ type: 'curveRemove', id: en.id });
+            say(`${en.label} deleted. Ctrl+Z takes it back.`);
+        } else {
+            const body = a.water.findIndex(b => b.id === en.id);
+            if (body < 0) return;
+            ctx.apply({ type: 'waterDrain', body });
+            say(`${en.label.split(',')[0]} drained. Ctrl+Z takes it back.`);
+        }
+        chosen = null;
+        refresh();
+    }
+
+    // --- Drawing ------------------------------------------------------------------------------------------------------
+    function polygon(points, colour, { fill = 'none', dashed = false, closed = true, width = 2 } = {}) {
+        const r = canvas.getBoundingClientRect(),
+            p = document.createElementNS(SVG, closed ? 'polygon' : 'polyline');
+        p.setAttribute('points', points.map(q => `${q.x - r.left},${q.y - r.top}`).join(' '));
+        p.setAttribute('stroke', colour);
+        p.setAttribute('stroke-width', String(width));
+        p.setAttribute('fill', fill);
+        if (dashed) p.setAttribute('stroke-dasharray', '6 4');
+        svg.append(p);
+    }
+    function dot(q, colour, radius = 4) {
+        const r = canvas.getBoundingClientRect(),
+            c = document.createElementNS(SVG, 'circle');
+        c.setAttribute('cx', String(q.x - r.left));
+        c.setAttribute('cy', String(q.y - r.top));
+        c.setAttribute('r', String(radius));
+        c.setAttribute('fill', colour);
+        svg.append(c);
+    }
+    function drawLines() {
+        for (const en of lineEntries()) {
+            const sel = chosen && en.kind === chosen.kind && en.id === chosen.id,
+                colour = sel ? YELLOW : en.kind === 'water' ? WATER : LINE;
+            for (const path of en.lines) {
+                // (split where the line goes behind the camera)
+                let run = [];
+                for (const p of path) {
+                    const s = screen(p);
+                    if (s) run.push(s);
+                    else if (run.length) {
+                        if (run.length > 1) polygon(run, colour, { closed: false, width: sel ? 3 : 2 });
+                        run = [];
+                    }
+                }
+                if (run.length > 1) polygon(run, colour, { closed: false, width: sel ? 3 : 2 });
+            }
+            for (const p of en.points) {
+                const s = screen(p);
+                if (s) dot(s, colour, en.kind === 'water' ? 6 : 4);
+            }
+        }
+    }
+
+    /** Draws the outlines and sets the panel's buttons and lines. */
+    function refresh() {
+        const { chosen: list } = state();
+        $('selectObjects').hidden = lines();
+        $('selectLines').hidden = !lines();
+        for (const b of shapeButtons) {
+            b.classList.toggle('active', b.dataset.shape === shape);
+            b.setAttribute('aria-pressed', String(b.dataset.shape === shape));
+        }
+        $('selectPanel').hidden = !on || dismissed;
+        $('selectReopen').hidden = !on || !dismissed;
+        svg?.replaceChildren();
+        if (!on || !ctx.area()) return;
+        if (!svg) {
+            svg = document.createElementNS(SVG, 'svg');
+            svg.classList.add('select-overlay');
+            svg.setAttribute('aria-hidden', 'true');
+            document.body.append(svg);
+        }
+        const r = canvas.getBoundingClientRect();
+        Object.assign(svg.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+        svg.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+        canvas.style.cursor = gesture?.move ? 'grabbing' : fields.action.value === 'move' && !lines() && members.size ? 'grab' : 'default';
+        if (lines()) {
+            const en = chosenEntry();
+            if (chosen && !en) chosen = null;
+            $('selectLineInfo').textContent = en ? en.label : 'Nothing chosen.';
+            $('selectLineOpen').disabled = !en;
+            $('selectLineOpen').textContent = en?.kind === 'water' ? 'Open in Water' : 'Open in Draw';
+            $('selectLineDelete').disabled = !en || !editable();
+            $('selectLineDelete').textContent = en?.kind === 'water' ? 'Drain' : 'Delete';
+            drawLines();
+            return;
+        }
+        const d = delta(list),
+            some = list.length > 0;
+        $('selectCount').textContent = some ? `${list.length} selected.` : 'Nothing selected.';
+        $('selectClear').disabled = pending || !some;
+        $('selectFocus').disabled = pending || !some;
+        $('selectDelete').disabled = pending || !some || !editable();
+        $('selectSameModel').disabled = $('selectSameType').disabled = pending || !some;
+        const off = pending || !some || !editable();
+        for (const id of ['selectWest', 'selectEast']) $(id).disabled = off || fields.axis.value === 'north-south';
+        for (const id of ['selectSouth', 'selectNorth']) $(id).disabled = off || fields.axis.value === 'east-west';
+        $('selectApply').disabled = off || !moves(d);
+        $('selectCancel').disabled = pending || (!gesture && !moves(d) && raw().dx === 0 && raw().dy === 0 && raw().angle === 0);
+        $('selectPreview').textContent = !some
+            ? ''
+            : d.error
+              ? d.error
+              : moves(d)
+                ? `${d.dx.toFixed(2)} m east, ${d.dy.toFixed(2)} m north${d.angle ? `, turned ${(d.angle / DEG).toFixed(1)}°` : ''}. Enter or Apply moves them.`
+                : '';
+        const outlines = projectedOutlines(view, members);
+        for (const ps of outlines.values()) polygon(ps, YELLOW);
+        if (some && moves(d)) for (const ps of projectedOutlines(view, members, d).values()) polygon(ps, CYAN, { dashed: true });
+        if (gesture?.points) polygon(marquee(shape, gesture.points), CYAN, { fill: '#61e5ea22', dashed: true });
+    }
+
+    // --- The pointer ---------------------------------------------------------------------------------------------------
+    function down(e) {
+        if (!on || e.button !== 0 || !ctx.area()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (pending) return;
+        if (lines()) {
+            const hit = nearestLine(e);
+            chosen = hit ? { kind: hit.kind, id: hit.id } : null;
+            refresh();
+            return;
+        }
+        if (fields.action.value === 'move') {
+            const start = view.pick(e.clientX, e.clientY);
+            if (!start || !members.size || !editable()) return;
+            gesture = { move: true, start, dx: Number(fields.dx.value) || 0, dy: Number(fields.dy.value) || 0 };
+        } else
+            gesture = {
+                points: [{ x: e.clientX, y: e.clientY }],
+                operation: e.altKey ? 'subtract' : e.shiftKey ? 'add' : fields.operation.value,
+            };
+        try {
+            canvas.setPointerCapture(e.pointerId);
+        } catch {
+            /* a pointer already up */
+        }
+        refresh();
+    }
+    function drag(e) {
+        if (!gesture) return;
+        if (gesture.move) {
+            const p = view.pick(e.clientX, e.clientY);
+            if (!p) return;
+            fields.dx.value = String(gesture.dx + p.x - gesture.start.x);
+            fields.dy.value = String(gesture.dy + p.y - gesture.start.y);
+            const d = delta(state().chosen);
+            if (!d.error) {
+                fields.dx.value = String(Math.round(d.dx * 1000) / 1000);
+                fields.dy.value = String(Math.round(d.dy * 1000) / 1000);
+            }
+        } else {
+            const p = { x: e.clientX, y: e.clientY };
+            if (shape === 'lasso') {
+                if (Math.hypot(p.x - gesture.points.at(-1).x, p.y - gesture.points.at(-1).y) >= 2) gesture.points.push(p);
+            } else gesture.points = [gesture.points[0], p];
+        }
+        refresh();
+    }
+    function up(e) {
+        if (!gesture) return;
+        drag(e);
+        const g = gesture;
+        gesture = null;
+        if (g.points) {
+            const outlines = projectedOutlines(view, new Set(state().all.map(s => s.identity)));
+            const hits = hitsOf(outlines, shape, g.points, fields.match.value);
+            const next = combine(members, expand(hits), g.operation);
+            if (!next) say(`At most ${SELECT_MAX} at a time: use a smaller shape.`);
+            else {
+                members = next;
+                resetDelta();
+            }
+        }
+        refresh();
+    }
+    canvas.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointermove', e => {
+        if (gesture) drag(e);
+    });
+    window.addEventListener('pointerup', e => {
+        if (gesture && e.button === 0) up(e);
+    });
+    canvas.addEventListener('pointercancel', () => {
+        if (!gesture) return;
+        if (gesture.move) {
+            fields.dx.value = String(gesture.dx);
+            fields.dy.value = String(gesture.dy);
+        }
+        gesture = null;
+        refresh();
+    });
+    // A right-click that doesn't move (a drag turns the view): the selection's menu, in place of a marker's.
+    canvas.addEventListener('pointerdown', e => {
+        if (on && e.button === 2) rmb = { x: e.clientX, y: e.clientY, t: performance.now() };
+    });
+    canvas.addEventListener(
+        'pointerup',
+        e => {
+            if (!on || e.button !== 2 || !rmb) return;
+            const still = Math.hypot(e.clientX - rmb.x, e.clientY - rmb.y) <= 4 && performance.now() - rmb.t < 600;
+            rmb = null;
+            if (!still) return;
+            const items = menuAt(e);
+            if (items === null) return;
+            e.stopImmediatePropagation();
+            openMenu(e.clientX, e.clientY, items);
+        },
+        true,
+    );
+
+    /** The right-click menu's items at the pointer: null to leave it to the marker's menu. */
+    function menuAt(e) {
+        if (lines()) {
+            const hit = nearestLine(e);
+            if (!hit) return [];
+            chosen = { kind: hit.kind, id: hit.id };
+            refresh();
+            return [
+                { label: hit.kind === 'water' ? 'Open in Water' : 'Open in Draw', run: openLine },
+                { label: hit.kind === 'water' ? 'Drain' : 'Delete', run: deleteLine, disabled: !editable() },
+            ];
+        }
+        const { all } = state();
+        const outlines = projectedOutlines(view, new Set(all.map(s => s.identity)));
+        const [hit] = hitsOf(outlines, shape, [{ x: e.clientX, y: e.clientY }]);
+        if (!hit) return [];
+        // (a right-click on one outside the selection selects it alone, as a file manager does)
+        if (!members.has(hit)) {
+            members = new Set(expand([hit]));
+            resetDelta();
+            refresh();
+        }
+        const n = members.size,
+            items = [
+                { label: n > 1 ? `Delete the ${n} selected` : 'Delete', run: remove, disabled: !editable() },
+                { label: 'Focus', run: focus },
+                { label: 'Select the same model', run: () => same('model') },
+                { label: 'Select the same type', run: () => same('type') },
+            ];
+        // A thing's properties are the Things tool's.
+        if (n === 1 && !hit.startsWith('object:') && editable()) {
+            const id = hit.startsWith('thing:') ? Number(hit.slice(6)) : hit.slice(9);
+            items.unshift({
+                label: 'Properties',
+                run: () => {
+                    ctx.selectTool('things');
+                    ctx.thingsTool.pick(id);
+                },
+            });
+        }
+        return items;
+    }
+    function openMenu(x, y, items) {
+        const m = $('ctxMenu');
+        m.textContent = '';
+        if (!items.length) {
+            m.hidden = true;
+            return;
+        }
+        for (const it of items) {
+            const b = el('button', { type: 'button', className: 'menu-item', textContent: it.label, disabled: !!it.disabled });
+            b.onclick = () => {
+                m.hidden = true;
+                it.run();
+            };
+            m.appendChild(b);
+        }
+        m.style.left = `${Math.min(x, window.innerWidth - 190)}px`;
+        m.style.top = `${Math.min(y, window.innerHeight - items.length * 44 - 12)}px`;
+        m.hidden = false;
+    }
+
+    // --- The panel ----------------------------------------------------------------------------------------------------
+    for (const b of shapeButtons)
+        b.onclick = () => {
+            if (pending) return;
+            shape = b.dataset.shape;
+            gesture = null;
+            remember();
+            refresh();
+        };
+    $('selectClose').onclick = () => {
+        dismissed = true;
+        refresh();
+        $('selectReopen').focus();
+    };
+    $('selectReopen').onclick = () => {
+        dismissed = false;
+        refresh();
+        $('selectClose').focus();
+    };
+    $('selectClear').onclick = clear;
+    $('selectFocus').onclick = focus;
+    $('selectDelete').onclick = remove;
+    $('selectSameModel').onclick = () => same('model');
+    $('selectSameType').onclick = () => same('type');
+    $('selectApply').onclick = applyPanel;
+    $('selectCancel').onclick = () => {
+        gesture = null;
+        resetDelta();
+        refresh();
+    };
+    $('selectLineOpen').onclick = openLine;
+    $('selectLineDelete').onclick = deleteLine;
+    $('selectWest').onclick = () => nudge(-1, 0);
+    $('selectEast').onclick = () => nudge(1, 0);
+    $('selectSouth').onclick = () => nudge(0, -1);
+    $('selectNorth').onclick = () => nudge(0, 1);
+    for (const f of [fields.dx, fields.dy, fields.turn]) f.oninput = refresh;
+    for (const f of [fields.action, fields.operation, fields.match, fields.axis, fields.snap, fields.grid, fields.nudge])
+        f.onchange = () => {
+            remember();
+            refresh();
+        };
+    // Enter and Escape in the panel's own boxes apply and cancel, as the editor's keys pass over a box being typed in.
+    $('selectPanel').addEventListener('keydown', e => {
+        if (!e.target.matches('input') || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+        e.preventDefault();
+        if (e.key === 'Enter') applyPanel();
+        else {
+            resetDelta();
+            refresh();
+        }
+    });
+    view.controls?.addEventListener('change', () => {
+        if (on) refresh();
+    });
+    window.addEventListener('resize', () => {
+        if (on) refresh();
+    });
+
+    return {
+        get active() {
+            return on;
+        },
+        /** The tool is chosen. */
+        show() {
+            if (on) return;
+            on = true;
+            refresh();
+        },
+        /** Another tool is chosen: the selection is let go. */
+        hide() {
+            if (!on) return;
+            on = false;
+            members = new Set();
+            chosen = null;
+            gesture = null;
+            resetDelta();
+            canvas.style.cursor = '';
+            refresh();
+        },
+        /** Redraws the outlines (the area changed: undo, someone else's edit, models arriving). */
+        refresh() {
+            if (on) refresh();
+        },
+        /** The selection's identities (for tests and the browser check). */
+        get selection() {
+            return [...members];
+        },
+        /** Selects `ids` (identities), as a drag would with Replace. */
+        select(ids) {
+            members = new Set(expand(ids));
+            resetDelta();
+            refresh();
+        },
+        /** Keys: true when used. */
+        key(e) {
+            if (!on) return false;
+            if (gesture) {
+                if (e.key === 'Escape') {
+                    gesture = null;
+                    refresh();
+                    return true;
+                }
+                return false;
+            }
+            const a = keymap.match(e, 'selected')?.id;
+            if (lines()) {
+                if (chosen && a === 'selected.delete') {
+                    if (!e.repeat) deleteLine();
+                    return true;
+                }
+                if (chosen && e.key === 'Enter') {
+                    openLine();
+                    return true;
+                }
+                if (chosen && e.key === 'Escape') {
+                    chosen = null;
+                    refresh();
+                    return true;
+                }
+                return false;
+            }
+            if (!members.size) return false;
+            if (a === 'selected.delete') {
+                if (!e.repeat) remove();
+                return true;
+            }
+            if (a === 'selected.focus') {
+                focus();
+                return true;
+            }
+            const turn = { 'selected.left': 15, 'selected.right': -15 }[a];
+            if (turn && editable()) {
+                const d = delta(state().chosen, { dx: 0, dy: 0, angle: turn * DEG });
+                if (d.error) say(d.error);
+                else commit(d);
+                return true;
+            }
+            if (e.key === 'Enter') {
+                applyPanel();
+                return true;
+            }
+            if (e.key === 'Escape') {
+                const r = raw();
+                if (r.dx || r.dy || r.angle) resetDelta();
+                else members = new Set();
+                refresh();
+                return true;
+            }
+            return false;
+        },
+    };
+}

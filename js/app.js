@@ -26,7 +26,8 @@ import {
 } from './palette.js';
 import { stillThere } from './packs.js';
 import { cancelShape, shapeKey, shapeOn } from './shapetool.js';
-import { cancelDraw, drawKey, refreshDraw } from './drawtool.js';
+import { cancelDraw, drawKey, refreshDraw, openCurve } from './drawtool.js';
+import { initSelectTool } from './selecttool.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
 import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
@@ -62,7 +63,7 @@ import { initHeightmap } from './heightmap.js';
 import { initLegacyPurge } from './legacy-purge-ui.js';
 import { purgeRefusal } from './legacy-purge.js';
 import { initUnderlay, underlayAreaChanged, underlayEscape, toggleUnderlay, showUnderlay, hideUnderlay } from './underlay.js';
-import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables, models } from './place.js';
+import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables, models, footing } from './place.js';
 import { initScatter, showScatterables } from './scatter.js';
 import { initAmbienceTool, setAmbienceOpen, showAmbienceTool, loadParticles } from './ambiencetool.js';
 import { initWater } from './water.js';
@@ -184,6 +185,8 @@ function selectTool(id) {
 // One panel over the left of the view: the sky's when open, else the
 // texture picker while painting, the placeables while placing.
 let skyOpen = false;
+/** The Select tool, once set up (initSelectTool). */
+let selecting = null;
 // The underlay's panel lies there too, in place of the sky's.
 let underlayOpen = false;
 function updatePanels() {
@@ -219,6 +222,9 @@ function updatePanels() {
     if (tool !== 'place' && view.selected) selectObject(null);
     if (tool === 'place' && !over) showPlaceables();
     showScenery();
+    // (the Select tool's panel shows itself: it can be hidden while the tool stays on)
+    if (tool === 'select' && !over) selecting?.show();
+    else selecting?.hide();
     $('thingsPanel').hidden = over || tool !== 'things';
     if (tool === 'things' && !over) thingsTool.show();
     else thingsTool.hide();
@@ -229,7 +235,7 @@ function updatePanels() {
 const SCENERY_KEY = 'landscaper.showScenery';
 let sceneryTicked = store.get(SCENERY_KEY) !== 'off';
 function showScenery() {
-    view.setShowScenery(sceneryTicked || ['place', 'scatter', 'things'].includes(tool));
+    view.setShowScenery(sceneryTicked || ['place', 'scatter', 'things', 'select'].includes(tool));
 }
 // Creatures, waypoints, triggers, sounds...: the Things tool.
 let showLabel = () => {}; // the Show button's text, set with the Show menu below
@@ -707,6 +713,10 @@ initStrokes({
     apply: applyAll,
 });
 initLightTool({ ...editor, night: skyShowsNight, saveSoon: () => saveSoon(), say });
+// The Select tool (selecttool.js): several objects moved, turned or deleted together, or a Draw curve or water picked.
+selecting = initSelectTool({ ...editor, thingsTool, apply: applyAll, selectTool, store, footing, openCurve });
+if (window.landscaper) window.landscaper.selecting = selecting; // (?debug: for tests/browser/select-tool.js)
+updatePanels();
 
 // The Show menu: which kinds of thing are on the map out of the Things tool.
 {
@@ -949,6 +959,7 @@ function refreshAll() {
     view.updateWater();
     view.syncPalette();
     thingsTool.refreshAll();
+    selecting?.refresh();
     // (its rows hold the entrances they were drawn for, which undo and redo replace with copies)
     if (tool === 'entrance' && !skyOpen) showEntrances();
     view.updateAmbience();
@@ -1124,6 +1135,10 @@ window.addEventListener('keydown', e => {
     }
     // Enter, Backspace, Delete and Escape while a road is drawn or open (Draw).
     if (tool === 'draw' && !locked() && drawKey(e)) {
+        e.preventDefault();
+        return;
+    }
+    if (tool === 'select' && selecting.key(e)) {
         e.preventDefault();
         return;
     }

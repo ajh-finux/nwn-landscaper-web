@@ -53,6 +53,9 @@ export const ICONS = {
     scatter: svg(
         '<circle cx="12" cy="30" r="5" fill="currentColor" fill-opacity="0.3"/><circle cx="26" cy="22" r="4" fill="currentColor" fill-opacity="0.3"/><circle cx="36" cy="34" r="6" fill="currentColor" fill-opacity="0.3"/><circle cx="22" cy="38" r="3" fill="currentColor" fill-opacity="0.3"/><path d="M38 6 L42 10 M40 6 V14 M36 10 H44" stroke-width="2"/>',
     ),
+    select: svg(
+        '<rect x="5" y="5" width="30" height="26" stroke-dasharray="4 4" stroke-width="2.5"/><path d="M24 20 L42 30 L34 32 L39 42 L34 44 L29 34 L24 40 Z" fill="currentColor" fill-opacity="0.35"/>',
+    ),
     things: svg(
         '<path d="M24 4 L32 40 H16 Z" fill="currentColor" fill-opacity="0.25"/><circle cx="24" cy="12" r="5" fill="currentColor" fill-opacity="0.5"/><path d="M6 42 H42"/>',
     ),

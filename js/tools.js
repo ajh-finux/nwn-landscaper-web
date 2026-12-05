@@ -46,6 +46,11 @@ export const TOOLS = {
         key: 'a',
         hint: 'Particles baked into the tiles (mist, spray, fireflies, leaves...): Fill proposes them, drag adds the chosen kind, Shift-drag clears it',
     },
+    select: {
+        label: 'Select',
+        key: 'v',
+        hint: 'Drag a box, circle or lasso round objects to move, turn or delete them together; Lines picks a Draw curve or water',
+    },
     things: {
         label: 'Things',
         key: 't',

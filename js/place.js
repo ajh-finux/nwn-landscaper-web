@@ -129,6 +129,9 @@ function settle(o, flat) {
     return o.model.startsWith('@import:') ? ctx.area().groundAt(o.x, o.y) : groundUnder(o, flat);
 }
 
+/** The height object `o` (a copy where it is to go) stands at there, as Place settles one: for the Select tool's moves. */
+export const footing = async o => settle(o, await models.shape(o.model));
+
 /** Ground under object `o`: the lowest point under its base (footing.js), so it doesn't float on a slope or sink to its crown.
  *  Past the area's edge, the band's ground. */
 export function groundUnder(o, flat) {

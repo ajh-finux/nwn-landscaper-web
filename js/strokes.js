@@ -534,7 +534,7 @@ export function initStrokes(c) {
         // No button held: its release never came (let go outside the window), so the stroke ends here rather than follow the pointer.
         if (stroke && e.buttons === 0 && e.pointerType === 'mouse') endStroke();
         // A marker you can click shows a pointer, whichever tool is on.
-        if (ctx.tool() !== 'things' && ctx.tool() !== 'place' && !stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0)
+        if (!['things', 'place', 'select'].includes(ctx.tool()) && !stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0)
             canvas.style.cursor = ctx.view.pickThing(e.clientX, e.clientY, true) != null ? 'pointer' : '';
         transformer.move(e);
         ctx.thingsTool.transformer.move(e);
@@ -618,7 +618,8 @@ export function initStrokes(c) {
                 : ctx.view.pick(mouse.x, mouse.y, ctx.tool() === 'light');
         // (in Draw, the ring is the road's width)
         const radius = ctx.tool() === 'draw' ? roadWidth() / 2 : +ctx.sizeIn.value;
-        ctx.view.setCursor(p, radius);
+        // (the Select tool has no brush)
+        ctx.view.setCursor(ctx.tool() === 'select' ? null : p, radius);
         if (p) {
             const tx = Math.floor(p.x / TILE),
                 ty = Math.floor(p.y / TILE);

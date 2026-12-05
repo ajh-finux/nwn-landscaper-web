@@ -402,7 +402,23 @@ export function initDrawTool(c, paintSource) {
 /** The road or stream whose middle line passes nearest ground point `p`, within its half width and a metre; else whose drawn
  *  line passes within GRAB_PX of the pointer (`e`): a stream's bed can lie below the bank the pointer meets first. Or null. */
 function curveAt(a, p, e) {
-    return groundCurveAt(a, p) ?? screenCurveAt(a, e);
+    return opening ?? groundCurveAt(a, p) ?? screenCurveAt(a, e);
+}
+
+/** The saved curve openCurve opens, in place of the one under the pointer. */
+let opening = null;
+/** Opens saved curve `id` as a click on it does (the Select tool's Open). False when the area has none of that id. */
+export function openCurve(id) {
+    const c = ctx.area()?.curves.find(x => x.id === id);
+    if (!c) return false;
+    draft = null;
+    opening = c;
+    try {
+        drawDown({ clientX: Number.NaN, clientY: Number.NaN }, { x: c.anchors[0].x, y: c.anchors[0].y });
+    } finally {
+        opening = null;
+    }
+    return true;
 }
 
 function screenCurveAt(a, e) {

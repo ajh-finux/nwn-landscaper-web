@@ -352,6 +352,61 @@
             <p class="note" id="lightCount"></p>
             <p class="note">The game lights with them by day too: outdoors by day, leave them off. The view shows them under the area's light (Sky &amp; fog, Show in the view).</p>
         </section>
+        <button type="button" id="selectReopen" class="select-reopen" aria-controls="selectPanel" hidden>Select options</button>
+        <section id="selectPanel" class="side-panel" aria-labelledby="selectHeading" hidden>
+            <button type="button" class="panel-close" id="selectClose" title="Hide these options (the tool stays on)">×</button>
+            <h3 id="selectHeading">Select</h3>
+            <div class="chips" id="selectShape" role="radiogroup" aria-label="Selection shape">
+                <button type="button" data-shape="lines" title="Pick a Draw curve or a body of water">Lines</button>
+                <button type="button" data-shape="box" title="Drag a box round objects">Box</button>
+                <button type="button" data-shape="circle" title="Drag out from the circle's middle">Circle</button>
+                <button type="button" data-shape="lasso" title="Draw round objects freehand">Lasso</button>
+            </div>
+            <div id="selectLines">
+                <p class="note">Click a Draw curve or a body of water.</p>
+                <p id="selectLineInfo" class="note" role="status">Nothing chosen.</p>
+                <div class="chips">
+                    <button type="button" id="selectLineOpen" disabled>Open</button>
+                    <button type="button" id="selectLineDelete" disabled>Delete</button>
+                </div>
+            </div>
+            <div id="selectObjects" hidden>
+                <label>Drag to <select id="selectAction"><option value="select">Select</option><option value="move">Move the selection</option></select></label>
+                <label>Selection <select id="selectOperation"><option value="replace">Replace</option><option value="add">Add (Shift)</option><option value="subtract">Subtract (Alt)</option></select></label>
+                <label>Takes <select id="selectMatch"><option value="touching">What it touches</option><option value="enclosed">What is wholly inside</option></select></label>
+                <p id="selectCount" class="note" role="status">Nothing selected.</p>
+                <div class="chips">
+                    <button type="button" id="selectClear" disabled>Clear</button>
+                    <button type="button" id="selectFocus" disabled>Focus</button>
+                    <button type="button" id="selectDelete" disabled>Delete</button>
+                </div>
+                <div class="chips">
+                    <button type="button" id="selectSameModel" disabled title="Every shown object with a model or blueprint in the selection">Same model</button>
+                    <button type="button" id="selectSameType" disabled title="Every shown object of a type in the selection">Same type</button>
+                </div>
+                <h4>Move and turn</h4>
+                <div class="numgrid">
+                    <label>East <small>m</small><input type="number" id="selectDx" step="any" value="0"></label>
+                    <label>North <small>m</small><input type="number" id="selectDy" step="any" value="0"></label>
+                    <label>Turn <small>°</small><input type="number" id="selectTurn" step="any" min="-360" max="360" value="0"></label>
+                    <label>Nudge <small>m</small><input type="number" id="selectNudge" min="0.1" max="100" step="any" value="1"></label>
+                </div>
+                <div class="chips">
+                    <button type="button" id="selectWest" title="Nudge west">← W</button>
+                    <button type="button" id="selectEast" title="Nudge east">E →</button>
+                    <button type="button" id="selectSouth" title="Nudge south">↓ S</button>
+                    <button type="button" id="selectNorth" title="Nudge north">N ↑</button>
+                </div>
+                <label>Axis <select id="selectAxis"><option value="free">Free</option><option value="east-west">East–west only</option><option value="north-south">North–south only</option></select></label>
+                <label class="check"><input type="checkbox" id="selectSnap"> Snap the first one to a grid</label>
+                <label>Grid <small>m</small><input type="number" id="selectGrid" min="0.1" max="100" step="any" value="1"></label>
+                <p id="selectPreview" class="note"></p>
+                <div class="chips">
+                    <button type="button" id="selectApply" disabled>Apply</button>
+                    <button type="button" id="selectCancel" disabled>Cancel</button>
+                </div>
+            </div>
+        </section>
         <section id="rampPanel" class="side-panel" hidden>
             <h3>Ramp</h3>
             <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>

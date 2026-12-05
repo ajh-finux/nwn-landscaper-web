@@ -31,7 +31,7 @@ export function keyBelongsTo(target, e) {
 export const SCOPES = {
     editor: 'Over the map',
     camera: 'Over the map, any tool',
-    selected: 'An object selected (Place, Things)',
+    selected: 'An object selected (Place, Things, Select)',
 };
 
 const action = (id, label, keys, scope, group, extra = {}) => ({ id, label, keys, scope, group, ...extra });
@@ -69,6 +69,7 @@ export const ACTIONS = [
     action('selected.left', 'Turn it 15° left', ['q'], 'selected', 'Selected object'),
     action('selected.right', 'Turn it 15° right', ['e'], 'selected', 'Selected object'),
     action('selected.delete', 'Remove it', ['Delete', 'Backspace'], 'selected', 'Selected object'),
+    action('selected.focus', 'Bring the camera round it (Select)', ['Shift+f'], 'selected', 'Selected object'),
 ];
 const BY_ID = new Map(ACTIONS.map(a => [a.id, a]));
 

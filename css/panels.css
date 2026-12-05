@@ -597,3 +597,18 @@ input[type="color"] {
     background: none;
     border-color: transparent;
 }
+
+/* The Select tool: its outlines over the view (selection, destination, the shape being dragged), and the button that shows its
+   options again once hidden. */
+.select-overlay {
+    position: fixed;
+    pointer-events: none;
+    z-index: 0;
+    overflow: visible;
+}
+.select-reopen {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+    z-index: 1;
+}
