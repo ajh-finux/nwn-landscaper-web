@@ -283,6 +283,68 @@ dialog div:where(.dialog-buttons) button.primary {
     font-weight: 600;
 }
 
+/* Help > Keyboard shortcuts… (keysui.js): three columns of groups, so every key fits a 1080p window. */
+#keysDialog {
+    width: min(1120px, calc(100vw - 48px));
+    max-height: calc(100vh - 48px);
+    overflow: auto;
+}
+#keysDialog .note {
+    margin: 4px 0;
+    color: var(--muted);
+}
+#keysDialog .note.err {
+    color: var(--bad);
+}
+#keysStatus:empty {
+    display: none;
+}
+.keys-groups {
+    columns: 3 300px;
+    column-gap: 28px;
+    margin-top: 12px;
+}
+.keys-group {
+    break-inside: avoid;
+    margin-bottom: 12px;
+}
+.keys-group h3 {
+    margin: 0;
+    font-size: 14px;
+}
+#keysDialog label.keys-row {
+    display: grid;
+    grid-template-columns: 1fr 170px;
+    align-items: center;
+    gap: 8px;
+    margin: 3px 0;
+    font-size: 13px;
+}
+#keysDialog .keys-row input {
+    padding: 3px 8px;
+    border-radius: 6px;
+}
+.keys-fixed summary {
+    cursor: pointer;
+}
+.keys-fixed table {
+    width: 100%;
+    margin-top: 6px;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.keys-fixed td {
+    padding: 3px 8px 3px 0;
+    border-bottom: 1px solid var(--panel-2);
+}
+.keys-fixed kbd {
+    font: inherit;
+    white-space: nowrap;
+}
+#keysDialog .dialog-buttons {
+    margin-top: 12px;
+}
+
 /* Area > Module haks… (haks.js). */
 #haksDialog .note {
     color: var(--muted);

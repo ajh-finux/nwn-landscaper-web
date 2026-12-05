@@ -12,6 +12,7 @@ import { api, failure, json } from './api.js';
 import { store } from './dom.js';
 import { Transformer } from './transform.js';
 import { edit, editLive } from './edits.js';
+import { keymap } from './keys.js';
 
 const KINDS = [
     { id: 'creature', kind: 'creature', label: 'Creature', blueprint: true, bearing: true },
@@ -453,7 +454,7 @@ export class ThingsTool {
             this.drag = { orig: hit, from: p, x: g.x, y: g.y, bearing: g.bearing, outline };
             this.refresh();
             this.ctx.say(
-                `${g.name || g.tag || g.resref} (original ${g.kind}): drag to move · ${turnKeys(g)} · Delete takes it out${g.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
+                `${g.name || g.tag || g.resref} (original ${g.kind}): drag to move · ${turnKeys(g)} · ${keymap.label('selected.delete')} takes it out${g.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
             );
             return true;
         }
@@ -726,7 +727,7 @@ export class ThingsTool {
         const t = this.selected();
         if (t)
             this.ctx.say(
-                `${t.name || t.label || t.blueprint || t.tag || t.kind}: drag to move · ${turnKeys(t)} · Delete to remove${t.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
+                `${t.name || t.label || t.blueprint || t.tag || t.kind}: drag to move · ${turnKeys(t)} · ${keymap.label('selected.delete')} to remove${t.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
             );
     }
 
@@ -737,8 +738,10 @@ export class ThingsTool {
             this.transformer.key(e);
             return true;
         }
-        const mode = { g: 'move', r: 'rotate' }[e.key.toLowerCase()];
-        if (mode && this.handle && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const a = keymap.match(e, 'selected');
+        const mode = { 'selected.move': 'move', 'selected.rotate': 'rotate' }[a?.id];
+        const turn = { 'selected.left': Math.PI / 12, 'selected.right': -Math.PI / 12 }[a?.id];
+        if (mode && this.handle) {
             this.transformer.begin(mode);
             return true;
         }
@@ -750,12 +753,11 @@ export class ThingsTool {
                 this.refresh();
                 return true;
             }
-            if (g && (e.key === 'Delete' || e.key === 'Backspace')) {
+            if (g && a?.id === 'selected.delete') {
                 this.takeOut(g.key);
                 return true;
             }
-            const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
-            if (g && turn && !e.ctrlKey && !e.metaKey) {
+            if (g && turn) {
                 const a = this.area();
                 // (keeping a reshaped outline)
                 const value = { ...a.originals.moved[g.key], x: g.x, y: g.y, bearing: round(g.bearing + turn, 3) };
@@ -778,12 +780,11 @@ export class ThingsTool {
             return false;
         }
         if (!t) return false;
-        if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (a?.id === 'selected.delete') {
             this.remove(t);
             return true;
         }
-        const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
-        if (turn && !e.ctrlKey && !e.metaKey) {
+        if (turn) {
             edit(this.area(), {
                 type: 'set',
                 changes: [{ path: ['things', { id: t.id }, 'bearing'], value: round((t.bearing ?? 0) + turn, 3) }],
@@ -913,8 +914,12 @@ export class ThingsTool {
 const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 
 /** The keys that turn `t`, for the status line: a door or placeable has the Place tool's handles too. */
-const turnKeys = t =>
-    MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3) ? 'G move · R turn (or the handles) · Q/E turn 15°' : 'Q/E to turn';
+function turnKeys(t) {
+    const turn = `${keymap.label('selected.left')}/${keymap.label('selected.right')}`;
+    return MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3)
+        ? `${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn (or the handles) · ${turn} turn 15°`
+        : `${turn} to turn`;
+}
 
 /** What goes to the server: the area's things, without the editor's own `label`. */
 export function thingsForExport(things) {

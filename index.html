@@ -132,6 +132,7 @@
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Help</button>
             <div class="menu-list" hidden>
                 <a class="menu-item" href="https://landscaper.layonara.com/" target="_blank" rel="noopener">Handbook</a>
+                <button type="button" class="menu-item" id="btnKeys" title="Every shortcut, and the keys you give them (F1)"><span>Keyboard shortcuts…</span><kbd>F1</kbd></button>
                 <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
                 <a class="menu-item" id="helpReport" href="https://landscaper.layonara.com/report/" target="_blank" rel="noopener" title="Tell us what went wrong: the handbook's report page opens with a draft, which you check before it becomes a public issue">Report a problem…</a>
                 <hr class="menu-sep" id="sepHelp" hidden>
@@ -831,6 +832,18 @@
                 <button type="button" id="haksSave" class="primary">Save</button>
             </div>
         </form>
+    </dialog>
+
+    <dialog id="keysDialog" aria-labelledby="keysTitle">
+        <h2 id="keysTitle">Keyboard shortcuts</h2>
+        <p class="note">Change a key in its box: Ctrl+Shift+Z, G, Left, F2. A comma between two keys; empty for none. Ctrl is ⌘ on a Mac. Your keys are kept in this browser.</p>
+        <div id="keysGroups" class="keys-groups"></div>
+        <details class="keys-fixed">
+            <summary>Fixed keys and the mouse</summary>
+            <table><tbody id="keysFixed"></tbody></table>
+        </details>
+        <p id="keysStatus" class="note" role="status" aria-live="polite"></p>
+        <div class="dialog-buttons"><button type="button" id="keysSave" class="primary">Save</button><button type="button" id="keysDefaults">Defaults</button><button type="button" data-close="keysDialog">Close</button></div>
     </dialog>
 
     <dialog id="askDialog" aria-labelledby="askTitle">

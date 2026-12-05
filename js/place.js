@@ -13,6 +13,7 @@ import { groundUnder as groundUnderBase, keepPlaced } from './footing.js';
 import { setWalkTop } from './area.js';
 import { edit, editLive } from './edits.js';
 import { recordChanges } from './commands.js';
+import { keymap } from './keys.js';
 
 /** What app.js gives this file (initPlace): `area()`, `tool()` and `view`. */
 let ctx = null;
@@ -183,7 +184,7 @@ export function selectObject(o) {
         $('placeSolid').checked = o.solid !== false;
         showWalkTop(!!o.walkTop, o.walkSurface, o.baked !== false);
         say(
-            `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · G move · R turn · S size (or the handles) · Q/E turn 15° · Delete removes · Esc deselects`,
+            `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn · ${keymap.label('selected.scale')} size (or the handles) · ${keymap.label('selected.left')}/${keymap.label('selected.right')} turn 15° · ${keymap.label('selected.delete')} removes · Esc deselects`,
         );
     } else {
         say('');

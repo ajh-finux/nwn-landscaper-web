@@ -92,6 +92,13 @@ node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
 `brush-ring.js` moves the pointer and the camera across an area and checks three.js draws the brush ring each time, then lets
 a stroke go over the tool panel, once with a right-click in the middle of it, and checks the stroke ended there.
 
+```sh
+node tests/browser/keys-dialog.js             # keys-*.png in tests/browser/out/
+```
+
+`keys-dialog.js` opens Help > Keyboard shortcuts with F1 in a 1920 by 1080 window and checks it fits, that a clash is refused
+with its line, that a tool rebound to F2 works, shows on its button and survives a reload, and that Defaults puts it back.
+
 ## Use
 
 Copy `draw-example.js` and change the middle. The shape of a script:

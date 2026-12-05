@@ -64,7 +64,8 @@ import { initPlace, selectObject, removeObject, changeSelected, transformer, sho
 import { initScatter, showScatterables } from './scatter.js';
 import { initAmbienceTool, setAmbienceOpen, showAmbienceTool, loadParticles } from './ambiencetool.js';
 import { initWater } from './water.js';
-import { keyBelongsTo } from './keys.js';
+import { keyBelongsTo, keymap } from './keys.js';
+import { initKeysDialog } from './keysui.js';
 import { initEntranceTool, showEntrances } from './entrancetool.js';
 import { initStrokes, currentStroke, endStroke, moving } from './strokes.js';
 import {
@@ -778,6 +779,7 @@ async function loadMe() {
         }
     } else engine.up = false; // no engine: stopped (503 from api()), or a plain file server (404)
     brushSettings?.load(me);
+    keysDialog.load(me);
     readOnly = !!me.viewing;
     viewing.user = me.viewing || null;
     reportContext.team = !!me.team;
@@ -1004,27 +1006,18 @@ initExport({ ...editor, flushSave, saveSoon });
 initReport();
 
 const STEP = Math.PI / 36; // 5 degrees
-function cameraKey(e) {
-    const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
-    if (arrow) {
-        if (e.shiftKey) view.orbitBy(-arrow[0] * STEP, -arrow[1] * STEP);
-        else view.panBy(arrow[0], arrow[1]);
-        return true;
-    }
-    if (e.key === '+' || e.key === '=') {
-        view.zoomBy(0.88);
-        return true;
-    }
-    if (e.key === '-' || e.key === '_') {
-        view.zoomBy(1 / 0.88);
-        return true;
-    }
-    if (e.key === 'Home') {
-        view.topDown();
-        return true;
-    }
-    return false;
+/** The camera's action `a` (keys.js): arrows move along the ground, Shift+arrows turn the view, + and - zoom, Home looks down. */
+function cameraKey(a) {
+    if (a.camera === 'pan') view.panBy(a.x, a.y);
+    else if (a.camera === 'orbit') view.orbitBy(-a.x * STEP, -a.y * STEP);
+    else if (a.camera === 'in') view.zoomBy(0.88);
+    else if (a.camera === 'out') view.zoomBy(1 / 0.88);
+    else view.topDown();
 }
+
+// Help > Keyboard shortcuts… (keysui.js): each person's own keys, and the hints on the buttons that name them.
+const keysDialog = initKeysDialog({ store, say });
+$('btnKeys').onclick = () => keysDialog.show();
 
 window.addEventListener('keydown', e => {
     // F5 / Ctrl+R reload. A browser tab does that itself; a window opened with `--app` (Chrome, Edge) has no reload key.
@@ -1034,13 +1027,19 @@ window.addEventListener('keydown', e => {
         flushSave().then(() => location.reload());
         return;
     }
+    // F1: the shortcuts, rather than the browser's help.
+    if (e.key === 'F1') {
+        e.preventDefault();
+        if (!document.querySelector('dialog[open]')) keysDialog.show();
+        return;
+    }
     // Not while typing or choosing (a box, a list, a text area, an editor, a dialog; a slider's or radio button's own keys).
     if (keyBelongsTo(e.target, e)) return;
-    // Letters work with Caps Lock on: the shortcuts compare lower case (Ctrl+Shift+Z still reads e.key's capital).
-    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    // The camera: arrows move along the ground, Shift+arrows turn the view, + and - zoom, Home looks straight down (F frames).
-    if (!moving() && !e.ctrlKey && !e.metaKey && !e.altKey && cameraKey(e)) {
+    // The camera's keys work with any tool (F frames).
+    const camera = keymap.match(e, 'camera');
+    if (camera && !moving()) {
         e.preventDefault();
+        cameraKey(camera);
         return;
     }
     // Escape stops the underlay's move or measure, then closes its panel.
@@ -1074,22 +1073,23 @@ window.addEventListener('keydown', e => {
         if (transformer.key(e)) e.preventDefault();
         return;
     }
-    // The selected placeable (Place tool).
+    // The selected placeable (Place tool): its keys win over the tools'.
     if (tool === 'place' && view.selected) {
-        const start = { g: 'move', r: 'rotate', s: 'scale' }[e.key.toLowerCase()];
-        if (start && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const a = keymap.match(e, 'selected');
+        const start = { 'selected.move': 'move', 'selected.rotate': 'rotate', 'selected.scale': 'scale' }[a?.id];
+        const turn = { 'selected.left': Math.PI / 12, 'selected.right': -Math.PI / 12 }[a?.id];
+        if (start) {
             e.preventDefault();
             transformer.begin(start);
             return;
         }
-        const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
         if (turn) {
             changeSelected(o => {
                 o.bearing += turn;
             });
             return;
         }
-        if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (a?.id === 'selected.delete') {
             e.preventDefault();
             removeObject(view.selected);
             return;
@@ -1099,43 +1099,35 @@ window.addEventListener('keydown', e => {
             return;
         }
     }
-    // (no other tool while a stroke is under way: it keeps the tool it started with)
-    const t = !e.ctrlKey && !e.metaKey && !e.altKey && !currentStroke() && Object.entries(TOOLS).find(([, v]) => v.key === key);
-    if (e.key === 'Escape' && picking) setPicking(false);
-    else if (key === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey && !currentStroke()) {
-        selectTool('paint');
-        setPicking(true);
-    } else if (t) selectTool(t[0]);
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 's') {
+    if (e.key === 'Escape' && picking) {
+        setPicking(false);
+        return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
         // (Where other programs save: here it is already saved, so say that instead of the browser saving the page)
         e.preventDefault();
         if (locked()) say("You are looking at an area you can't change here: there is nothing to save.");
         else flushSave().then(() => say('Saved. Every change saves itself a moment after you make it: there is no Save to press.'));
-    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'z') {
-        e.preventDefault();
-        $('btnUndo').click();
-    } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (e.shiftKey && key === 'z'))) {
-        e.preventDefault();
-        $('btnRedo').click();
-    } else if (e.key === '[') {
-        sizeIn.value = +sizeIn.value - 1;
+        return;
+    }
+    // Any other key not the editor's stays the browser's (Ctrl+F, Ctrl+N, Ctrl+O...).
+    const a = keymap.match(e, 'editor');
+    if (!a) return;
+    // (no other tool while a stroke is under way: it keeps the tool it started with)
+    if ((a.tool || a.id === 'picker') && currentStroke()) return;
+    // (not typed into a dialog's first box as well, nor the browser's own for the same key)
+    e.preventDefault();
+    if (a.tool) selectTool(a.tool);
+    else if (a.id === 'picker') {
+        selectTool('paint');
+        setPicking(true);
+    } else if (a.id === 'brush.smaller' || a.id === 'brush.larger') {
+        sizeIn.value = +sizeIn.value + (a.id === 'brush.smaller' ? -1 : 1);
         showSliders();
         brushSettings.remember(tool);
-    } else if (e.key === ']') {
-        sizeIn.value = +sizeIn.value + 1;
-        showSliders();
-        brushSettings.remember(tool);
-    } else if (e.ctrlKey || e.metaKey || e.altKey) {
-        /* the browser's own (Ctrl+F, Ctrl+N, Ctrl+O...) */
-    } else if (key === 'w') $('btnWalk').click();
-    else if (key === 'l') $('btnSky').click();
-    else if (key === 'u') toggleUnderlay();
-    else if (key === 'n' || key === 'o') {
-        // (not typed into the dialog's first box as well)
-        e.preventDefault();
-        $(key === 'n' ? 'btnNew' : 'btnOpen').click();
-    } else if (key === 'f') view.frame();
-    else if (key === 'm') $('btnMarkers').click();
+    } else if (a.id === 'underlay') toggleUnderlay();
+    else if (a.id === 'frame') view.frame();
+    else $(a.element).click();
 });
 
 // The area last open: from landscaper, or this browser if it couldn't take it.
