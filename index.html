@@ -370,53 +370,47 @@
             <div id="entranceList"></div>
         </section>
         <section id="palette" class="side-panel" hidden>
-            <h3>Textures</h3>
-            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
+            <h3 id="paletteTitle">Textures</h3>
             <div id="drawBox" hidden>
                 <div class="chips" role="group" aria-label="What Draw draws"><button id="drawRoad" type="button" class="active" aria-pressed="true" title="A road painted along a curve">Road</button><button id="drawStream" type="button" aria-pressed="false" title="A stream bed cut along a curve, dry or holding water">Stream</button><button id="drawCliff" type="button" aria-pressed="false" title="The ground on one side of a curve raised, or a plateau inside an outline">Cliff</button><button id="drawForest" type="button" aria-pressed="false" title="Trees (Scatter's mix) along a curve, or all over the inside of an outline">Forest edge</button></div>
-                <p class="note" id="drawStreamNote" hidden>Click the ground to lay the stream's points, as a road's. Enter cuts its bed, deepest along its line and shallowing to nothing at its banks; the ground only goes down. With Water, it is cut below the level like a canal and holds water to it; a stream that would spill, run water off the area's edge, or meet other water or another stream isn't cut. With Paint its bed, it is painted bank to bank with the texture or mix chosen below. Click a stream to change it again. Click one of its points to give the part from it its own width, depth and banks.</p>
-                <p class="note" id="drawCliffNote" hidden>Click the ground to lay the cliff's points, as a road's. Enter raises the ground on its side (left or right as you walk it from its first point): the line is the top of its face, and behind it the ground eases back down over the falloff (left empty, three times its height), and at its ends it comes down to the ground over twice its height; Both raises a ridge, a height below zero lowers it. With Closed outline, the points go round a plateau. Rough makes its top edge wander and dip. With Paint its face, its face is painted with the texture or mix chosen below. Click a cliff to change it again: the ground comes back where nobody reshaped it since.</p>
-                <p class="note" id="drawForestNote" hidden>Click the ground to lay the forest edge's points, as a road's. Enter plants the trees picked in Scatter (its mix and shares, sizes, Blocks walking and Not on steep ground) beside it, or with Closed outline all over its inside: one to a cell of the spacing at most, as many as the density keeps, never in water or on another object. Click it to change it again: it plants anew, but a tree you moved or changed stays.</p>
-                <p class="note" id="drawRoadNote">Click the ground to lay the road's points; drag as you click to curve it, or drag a point or its handle later. Click on the road to put a point in; Backspace takes the chosen point out (the last, if none). Enter paints it with the texture or mix chosen below; Escape drops it. Click a road to change it again. Click one of its points to give the part from it its own width.</p>
-                <div class="numgrid">
-                    <label>Width <small>m</small><input id="drawWidth" type="number" min="1" max="30" step="0.5" value="4"></label>
-                    <label id="drawFadeRow" title="Metres over which the paint fades into the ground at its edge: 0 is a hard edge, at most half its width">Soft edge <small>m</small><input id="drawFade" type="number" min="0" max="15" step="0.25" value="0"></label>
-                </div>
-                <div id="drawSideRow" hidden>
-                    <div class="numgrid"><label>Side <select id="drawSide"><option value="left">Left</option><option value="right">Right</option><option value="both">Both</option></select></label></div>
-                    <label class="check" title="The points go round an outline: a plateau inside it, or trees all over it"><input type="checkbox" id="drawClosed"> Closed outline</label>
-                </div>
-                <div id="drawCliffRow" hidden>
-                    <div class="numgrid"><label>Height <small>m</small><input id="drawHeight" type="number" min="-50" max="50" step="0.25" value="4"></label>
-                    <label title="Metres over which the ground behind its top eases back down (inward for a plateau); 0 is sheer, a second face. Empty: three times its height for a line cliff (a slope you can walk), sheer for a plateau">Falloff <small>m</small><input id="drawFalloff" type="number" min="0" max="100" step="0.5" value="" placeholder="auto"></label>
-                    <label title="How much its top edge wanders and dips, 0 (a smooth, even wall) to 1; the same every time for this cliff">Rough <small>0 to 1</small><input id="drawRough" type="number" min="0" max="1" step="0.1" value="1"></label></div>
-                    <label class="check" title="Paint the ground it made steeper than 45 degrees with the texture or mix chosen below. Moving or removing the cliff puts back the ground's paint, but where it was painted over since"><input type="checkbox" id="drawFace"> Paint its face</label>
-                </div>
-                <div id="drawForestRow" hidden>
-                    <div class="numgrid"><label title="Metres between the cells a tree may stand in (0.625 to 20)">Spacing <small>m</small><input id="drawSpacing" type="number" min="0.625" max="20" step="0.125" value="4"></label>
-                    <label title="How many of the cells hold a tree, 0 to 1">Density <small>0 to 1</small><input id="drawDensity" type="number" min="0" max="1" step="0.05" value="0.6"></label></div>
-                    <p class="note" id="drawTrees"></p>
-                </div>
-                <label class="check" id="drawLevelRow" title="Flat across the road, smoothed along it, easing into the slope beside it. Moving or deleting the road puts the ground back where nobody has reshaped it since"><input type="checkbox" id="drawLevelGround"> Level the ground under it</label>
-                <label class="check" id="drawFordRow" title="Where it crosses a stream, the road dips through it at wading depth, 1 in 4 down and up, and the water runs over it. Details in the handbook"><input type="checkbox" id="drawFord"> Ford the streams it crosses</label>
-                <div id="drawStreamRow" hidden>
-                    <label>Depth <small>metres</small><input id="drawDepth" type="number" min="0.25" max="10" step="0.25" value="1"></label>
-                    <label class="check"><input type="checkbox" id="drawWet"> Water <small>to the level</small></label>
-                    <label>Level <small>metres</small><input id="drawWaterLevel" type="number" min="-1000" max="1000" step="0.1" disabled title="The water's height: the stream is cut this far down less its depth, and fills to it"></label>
-                    <label class="check" title="Paint the bed, bank to bank, with the texture or mix chosen below, dry or under water. Moving or removing the stream puts back the ground's paint, but where it was painted over since"><input type="checkbox" id="drawBed"> Paint its bed</label>
+                <div id="drawFields">
+                <p class="note draw-note" id="drawRoadNote">Click points along the road, drag to curve it; Enter paints it. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#draw-a-road" target="_blank" rel="noopener" title="Roads in the handbook" aria-label="Roads in the handbook">?</a></p>
+                <p class="note draw-note" id="drawStreamNote" hidden>Click points along the stream; Enter cuts its bed. <a class="export-help" href="https://landscaper.layonara.com/handbook/terrain/#streams" target="_blank" rel="noopener" title="Streams in the handbook" aria-label="Streams in the handbook">?</a></p>
+                <p class="note draw-note" id="drawCliffNote" hidden>Click points along the cliff's top; Enter raises the ground on its side. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#cliffs" target="_blank" rel="noopener" title="Cliffs in the handbook" aria-label="Cliffs in the handbook">?</a></p>
+                <p class="note draw-note" id="drawForestNote" hidden>Click points along the edge; Enter plants Scatter's trees beside it. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#forest-edges" target="_blank" rel="noopener" title="Forest edges in the handbook" aria-label="Forest edges in the handbook">?</a></p>
+                    <div class="numgrid">
+                        <label id="drawWidthRow" title="Road and stream: across. Cliff and forest edge: the strip beside the line"><span>Width <small>m</small></span><input id="drawWidth" type="number" min="1" max="30" step="0.5" value="4"></label>
+                        <label id="drawDepthRow" hidden title="How deep the bed is at its line"><span>Depth <small>m</small></span><input id="drawDepth" type="number" min="0.25" max="10" step="0.25" value="1"></label>
+                        <label id="drawHeightRow" hidden title="How far its side is raised; below zero, lowered"><span>Height <small>m</small></span><input id="drawHeight" type="number" min="-50" max="50" step="0.25" value="4"></label>
+                        <label id="drawSpacingRow" hidden title="Metres between the cells a tree may stand in"><span>Spacing <small>m</small></span><input id="drawSpacing" type="number" min="0.625" max="20" step="0.125" value="4"></label>
+                        <label id="drawWaterLevelRow" hidden title="The water's height, with Water ticked"><span>Water level <small>m</small></span><input id="drawWaterLevel" type="number" min="-1000" max="1000" step="0.1" disabled></label>
+                        <label id="drawFalloffRow" hidden title="How far the ground behind its top eases back down. Empty: three times its height (a plateau: sheer)"><span>Falloff <small>m</small></span><input id="drawFalloff" type="number" min="0" max="100" step="0.5" value="" placeholder="auto"></label>
+                        <label id="drawRoughRow" hidden title="How much its top edge wanders and dips: 0 is a smooth wall"><span>Rough <small>0 to 1</small></span><input id="drawRough" type="number" min="0" max="1" step="0.1" value="1"></label>
+                        <label id="drawDensityRow" hidden title="How many of the cells hold a tree"><span>Density <small>0 to 1</small></span><input id="drawDensity" type="number" min="0" max="1" step="0.05" value="0.6"></label>
+                        <label id="drawSideRow" hidden title="Which side of the line, as you walk it from its first point"><span>Side</span><select id="drawSide"><option value="left">Left</option><option value="right">Right</option><option value="both">Both</option></select></label>
+                        <label id="drawFadeRow" title="How far the paint fades into the ground at its edge: 0 is a hard edge"><span>Soft edge <small>m</small></span><input id="drawFade" type="number" min="0" max="15" step="0.25" value="0"></label>
+                    </div>
+                    <label class="check" id="drawClosedRow" hidden title="The points go round an outline: a plateau, or trees all over its inside"><input type="checkbox" id="drawClosed"> Closed outline</label>
+                    <label class="check" id="drawWetRow" hidden title="The bed is cut below the water level and holds water to it"><input type="checkbox" id="drawWet"> Water</label>
+                    <label class="check" id="drawLevelRow" title="Flat across the road, smooth along it"><input type="checkbox" id="drawLevelGround"> Level the ground under it</label>
+                    <label class="check" id="drawFordRow" title="With level ground: the road dips through the streams it crosses, and their water runs over it"><input type="checkbox" id="drawFord"> Ford the streams it crosses</label>
+                    <label class="check" id="drawBedRow" hidden title="Paint the bed, bank to bank, with the texture or mix chosen below"><input type="checkbox" id="drawBed"> Paint its bed</label>
+                    <label class="check" id="drawFaceRow" hidden title="Paint its steep face with the texture or mix chosen below"><input type="checkbox" id="drawFace"> Paint its face</label>
+                    <p class="note" id="drawTrees" hidden></p>
                 </div>
                 <div id="drawSectionRow" hidden>
-                    <label class="check" title="From this point the curve has its own width (a stream its own depth and banks), up to the next point with a section; it eases in from the part before. Details in the handbook"><input type="checkbox" id="drawSection"> Section from this point</label>
+                    <label class="check" title="From this point to the next section, the curve has its own width (a stream its own depth and banks)"><input type="checkbox" id="drawSection"> Section from this point</label>
                     <div class="numgrid" id="drawSectionFields">
-                        <label title="The section's width">Width <small>m</small><input id="drawSecWidth" type="number" min="1" max="30" step="0.5"></label>
-                        <label id="drawSecDepthRow" title="How deep the section's bed is at its line">Depth <small>m</small><input id="drawSecDepth" type="number" min="0.25" max="10" step="0.25"></label>
-                        <label id="drawSecBankRow" title="How steep its banks rise from the water: metres up a metre out (1 is 45 degrees)">Banks <small>slope</small><input id="drawSecBank" type="number" min="0.25" max="4" step="0.25"></label>
-                        <label title="Metres it eases in over from the part before, centred on this point: 0 is a step; empty, as far as the width changes">Ease <small>m</small><input id="drawSecEase" type="number" min="0" max="60" step="0.5" placeholder="auto"></label>
+                        <label title="The section's width"><span>Width <small>m</small></span><input id="drawSecWidth" type="number" min="1" max="30" step="0.5"></label>
+                        <label id="drawSecDepthRow" title="How deep the section's bed is at its line"><span>Depth <small>m</small></span><input id="drawSecDepth" type="number" min="0.25" max="10" step="0.25"></label>
+                        <label id="drawSecBankRow" title="How steep its banks rise from the water: metres up a metre out (1 is 45°)"><span>Banks <small>m per m</small></span><input id="drawSecBank" type="number" min="0.25" max="4" step="0.25"></label>
+                        <label title="Metres it eases in over from the part before, centred on this point: 0 is a step; empty, as far as the width changes"><span>Ease <small>m</small></span><input id="drawSecEase" type="number" min="0" max="60" step="0.5" placeholder="auto"></label>
                     </div>
                 </div>
-                <label class="check" id="drawOwnRow" hidden><input type="checkbox" id="drawOwn" checked> <span id="drawOwnWhat">Keep its texture <small>(untick to paint it with the one chosen below)</small></span></label>
+                <label class="check" id="drawOwnRow" hidden><input type="checkbox" id="drawOwn" checked> <span id="drawOwnWhat">Keep its texture</span></label>
                 <div class="row-buttons"><button type="button" id="drawApply" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Take the road away: the ground under it comes back, but where it was painted over (Delete)">Delete road</button></div>
             </div>
+            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
             <div id="paintModes" class="chips" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag">Brush</button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes">Fill a shape</button></div>
             <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
             <div id="mixPanelWrap" class="mix">

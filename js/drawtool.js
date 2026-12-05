@@ -233,27 +233,18 @@ function showButtons() {
     $('drawDelete').textContent = `Delete ${noun()}`;
     // (a reopened curve keeps its own texture or mix, or a forest its trees, unless this is unticked)
     $('drawOwnRow').hidden = draft?.id == null || !(forest || (paints() && draft?.own));
-    $('drawOwnWhat').textContent = forest
-        ? 'Keep its trees (untick to plant the Scatter mix)'
-        : 'Keep its texture (untick to paint it with the one chosen below)';
-    $('drawFadeRow').hidden = sided() || (stream && !bedPaint());
-    $('drawLevelRow').hidden = kind !== 'road';
-    $('drawFordRow').hidden = kind !== 'road';
+    $('drawOwnWhat').textContent = forest ? 'Keep its trees' : 'Keep its texture';
+    $('drawOwnRow').title = forest ? "Untick to plant Scatter's mix" : 'Untick to paint it with the texture or mix chosen below';
+    showFields(kind);
+    $('drawFade').disabled = stream && !bedPaint();
     $('drawFord').disabled = !$('drawLevelGround').checked;
-    $('drawStreamRow').hidden = !stream;
-    $('drawSideRow').hidden = !sided();
     $('drawSide').disabled = closed();
     $('drawWidth').disabled = closed();
     $('drawWidth').max = sided() ? String(CLIFF_WIDTH_MAX) : String(ROAD_WIDTH_MAX);
-    $('drawCliffRow').hidden = kind !== 'cliff';
-    $('drawForestRow').hidden = !forest;
-    $('drawStreamNote').hidden = !stream;
-    $('drawRoadNote').hidden = kind !== 'road';
-    $('drawCliffNote').hidden = kind !== 'cliff';
-    $('drawForestNote').hidden = !forest;
     if (forest) showTrees();
     $('drawWaterLevel').disabled = !$('drawWet').checked;
     $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
+    steadyFields();
     for (const [id, k] of [
         ['drawRoad', 'road'],
         ['drawStream', 'stream'],
@@ -263,6 +254,49 @@ function showButtons() {
         $(id).classList.toggle('active', kind === k);
         $(id).setAttribute('aria-pressed', String(kind === k));
     }
+}
+
+/** The rows of the Draw panel that apply to kind `k`, every other one hidden. A row that applies but waits on a tick (Water's
+ *  level, a stream's soft edge) is greyed out instead, so ticking it moves nothing. */
+const FIELDS = {
+    road: ['drawWidthRow', 'drawFadeRow', 'drawLevelRow', 'drawFordRow', 'drawRoadNote'],
+    stream: ['drawWidthRow', 'drawDepthRow', 'drawWaterLevelRow', 'drawFadeRow', 'drawWetRow', 'drawBedRow', 'drawStreamNote'],
+    cliff: [
+        'drawWidthRow',
+        'drawHeightRow',
+        'drawFalloffRow',
+        'drawRoughRow',
+        'drawSideRow',
+        'drawClosedRow',
+        'drawFaceRow',
+        'drawCliffNote',
+    ],
+    'forest-edge': ['drawWidthRow', 'drawSpacingRow', 'drawDensityRow', 'drawSideRow', 'drawClosedRow', 'drawTrees', 'drawForestNote'],
+};
+const ALL_FIELDS = [...new Set(Object.values(FIELDS).flat())];
+
+function showFields(k) {
+    const on = new Set(FIELDS[k]);
+    for (const id of ALL_FIELDS) $(id).hidden = !on.has(id);
+}
+
+/** Holds the Draw box's fields at the height of the tallest kind's, so its buttons and the texture list below don't move when
+ *  the kind does. Measured (four layouts) once the panel is laid out, and again when its width or font changes: not on every
+ *  pointer move, which refreshes the panel too. */
+let tallest = 0;
+function steadyFields(again = false) {
+    const box = $('drawFields');
+    if (!box.offsetParent) return;
+    if (again || !tallest) {
+        box.style.minHeight = '';
+        tallest = 0;
+        for (const k of Object.keys(FIELDS)) {
+            showFields(k);
+            tallest = Math.max(tallest, box.getBoundingClientRect().height);
+        }
+        showFields(kind);
+    }
+    box.style.minHeight = `${tallest}px`;
 }
 
 /** The trees a forest edge will plant, as the Draw panel says them: the reopened forest's own, or Scatter's mix. */
@@ -317,6 +351,16 @@ export function initDrawTool(c, paintSource) {
         say('');
     };
     $('drawDelete').onclick = remove;
+    // (measured again when the panel is shown, or its width changes the fields' wrapping)
+    let boxWidth = 0;
+    if (globalThis.ResizeObserver)
+        new ResizeObserver(([e]) => {
+            const w = Math.round(e.contentRect.width);
+            if (w === boxWidth) return;
+            boxWidth = w;
+            steadyFields(true);
+        }).observe($('drawBox'));
+    document.fonts?.ready.then(() => steadyFields(true));
     $('drawWidth').oninput = refreshDraw;
     $('drawFade').oninput = refreshDraw;
     $('drawBed').onchange = showButtons;

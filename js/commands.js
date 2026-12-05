@@ -434,6 +434,8 @@ const HANDLERS = {
                 if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, 'stream');
                 curve = { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
                 if (cmd.level != null) curve.level = Math.fround(cmd.level);
+                // (its dry bed keeps walkable ground walkable: streams.js walkableBed; one saved before keeps its bed)
+                else curve.walk = true;
                 Object.assign(curve, { bed: [], water: [] });
                 if (cmd.mix) curve.mix = cmd.mix;
                 else if (cmd.texture != null) curve.texture = cmd.texture;
