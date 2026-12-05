@@ -5,6 +5,136 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.11.0
+
+- **Draw: a causeway's faces are the road's.** Where a levelled road stands on faces in a stream's bed, the faces take the
+  road's texture or mix, and its soft edge fades into them, so the causeway reads as a built embankment rather than the bed's
+  gravel piled up. Areas saved before keep their paint until the road or the stream under it is drawn again.
+- **Draw > Cliff, from an in-game check:** a cliff's top edge is a clean line in the game: its face is now a slope a quarter of
+  its height across (at least about a metre), where a step from one sample to the next came out in stair steps and notches on
+  the game's mesh, and the face paint covers every corner of it, so no wedge of grass runs down it. A line cliff given no
+  **Falloff** runs a slope back from its top over three times its height (one you can walk), not a second face, and its face
+  paint stays off that slope; a falloff of 0 is still sheer. A line cliff's ends come down to the ground over twice its height
+  whatever its falloff, its face lying back as it gets lower, so it dies into a grass slope rather than ending in a rock dome;
+  its face paint thins out over the end, from about half its height to a quarter, the foot first, blended into the grass,
+  rather than stopping in a straight edge square across the face. A face stands up from the ground: a cliff along the grid no
+  longer has a pale shelf a metre up its foot. A ridge (**Both**) paints its sides as faces wherever they are steep, whatever
+  its falloff; only sheer sides were painted. A steep-sided ridge's sides now rise from a toe at their foot (no strip along
+  it) and round over into a rounded crest, not a knife edge; its ends come down over one and a half times its height, its
+  sides lying back into a rounded nose, so a short ridge keeps a level crest instead of reading as a pyramid. A
+  line cliff that would leave a strip of ground narrower than 5 m against the area's edge runs on to the edge instead; a closed
+  outline (a plateau) keeps the shape you drew. **Rough** (0 to 1, default 1) makes its top edge wander and dip as rock does, the
+  same every time for that cliff, without moving its foot.
+  A cliff drawn before this keeps its sheer back and smooth face when it is laid again.
+- **Draw > Cliff:** the ground on one side of a curve raised by a height, 1 to 100 m wide, a step at the line easing back to the
+  ground over a falloff at its edge and ends; on both sides a ridge, below zero a step down, and round a **Closed outline** a
+  plateau rising over the falloff inward. **Paint its face** paints the ground it made steeper than 45 degrees with the Paint
+  panel's texture or mix. A cliff owns the heights and paint it changed: moving or deleting it gives the ground back, except
+  where you changed it since. It runs on into the scenery band past the area's edge.
+- **Draw > Forest edge:** the trees picked in Scatter (its mix, shares, sizes and switches) planted beside a curve or all over a
+  closed outline, one to a cell of a grid **Spacing** apart (0.625 to 20 m) fixed to the area, at a **Density**, never in water
+  or on another object. A forest edge owns its trees: reshaping it plants it anew, deleting it takes them away, and a tree you
+  moved or changed since stays where you put it.
+- Both work as roads and streams do: reopen, change or delete them, one undo step each, in a live session and on a canvas, and
+  the AI tools have `draw_cliff`, `remove_cliff`, `draw_forest_edge` and `remove_forest_edge`. Areas saved before them open as
+  they were. Ported from ajh-finux's regional terrain sections.
+- **Draw:** objects standing on the ground a road, stream or cliff changes now move up or down with it, when the curve is drawn,
+  changed or deleted (Ctrl+Z puts them back), and a forest's trees stay its own; one above the ground (on a bridge, hung on a
+  wall) stays where it is. Messages about a curve name it by its kind ("cliff 3"), not always "road".
+- **Draw: fords.** A levelled road can **Ford the streams it crosses**: instead of a causeway that dams the stream, the road
+  dips through it, 0.3 m under the water (shallow enough to wade in the game) or onto a dry bed, with ramps of 1 in 4 either
+  side, and the water runs on over it, keeping the stream's own outline and width, its edge running on across the road
+  without a step. Beside the dip the bed eases into the road
+  rather than standing as a wall, and over a dry bed the road follows the bed's fall, so there's no lip. Over a deep pool the
+  road's fill stops at wading depth. It comes out the same whichever
+  you draw first: a stream drawn across a ford goes under it. One undo step; old areas open unchanged; the AI tools have it as
+  `draw_road`'s `ford`.
+- **Draw: roads and streams stack their heights as they stack paint.** Each levelled road and each stream is a layer over the
+  ground beneath it, in the order they were drawn. A levelled road across a stream keeps the level it would have without it
+  and crosses flat, a causeway over the bed, instead of dipping into the trench: within the stream its sides drop straight to
+  the bed at 45 degrees, as its banks do, rather than easing out along the trench, so the water runs to their foot on both
+  sides, along the ground as at a bank, rather than stopping in straight lines, and runs over it as a ford in the rare place it lies below the
+  water (one the water would run out along is refused, naming the road). A stream changed keeps its place under the roads
+  drawn over it since, so it can be moved under a levelled road, which fills its new bed. Deleting the road shows the stream's
+  bed beneath it; deleting the stream lets the road lie on the ground. A soft road's edge over another road or a painted bed
+  blends over what is under it again when that is moved or deleted. Heights you change by hand stay yours.
+- **Draw's panel, tidied:** one short line per kind (road, stream, cliff, forest edge) with a **?** that opens its handbook
+  section, where the longer text now lives. The fields sit in one grid in the same order for every kind (**Width** first,
+  then the kind's own, **Side**, **Soft edge**), each with its unit; a field that waits on a tick is greyed out rather than
+  hidden, and the box keeps one height across the kinds, so **Apply** and the textures below don't jump when you switch. The
+  box is at the top of the panel, titled **Draw**.
+- **No red lines along a dry stream's bank on a hillside:** where the hill's slope and the bed's own bank together passed the
+  50 degree walk limit, the stream left thin lines of unwalkable ground along its uphill bank, which **Walkable** showed red
+  and the game's paths went round. A dry stream now cuts its bed a little shallower there, so it leaves no walkable ground
+  unwalkable; a narrow, deep bed that is steeper than that on its own is cut as asked. A dry stream saved before keeps its bed
+  until you change it (it has no `walk` in the area file).
+- **Draw: a levelled road laid again eases its bank out.** When a cliff, stream or road under a levelled road changes and the
+  road's bank needs to reach further than before, the road still takes no new ground, but its bank now eases down to the
+  ground within the ground it has, instead of stopping in a step (up to a few metres high) the game's paths had to go round.
+  Hand edits beside it stay yours.
+- **Draw: soft, levelled roads that run on past the edge.** A road can fade into the ground over a **Soft edge** of a few
+  metres, and **Level the ground under it**: flat across it, smoothed along it, easing into the slope beside it. Moving or
+  deleting it puts back the heights it still owns; a height tool used on it since keeps its change. A road now paints on into the
+  scenery band past the area's edge, a click on an open road or stream puts a point in it, and Backspace takes out the point you
+  last pressed. Every tool that paints over a road or a stream's painted bed (digging, rooms, entrances, a mix or soft brush, a
+  filled shape) now takes that ground from it, and Draw works on a canvas: an area made into a canvas keeps its roads and
+  streams, and both are drawn there as on an area. Roads drawn before this change behave as they did. Levelling ported from
+  ajh-finux's stream work.
+- **Draw: roads you can change later.** A new Draw tool (G) lays a road along a curve: click its points on the ground, drag as
+  you click to bend it, and Enter paints it the width you set with the Paint panel's texture or mix. Click a road again to drag
+  its points and handles, change its width or texture, or delete it. The road knows the ground it painted: moving or deleting it
+  puts back what was under it, except where you have painted over it since (the same texture too). One undo step each; it works
+  in a live session, and the AI tools have it as `draw_road` and `remove_road`. Areas without roads save as before. Ported from
+  ajh-finux's spline work; streams, lakes and the other kinds come next.
+- **Draw: sections.** Part of a road or a stream can have its own width, and a stream's part its own depth and banks too, so
+  a road widens into a square or a stream into a pool. Click a point of the curve and tick **Section from this point**: the
+  part from it to the next point with a section takes the section's values, easing in from the part before over **Ease**
+  metres (0 is a step). Roads and streams drawn before this change are as they were. The AI tools' `draw_road` and
+  `draw_stream` take a `section` on an anchor. See the handbook's
+  [Draw page](https://landscaper.layonara.com/handbook/draw/#sections). Ported from ajh-finux's route sections.
+- **Draw > Stream:** a stream's bed cut along a curve, drawn as a road is, 1.25 to 30 m wide and 0.25 to 10 m deep, deepest
+  along its line and shallowing to nothing at its banks. Dry by default; tick **Water** and it is cut below the **Level** like
+  a canal and holds water to it, only in its bed. The ground only ever goes down. A stream that would spill, run water off the
+  area's edge, cross another stream or a chasm, or change other water isn't cut, and nothing changes. Click a stream to move
+  it, change it or delete it: the ground it leaves comes back, except where you changed the height since. One undo step each;
+  it works in a live session, and the AI tools have it as `draw_stream` and `remove_stream`. Above its water a stream's banks
+  slope up to the ground at 45 degrees instead of standing as walls. **Paint its bed** paints the bed, dry or wet, with the
+  Paint panel's texture or mix, its edge as soft as you like (**Soft edge**); the stream owns that paint as a road does, so
+  moving or deleting it puts the ground's paint back, and paint laid over it later stays. Areas with many water bodies held
+  to a part of the area flood faster after each edit. Ported from ajh-finux's spline work.
+- **Export settings, shorter.** Each option has one line on the way you chose: what it does and its size in the open area. An
+  option that makes no difference there is hidden, and its **?** opens its section of the handbook's
+  [export page](https://landscaper.layonara.com/handbook/export/#export-settings), which now holds the measurements. The dialog
+  fits a 1080p screen.
+- **A waiting export says what it waits for**: behind a path check, an import or another export, by name and for how long; the
+  shared textures' build is a step of its own; a step with no estimate that runs past 30 s says how long it has run.
+- **The view draws a steep face's paint stopping at its foot,** as the export now does: the ground in front of a cliff's foot is
+  smoothed with its own paint (inside a soft brush's fade, with its weights there), so the face's rock no longer lies on the
+  grass in front of it. Ground in front steeper than about 40 degrees keeps it, as does a face whose lower part slopes up gently (50 to 65
+  degrees within 1.25 m of the foot), as the export does;
+  a repainted run eases in from such a foot over about 1.9 m. Near such a foot the view
+  draws ground as rock where the export does: from about 40 degrees at the foot, easing to the usual 50 a metre and a quarter
+  away.
+- **Paint: a large Mix brush is quick again.** Since patches started blending into each other, a 30 m Mix dab took about half
+  as long again as before; it is back to its old time, and painting the same ground gives the same result as before.
+- **Open: each area has a Delete button.** An old area no longer has to be opened first to delete it: Delete on its row asks as
+  File, Delete area does, and the area open stays open. Deleting the area open still opens another, and the status line names
+  it. An area kept only in this browser can be deleted from the list too.
+- **In the app, saving a file says where it went**: File, Save area file and Package for your module… (and a canvas's
+  package) send the file to the app, which asks where to save it with the system's Save dialog; the editor then says the folder
+  and the name it was written under, with **Show folder** beside it, or "Not saved" after Cancel. An app from before this, and
+  a browser, download the file as before.
+- **Sharing: an editor that joined or reloaded no longer drifts from the others.** The editor now holds the band's heights to
+  the centimetre and objects to the millimetre after every edit, as a save keeps them, so an edit that reads them (a levelled
+  road past the edge after a stroke there, a scatter among placed objects) gives the same area in every editor. Before, the
+  one that had loaded the engine's save got other heights, and whichever saved second was loaded again.
+- **Export no longer stops silently when a shared area is loaded again while its dialog is open.** The area open then is
+  exported with the settings chosen; if another area was opened instead, the status line says the export didn't start.
+- **Soft edges as the game draws them.** The view draws soft paint (a brush's Softness, a mix's Soft edge, a road's or stream
+  bed's Soft edge) faded as wide as it was painted, as the engine now exports it. With **Soft edge** on, a mix's patches blend
+  into each other instead of meeting at sharp lines, from the brush, **Fill a shape** and Draw roads alike. Needs
+  nwn-landscaper's matching export to show the same in the game.
+
 ## 0.10.2
 
 - **Report a problem on a team server** opens a report box in the editor: a title, the three questions and, for the team only, the
