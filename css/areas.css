@@ -165,7 +165,8 @@
 .open-row > button:first-child {
     flex: 1;
 }
-.open-list button.reimport {
+.open-list button.reimport,
+.open-list button.open-delete {
     flex: none;
     justify-content: center;
     align-items: center;
@@ -173,6 +174,12 @@
 }
 .open-list button.reimport:hover {
     color: var(--text);
+}
+/* Deletes: muted like Re-import until pointed at, then red. */
+.open-list button.open-delete:hover,
+.open-list button.open-delete:focus-visible {
+    color: var(--bad);
+    border-color: var(--bad-fill);
 }
 #report details {
     margin: -4px 0 10px 14px;

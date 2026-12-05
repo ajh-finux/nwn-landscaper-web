@@ -83,6 +83,7 @@ import {
     lastOpen,
     unsaved,
     rememberOpen,
+    deleteListed,
 } from './save.js';
 import { guest } from './guest.js';
 import { emptyText } from './openlist.js';
@@ -552,6 +553,29 @@ $('btnOpen').onclick = async () => {
             re.title = 'Import this area again from its original: its ground, pictures and objects start over';
             re.onclick = () => reimport(a, re);
             row.appendChild(re);
+        }
+        if (!readOnly && !guest.owner) {
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'open-delete';
+            del.textContent = 'Delete';
+            del.title = `Delete ${a.name}`;
+            del.onclick = async () => {
+                const wasOpen = a.name === area.name;
+                del.disabled = true;
+                const gone = await deleteListed(a);
+                del.disabled = false;
+                if (!gone) return;
+                // (the area open went: Delete area opened another, as it does)
+                if (wasOpen) {
+                    $('openDialog').close();
+                    return;
+                }
+                row.remove();
+                areas.splice(areas.indexOf(a), 1);
+                if (!areas.length) list.prepend(emptyText({ up: engine.up, web: web.on, team: me.team, needsEngine: NEEDS_ENGINE }));
+            };
+            row.appendChild(del);
         }
         list.appendChild(row);
     }
