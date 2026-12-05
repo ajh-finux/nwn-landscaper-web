@@ -62,6 +62,13 @@ node tests/browser/apply-example.js           # apply-*.png in tests/browser/out
 black (the view's textures, and the pixels on the road and beside it), takes it back with undo, and opens
 `tests/fixtures/draw-before-cliffs.json` from the file, under its own name and another.
 
+```sh
+node tests/browser/open-delete.js             # open-delete-*.png in tests/browser/out/
+```
+
+`open-delete.js` deletes areas from Open's list: another area while one stays open, one kept only in this browser, the area open
+after another tab saved it (refused), the area open (another opens), and checks a read-only workspace shows no Delete.
+
 ## Use
 
 Copy `draw-example.js` and change the middle. The shape of a script:
