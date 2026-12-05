@@ -78,6 +78,16 @@ turn typed in and applied with Enter (one Ctrl+Z puts it back; the trees stand o
 Shift adding, Delete and Ctrl+Z, Focus, the right-click menu, and Lines: a road picked, deleted, taken back and opened in Draw.
 
 ```sh
+node tests/browser/groups.js                  # groups-*.png in tests/browser/out/
+```
+
+`groups.js` works saved groups: a rock clicked first and two more rocks and two waypoints added with Shift, grouped; a click on
+one member takes the group; a move and quarter turn round the first rock, with every rock drawn where it went, and one Ctrl+Z;
+Rename; a member deleted alone from its right-click menu leaves the group and Ctrl+Z brings it back; the page reloaded and the
+area opened again with its group; Ungroup from the list and Ctrl+Z. Then, shared live with a second browser: the guest moves
+the group, the host deletes a member, the guest ungroups it, and both pages hold the same area after each step.
+
+```sh
 node tests/browser/live-select.js             # live-select-*.png in tests/browser/out/
 ```
 

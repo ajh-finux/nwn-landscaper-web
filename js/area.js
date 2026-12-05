@@ -11,6 +11,7 @@ import { blendForSave, blendFromSave } from './blend.js';
 import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
 import { validCurves } from './roads.js';
+import { readGroups, tidy as tidyGroups } from './groups.js';
 
 export const TILE = 10;
 export const DEFAULT_TEXTURE = 'grassMedium';
@@ -91,6 +92,7 @@ export const UNDO_FIELDS = [
     'ambience',
     'lights',
     'curves',
+    'groups',
 ];
 
 /** How bright a chasm wall is `t` of the way down (0 at the rim, 1 at the floor), in the game's colours: the fade landscaper
@@ -164,6 +166,9 @@ export class Area {
         this.underlay = null;
         // An imported area's own objects, as the editor changed them: { removed: ["Creature List:3"], moved: { "Placeable List:7": { x, y, bearing } } }.
         this.originals = { removed: [], moved: {}, edited: {} };
+        // Saved groups (groups.js): [{ id, name, members: ['object:3', 'thing:7', 'original:Door List:2'] }], the first member what
+        // the group turns round.
+        this.groups = [];
         // 'surface', 'underground' (a cave dug out of rock up to `roof`) or
         // 'interior' (rooms cut out of a solid mass, the same way).
         this.kind = 'surface';
@@ -972,6 +977,8 @@ export class Area {
             // (no keys at all for an area that never had a curve, so its file is as before)
             ...(this.curves.length && { curves: this.curves }),
             ...(this.nextCurveId > 1 && { nextCurveId: this.nextCurveId }),
+            // (no key for an area without groups, so its file is as before)
+            ...(this.groups.length && { groups: this.groups }),
         };
     }
 
@@ -1014,6 +1021,8 @@ export class Area {
         if (o.originals)
             area.originals = { removed: o.originals.removed ?? [], moved: o.originals.moved ?? {}, edited: o.originals.edited ?? {} };
         area.nextObjectId = o.nextObjectId ?? Math.max(0, ...area.objects.map(x => x.id ?? 0)) + 1;
+        area.groups = readGroups(o.groups);
+        tidyGroups(area);
         // (before the band's fill, which keeps the beds of rivers running out past the edge)
         if (o.water) area.water = o.water;
         area.giveWaterIds();

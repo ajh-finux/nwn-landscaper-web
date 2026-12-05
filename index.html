@@ -384,6 +384,15 @@
                     <button type="button" id="selectSameModel" disabled title="Every shown object with a model or blueprint in the selection">Same model</button>
                     <button type="button" id="selectSameType" disabled title="Every shown object of a type in the selection">Same type</button>
                 </div>
+                <h4>Groups</h4>
+                <label>Group <select id="selectGroupList" title="Select a saved group by its name"><option value="">No groups yet</option></select></label>
+                <label>Name <input type="text" id="selectGroupName" placeholder="Group 1" autocomplete="off" spellcheck="false"></label>
+                <div class="chips">
+                    <button type="button" id="selectGroupMake" disabled title="Keep the selection as a group that selects, moves and turns as one">Group</button>
+                    <button type="button" id="selectGroupRename" disabled title="Give the selected group the name typed above">Rename</button>
+                    <button type="button" id="selectGroupUngroup" disabled title="Let the selected group go; its members stay where they are">Ungroup</button>
+                </div>
+                <p id="selectGroupInfo" class="note" role="status"></p>
                 <h4>Move and turn</h4>
                 <div class="numgrid">
                     <label>East <small>m</small><input type="number" id="selectDx" step="any" value="0"></label>

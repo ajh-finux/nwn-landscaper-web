@@ -46,6 +46,8 @@ export function areaRequest() {
             things: thingsForExport(a.things),
             settings: a.settings,
             originals: a.originals,
+            // (kept in the export's header with the area's objects; none for an area without them, so its request is as before)
+            groups: a.groups.length ? a.groups : undefined,
             ambience: ambienceForExport(a),
             // (as saved, none when never chosen: the engine reads an older area's ground and download from its atmosphere)
             export: a.export ?? undefined,

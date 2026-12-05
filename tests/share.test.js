@@ -968,3 +968,103 @@ test("a group move ordered first, then someone's delete of one of its members: t
     );
     await stopAll(eds);
 });
+
+test('saved groups in a live session: made at once by two editors from the same object, the same everywhere', async () => {
+    const start = Area.create('cc', 4, 'flat', 5);
+    start.objects = [1, 2, 3].map(id => ({ id, model: 'rock_a', x: 5 + id * 5, y: 10, z: 5, bearing: 0, scale: 1 }));
+    start.nextObjectId = 4;
+    start.things = [{ id: 1, kind: 'door', blueprint: 'door_a', x: 30, y: 30, bearing: 0 }];
+    start.nextThingId = 2;
+    const { engine, eds } = await sessionOf(start, 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    // Both group rock 2 at once, with the same id by chance: whichever is ordered second gets what is left, or nothing.
+    edit(ann, { type: 'group', action: 'create', id: 'g1', name: 'House', members: ['object:1', 'object:2', 'thing:1'] });
+    edit(bob, { type: 'group', action: 'create', id: 'g1', name: 'Rocks', members: ['object:2', 'object:3'] });
+    await converge(engine, eds);
+    assert.deepEqual(ann.area.groups, bob.area.groups);
+    assert.equal(bytes(ann.area), bytes(bob.area));
+    assert.equal(ann.area.groups.length, 1, 'rock 3 alone is no group');
+    // Bob renames it while Ann deletes its door: both stay, the door out of it.
+    const { id, name: made } = ann.area.groups[0];
+    edit(bob, { type: 'group', action: 'rename', id, name: 'Inn' });
+    edit(ann, removeCommand(selectables(ann.area).filter(s => s.identity === 'thing:1')));
+    await converge(engine, eds);
+    assert.equal(bytes(ann.area), bytes(bob.area));
+    assert.equal(bob.area.groups[0].name, 'Inn');
+    assert.equal(bob.area.groups[0].members.includes('thing:1'), false);
+    // Ann's undo puts the door back into its group in every editor; Bob's takes back only his rename.
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    assert.ok(bob.area.groups[0].members.includes('thing:1'), 'the door is a member again');
+    assert.equal(undo(bob).done, true);
+    await converge(engine, eds);
+    assert.equal(bytes(ann.area), bytes(bob.area));
+    assert.equal(ann.area.groups[0].name, made, 'the name it was made with');
+    await stopAll(eds);
+});
+
+test('a group moved by one editor while another ungroups it and deletes a member: the same everywhere', async () => {
+    const start = Area.create('cc', 4, 'flat', 5);
+    start.objects = [1, 2, 3].map(id => ({ id, model: 'rock_a', x: 5 + id * 5, y: 10, z: 5, bearing: 0, scale: 1 }));
+    start.nextObjectId = 4;
+    start.groups = [{ id: 'g', name: 'Rocks', members: ['object:2', 'object:1', 'object:3'] }];
+    const { engine, eds } = await sessionOf(start, 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    const list = selectables(ann.area).sort(
+        (p, q) => start.groups[0].members.indexOf(p.identity) - start.groups[0].members.indexOf(q.identity),
+    );
+    edit(ann, moveCommand(ann.area, list, { dx: 0, dy: 2, angle: Math.PI / 2, pivot: { x: list[0].x, y: list[0].y } }));
+    edit(bob, removeCommand(selectables(bob.area).filter(s => s.identity === 'object:3')));
+    edit(bob, { type: 'group', action: 'ungroup', id: 'g' });
+    await converge(engine, eds);
+    assert.equal(bytes(ann.area), bytes(bob.area));
+    assert.deepEqual(ann.area.groups, []);
+    assert.deepEqual(
+        ann.area.objects.map(o => [o.id, o.x, o.y]),
+        [
+            [1, 15, 7],
+            [2, 15, 12],
+        ],
+        'turned round rock 2, its first member',
+    );
+    await stopAll(eds);
+});
+
+test("an undo doesn't put back a group whose member someone has grouped since: their group stays, and their undo works", async () => {
+    const start = Area.create('cc', 4, 'flat', 5);
+    start.objects = [1, 2].map(id => ({ id, model: 'rock_a', x: 5 + id * 5, y: 10, z: 5, bearing: 0, scale: 1 }));
+    start.nextObjectId = 3;
+    start.things = [{ id: 1, kind: 'door', blueprint: 'door_a', x: 30, y: 30, bearing: 0 }];
+    start.nextThingId = 2;
+    start.groups = [{ id: 'g', name: 'G', members: ['object:1', 'thing:1'] }];
+    const { engine, eds } = await sessionOf(start, 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    // Ann deletes rock 1: G is left with one, so ends. Bob then groups the door with rock 2.
+    edit(ann, removeCommand(selectables(ann.area).filter(s => s.identity === 'object:1')));
+    await converge(engine, eds);
+    assert.deepEqual(bob.area.groups, []);
+    edit(bob, { type: 'group', action: 'create', id: 'h', name: 'H', members: ['thing:1', 'object:2'] });
+    await converge(engine, eds);
+    // Ann's undo brings rock 1 back, but not G: the door is H's now.
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    assert.equal(bytes(ann.area), bytes(bob.area));
+    assert.equal(bob.area.objects.length, 2, 'rock 1 back');
+    assert.deepEqual(bob.area.groups, [{ id: 'h', name: 'H', members: ['thing:1', 'object:2'] }]);
+    // And the same after an ungroup and a regroup: Ann ungroups H, Bob groups the door with rock 1, Ann's undo leaves Bob's.
+    edit(ann, { type: 'group', action: 'ungroup', id: 'h' });
+    await converge(engine, eds);
+    edit(bob, { type: 'group', action: 'create', id: 'k', name: 'K', members: ['thing:1', 'object:1'] });
+    await converge(engine, eds);
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    assert.equal(bytes(ann.area), bytes(bob.area));
+    assert.deepEqual(
+        bob.area.groups.map(g => g.id),
+        ['k'],
+    );
+    assert.equal(undo(bob).done, true);
+    await converge(engine, eds);
+    assert.deepEqual(ann.area.groups, [], "Bob's undo takes his group away");
+    await stopAll(eds);
+});

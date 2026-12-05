@@ -44,6 +44,7 @@ import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
 import { pointsOnBase, firmUnder, groundOf, followGround, standing, followFrom } from './footing.js';
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
+import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
 const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
@@ -134,6 +135,8 @@ export function endCommand(area, run) {
     const out = handler(run.cmd).end?.(area, run.cmd, run.state) ?? {};
     // A height changed by any other edit is the builder's: a stream no longer owns it (streams.js).
     if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area);
+    // (a member taken out by this edit, or by someone else's before it, leaves its group: groups.js)
+    if (tidyGroups(area)) out.groups = true;
     area.asSaved();
     if (run.before) area.beginStroke(run.before);
     return out;
@@ -721,11 +724,12 @@ const HANDLERS = {
         apply(area, cmd) {
             let moved = 0;
             for (const list of ['objects', 'things']) {
-                const by = new Map(area[list].map(r => [r.id, r]));
+                const by = new Map(area[list].map((r, k) => [r.id, k]));
                 for (const { id, ...at } of cmd[list] ?? []) {
-                    const r = by.get(id);
-                    if (!r) continue;
-                    Object.assign(r, structuredClone(at));
+                    const k = by.get(id);
+                    if (k === undefined) continue;
+                    // (a new record, as undo gives: the view redraws an object whose record changed, view.js syncObjects)
+                    area[list][k] = { ...area[list][k], ...structuredClone(at) };
                     moved++;
                 }
             }
@@ -763,6 +767,13 @@ const HANDLERS = {
             }
             return { removed, originals: keys };
         },
+    },
+    /** `{ action: 'create', id, name, members }`, `{ action: 'rename', id, name }` or `{ action: 'ungroup', id }`: a saved group
+     *  made from members (identities, the first what it turns round), renamed, or let go, its members staying where they are
+     *  (groups.js applyGroupCommand: what it does when the area changed meanwhile). */
+    group: {
+        check: (_area, cmd) => checkGroupCommand(cmd),
+        apply: (area, cmd) => ({ ...applyGroupCommand(area, cmd), groups: true }),
     },
     /** A change carried whole (revert.js carryChange), put back where the area still holds what it left: a live session's
      *  undo of one's own change, and (the change flipped) its redo. */

@@ -201,7 +201,9 @@ test('a move and turn of objects, things and an original is one set, one undo st
     );
     assert.equal(cmd.type, 'moveMany');
     assert.deepEqual(JSON.parse(JSON.stringify(cmd)), cmd, 'plain JSON');
+    const was = a.objects[0];
     applyCommand(a, cmd);
+    assert.notEqual(a.objects[0], was, 'a moved object is a new record, which the view redraws (view.js syncObjects)');
     const o1 = a.objects.find(o => o.id === 1),
         o2 = a.objects.find(o => o.id === 2);
     assert.deepEqual([o1.x, o1.y, o1.z], [12, 11, 6.5], 'the pivot turns in place, then moves; its footing height');

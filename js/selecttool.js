@@ -6,8 +6,8 @@
 // move, turn or delete them together, each as one edit (one undo step, sent to a live session as any edit is); or, with Lines, a
 // Draw curve or a body of water to open or delete. ajh-finux's Select tool (Finux contributors), from his fork's
 // select-objects.js, select-spines.js, selection-panel.js and select-feedback.js, on this editor's edit commands, keys and panels.
-// `members` is a plain set of identities; his saved groups would hook in at expand() (what a hit takes) and pivot() (what a
-// turn turns round).
+// `members` is a plain set of identities. His saved groups (groups.js) hook in at expand() (a hit on a member takes its whole
+// group) and pivot() (a group turns round its first member), and are made, renamed and let go from the panel's Groups.
 
 import { $, el, say } from './dom.js';
 import { keymap } from './keys.js';
@@ -31,6 +31,7 @@ import {
     unchanged,
 } from './selection.js';
 import { projectedOutlines, drawnIdentities, focusSelection } from './selectview.js';
+import { GROUP_NAME_MAX, groupName, groupOf, groupPivot, newGroupId, nextGroupName, partGroups, wholeGroup, withGroups } from './groups.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const DEG = Math.PI / 180;
@@ -71,7 +72,10 @@ export function initSelectTool(ctx) {
         axis: $('selectAxis'),
         snap: $('selectSnap'),
         grid: $('selectGrid'),
+        groupName: $('selectGroupName'),
+        groupList: $('selectGroupList'),
     };
+    fields.groupName.maxLength = GROUP_NAME_MAX;
     // The choices are kept in this browser, as the brush settings are; the offsets aren't.
     let shape = 'box';
     {
@@ -121,11 +125,76 @@ export function initSelectTool(ctx) {
         return { all, by, chosen: [...members].map(id => by.get(id)) };
     }
 
-    // --- Extension points for saved groups (later) --------------------------------------------------------------------
-    /** The identities a hit on `ids` takes: themselves (a saved group would add its other members). */
-    const expand = ids => ids;
-    /** What a selection turns round: the middle of where its members stand (a saved group would give its own). */
-    const pivot = chosenList => pivotOf(chosenList);
+    // --- Saved groups (groups.js) ----------------------------------------------------------------------------------------
+    /** The identities a hit on `ids` takes: themselves, and every member of a group one of them is in. */
+    const expand = ids => withGroups(ctx.area(), ids);
+    /** What a selection turns round: a group's first member when it is one group, whole; else the middle of where they stand. */
+    const pivot = chosenList => groupPivot(ctx.area(), chosenList) ?? pivotOf(chosenList);
+    /** The group the selection is, whole, or null. */
+    const selectedGroup = () => (members.size ? wholeGroup(ctx.area(), members) : null);
+    /** A line saying why the selection can't move as it is (it holds part of a group), or null. */
+    function partial(list) {
+        const [p] = partGroups(
+            ctx.area(),
+            list.map(s => s.identity),
+        );
+        return p ? `Only part of group ${p.group.name} is selected: click one of its members to take it whole, or ungroup it.` : null;
+    }
+    function makeGroup() {
+        const { chosen: list } = state(),
+            a = ctx.area();
+        if (pending || list.length < 2 || !editable()) return;
+        const inOne = list.map(s => groupOf(a, s.identity)).find(Boolean);
+        if (inOne) return say(`Some of these are in group ${inOne.name} already: ungroup it first. An object is in one group at most.`);
+        let name;
+        try {
+            name = groupName(fields.groupName.value || nextGroupName(a));
+        } catch (err) {
+            return say(err.message);
+        }
+        const out = ctx.apply({ type: 'group', action: 'create', id: newGroupId(), name, members: list.map(s => s.identity) });
+        fields.groupName.value = '';
+        say(
+            out?.group
+                ? `Group ${name} made of ${list.length}; it turns round ${describe(list[0])}. Click any of them to select it whole.`
+                : 'Nothing was grouped: the selection changed meanwhile.',
+        );
+        refresh();
+    }
+    function renameGroup() {
+        const g = selectedGroup();
+        if (pending || !g || !editable()) return;
+        let name;
+        try {
+            name = groupName(fields.groupName.value);
+        } catch (err) {
+            return say(err.message);
+        }
+        if (name === g.name) return;
+        ctx.apply({ type: 'group', action: 'rename', id: g.id, name });
+        fields.groupName.value = '';
+        say(`Group ${g.name} is now ${name}.`);
+        refresh();
+    }
+    function ungroup() {
+        const g = selectedGroup();
+        if (pending || !g || !editable()) return;
+        ctx.apply({ type: 'group', action: 'ungroup', id: g.id });
+        say(`Group ${g.name} let go: its ${g.members.length} stay where they are, still selected. Ctrl+Z groups them again.`);
+        refresh();
+    }
+    function pickGroup(id) {
+        const g = ctx.area()?.groups.find(x => x.id === id);
+        if (!g || pending) return;
+        members = new Set(g.members);
+        resetDelta();
+        state();
+        say(`Group ${g.name}: ${members.size} selected.`);
+        refresh();
+    }
+    /** How the panel names selectable `s`. */
+    const describe = s =>
+        s.kind === 'object' ? `${s.model || 'object'} ${s.record.id}` : `${s.record.name || s.record.tag || s.type || s.kind}`;
 
     // --- Move and turn ------------------------------------------------------------------------------------------------
     function resetDelta() {
@@ -155,6 +224,11 @@ export function initSelectTool(ctx) {
     async function commit(d) {
         const { chosen: list } = state();
         if (pending || !list.length || !moves(d) || !editable()) return false;
+        const part = partial(list);
+        if (part) {
+            say(part);
+            return false;
+        }
         pending = true;
         refresh();
         try {
@@ -418,7 +492,8 @@ export function initSelectTool(ctx) {
         }
         const d = delta(list),
             some = list.length > 0;
-        $('selectCount').textContent = some ? `${list.length} selected.` : 'Nothing selected.';
+        const g = selectedGroup();
+        $('selectCount').textContent = some ? `${list.length} selected${g ? `: group ${g.name}` : ''}.` : 'Nothing selected.';
         $('selectClear').disabled = pending || !some;
         $('selectFocus').disabled = pending || !some;
         $('selectDelete').disabled = pending || !some || !editable();
@@ -435,10 +510,39 @@ export function initSelectTool(ctx) {
               : moves(d)
                 ? `${d.dx.toFixed(2)} m east, ${d.dy.toFixed(2)} m north${d.angle ? `, turned ${(d.angle / DEG).toFixed(1)}°` : ''}. Enter or Apply moves them.`
                 : '';
+        refreshGroups(list);
         const outlines = projectedOutlines(view, members);
         for (const ps of outlines.values()) polygon(ps, YELLOW);
         if (some && moves(d)) for (const ps of projectedOutlines(view, members, d).values()) polygon(ps, CYAN, { dashed: true });
         if (gesture?.points) polygon(marquee(shape, gesture.points), CYAN, { fill: '#61e5ea22', dashed: true });
+    }
+
+    /** The panel's Groups: the area's list, and what the buttons do with the selection. */
+    function refreshGroups(list) {
+        const a = ctx.area(),
+            groups = a?.groups ?? [],
+            g = selectedGroup();
+        const want = groups.map(x => `${x.id}\u0000${x.name}\u0000${x.members.length}`).join('\u0001');
+        if (fields.groupList.dataset.list !== want) {
+            fields.groupList.dataset.list = want;
+            fields.groupList.replaceChildren(
+                el('option', { value: '', textContent: groups.length ? `Select a group (${groups.length})` : 'No groups yet' }),
+                ...groups.map(x => el('option', { value: x.id, textContent: `${x.name} (${x.members.length})` })),
+            );
+        }
+        fields.groupList.value = g?.id ?? '';
+        fields.groupList.disabled = pending || !groups.length;
+        const grouped = list.some(s => groupOf(a, s.identity));
+        $('selectGroupMake').disabled = pending || list.length < 2 || grouped || !editable();
+        $('selectGroupRename').disabled = pending || !g || !editable();
+        $('selectGroupUngroup').disabled = pending || !g || !editable();
+        const part = partial(list);
+        $('selectGroupInfo').textContent = g
+            ? `Group ${g.name}: turns round ${(() => {
+                  const first = list.find(s => s.identity === g.members.find(m => members.has(m)));
+                  return first ? describe(first) : 'its first member';
+              })()}.`
+            : (part ?? (grouped ? 'Holds whole groups and more: it moves round its middle.' : ''));
     }
 
     // --- The pointer ---------------------------------------------------------------------------------------------------
@@ -558,11 +662,14 @@ export function initSelectTool(ctx) {
         const [hit] = hitsOf(outlines, shape, [{ x: e.clientX, y: e.clientY }]);
         if (!hit) return [];
         // (a right-click on one outside the selection selects it alone, as a file manager does)
+        // (a group's member alone: its menu's Delete takes only it out of the area and the group)
         if (!members.has(hit)) {
-            members = new Set(expand([hit]));
+            members = new Set([hit]);
             resetDelta();
             refresh();
         }
+        const g = groupOf(ctx.area(), hit),
+            whole = selectedGroup();
         const n = members.size,
             items = [
                 { label: n > 1 ? `Delete the ${n} selected` : 'Delete', run: remove, disabled: !editable() },
@@ -570,6 +677,8 @@ export function initSelectTool(ctx) {
                 { label: 'Select the same model', run: () => same('model') },
                 { label: 'Select the same type', run: () => same('type') },
             ];
+        if (g && whole?.id !== g.id) items.push({ label: `Select group ${g.name}`, run: () => pickGroup(g.id) });
+        if (whole) items.push({ label: `Ungroup ${whole.name}`, run: ungroup, disabled: !editable() });
         // A thing's properties are the Things tool's.
         if (n === 1 && !hit.startsWith('object:') && editable()) {
             const id = hit.startsWith('thing:') ? Number(hit.slice(6)) : hit.slice(9);
@@ -633,6 +742,12 @@ export function initSelectTool(ctx) {
         resetDelta();
         refresh();
     };
+    $('selectGroupMake').onclick = makeGroup;
+    $('selectGroupRename').onclick = renameGroup;
+    $('selectGroupUngroup').onclick = ungroup;
+    fields.groupList.onchange = () => {
+        if (fields.groupList.value) pickGroup(fields.groupList.value);
+    };
     $('selectLineOpen').onclick = openLine;
     $('selectLineDelete').onclick = deleteLine;
     $('selectWest').onclick = () => nudge(-1, 0);
@@ -649,6 +764,11 @@ export function initSelectTool(ctx) {
     $('selectPanel').addEventListener('keydown', e => {
         if (!e.target.matches('input') || (e.key !== 'Enter' && e.key !== 'Escape')) return;
         e.preventDefault();
+        if (e.target === fields.groupName) {
+            if (e.key === 'Enter') (selectedGroup() ? renameGroup : makeGroup)();
+            else fields.groupName.value = '';
+            return;
+        }
         if (e.key === 'Enter') applyPanel();
         else {
             resetDelta();

@@ -13,13 +13,14 @@
 // paint by texture id, not palette index, as indices differ once someone else adds a texture.
 
 import { toBase64, fromBase64, savedObject, OBJECT_DEFAULTS, same } from './area.js';
+import { clashes } from './groups.js';
 
 /** The engine's limit on one command (session.rs COMMAND_MAX), less room for the rest of its request. */
 export const CARRY_MAX = (2 << 20) - 256;
 /** The band's heights are saved to 1/CM metres. */
 const CM = 100;
 /** The lists of records with ids: one is put back field by field. */
-const RECORDS = ['objects', 'things', 'entrances', 'water'];
+const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups'];
 
 /** `v` as JSON with every object's keys sorted, so the same data reads the same whatever order its keys were written in. */
 export function canonical(v) {
@@ -408,6 +409,13 @@ function revertRecords(area, f, list, out) {
                 out.kept++;
                 continue;
             }
+            // (a group's members put back only while none of them is in another group: someone may have grouped one since)
+            if (f === 'groups' && e.o.members?.b && clashes(area.groups, e.id, e.o.members.b)) {
+                out.kept++;
+                const { members, ...rest } = e.o;
+                for (const [k, p] of Object.entries(rest)) applyPatch(rec, k, p, out, rec);
+                continue;
+            }
             const before = out.done;
             const v = view(rec);
             for (const [k, p] of Object.entries(e.o)) applyPatch(rec, k, p, out, v);
@@ -416,6 +424,10 @@ function revertRecords(area, f, list, out) {
         } else if (e.a === undefined) {
             if (rec) {
                 if (!eq(view(rec), e.b)) out.kept++;
+                continue;
+            }
+            if (f === 'groups' && clashes([...area.groups, ...back.map(x => x[1])], e.id, e.b?.members)) {
+                out.kept++;
                 continue;
             }
             const r = open(clone(e.b));

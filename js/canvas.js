@@ -9,6 +9,7 @@
 import { Area, SPACING, TILE } from './area.js';
 import { generateHeightMap } from './noise.js';
 import { validCurves, curvesOnto } from './roads.js';
+import { tidy as tidyGroups } from './groups.js';
 
 /** Tiles a block covers each way, and its samples a side less one (blocks share their edge row, as pieces do). */
 export const BLOCK_TILES = 16;
@@ -63,6 +64,7 @@ const HEADER_FIELDS = [
     'nextCurveId',
     'settings',
     'originals',
+    'groups',
     'created',
     'underlay',
 ];
@@ -195,6 +197,8 @@ export class CanvasArea extends Area {
         // (no roads: no keys, so a canvas without any reads as before them)
         if (!o.curves.length) delete o.curves;
         if (o.nextCurveId <= 1) delete o.nextCurveId;
+        // (no groups: no key, as an area's)
+        if (!o.groups.length) delete o.groups;
         o.lights = this.lightsForExport();
         const prefix = this.canvas.tagPrefix ? { tagPrefix: this.canvas.tagPrefix } : {};
         return {
@@ -325,6 +329,9 @@ export class CanvasArea extends Area {
         c.ambience = a.ambience.map(moved);
         // The roads, onto the canvas's samples (their paint past the area's edge now the canvas's own ground).
         c.curves = curvesOnto(a, c.nx, c.ny, off);
+        // The saved groups, but an imported object: those stay with the area's piece, which the canvas doesn't show (groups.js).
+        c.groups = a.groups.map(g => ({ ...g, members: g.members.filter(m => !m.startsWith('original:')) }));
+        tidyGroups(c);
         if (a.lights) {
             c.lights = Array.from({ length: tiles * tilesY }, () => [0, 0]);
             for (let ty = 0; ty < a.tilesY; ty++)
