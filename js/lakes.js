@@ -508,6 +508,10 @@ export function coastBanksOf(area, s) {
     return e.banks;
 }
 
+/** The band samples within BAND_BANK_REACH of bed `bed` (band samples' Map) or of `depth` (the area's bed samples, a Map) by
+ *  the edge, as coastBanksOf gives a coast's: a stream's banks past the edge (streams.js). */
+export const bandBanks = (area, bed, depth) => coastBanks(area, bed, depth);
+
 function coastBanks(area, bed, depth) {
     const band = area.band,
         { n, nx, ny } = band,

@@ -127,9 +127,11 @@ test("a stream is refused, changing nothing and taking no undo step, where it ca
     refused(valley(), across({ level: 7, width: 3 }), /spill/);
     // Water too low to show anywhere.
     refused(valley(), across({ level: -20, width: 3 }), /canyon/);
-    // Water running off the area's edge.
+    // Water running off a canvas's edge: it has no band to run on into (in an area it runs on out: streamedge.test.js).
+    const canvas = valley();
+    canvas.band = null;
     refused(
-        valley(),
+        canvas,
         across({
             level: 4,
             width: 3,
@@ -158,45 +160,7 @@ test("a stream is refused, changing nothing and taking no undo step, where it ca
     const c = valley();
     applyCommand(c, { type: 'stroke', tool: 'chasm', radius: 2, fill: false, points: [{ x: 20, y: 20 }] });
     refused(c, across(), /chasm/);
-    // Into a pond.
-    const p = valley();
-    applyCommand(p, { type: 'waterAdd', i: Math.round(30 / S), j: Math.round(20 / S), level: 5 });
-    assert.ok(p.water.length && !Number.isNaN(p.waterLevel[k(p, 30, 20)]));
-    refused(
-        p,
-        across({
-            anchors: [
-                { x: 25, y: 10 },
-                { x: 25, y: 30 },
-            ],
-        }),
-        /other water/,
-    );
-    // Dry beside it, but cut so deep it would drain into the bed.
-    refused(
-        p,
-        across({
-            anchors: [
-                { x: 10, y: 20 },
-                { x: 18, y: 20 },
-            ],
-            depth: 3,
-        }),
-        /other water/,
-    );
-    // Through another stream.
-    const s = valley();
-    applyCommand(s, across());
-    refused(
-        s,
-        across({
-            anchors: [
-                { x: 20, y: 10 },
-                { x: 20, y: 34 },
-            ],
-        }),
-        /crosses stream 1/,
-    );
+    // (into a pond, or through another stream: they join, joins.test.js)
     // Indoors.
     const cave = Area.create('cv', 4, 'cave', 0);
     assert.throws(() => applyCommand(cave, across()), /outdoors/);
@@ -324,10 +288,12 @@ test('streams save and open with the area, and the same commands make the same a
     assert.equal(json(o), json(a));
     assert.deepEqual(o.curves, a.curves);
     assert.equal(o.nextCurveId, 3);
-    // A damaged record isn't taken.
+    // A damaged record isn't taken; the others are, and the open says so.
     const bad = JSON.parse(json(a));
     bad.curves[0].bed[0][0] = -1;
-    assert.deepEqual(Area.fromJSON(bad).curves, []);
+    const opened = Area.fromJSON(bad);
+    assert.deepEqual(opened.curves, a.curves.slice(1));
+    assert.match(opened.openNotes[0], /^1 of its Draw curves couldn't be read/);
 });
 
 test("a live session's undo of a stream gives the area back, and its redo the stream again", async () => {
@@ -584,11 +550,11 @@ test('a painted stream saves and opens again; a stream or road saved before bed 
     const back = Area.fromJSON(JSON.parse(text));
     assert.equal(json(back), text);
     assert.ok(back.curves[1].runs.every(r => r.length === 5));
-    // A damaged one isn't taken (nor the rest, as before): paint runs without paint, or a bad soft edge.
+    // A damaged one isn't taken, the rest are: paint runs without paint, or a bad soft edge.
     for (const spoil of [c => (c.runs = [[1, 2, 0, 0, 0]]), c => (c.fade = -1)]) {
         const bad = JSON.parse(text);
         spoil(bad.curves[0]);
-        assert.deepEqual(Area.fromJSON(bad).curves, []);
+        assert.deepEqual(Area.fromJSON(bad).curves, back.curves.slice(1));
     }
 });
 

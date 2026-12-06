@@ -966,8 +966,9 @@ function release(area, L, drop) {
         let d = without(c, L, drop);
         if (d !== c) {
             changed = true;
-            // (a coast remembers the band ground the builder changed, as its bed's flags do in the area: cut again, it leaves it)
-            if (L === LAYERS.bandHeights && c.shape === 'coast') {
+            // (a coast or a stream remembers the band ground the builder changed, as its bed's flags do in the area: cut again,
+            // it leaves it)
+            if (L === LAYERS.bandHeights && c.featureKind === 'stream') {
                 const kept = new Set(c.bandKept);
                 for (const k of owned(c, L).keys) if (drop(k)) kept.add(k);
                 d = { ...d, bandKept: [...kept].sort((p, q) => p - q) };
@@ -1080,8 +1081,8 @@ export function validCurves(v, samples, bandSamples = 0, nx = 0) {
         c =>
             (c?.featureKind === 'stream' &&
                 validStream(c, samples, nx) &&
-                (c.bandHeights === undefined || (c.shape === 'coast' && validHeights(c.bandHeights, bandSamples))) &&
-                (c.bandKept === undefined || (c.shape === 'coast' && validKeys(c.bandKept, bandSamples)))) ||
+                (c.bandHeights === undefined || (c.shape !== 'lake' && validHeights(c.bandHeights, bandSamples))) &&
+                (c.bandKept === undefined || (c.shape !== 'lake' && validKeys(c.bandKept, bandSamples)))) ||
             (c?.featureKind === 'cliff' && validCliff(c, samples, bandSamples)) ||
             (c?.featureKind === 'forest-edge' && validForest(c)) ||
             (c?.featureKind === 'waterfall' && validWaterfall(c)) ||
@@ -1128,6 +1129,20 @@ function coastOnto(area, c, out, nx, ny, off) {
     out.frame = [off, off, area.nx, area.ny];
 }
 
+/** Stream `c`'s bed past `area`'s edge onto a canvas made from it (as coastOnto): the band ground it cut becomes bed there,
+ *  and the band ground the builder changed by hand stays theirs. */
+function bandOnto(area, c, out, nx, ny, off) {
+    const band = area.band,
+        b = owned(c, LAYERS.bandHeights),
+        add = (k0, e) => {
+            const i = (k0 % band.nx) - band.n + off,
+                j = Math.floor(k0 / band.nx) - band.n + off;
+            if (i >= 0 && j >= 0 && i < nx && j < ny) out.bed.push([j * nx + i, ...e]);
+        };
+    if (b) for (let n = 0; n < b.keys.length; n++) add(b.keys[n], [b.under[n], b.own[n]]);
+    for (const k0 of c.bandKept ?? []) add(k0, [band.heights[k0], band.heights[k0], 0]);
+}
+
 /**
  * The curves of an area moved onto a larger grid (a canvas made from it, canvas.js fromArea): each sample (i, j) of the area's
  * grid is (i + off, j + off) on the new one, `nx` samples a row; a band sample (i, j) is (i - band.n + off, j - band.n + off),
@@ -1152,6 +1167,12 @@ export function curvesOnto(area, nx, ny, off) {
         if (c.bed) {
             out.bed = c.bed.map(([k, ...rest]) => [onto(area.nx, off, k), ...rest]);
             if (c.shape === 'coast' && area.band) coastOnto(area, c, out, nx, ny, off);
+            else if (area.band) {
+                bandOnto(area, c, out, nx, ny, off);
+                // (a stream that ran out into the band keeps where its area was, as a coast does: its channel past there is cut
+                // again from it as it is then, streams.js frameStreamOf)
+                if (c.bandHeights !== undefined && !c.shape) out.frame = [off, off, area.nx, area.ny];
+            }
             out.bed.sort((p, q) => p[0] - q[0]);
         }
         if (c.lip) out.lip = c.lip.map(([x, y]) => [x + metres, y + metres]);

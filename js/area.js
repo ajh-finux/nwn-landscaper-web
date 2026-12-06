@@ -10,7 +10,7 @@ import { Band, BAND } from './band.js';
 import { blendForSave, blendFromSave } from './blend.js';
 import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
-import { validCurves } from './roads.js';
+import { validCurves, CURVES_MAX } from './roads.js';
 import { readGroups, tidy as tidyGroups } from './groups.js';
 import { readLayers, tidy as tidyLayers } from './layers.js';
 import { readPictures, picturesForSave } from './pictures.js';
@@ -164,6 +164,8 @@ export class Area {
         // (streams.js) { id, featureKind, anchors, width, depth, level?, bed, water }. Ids as things' are given.
         this.curves = [];
         this.nextCurveId = 1;
+        // What opening it left out, to say once it shows (app.js setArea); never saved.
+        this.openNotes = [];
         this.settings = null;
         // Pictures laid flat over the ground to trace over (underlay.js, pictures.js): where each lies { id, order, x, y, w, h,
         // angle, opacity, shown, name? }; the engine keeps the pictures themselves.
@@ -1023,7 +1025,21 @@ export class Area {
         if (o.origin && typeof o.origin === 'object' && typeof o.origin.kind === 'string') area.origin = o.origin;
         if (Array.isArray(o.things)) area.things = o.things;
         area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
-        if (validCurves(o.curves, area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND), area.nx)) area.curves = o.curves;
+        // (a curve this editor can't keep is left out alone, and said so: never every curve for one; past CURVES_MAX, the first)
+        const fits = c => validCurves([c], area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND), area.nx);
+        if (Array.isArray(o.curves)) {
+            const kept = o.curves.filter(fits),
+                out = o.curves.length - kept.length;
+            area.curves = kept.slice(0, CURVES_MAX);
+            if (out)
+                area.openNotes.push(
+                    `${out} of its Draw curves couldn't be read and were left out: their ground and water stay as they were.`,
+                );
+            if (kept.length > CURVES_MAX)
+                area.openNotes.push(
+                    `It holds ${kept.length} Draw curves, more than the ${CURVES_MAX} an area keeps: the first ${CURVES_MAX} opened, the rest left out, their ground and water as they were.`,
+                );
+        }
         area.nextCurveId = Math.max(Number.isInteger(o.nextCurveId) ? o.nextCurveId : 1, ...area.curves.map(c => c.id + 1));
         if (o.settings) area.settings = o.settings;
         area.underlays = readPictures(o);

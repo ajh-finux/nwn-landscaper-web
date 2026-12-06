@@ -838,6 +838,7 @@ function setArea(a, blank = false, keep = false) {
     if (tool === 'ambience' && !skyOpen) showAmbienceTool();
     if (tool === 'light' && !skyOpen) showLightTool();
     if (!blank) checkSoon();
+    if (a.openNotes?.length) say(a.openNotes.join(' '));
     showMissingModels();
     underlayAreaChanged();
     showInviteButton();

@@ -204,23 +204,9 @@ test('a lake whose water would spill, or reach the edge, is refused, changing no
     assert.equal(json(a), before);
 });
 
-test('a lake keeps clear of streams and chasms; a road levelled over it crosses as a causeway and gives it back', () => {
+test('a lake keeps clear of chasms; a road levelled over it crosses as a causeway and gives it back', () => {
     const a = ground();
     applyCommand(a, lake());
-    assert.throws(
-        () =>
-            applyCommand(a, {
-                type: 'curve',
-                featureKind: 'stream',
-                anchors: [
-                    { x: 2, y: 20 },
-                    { x: 38, y: 20 },
-                ],
-                width: 3,
-                depth: 1,
-            }),
-        /crosses lake 1/,
-    );
     const cut = a.heights.slice();
     applyCommand(a, {
         type: 'curve',

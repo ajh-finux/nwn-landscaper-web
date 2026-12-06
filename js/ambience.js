@@ -7,6 +7,7 @@
 
 import { SPACING } from './area.js';
 import { at as entranceAt } from './entrance.js';
+import { fallColumns } from './falls.js';
 
 /** Past this many particles alive, by day or at night, an area may be heavy on slower machines (the design's guide, not
  *  measured on a GPU). A guide, not a limit: nothing stops there, and the engine bakes every placement. */
@@ -440,12 +441,12 @@ const RULES = {
         return out;
     },
     // At the foot of a drop between two bodies of water.
+    // (and at the foot of each fall into water, which may land further out than MEET: a stream's mouth over a lake's bank)
     waterfall(g, spacing, rand) {
-        return thin(
-            g.steps.filter(s => s.drop >= FALL),
-            spacing,
-            rand,
-        );
+        const feet = fallColumns(g.area)
+            .filter(c => c.wet)
+            .map(c => ({ x: c.foot[0], y: c.foot[1] }));
+        return thin([...g.steps.filter(s => s.drop >= FALL), ...feet], spacing, rand);
     },
     // Smaller steps between bodies of water, and a river's bed falling faster than RAPID_DROP in RAPID_RUN metres.
     rapids(g, spacing, rand) {

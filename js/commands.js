@@ -644,11 +644,11 @@ const HANDLERS = {
     waterAdd: {
         apply(area, cmd, state) {
             state.body = area.water.length;
-            area.water.push({ i: cmd.i, j: cmd.j, level: cmd.level, id: area.newWaterId() });
+            area.water.push({ i: cmd.i, j: cmd.j, level: pondLevel(area, cmd), id: area.newWaterId() });
             return { body: state.body, wet: reflood(area, true) };
         },
         update(area, cmd, state) {
-            area.water[state.body].level = cmd.level;
+            area.water[state.body].level = pondLevel(area, cmd, area.water[state.body]);
             return { body: state.body, wet: reflood(area, true) };
         },
     },
@@ -917,6 +917,37 @@ function checkCurvePaint(area, cmd, noun) {
         throw new Error(
             noun === 'lake' ? `a lake's soft edge is 0 to ${fadeMax(LAKE_FADE_WIDTH)} m` : `a soft edge is 0 to half the ${noun}'s width`,
         );
+}
+
+/** The level of a pond flooded from sample (`cmd.i`, `cmd.j`) to `cmd.level` (`self`: the body, while its level is dragged):
+ *  where its water would reach a stream's, a lake's or a coast's that stands higher, theirs, so they join as one (that water
+ *  would fill it so far; joins.js). */
+function pondLevel(area, cmd, self = null) {
+    const held = new Map();
+    for (const c of area.curves) if (c.featureKind === 'stream') for (const w of c.water) held.set(w, c);
+    const top = new Map();
+    for (const b of area.water) {
+        if (b === self || !held.has(b.id)) continue;
+        const wet = area.flood(b);
+        for (let k = 0; k < wet.length; k++) if (wet[k] && !(top.get(k) >= b.level)) top.set(k, b.level);
+    }
+    let level = cmd.level;
+    for (let round = 0; round < 4 && top.size; round++) {
+        const wet = area.flood({ i: cmd.i, j: cmd.j, level }),
+            n = area.nx;
+        let up = level;
+        for (let k = 0; k < wet.length; k++) {
+            if (!wet[k]) continue;
+            const i = k % n;
+            for (const m of [k, i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, k - n, k + n]) {
+                const l = top.get(m);
+                if (l > up) up = l;
+            }
+        }
+        if (up === level) break;
+        level = up;
+    }
+    return level;
 }
 
 /** Refuses body `k` of the area's water when a stream's. */

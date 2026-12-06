@@ -437,8 +437,12 @@ export const TOOLS = {
             'its line and shallowing to nothing at its banks, as the Draw tool’s Stream does. Dry, it is cut that far below the ' +
             'ground; with `level`, it is cut that far below the level, like a canal, and holds water to it, only in its bed, its ' +
             'banks above the water sloping up to the ground at 45 degrees. The ' +
-            'ground only goes down. Refused, nothing changed, when the water would spill or reach the area’s edge, or the bed would ' +
-            'cross another stream, a chasm or other water: a level no higher than the ground at the stream’s low end keeps it in. ' +
+            'ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
+            'the line ends. Where it meets other water it joins: at one level one surface; higher, it steps down at its mouth (a ' +
+            'sill 2 cm over its water, rapids under 1 m, a fall from 1 m); lower, a lake, sea, pond or the main stream it ends in ' +
+            'backs up its bed. Refused, nothing changed, when the water would spill sideways out of its bed (in the area or the ' +
+            'band), reach a canvas’s edge, or the bed would cross a chasm: a level no higher than the ground at the stream’s low ' +
+            'end keeps it in. ' +
             'With `texture`, its bed is painted bank to bank, dry or under water, its edge fading over `fade` metres; without, it ' +
             'paints nothing. With `id` (from session_info’s streams), that stream is cut anew: the ground it left comes back, its ' +
             'heights and paint, except where someone changed them since; it stays under the roads drawn over it, which fill ' +
@@ -512,7 +516,7 @@ export const TOOLS = {
             'Lake does: `depth` metres at its deepest, falling from the shore by its `profile`: `bell` (smooth, deepest only at its ' +
             'middle; the default), `steep` (full depth within a fifth of `bank`), `capped` (the bell, no deeper than `floor`: a flat ' +
             'floor), or `bowl`, `shelf` and `flat` (over `bank` metres). A shorter `bank` is a steeper shore. Dry, or with `level` ' +
-            'holding water to it, as draw_stream’s, with the same refusals; the ground only goes down. `texture` and `fade` paint ' +
+            'holding water to it, as draw_stream’s, with the same refusals, but its water may not reach the area’s edge nor stand higher than a lake, sea or pond it meets; the ground only goes down. `texture` and `fade` paint ' +
             'its bed. With `id` (session_info’s lakes), that lake is cut anew. remove_stream takes it away.',
         input: {
             anchors: z
@@ -552,8 +556,8 @@ export const TOOLS = {
             'Cuts a sea bed beside a shore line through `anchors` (as draw_road’s), as the Draw tool’s Coast does: on its `sea` ' +
             'side (left or right, walking it from its first point), out to `width` metres, a `shelf` metres wide falling to a fifth ' +
             'of `depth`, then on down to `depth` at its far edge. Its ends are square; the land side is left as it is. It may not ' +
-            'cross itself. Dry, or with `level` holding water, as draw_stream’s, with the same refusals (its water may not reach the ' +
-            'area’s edge). `texture` and `fade` paint its bed. With `id` (session_info’s coasts), that coast is cut anew. ' +
+            'cross itself. Dry, or with `level` holding water, as draw_stream’s, with the same refusals, but its sea runs on past ' +
+            'the area’s edge into the band, out to sea. `texture` and `fade` paint its bed. With `id` (session_info’s coasts), that coast is cut anew. ' +
             'remove_stream takes it away.',
         input: {
             anchors: z
