@@ -337,3 +337,101 @@ test("a levelled road's bank stops at water it doesn't cross, whichever was draw
                 }
     }
 });
+
+test("a causeway's bank leaves a lake's water it doesn't cross, whichever was drawn first: beside it, and between two", () => {
+    // A ridge along y = 20, the ground 5 m either side of it.
+    const dyke = () =>
+        area((x, y) => {
+            const r = Math.max(0, 1 - Math.abs(y - 20) / 4);
+            return 5 + r * (2 + Math.sin(x / 2.5));
+        });
+    const lake = (y0, y1) => ({
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'lake',
+        anchors: [
+            { x: 5, y: y0 },
+            { x: 35, y: y0 },
+            { x: 35, y: y1 },
+            { x: 5, y: y1 },
+        ],
+        depth: 2,
+        bank: 4,
+        level: 4.8,
+    });
+    const along = y =>
+        road(0, {
+            ford: undefined,
+            anchors: [
+                { x: 3, y },
+                { x: 37, y },
+            ],
+        });
+    const made = cmds => {
+        const a = dyke();
+        for (const c of cmds) applyCommand(a, c);
+        return a;
+    };
+    for (const [lakes, r] of [
+        [[lake(5, 14)], along(17)],
+        [[lake(5, 14), lake(26, 35)], along(20)],
+    ]) {
+        const what = `${lakes.length} lake(s), the road at y ${r.anchors[0].y}`,
+            alone = made(lakes),
+            after = made([...lakes, r]),
+            before = made([r, ...lakes]);
+        assert.equal(named(before), named(after), `${what}: the same whichever was drawn first`);
+        // (the lakes' water as without the road)
+        for (let q = 0; q < alone.surfaceLevel.length; q++)
+            if (!Number.isNaN(alone.surfaceLevel[q])) assert.equal(after.surfaceLevel[q], alone.surfaceLevel[q], `${what}: water at ${q}`);
+        // Taken away again, undone and redone: exact.
+        const id = after.curves.find(c => c.featureKind === 'road').id,
+            was = named(after);
+        applyCommand(after, { type: 'curveRemove', id });
+        assert.equal(named(after), named(alone), `${what}: the road taken away`);
+        after.undo();
+        assert.equal(named(after), was, `${what}: undone`);
+        after.redo();
+        assert.equal(named(after), named(alone), `${what}: redone`);
+        const l = before.curves.find(c => c.shape === 'lake').id;
+        applyCommand(before, { type: 'curveRemove', id: l });
+        assert.equal(named(before), named(made([r, ...lakes.slice(1)])), `${what}: the first lake taken away`);
+    }
+});
+
+test("a causeway's bank leaves a coast's sea it doesn't cross, whichever was drawn first", () => {
+    const shore = () => area((x, y) => 5.6 + Math.max(0, x - 18) * 0.25 + 0.3 * Math.sin(y / 3));
+    const coast = {
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'coast',
+        anchors: [
+            { x: 20, y: 2 },
+            { x: 20, y: 38 },
+        ],
+        width: 10,
+        bank: 3,
+        depth: 3,
+        sea: 'left',
+        level: 4.8,
+    };
+    const r = road(24, {
+            ford: undefined,
+            anchors: [
+                { x: 24, y: 3 },
+                { x: 24, y: 37 },
+            ],
+        }),
+        made = cmds => {
+            const a = shore();
+            for (const c of cmds) applyCommand(a, c);
+            return a;
+        };
+    const alone = made([coast]),
+        after = made([coast, r]);
+    assert.equal(named(made([r, coast])), named(after), 'the same whichever was drawn first');
+    for (let q = 0; q < alone.surfaceLevel.length; q++)
+        if (!Number.isNaN(alone.surfaceLevel[q])) assert.equal(after.surfaceLevel[q], alone.surfaceLevel[q], `the sea at ${q}`);
+    applyCommand(after, { type: 'curveRemove', id: after.curves.find(c => c.featureKind === 'road').id });
+    assert.equal(named(after), named(alone), 'the road taken away');
+});

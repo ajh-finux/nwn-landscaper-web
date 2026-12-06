@@ -892,33 +892,43 @@ export function bankRoom(grid, keys, cut, most) {
 }
 
 /**
- * The samples of `area` round water a levelled road along `path` (curve `curve`, profile `prof`) doesn't cross, of the wet stream
- * lines `streams`: a Set. Each section of a stream whose water lies nowhere under the road's own width gives its bed and the
- * ground round it; the road's bank stops before them, so a road on a cliff top doesn't bury the pool under a fall or a stream at
- * the cliff's foot, whichever was drawn first. Water lies all along a bed but down a step's face (streams.js cutStream), where
+ * The samples of `area` round water a levelled road along `path` (curve `curve`, profile `prof`) doesn't cross, of the wet
+ * streams `streams`: a Set. A stream line gives each section whose water lies nowhere under the road's own width, its bed and
+ * the ground round it; a lake or a coast whose bed lies nowhere under the road's middle gives its water and the ground round it.
+ * The road's bank stops before them, so it doesn't bury the pool under a fall, a stream at a cliff's foot or a lake below it,
+ * whichever was drawn first. A stream's water lies all along its bed but down a step's face (streams.js cutStream), where
  * `bare` (the ground without the streams under the road) stands over it by more than the bed's depth.
  */
 function waterApart(area, bare, path, curve, prof, streams) {
     const out = new Set(),
-        lines = streams.filter(s => s.featureKind === 'stream' && !s.shape && s.level != null);
-    if (!lines.length) return out;
+        wet = streams.filter(s => s.featureKind === 'stream' && s.level != null);
+    if (!wet.length) return out;
     const near = curveReach(area, path, curve, prof, 0),
         foot = new Set(),
+        mid = new Set(),
         n = area.nx;
+    for (let q = 0; q < near.keys.length; q++) if (near.d[q] < SPACING) mid.add(near.keys[q]);
     for (let q = 0; q < near.keys.length; q++) if (near.d[q] <= near.r[q]) foot.add(near.keys[q]);
-    for (const s of lines) {
+    const ring = (k, under) => {
+        const i = k % n;
+        for (const m of [k, i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, k - n, k + n])
+            if (m >= 0 && m < area.heights.length && (under || !foot.has(m))) out.add(m);
+    };
+    for (const s of wet) {
+        // (a lake or a coast, laid under the road (commands.js underRoads): crossed only where its bed as drawn lies under the
+        // road's middle, as underRoads judges it, else its water is left whole, under the road's edge too)
+        if (s.shape) {
+            if ([...bedDepthsOf(area, s).keys()].some(k => mid.has(k))) continue;
+            for (const e of s.bed ?? []) if (e[2] < s.level) ring(e[0], true);
+            continue;
+        }
         // (by the samples it cuts and the ground beneath them and the road: the same drawn before the road or after it)
         const level = waterLevels(area, s),
             depth = bedDepthsOf(area, s),
             steps = stepped(s),
             crossed = new Set();
         for (const [k, d] of depth) if (foot.has(k) && !(steps && bare.heights[k] > level(k) + d)) crossed.add(level(k));
-        for (const k of depth.keys()) {
-            if (crossed.has(level(k))) continue;
-            const i = k % n;
-            for (const m of [k, i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, k - n, k + n])
-                if (m >= 0 && m < area.heights.length && !foot.has(m)) out.add(m);
-        }
+        for (const k of depth.keys()) if (!crossed.has(level(k))) ring(k, false);
     }
     return out;
 }
@@ -1025,7 +1035,8 @@ function causewayFaces(area, curve) {
     const out = new Set(),
         h = curve.featureKind === 'road' && curve.level ? owned(curve, LAYERS.heights) : null;
     if (!h) return out;
-    const under = new Map(h.keys.map((k, n) => [k, h.under[n]]));
+    // (not where it left the bed as it was: water it doesn't cross, roads.js waterApart)
+    const under = new Map(h.keys.flatMap((k, n) => (h.under[n] === h.own[n] ? [] : [[k, h.under[n]]])));
     for (const s of area.curves) {
         if (s === curve || s.id === curve.id) break;
         if (s.featureKind !== 'stream' || !s.bed) continue;
@@ -1033,6 +1044,8 @@ function causewayFaces(area, curve) {
         for (const e of s.bed) {
             const u = under.get(e[0]);
             if (e[3] === 0 || u === undefined || u !== e[2]) continue;
+            // (a lake's or a coast's dry banks aren't a bed it stands in)
+            if (s.shape && !(s.level != null && e[2] < s.level)) continue;
             if (curve.ford && !(level && u < level(e[0]) - WADE)) continue;
             out.add(e[0]);
         }

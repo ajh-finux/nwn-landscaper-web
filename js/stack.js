@@ -262,7 +262,7 @@ function layStack(area, before, after, id, fixed, retry, now) {
     let from = Math.min(lo + 1, above);
     // (a wet stream drawn, changed, dried or taken away over a levelled road drawn before it: the road's bank keeps the banks
     // that hold the water of the streams over it, so where the stream's water was or will be, the road is laid again)
-    const wetLine = s => s?.featureKind === 'stream' && !s.shape && s.level != null;
+    const wetLine = s => s?.featureKind === 'stream' && s.level != null;
     if (wetLine(O) || wetLine(N)) {
         const holds = waterHolds(area, [...(wetLine(O) ? [O] : []), ...(wetLine(N) ? [{ ...N, bed: undefined }] : [])]),
             oAt = O ? before.indexOf(O) : -1;

@@ -102,7 +102,8 @@ node tests/browser/draw-road-water.js         # roadwater-*.png in tests/browser
 
 `draw-road-water.js` lays a ford by a stepped stream's fall, cuts the stream under it and takes it away again, checking the ground
 is the ford's alone; then a ford on the cliff top by the fall, drawn after the stream and before it, checking the pool under the
-fall keeps its water and bed. Screenshots each.
+fall keeps its water and bed; last, a causeway on a slope above a lake in both orders, checking both make the same ground and the
+lake keeps its water. Screenshots each.
 
 ```sh
 node tests/browser/draw-lakes-coasts.js       # lake-*, coast-*, layer-*.png in tests/browser/out/

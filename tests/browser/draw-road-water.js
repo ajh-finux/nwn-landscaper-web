@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Levelled roads by a stepped stream's fall, on a new flat area with a cliff (draw-fords.js's): a ford drawn first, a stream
-// drawn under it and taken away again leaves the ground as the ford alone made it; and a road on the cliff top by the fall,
-// drawn before the stream or after it, keeps its bank off the pool under the fall. Each checked in the area's data and
-// screenshotted. Run: node tests/browser/draw-road-water.js [OUT] (README.md here). Exit 1 on a failure.
+// Levelled roads by water, on new flat areas: by a stepped stream's fall down a cliff (draw-fords.js's), a ford drawn first, a
+// stream drawn under it and taken away again leaves the ground as the ford alone made it; a road on the cliff top by the fall,
+// drawn before the stream or after it, keeps its bank off the pool under the fall; and a causeway on a slope above a lake
+// makes the same ground in either order, the lake's water whole. Each checked in the area's data and screenshotted.
+// Run: node tests/browser/draw-road-water.js [OUT] (README.md here). Exit 1 on a failure.
 
 import { strict as assert } from 'node:assert';
 import { dirname, join, resolve } from 'node:path';
@@ -138,7 +139,58 @@ try {
         assert.ok(wet > 100, `the pool: ${wet} samples`);
         await look(`roadwater-${n}-pool-${first}-first`, [27, 8, foot + 7], [18, 30, foot + 3]);
     }
-    console.log('ok: a ford gives back what a stream under it took; a road on the cliff top keeps its bank off the pool below');
+
+    // 3. A causeway on a slope above a lake at its foot, after the lake and before it: the same ground, the lake's water whole.
+    const lake = level => ({
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'lake',
+        anchors: [
+            { x: 8, y: 6 },
+            { x: 40, y: 6 },
+            { x: 40, y: 18 },
+            { x: 8, y: 18 },
+        ],
+        depth: 2,
+        bank: 4,
+        level,
+    });
+    const slope = async name => {
+        await ed.newArea(name, { tiles: 6 });
+        await ed.apply({ ...cliff, width: 12, height: 4 });
+        return Math.fround((await L(() => window.landscaper.area().heightAt(24, 12))) - 0.2);
+    };
+    const along = {
+        ...road(24, cobble),
+        anchors: [
+            { x: 4, y: 24 },
+            { x: 44, y: 24 },
+        ],
+    };
+    const shore = [];
+    for (const [n, first] of [
+        [6, 'lake'],
+        [7, 'road'],
+    ]) {
+        const level = await slope(`shore${n}a`);
+        await ed.apply(lake(level));
+        const water = await state();
+        await slope(`shore${n}b`);
+        for (const c of first === 'lake' ? [lake(level), along] : [along, lake(level)]) await ed.apply(c);
+        const now = await state();
+        let wet = 0;
+        for (let q = 0; q < water.w.length; q++)
+            if (water.w[q] != null) {
+                wet++;
+                assert.equal(now.w[q], water.w[q], `${first} first: the lake's water at sample ${q}`);
+            }
+        assert.ok(wet > 300, `the lake: ${wet} samples`);
+        shore.push(now);
+        await look(`roadwater-${n}-shore-${first}-first`, [44, 30, level + 10], [24, 17, level]);
+    }
+    const orders = differ(shore[0], shore[1]);
+    assert.equal(orders.n, 0, `the causeway by the lake: ${orders.n} samples differ between the orders, up to ${orders.most.toFixed(2)} m`);
+    console.log('ok: a ford gives back what a stream under it took; a road keeps its bank off the pool below a fall and a lake');
 } catch (err) {
     await ed.screenshot(join(out, 'failed.png')).catch(() => {});
     console.error(err);
