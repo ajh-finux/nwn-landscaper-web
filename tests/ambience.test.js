@@ -128,6 +128,54 @@ test('rapids where a narrow river bed falls faster than 1 m in 4 m, not on a gen
     assert.deepEqual(propose(flood(area(4, { height: gentle }), 14, 20, 5.6), 'rapids', { rand: seeded(3) }), []);
     assert.deepEqual(propose(lake(), 'rapids', { rand: seeded(3) }), [], "the lake's bed falls 2 m in 20 m");
 });
+test("no rapids round a lake's steep shore: its banks fall fast, but its water is wide", async () => {
+    const { applyCommand } = await import('../js/commands.js');
+    const a = Area.create('lk', 8, 'flat', 10);
+    a.undoStack = [];
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'lake',
+        anchors: [
+            { x: 25, y: 25 },
+            { x: 55, y: 25 },
+            { x: 55, y: 55 },
+            { x: 25, y: 55 },
+        ],
+        depth: 3,
+        bank: 4,
+        level: 7,
+    });
+    a.floodWater();
+    assert.deepEqual(propose(a, 'rapids', { rand: seeded(2) }), []);
+});
+
+test("a separate pool beside a steep channel doesn't take the channel's rapids", () => {
+    // The steep channel above, and past a 2 m dyke north of it a wide pool at 5 m, lower than the channel's 5.6 m.
+    const bed = (x, y) => (Math.abs(y - 20) <= 3 ? 5.5 - Math.max(0, Math.min(x, 32) - 12) * 0.375 : 8);
+    const pooled = (x, y) => (y >= 25 && x >= 4 && x <= 36 ? 3 : bed(x, y));
+    const count = height => {
+        let n = 0;
+        for (let s = 1; s <= 10; s++) {
+            const a = flood(area(4, { height }), 14, 20, 5.6);
+            if (height === pooled) flood(a, 20, 32, 5);
+            n += propose(a, 'rapids', { rand: seeded(s) }).filter(p => Math.abs(p.y - 20) < 3).length;
+        }
+        return n;
+    };
+    assert.equal(count(pooled), count(bed));
+    // The same pool at the channel's own level, still behind the dyke: separate water all the same.
+    const level = 5.6;
+    const same = () => {
+        let n = 0;
+        for (let s = 1; s <= 10; s++) {
+            const a = flood(flood(area(4, { height: pooled }), 14, 20, 5.6), 20, 32, level);
+            n += propose(a, 'rapids', { rand: seeded(s) }).filter(p => Math.abs(p.y - 20) < 3).length;
+        }
+        return n;
+    };
+    assert.equal(same(), count(bed));
+});
 
 test('fireflies on walkable grass within 10 m of water, not on sand or far from it', () => {
     const a = lake();

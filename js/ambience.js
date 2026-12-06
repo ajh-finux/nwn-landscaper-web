@@ -267,7 +267,8 @@ class Ground {
     }
 
     /** Whether the river bed at sample (i, j) falls faster than RAPID_DROP in RAPID_RUN metres: water no wider than twice
-     *  RIVER_HALF, the bed a sample away from its banks at both ends (so a lake's steep shore isn't rapids). */
+     *  RIVER_HALF there or within that of it (so the steep shore of a lake, or of a wide river, isn't rapids), the bed a sample
+     *  away from its banks at both ends. */
     steepBed(i, j) {
         const a = this.area,
             n = a.nx,
@@ -281,9 +282,44 @@ class Ground {
             if (ii < 0 || jj < 0 || ii >= n || jj >= a.ny || !this.wet(ii, jj) || shore[jj * n + ii] < 2 * SPACING) continue;
             // (the same body's water: across a dam it is another's, and that is a fall or rapids between them)
             if (Math.abs(this.level(ii, jj) - this.level(i, j)) > 0.01) continue;
-            if (Math.abs(a.heights[k] - a.heights[jj * n + ii]) > RAPID_DROP) return true;
+            if (Math.abs(a.heights[k] - a.heights[jj * n + ii]) > RAPID_DROP) return this.narrow(i, j);
         }
         return false;
+    }
+
+    /** Whether no water joined to sample (i, j) within twice RIVER_HALF of it lies further than RIVER_HALF from its shore: a river
+     *  there, not the edge of wider water (a separate pool nearby, past dry ground, doesn't count). */
+    narrow(i, j) {
+        const a = this.area,
+            n = a.nx,
+            shore = this.toShore,
+            r = Math.round((2 * RIVER_HALF) / SPACING),
+            x0 = Math.max(0, i - r),
+            x1 = Math.min(n - 1, i + r),
+            y0 = Math.max(0, j - r),
+            y1 = Math.min(a.ny - 1, j + r),
+            w = x1 - x0 + 1,
+            seen = new Uint8Array(w * (y1 - y0 + 1)),
+            todo = [i, j];
+        seen[(j - y0) * w + (i - x0)] = 1;
+        while (todo.length) {
+            const y = todo.pop(),
+                x = todo.pop();
+            if (shore[y * n + x] > RIVER_HALF) return false;
+            for (const [dx, dy] of [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+            ]) {
+                const xx = x + dx,
+                    yy = y + dy;
+                if (xx < x0 || xx > x1 || yy < y0 || yy > y1 || seen[(yy - y0) * w + (xx - x0)] || !this.wet(xx, yy)) continue;
+                seen[(yy - y0) * w + (xx - x0)] = 1;
+                todo.push(xx, yy);
+            }
+        }
+        return true;
     }
 
     /** Whether (x, y) is lower than all ground within HOLLOW_REACH metres: none of it lower, and along each of 16 ways out it
