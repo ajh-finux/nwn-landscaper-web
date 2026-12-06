@@ -137,55 +137,37 @@ export async function startEngine(opts = {}) {
     return { url, data: join(data, 'landscaper'), base, log, pid: child.pid, stop };
 }
 
-/** Whether process `pid` is running (one of another user's counts: signalling it is refused, not missing). */
-function running(pid) {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (err) {
-        return err.code === 'EPERM';
-    }
-}
-
-/** An X display nobody uses, for Xvfb. A lock whose server is gone (killed with the run that started it) is cleared and its
- *  display taken: left, such locks filled every display on a shared machine and the runs fell back to slow software GL. */
-export function freeDisplay(dir = '/tmp') {
-    for (let n = 90; n < 200; n++) {
-        const lock = `${dir}/.X${n}-lock`,
-            socket = `${dir}/.X11-unix/X${n}`;
-        if (existsSync(lock)) {
-            const pid = Number.parseInt(readFileSync(lock, 'utf8').trim(), 10);
-            if (!(pid > 0) || running(pid)) continue;
-            try {
-                rmSync(lock, { force: true });
-                rmSync(socket, { force: true });
-            } catch {
-                continue; // (another user's, in a sticky /tmp)
-            }
-        } else if (existsSync(socket)) continue;
-        if (!existsSync(lock) && !existsSync(socket)) return n;
-    }
-    throw new Error('no free X display between :90 and :199');
-}
-
-/** Starts Xvfb on a free display; resolves to { display, stop() }. */
+/** Starts Xvfb on a display nobody uses; resolves to { display, stop() }. Xvfb picks the display itself (-displayfd): it binds
+ *  each display's socket in turn and takes the first it gets, so runs side by side can't take the same one (choosing a free
+ *  display here and then starting Xvfb on it let two runs pick the same, and the second drew on the first's server). Lock
+ *  files left by killed runs don't hold a display either: only a listening server does. */
 export async function startXvfb({ width = 1920, height = 1080 } = {}) {
-    const n = freeDisplay();
-    const child = spawn('Xvfb', [`:${n}`, '-screen', '0', `${width}x${height}x24`, '-nolisten', 'tcp'], { stdio: 'ignore' });
-    let exited = null;
-    child.on('exit', code => {
-        exited = code;
+    const child = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', `${width}x${height}x24`, '-nolisten', 'tcp'], {
+        stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
     });
-    await until(() => exited !== null || existsSync(`/tmp/.X11-unix/X${n}`), { timeout: 10000, what: `Xvfb on :${n}` });
-    if (exited !== null) throw new Error(`Xvfb :${n} exited (${exited})`);
-    return {
-        display: `:${n}`,
-        pid: child.pid,
-        stop: async () => {
-            if (exited === null) child.kill('SIGTERM');
-            await until(() => exited !== null, { timeout: 5000, what: 'Xvfb to stop' }).catch(() => child.kill('SIGKILL'));
-        },
+    let exited = null,
+        out = '';
+    child.on('exit', code => {
+        exited = code ?? 'signal';
+    });
+    child.on('error', err => {
+        exited = err.message;
+    });
+    child.stdio[3].on('data', d => {
+        out += d;
+    });
+    const stop = async () => {
+        if (exited === null) child.kill('SIGTERM');
+        await until(() => exited !== null, { timeout: 5000, what: 'Xvfb to stop' }).catch(() => child.kill('SIGKILL'));
     };
+    try {
+        await until(() => exited !== null || out.includes('\n'), { timeout: 15000, what: 'Xvfb to start' });
+    } catch (err) {
+        await stop();
+        throw err;
+    }
+    if (exited !== null) throw new Error(`Xvfb exited (${exited})`);
+    return { display: `:${Number.parseInt(out, 10)}`, pid: child.pid, stop };
 }
 
 /**

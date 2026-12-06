@@ -429,18 +429,25 @@ function revertRecords(area, f, list, out) {
             const before = out.done,
                 had = f === 'layers' && Array.isArray(rec.items) ? new Set(rec.items) : null;
             const v = view(rec);
-            for (const [k, p] of Object.entries(e.o)) applyPatch(rec, k, p, out, v);
+            // (an object is patched as a copy put in its place: the view finds moved objects by comparing old with new)
+            const r = f === 'objects' ? { ...rec } : rec;
+            for (const [k, p] of Object.entries(e.o)) applyPatch(r, k, p, out, v);
             // (an item put back in a layer only while no other layer holds it: someone may have placed it since)
-            if (had && Array.isArray(rec.items)) {
-                const elsewhere = heldElsewhere(area, back, rec.id);
-                const items = rec.items.filter(m => had.has(m) || !elsewhere.has(m));
-                if (items.length !== rec.items.length) {
-                    rec.items = items;
+            if (had && Array.isArray(r.items)) {
+                const elsewhere = heldElsewhere(area, back, r.id);
+                const items = r.items.filter(m => had.has(m) || !elsewhere.has(m));
+                if (items.length !== r.items.length) {
+                    r.items = items;
                     out.kept++;
                 }
             }
-            if (f === 'objects') for (const [k, d] of Object.entries(OBJECT_DEFAULTS)) if (!(k in rec)) rec[k] = d;
-            if (out.done > before) note(f, rec, out);
+            if (f === 'objects') for (const [k, d] of Object.entries(OBJECT_DEFAULTS)) if (!(k in r)) r[k] = d;
+            if (out.done === before) continue;
+            if (r !== rec) {
+                area[f][area[f].indexOf(rec)] = r;
+                byId.set(e.id, r);
+            }
+            note(f, r, out);
         } else if (e.a === undefined) {
             if (rec) {
                 if (!eq(view(rec), e.b)) out.kept++;

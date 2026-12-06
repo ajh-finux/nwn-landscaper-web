@@ -150,8 +150,7 @@ try {
     await shot('5-forest-filled');
 
     // 6. Move one of the line forest's trees by hand (the edit Select makes), then reshape the forest: that tree stays.
-    const t = f1.trees.find(t => t[1] > 40) ?? f1.trees.at(-1),
-        tree = t[0];
+    const t = f1.trees.find(t => t[1] > 40) ?? f1.trees.at(-1);
     await ed.tool('place');
     await ed.frameOn(t[1], t[2], 20, { top: true });
     await ed.settle(10);
@@ -163,12 +162,17 @@ try {
         ],
         { steps: 12 },
     );
-    const at = await ed.waitFor(
-        id => {
-            const o = window.landscaper.area().objects.find(o => o.id === id);
-            return o && o.y !== undefined && [o.x, o.y];
+    // (the trees are scattered afresh each run, so the drag may take a neighbour of t: the one it moved is followed)
+    const [tree, ...at] = await ed.waitFor(
+        trees => {
+            const a = window.landscaper.area();
+            for (const [id, x, y] of trees) {
+                const o = a.objects.find(o => o.id === id);
+                if (o && Math.hypot(o.x - x, o.y - y) > 1) return [id, o.x, o.y];
+            }
+            return null;
         },
-        { arg: tree, what: 'the tree' },
+        { arg: f1.trees, what: 'a tree moved by the drag' },
     );
 
     await ed.frameAll({ top: true });
@@ -247,12 +251,14 @@ try {
         const a = window.landscaper.area(),
             f = a.curves.find(c => c.id === id);
         return f.trees
-            .filter(t => t[2] > 43 && t[2] < 49)
-            .map(t => [t[0], t[3], a.objects.find(o => o.id === t[0])?.z, a.groundAt(t[1], t[2])]);
+            .filter(t => t[2] > 42.5 && t[2] < 50.5)
+            .map(t => [t[0], t[3], a.objects.find(o => o.id === t[0])?.z, a.groundAt(t[1], t[2]), t[1]]);
     }, f2.id);
-    assert.ok(up.length > 2, `${up.length} trees on the raised ground`);
-    for (const [id, rec, z, g] of up) {
-        assert.ok(Math.abs(z - z0.get(id) - 4) < 0.01, `tree ${id} up 4 m: ${z0.get(id)} to ${z}`);
+    // (each tree goes up as far as its ground: all 4 m mid-cliff, less where the cliff's ends die into the slope)
+    assert.ok(up.length > 1, `${up.length} trees on the raised ground`);
+    assert.ok(Math.max(...up.map(([id, , z]) => z - z0.get(id))) > 2, 'some went up most of the cliff');
+    for (const [id, rec, z, g, x] of up) {
+        assert.ok(z > z0.get(id) + 0.5, `tree ${id} at x ${x} went up: ${z0.get(id)} to ${z}`);
         assert.ok(Math.abs(z - g) < 0.01, `on the ground: ${z}, ${g}`);
         assert.equal(rec, z, "still the forest's");
     }

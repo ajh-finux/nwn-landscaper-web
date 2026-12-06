@@ -13,6 +13,8 @@ It works round what each first attempt ran into:
   `screenshot()` asks Chrome for the picture directly (`Page.captureScreenshot`).
 - **Software GL:** Chromium runs on its own Xvfb display with Mesa's OpenGL (WebGL2 on llvmpipe, about 3 times faster than
   SwiftShader), or headless with SwiftShader where Xvfb isn't installed.
+- **Runs side by side:** Xvfb picks its own display (`-displayfd`), taking the first one whose socket it can bind, so two runs
+  started together never share one, and lock files left by killed runs hold nothing. `xvfb-parallel.js` checks it.
 - **One run can't meet another's areas:** each run starts its own engine on a free port with a throwaway data folder (the
   engine autosaves areas there) and a fresh browser profile, and deletes both at the end.
 - **Clicks that land where they should:** `screenPoint(x, y)` turns area metres into a page point and fails loudly when that
@@ -53,6 +55,10 @@ node tests/browser/draw-example.js /some/dir  # or there
 The example makes a 6 by 6 tile area, draws a road and a stream with the Draw tool, checks both are in the area's data, and
 writes five screenshots. It exits 1 on a failure, with `failed.png` beside the others. Look at the screenshots: a passing run
 only says the data is right.
+
+```sh
+node tests/browser/xvfb-parallel.js [N]       # N Xvfb servers at once (12), then two editors at once
+```
 
 ```sh
 node tests/browser/apply-example.js           # apply-*.png in tests/browser/out/

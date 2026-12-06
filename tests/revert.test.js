@@ -188,6 +188,25 @@ test('an object compares as a save keeps it: one loaded from the save (rounded, 
     assert.equal(loaded.objects.length, 0);
 });
 
+test('an object moved back is a new record in its place: the view finds moved objects by comparing old with new', () => {
+    const a = flat();
+    applyCommand(a, {
+        type: 'add',
+        list: 'objects',
+        values: [
+            { id: 1, model: 'm', x: 6, y: 20, z: 5 },
+            { id: 2, model: 'm', x: 9, y: 20, z: 5 },
+        ],
+    });
+    const c = change(a, { type: 'set', changes: [{ path: ['objects', { id: 1 }, 'y'], value: 24 }] });
+    const [was, other] = a.objects;
+    undo(a, c);
+    assert.notEqual(a.objects[0], was, 'a new record');
+    assert.equal(was.y, 24, 'the old one as it was');
+    assert.deepEqual([a.objects[0].id, a.objects[0].y], [1, 20]);
+    assert.equal(a.objects[1], other, 'one not changed stays the same record');
+});
+
 test('what a change carries is small for a stroke, and a whole heightmap is too big for one command', () => {
     const a = flat();
     const c = change(a, stroke('raise', line(5, 15, 10)));
