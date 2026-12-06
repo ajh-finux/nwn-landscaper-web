@@ -95,3 +95,63 @@ test("a capture of a view that drew nothing is told from a drawn one, whatever e
         );
     }
 });
+
+/** An Editor over a page that does nothing, its view checks `fails` (each 'lost' a view failure with the context lost,
+ *  'blank' one with it alive, an Error another failure, false none). */
+const editor = async fails => {
+    const { Editor } = await import(driver);
+    const ed = new Editor({ on() {}, goto: async () => {}, url: () => 'http://x/?debug' }, 'http://x', null, async () => {});
+    ed.recovered = 0;
+    ed.recover = async () => {
+        ed.recovered++;
+    };
+    ed.waitFor = async () => true;
+    ed.settle = async () => {};
+    let lost = false;
+    ed.contextLost = async () => lost;
+    ed.capture = async path => {
+        const f = fails.shift();
+        lost = f === 'lost';
+        if (f === 'lost') throw Object.assign(new Error("the view isn't drawing: the view's WebGL context was lost"), { view: true });
+        if (f === 'blank') throw Object.assign(new Error(`the view drew nothing: ${path} is mostly its backdrop`), { view: true });
+        if (f) throw f;
+        return path;
+    };
+    ed.drawing = ed.capture;
+    return ed;
+};
+
+test('a lost view is loaded again and taken once more; a second loss, a blank view with its context alive, and other failures fail', async t => {
+    t.mock.method(console, 'error', () => {});
+    let ed = await editor(['lost', false]);
+    assert.equal(await ed.screenshot('a.png', { view: true }), 'a.png');
+    assert.equal(ed.recovered, 1, 'loaded again once');
+    ed = await editor(['lost', 'lost']);
+    await assert.rejects(ed.screenshot('b.png', { view: true }), /WebGL context was lost/);
+    assert.equal(ed.recovered, 1, 'not a third time');
+    ed = await editor(['blank', false]);
+    await assert.rejects(ed.screenshot('c.png', { view: true }), /drew nothing/);
+    assert.equal(ed.recovered, 0, 'a blank view with its context alive is a bug, not tried again');
+    ed = await editor([new Error('no such element')]);
+    await assert.rejects(ed.screenshot('d.png'), /no such element/);
+    assert.equal(ed.recovered, 0, 'another failure is not tried again');
+    // Opening the page: once more when its context was lost, then fails; a shader that doesn't compile fails at once.
+    ed = await editor(['lost', false]);
+    await ed.load();
+    ed = await editor(['lost', 'lost']);
+    await assert.rejects(ed.load(), /WebGL context was lost/);
+    ed = await editor([Object.assign(new Error("the view isn't drawing: a shader didn't compile"), { view: true }), false]);
+    await assert.rejects(ed.load(), /a shader didn't compile/);
+});
+
+test('after a lost view loaded the page again, undo and redo fail saying their history went with it', async t => {
+    t.mock.method(console, 'error', () => {});
+    const ed = await editor(['lost', false]);
+    ed.eval = async () => {};
+    ed.page.keyboard = { press: async () => {} };
+    await ed.press('Control+z');
+    await ed.screenshot('e.png', { view: true });
+    for (const go of [() => ed.press('Control+z'), () => ed.press('Control+y'), () => ed.apply({ type: 'undo' })])
+        await assert.rejects(go(), /needs the undo history, but the page was loaded again after its view was lost \(taking e\.png\)/);
+    await ed.press('Escape');
+});

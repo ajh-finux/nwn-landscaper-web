@@ -31,6 +31,9 @@ const fakePage = () => {
 fakePage();
 globalThis.landscaperDriver = true;
 
+/** `err`, marked as the view not drawing (screenshot() and load() try once more on it). */
+const viewFailed = err => Object.assign(err, { view: true });
+
 /** An area's name: 1 to 9 of a-z, 0-9 and _. */
 const AREA_NAME = /^[a-z0-9_]{1,9}$/;
 
@@ -195,7 +198,12 @@ export async function openEditor(opts = {}) {
         const width = opts.width ?? 1600,
             height = opts.height ?? 1000;
         const gl = opts.headed ? 'headed' : (opts.gl ?? (existsSync('/usr/bin/Xvfb') ? 'xvfb' : 'swiftshader'));
-        const launch = { headless: gl === 'swiftshader', args: [`--window-size=${width},${height}`] };
+        // (a frame of software GL on a loaded machine can outlast Chrome's GPU watchdog, which then loses the view's context,
+        // and after a few losses Chrome refuses the page 3D at all: neither, so a lost view loaded again draws)
+        const launch = {
+            headless: gl === 'swiftshader',
+            args: [`--window-size=${width},${height}`, '--disable-gpu-watchdog', '--disable-domain-blocking-for-3d-apis'],
+        };
         if (gl === 'swiftshader') launch.args.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader');
         else launch.args.push('--use-gl=angle', '--use-angle=gl', '--ignore-gpu-blocklist');
         if (gl === 'xvfb') {
@@ -239,8 +247,9 @@ export class Editor {
         });
     }
 
-    /** Loads the page (`?debug`, and `query`) and waits until it has shown an area. */
-    async load(query = '') {
+    /** Loads the page (`?debug`, and `query`) and waits until it has shown an area; once more when its view isn't drawing
+     *  (`again`: false for none). */
+    async load(query = '', { again = true } = {}) {
         await this.page.goto(`${this.url}/?debug${query ? `&${query}` : ''}`, { waitUntil: 'load' });
         // (not #areaInfo: piecesui.js's setOpenChrome empties it for an area that isn't a canvas)
         await this.waitFor(() => document.readyState === 'complete' && !!window.landscaper?.area?.()?.name, {
@@ -248,7 +257,51 @@ export class Editor {
             timeout: 60000,
         });
         await this.settle();
-        await this.drawing();
+        try {
+            await this.drawing();
+        } catch (err) {
+            if (!again || !err.view || !(await this.contextLost())) throw err;
+            this.lost(err, 'loading the page again');
+            await this.load(query, { again: false });
+        }
+    }
+
+    /** Whether the view's WebGL context was lost since the page last loaded: the context now, or Chrome's word of it. Only that
+     *  is tried again: a view that draws nothing with its context alive is a bug, and fails. */
+    async contextLost() {
+        const now = await this.eval(() => window.landscaper?.view?.renderer?.getContext().isContextLost() ?? false).catch(() => false);
+        return now || this.errors.slice(this.since ?? 0).some(e => e.includes('CONTEXT_LOST'));
+    }
+
+    /** Throws when the page was loaded again after a lost view, so its undo history (in the page) is gone: `what` needs it. */
+    history(what) {
+        if (this.historyGone)
+            throw new Error(
+                `${what} needs the undo history, but the page was loaded again after its view was lost (taking ${this.historyGone}), which cleared it: run again on a quieter machine`,
+            );
+    }
+
+    /** Notes view failure `err`, whose page errors the next check no longer reads, and what is done about it. */
+    lost(err, doing) {
+        console.error(`driver: ${err.message.split('; ')[0]}: ${doing}, once`);
+        this.since = this.errors.length;
+    }
+
+    /** The page loaded again (reload()) without trying twice, its camera where it was: after a lost view. */
+    async recover() {
+        const cam = await this.eval(() => {
+            const v = window.landscaper.view;
+            return { p: v.camera.position.toArray(), t: v.controls.target.toArray() };
+        }).catch(() => null);
+        await this.reload({ again: false });
+        if (cam)
+            await this.eval(({ p, t }) => {
+                const v = window.landscaper.view;
+                v.camera.position.fromArray(p);
+                v.controls.target.fromArray(t);
+                v.controls.update();
+            }, cam);
+        await this.settle(8);
     }
 
     /** Throws when the view can't draw: no WebGL, its context lost, or a shader that didn't compile (a loaded machine's
@@ -261,15 +314,16 @@ export class Editor {
             const bad = (r.info.programs ?? []).find(p => p.diagnostics && !p.diagnostics.runnable);
             return bad ? `a shader didn't compile: ${bad.diagnostics.programLog || bad.name}` : '';
         });
-        const shader = this.errors.find(e => e.includes('Shader Error') || e.includes('CONTEXT_LOST'));
-        if (why || shader) throw await this.explain(new Error(`the view isn't drawing: ${why || shader.split('\n')[0]}`));
+        // (only those since the page last loaded after a lost view: lost())
+        const shader = this.errors.slice(this.since ?? 0).find(e => e.includes('Shader Error') || e.includes('CONTEXT_LOST'));
+        if (why || shader) throw viewFailed(await this.explain(new Error(`the view isn't drawing: ${why || shader.split('\n')[0]}`)));
     }
 
     /** Reloads the page, as a builder pressing F5: it opens the area last open. Waits for the open area's save first, so the
      *  reload can't drop it. */
-    async reload() {
+    async reload({ again = true } = {}) {
         if (await this.eval(() => window.landscaper.area().name !== 'untitled')) await this.saved();
-        await this.load(new URL(this.page.url()).search.replace(/^\?debug&?/, ''));
+        await this.load(new URL(this.page.url()).search.replace(/^\?debug&?/, ''), { again });
     }
 
     /** Runs `f` (a function, with `arg`) in the page; window.landscaper is there (see js/strokes.js, "?debug"). */
@@ -442,6 +496,7 @@ export class Editor {
      * the command changed (`rect`, `curve`...). `window.landscaper.edit()` applies a command too, but leaves the view as it was.
      */
     async apply(cmd) {
+        if (cmd?.type === 'undo' || cmd?.type === 'redo') this.history(`applying ${cmd.type}`);
         let r;
         try {
             r = await this.eval(c => {
@@ -647,6 +702,7 @@ export class Editor {
     /** Presses `key` (Playwright's names: 'Enter', 'Escape', 'Control+z', 'n') as the editor's shortcuts see it: a field that
      *  has the focus is left first, as the editor passes over keys typed into one. */
     async press(key) {
+        if (/^(Control|Meta)\+(Shift\+)?[zy]$/i.test(key)) this.history(`pressing ${key}`);
         await this.eval(() => {
             const e = document.activeElement;
             if (e && e !== document.body && e.matches('input, select, textarea, button, [contenteditable]')) e.blur();
@@ -671,8 +727,25 @@ export class Editor {
     /**
      * A PNG of the page (`clip` { x, y, width, height } in CSS pixels, or `view: true` for the 3D view alone) written to `path`.
      * Through Chrome's own Page.captureScreenshot: Playwright's screenshot waits for steady frames, which the view never gives.
+     * When the view isn't drawing or comes back blank because its WebGL context was lost (a loaded machine's software GL can
+     * lose it), the page is loaded again, the camera where it was, and the picture taken once more; a second failure throws,
+     * as does any with the context alive. The page's undo history goes with the reload: undo and redo after it throw, saying
+     * so (history()).
      */
-    async screenshot(path, { view = false, clip } = {}) {
+    async screenshot(path, opts = {}) {
+        try {
+            return await this.capture(path, opts);
+        } catch (err) {
+            if (!err.view || !(await this.contextLost())) throw err;
+            this.lost(err, `loading the page again for ${path}`);
+            await this.recover();
+            this.historyGone = path;
+            return this.capture(path, opts);
+        }
+    }
+
+    /** screenshot()'s picture, without trying again. */
+    async capture(path, { view = false, clip } = {}) {
         await this.settle(2);
         // (the page's own size: on Xvfb, Chrome's window is a few pixels larger than the viewport)
         const box = clip ?? (view ? await this.viewBox() : await this.eval(() => ({ x: 0, y: 0, width: innerWidth, height: innerHeight })));
@@ -702,8 +775,10 @@ export class Editor {
             // (a drawn view has no colour but its backdrop over half of it, and some ground or objects; a blank one is the page
             // behind it, or its backdrop alone, but for the panels over it)
             if (other > 0.5 || backdrop > 0.97)
-                throw await this.explain(
-                    new Error(`the view drew nothing: ${path} is mostly ${other > 0.5 ? 'one colour' : 'its backdrop'}`),
+                throw viewFailed(
+                    await this.explain(
+                        new Error(`the view drew nothing: ${path} is mostly ${other > 0.5 ? 'one colour' : 'its backdrop'}`),
+                    ),
                 );
         }
         return path;
