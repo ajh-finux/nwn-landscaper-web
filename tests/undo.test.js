@@ -189,7 +189,7 @@ const TOOLS = {
                 { x: x + r() * 12, y: y + 12 },
             ],
             width: 2 + r() * 4,
-            texture: ['cobble', 'dirt'][Math.floor(r() * 2)],
+            texture: ['floorCobble', 'dirt'][Math.floor(r() * 2)],
             runs: [],
         };
         // (a soft edge and the ground levelled, now and then)

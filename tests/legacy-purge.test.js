@@ -129,7 +129,7 @@ test('a road over the old ground keeps it no more: moved or removed, grass shows
         ],
         width: 4,
         fade: 1,
-        texture: 'cobble',
+        texture: 'floorCobble',
     });
     const road = a.curves[0];
     const plan = planPurge(a, source(), { grass: 'grass1' });
@@ -137,7 +137,7 @@ test('a road over the old ground keeps it no more: moved or removed, grass shows
     assert.ok(plan.ground.curved > 0);
     applyCommand(a, plan.command);
     const g = a.palette.indexOf('grass1'),
-        cobble = a.palette.indexOf('cobble');
+        cobble = a.palette.indexOf('floorCobble');
     assert.ok(
         a.materials.every(m => m === g || m === cobble),
         'the road shows where it is, grass elsewhere',

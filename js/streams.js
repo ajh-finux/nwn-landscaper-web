@@ -35,6 +35,7 @@ import {
     curveProfile,
     curveName,
     curveNoun,
+    anchorsAlong,
 } from './roads.js';
 import { checkSections, profileReach, widest, gentlest } from './sections.js';
 import {
@@ -203,7 +204,8 @@ export function levelsOf(grid, s, path = curvePath(s.anchors), prof = curveProfi
     for (let k = 1; k < path.length; k++) along.push(along[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y));
     const seen = new Map(),
         mouths = new Map(),
-        own = new Map();
+        own = new Map(),
+        alongs = new Map();
     // (the path's pieces by the cells of a coarse grid they cross, so a sample looks only at the pieces near it)
     const C = 8,
         cells = new Map(),
@@ -263,7 +265,13 @@ export function levelsOf(grid, s, path = curvePath(s.anchors), prof = curveProfi
         seen.set(k, v);
         mouths.set(k, m);
         own.set(k, mine);
+        alongs.set(k, at);
         return v;
+    };
+    // (how far along its line the sample's nearest point lies, metres)
+    levelAt.along = k => {
+        levelAt(k);
+        return alongs.get(k);
     };
     levelAt.mouth = k => {
         levelAt(k);
@@ -491,7 +499,7 @@ function footOf(ground, path, s, prof, extra) {
 export function cutStream(
     ground,
     s,
-    { take = () => true, takeBand = () => true, released = new Set(), old = new Set(), strict = true } = {},
+    { take = () => true, takeBand = () => true, released = new Set(), old = new Set(), strict = true, beneath = null } = {},
 ) {
     const wet = s.level != null,
         level = wet ? Math.fround(s.level) : null,
@@ -505,7 +513,10 @@ export function cutStream(
         levelAt = step ? levelsOf(ground, s, shaped.path, shaped.prof) : () => level,
         // (a stream stepped only at its mouths keeps its canal elsewhere: joins.js)
         sectioned = step && s.anchors.some(p => p.section?.level != null && p.section.level !== Math.fround(s.level)),
-        face = (k, v, under) => step && (sectioned || levelAt.mouth(k) >= 0) && under > levelAt(k) + v.depth;
+        // (judged on the ground beneath a levelled road it cuts through (`beneath(k)`, or undefined): a road standing over the
+        // water is no fall, and the stream cuts through it as an unstepped one does)
+        face = (k, v, under) =>
+            step && (sectioned || levelAt.mouth(k) >= 0) && Math.min(under, beneath?.(k) ?? Infinity) > levelAt(k) + v.depth;
     const bed = [];
     // (on a canvas made from its area, a coast's sea past that area's old edge is the band's there, worked out from the coast as
     // it is now: lakes.js frameBandOf)
@@ -654,6 +665,36 @@ function sills(ground, bed, levelAt) {
     }
 }
 
+/** Why stepped stream `s`'s water at sample `k` runs over its step into sample `m` (lower water), naming the step: the point
+ *  where its lower section starts (counted from 1, and where it lies), or its mouth, the two waters' levels and the ground. */
+function stepRefused(ground, s, levelAt, k, m, upper, lower) {
+    const at = [levelAt.along?.(k), levelAt.along?.(m)],
+        along = anchorsAlong(s.anchors),
+        f = v => v.toFixed(2),
+        p = (a, b) => `${a.toFixed(1)}, ${b.toFixed(1)}`,
+        x = (m % ground.nx) * SPACING,
+        y = Math.floor(m / ground.nx) * SPACING;
+    // (the section point between the two, else the nearest one starting a section at the lower level)
+    let best = -1,
+        bestD = Infinity;
+    if (levelAt.mouth?.(m) < 0)
+        for (let q = 1; q < s.anchors.length - 1; q++) {
+            if (s.anchors[q].section?.level == null || at[1] == null) continue;
+            const d = Math.abs(along[q] - (at[0] + at[1]) / 2);
+            if (d < bestD) {
+                bestD = d;
+                best = q;
+            }
+        }
+    const where =
+        best > 0
+            ? `its step at point ${best + 1} (${p(s.anchors[best].x, s.anchors[best].y)})`
+            : levelAt.mouth?.(m) >= 0
+              ? `its mouth near (${p(x, y)})`
+              : `its step near (${p(x, y)})`;
+    return `stream ${s.id}'s water runs over ${where}: the ground at (${p(x, y)}) is ${f(ground.heights[m])} m, under the ${f(upper)} m water above the step, so nothing there holds it over the ${f(lower)} m water below: raise the lower section's level, or move the point to where the ground stands over the upper water`;
+}
+
 /**
  * The bodies of water stream `s` (a record: its `level` and `bed`) holds over `ground` as it is: its water over every sample of
  * its bed and banks below its level, a road over it included (a ford); a road above it, as a bank does, stops it. None when dry.
@@ -690,14 +731,12 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
             if (m < 0 || !(ground.heights[m] < level)) continue;
             // (other water as high: they join, one surface)
             if (other(m) >= level - JOIN_EPS) continue;
-            if (keys.has(m)) {
-                if (levelAt(m) < level)
-                    throw new Error(
-                        `stream ${s.id}'s water runs over its step where the ground is lower than the water above it: raise the lower section's level, or move its point`,
-                    );
-                continue;
-            }
+            // (a levelled road or a cliff showing where it runs out is what lets it: named, as at a step it would be the step)
             const by = roadAt(m) ?? roadAt(k);
+            if (keys.has(m)) {
+                if (!(levelAt(m) < level)) continue;
+                if (!by) throw new Error(stepRefused(ground, s, own, k, m, level, levelAt(m)));
+            }
             if (by) {
                 const road = curveNoun(by) === 'road',
                     e = new Error(

@@ -379,7 +379,7 @@ test('a cliff is a layer in the height stack: over a levelled road it raises it,
             { x: 35, y: 20 },
         ],
         width: 4,
-        texture: 'cobble',
+        texture: 'floorCobble',
         level: true,
     };
     const a = flat();
@@ -411,7 +411,7 @@ test('a road levelled over a cliff is laid again when the cliff moves or goes, o
             { x: 20, y: 35 },
         ],
         width: 4,
-        texture: 'cobble',
+        texture: 'floorCobble',
         level: true,
     };
     // The road alone, for comparison.

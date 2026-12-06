@@ -31,7 +31,7 @@ const start = () => Area.fromJSON(JSON.parse(saved));
 const stroke = (tool, points, more = {}) => ({ type: 'stroke', tool, radius: 5, strength: 1, points, ...more });
 const along = (x0, y0, x1, y1, n = 6, dt = 0.25) =>
     Array.from({ length: n }, (_, k) => ({ x: x0 + ((x1 - x0) * k) / (n - 1), y: y0 + ((y1 - y0) * k) / (n - 1), dt }));
-const road = (anchors, more = {}) => ({ type: 'curve', featureKind: 'road', anchors, width: 6, texture: 'cobble', ...more });
+const road = (anchors, more = {}) => ({ type: 'curve', featureKind: 'road', anchors, width: 6, texture: 'floorCobble', ...more });
 const stream = (anchors, more = {}) => ({ type: 'curve', featureKind: 'stream', anchors, width: 4, depth: 1, ...more });
 const sandRock = {
     textures: [

@@ -48,7 +48,7 @@ const road = (x, more = {}) => ({
         { x, y: 35 },
     ],
     width: 4,
-    texture: 'cobble',
+    texture: 'floorCobble',
     fade: 1,
     level: true,
     ...more,
@@ -61,7 +61,7 @@ test('a levelled soft road across a wet painted stream: moving either leaves the
         bed = structuredClone(a.curves[0].bed),
         water = structuredClone(a.water);
     applyCommand(a, road(20));
-    assert.equal(a.textureAt(20, 20), 'cobble', 'the road lies over the bed');
+    assert.equal(a.textureAt(20, 20), 'floorCobble', 'the road lies over the bed');
     assert.notEqual(grids(a), withStream);
     // The road taken away: the stream's bed, paint and water exactly as it left them.
     applyCommand(

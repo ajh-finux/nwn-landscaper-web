@@ -58,7 +58,7 @@ const road = (more = {}) => ({
         { x: 20, y: 35 },
     ],
     width: 4,
-    texture: 'cobble',
+    texture: 'floorCobble',
     fade: 1,
     level: true,
     ford: true,
@@ -90,7 +90,7 @@ test('a ford dips under the water and the water runs over it, the same whichever
     const mid = a.heights[k(a, 20, 20)];
     assert.ok(Math.abs(mid - (4 - FORD_WATER)) < 0.01, `the road ${FORD_WATER} m under the water: ${mid}`);
     assert.ok(wetAlong(a, 8, 32), 'the water runs on over the road');
-    assert.equal(a.textureAt(20, 20), 'cobble', "the road's paint goes on under the water");
+    assert.equal(a.textureAt(20, 20), 'floorCobble', "the road's paint goes on under the water");
     // A causeway, by contrast, dams it.
     const c = valley();
     applyCommand(c, stream());
@@ -233,7 +233,7 @@ test("a causeway's faces in the bed take the road's paint, follow the stream whe
     for (const q of bed) {
         // (past its width: within it, its soft edge blends over the bed as anywhere)
         if (!(a.heights[q] > alone.heights[q] + 0.05) || Math.abs((q % a.nx) * S - 20) <= 2) continue;
-        assert.equal(a.palette[a.materials[q]], 'cobble', `sample ${q}, raised in the bed: the road's paint`);
+        assert.equal(a.palette[a.materials[q]], 'floorCobble', `sample ${q}, raised in the bed: the road's paint`);
         faces++;
     }
     assert.ok(faces > 10, `faces past the road's width painted: ${faces}`);

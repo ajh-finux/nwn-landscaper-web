@@ -48,11 +48,11 @@ const square = (more = {}, road = {}) => ({
         { x: 37, y: 20 },
     ],
     width: 4,
-    texture: 'cobble',
+    texture: 'floorCobble',
     ...road,
 });
 /** How far the paint of `tex` reaches north of y = 20 at `x`, metres. */
-const reach = (a, x, tex = 'cobble') => {
+const reach = (a, x, tex = 'floorCobble') => {
     let y = 20;
     while (a.palette[a.materials[k(a, x, y + S)]] === tex) y += S;
     return y - 20;
@@ -124,7 +124,7 @@ test('a levelled road with a wide section levels the wider ground there', () => 
             { x: 20, y: 38 },
         ],
         width: 3,
-        texture: 'cobble',
+        texture: 'floorCobble',
         level: true,
     });
     assert.ok(r.heights);
@@ -180,7 +180,7 @@ test('sections are refused where they are wrong, changing nothing', () => {
         ];
         anchors[k] = { ...anchors[k], section };
         return kind === 'road'
-            ? { type: 'curve', featureKind: 'road', anchors, width: 4, texture: 'cobble' }
+            ? { type: 'curve', featureKind: 'road', anchors, width: 4, texture: 'floorCobble' }
             : { type: 'curve', featureKind: 'stream', anchors, width: 3, depth: 1 };
     };
     assert.throws(() => applyCommand(a, at(0, { width: 8 })), /first or last/);

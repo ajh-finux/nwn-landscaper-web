@@ -76,6 +76,13 @@ node tests/browser/draw-waterfalls.js         # waterfalls-*.png in tests/browse
 on the edge with Draw > Waterfall, checks the water and the view's falls, and takes the waterfall back with Ctrl+Z.
 
 ```sh
+node tests/browser/draw-fords.js              # fords-*.png in tests/browser/out/
+```
+
+`draw-fords.js` cuts a stream stepping down a cliff, lays a levelled road with Ford across each of its two sections, checks each
+lies at wading depth under its own section's water with the water running on over it, and screenshots them from the side.
+
+```sh
 node tests/browser/draw-lakes-coasts.js       # lake-*, coast-*, layer-*.png in tests/browser/out/
 ```
 

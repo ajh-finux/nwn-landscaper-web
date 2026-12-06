@@ -680,7 +680,7 @@ test('a ford, a stream and the lake it steps into make the same ground in any or
             { x: 85, y: 50 },
         ],
         width: 4,
-        texture: 'cobble',
+        texture: 'floorCobble',
         fade: 1,
         level: true,
         ford: true,

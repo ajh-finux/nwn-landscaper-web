@@ -23,7 +23,7 @@ const flat = () => opened('rd', 4, 'flat', 5);
 const json = a => JSON.stringify(a.toJSON());
 const ground = a => JSON.stringify([Array.from(a.materials), Array.from(a.blend)]);
 const tex = (a, x, y) => a.palette[a.materials[Math.round(y / 0.625) * a.nx + Math.round(x / 0.625)]];
-const road = (anchors, more = {}) => ({ type: 'curve', featureKind: 'road', anchors, width: 4, texture: 'cobble', ...more });
+const road = (anchors, more = {}) => ({ type: 'curve', featureKind: 'road', anchors, width: 4, texture: 'floorCobble', ...more });
 const bend = [
     { x: 5, y: 10 },
     { x: 20, y: 25 },
@@ -37,12 +37,12 @@ test('a road paints along its curve through its anchors, the same each time, one
     const r = applyCommand(a, road(bend));
     assert.equal(r.curve, 1);
     assert.ok(r.rect);
-    for (const p of bend) assert.equal(tex(a, p.x, p.y), 'cobble', `through ${p.x}, ${p.y}`);
+    for (const p of bend) assert.equal(tex(a, p.x, p.y), 'floorCobble', `through ${p.x}, ${p.y}`);
     // On the curve between the anchors, not on the straight line: a curve through three clicks is round.
     const mid = curvePath(bend)[Math.floor(curvePath(bend).length / 4)];
-    assert.equal(tex(a, mid.x, mid.y), 'cobble');
-    assert.notEqual(tex(a, 20, 10), 'cobble', 'not under the bend');
-    assert.notEqual(tex(a, 5, 20), 'cobble');
+    assert.equal(tex(a, mid.x, mid.y), 'floorCobble');
+    assert.notEqual(tex(a, 20, 10), 'floorCobble', 'not under the bend');
+    assert.notEqual(tex(a, 5, 20), 'floorCobble');
     assert.equal(a.curves.length, 1);
     assert.equal(a.curves[0].featureKind, 'road');
     const b = flat();
@@ -75,8 +75,8 @@ test('a road moved puts back the ground it left; removed, all of it, soft paint 
     applyCommand(a, road(moved, { id }));
     assert.equal(a.curves.length, 1);
     assert.equal(a.curves[0].id, id, 'keeps its id');
-    assert.notEqual(tex(a, 5, 10), 'cobble', 'the old start is ground again');
-    assert.equal(tex(a, 5, 20), 'cobble', 'the new start');
+    assert.notEqual(tex(a, 5, 10), 'floorCobble', 'the old start is ground again');
+    assert.equal(tex(a, 5, 20), 'floorCobble', 'the new start');
     applyCommand(a, road(moved, { id, texture: 'dirt' }));
     assert.equal(tex(a, 5, 20), 'dirt', 're-textured');
     applyCommand(a, { type: 'curveRemove', id });
@@ -86,7 +86,7 @@ test('a road moved puts back the ground it left; removed, all of it, soft paint 
     assert.equal(a.curves[0].texture, 'dirt', 'undo brings it back');
     a.undo();
     a.undo();
-    assert.equal(a.curves[0].texture, 'cobble');
+    assert.equal(a.curves[0].texture, 'floorCobble');
     assert.deepEqual(a.curves[0].anchors, bend);
 });
 
@@ -95,7 +95,7 @@ test('paint over a road, the same texture too, stays when the road moves or goes
     applyCommand(a, road(bend));
     const id = 1;
     // The same texture over its start, another over its end.
-    applyCommand(a, paint([{ x: 5, y: 10 }], 'cobble', 2));
+    applyCommand(a, paint([{ x: 5, y: 10 }], 'floorCobble', 2));
     applyCommand(a, paint([{ x: 35, y: 10 }], 'rock', 2));
     applyCommand(
         a,
@@ -104,11 +104,11 @@ test('paint over a road, the same texture too, stays when the road moves or goes
             { id },
         ),
     );
-    assert.equal(tex(a, 5, 10), 'cobble', 'brushed over: stays');
+    assert.equal(tex(a, 5, 10), 'floorCobble', 'brushed over: stays');
     assert.equal(tex(a, 35, 10), 'rock');
-    assert.notEqual(tex(a, 20, 25), 'cobble', 'the rest went with it');
+    assert.notEqual(tex(a, 20, 25), 'floorCobble', 'the rest went with it');
     applyCommand(a, { type: 'curveRemove', id });
-    assert.equal(tex(a, 5, 10), 'cobble');
+    assert.equal(tex(a, 5, 10), 'floorCobble');
     assert.equal(tex(a, 35, 10), 'rock');
 });
 
@@ -117,7 +117,7 @@ test('a filled shape over a road takes the ground inside from it', () => {
     applyCommand(a, road(bend));
     applyCommand(a, {
         type: 'shapePaint',
-        texture: 'cobble',
+        texture: 'floorCobble',
         fade: 0,
         points: [
             { x: 2, y: 7 },
@@ -127,8 +127,8 @@ test('a filled shape over a road takes the ground inside from it', () => {
         ],
     });
     applyCommand(a, { type: 'curveRemove', id: 1 });
-    assert.equal(tex(a, 5, 10), 'cobble', 'inside the shape');
-    assert.notEqual(tex(a, 20, 25), 'cobble');
+    assert.equal(tex(a, 5, 10), 'floorCobble', 'inside the shape');
+    assert.notEqual(tex(a, 20, 25), 'floorCobble');
 });
 
 test('a road over a road: lifting the top shows the one under it, lifting both the ground', () => {
@@ -142,7 +142,7 @@ test('a road over a road: lifting the top shows the one under it, lifting both t
     applyCommand(a, road(across, { texture: 'dirt' }));
     assert.equal(tex(a, 20, 25), 'dirt', 'the later road on top');
     applyCommand(a, { type: 'curveRemove', id: 2 });
-    assert.equal(tex(a, 20, 25), 'cobble', 'the first shows again');
+    assert.equal(tex(a, 20, 25), 'floorCobble', 'the first shows again');
     assert.notEqual(tex(a, 20, 5), 'dirt');
     applyCommand(a, { type: 'curveRemove', id: 1 });
     assert.equal(ground(a), clean);
@@ -152,7 +152,7 @@ test('a road over a road: lifting the top shows the one under it, lifting both t
     applyCommand(b, road(across, { texture: 'dirt' }));
     applyCommand(b, { type: 'curveRemove', id: 1 });
     assert.equal(tex(b, 20, 25), 'dirt');
-    assert.notEqual(tex(b, 5, 10), 'cobble');
+    assert.notEqual(tex(b, 5, 10), 'floorCobble');
     applyCommand(b, { type: 'curveRemove', id: 2 });
     assert.equal(ground(b), clean);
 });
@@ -211,13 +211,13 @@ test('a mix road with a soft edge blends its patches into each other, and is tak
 test('a road in the area file opens again with its ground, and moves as before', () => {
     const a = flat();
     applyCommand(a, road(bend));
-    applyCommand(a, paint([{ x: 5, y: 10 }], 'cobble', 2));
+    applyCommand(a, paint([{ x: 5, y: 10 }], 'floorCobble', 2));
     const back = Area.fromJSON(JSON.parse(json(a)));
     assert.equal(json(back), json(a));
     assert.equal(back.nextCurveId, 2);
     applyCommand(back, { type: 'curveRemove', id: 1 });
-    assert.equal(tex(back, 5, 10), 'cobble', 'what was painted over it stayed the builder’s');
-    assert.notEqual(tex(back, 20, 25), 'cobble');
+    assert.equal(tex(back, 5, 10), 'floorCobble', 'what was painted over it stayed the builder’s');
+    assert.notEqual(tex(back, 20, 25), 'floorCobble');
     assert.equal(applyCommand(back, road(bend)).curve, 2, 'an id is never given twice');
 });
 
@@ -244,7 +244,7 @@ test('roads, paint and undo replayed from the log make the same area', () => {
     const a = flat();
     editsFor(a, { keepStart: true });
     edit(a, road(bend));
-    edit(a, paint([{ x: 5, y: 10 }], 'cobble', 2));
+    edit(a, paint([{ x: 5, y: 10 }], 'floorCobble', 2));
     edit(
         a,
         road(

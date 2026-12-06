@@ -20,7 +20,7 @@
 import { SPACING, toBase64, fromBase64 } from './area.js';
 import { mixPlan, patchShares } from './mix.js';
 import { paintPartsOver } from './blend.js';
-import { validStream, bedPath } from './streams.js';
+import { validStream, bedPath, stepped, levelsOf, bedSamplesOf } from './streams.js';
 import { shapeFoot } from './lakes.js';
 import { checkSections, profileOf, profileReach } from './sections.js';
 import { validCliff, paintCliff } from './cliffs.js';
@@ -549,6 +549,10 @@ function levelProfile(area, path, width, prof = null) {
     };
 }
 
+/** Stream `s`'s water level at `grid`'s sample k, as a function of k: a stepped stream's that of the section there (levelsOf),
+ *  any other's its one level (null when dry). */
+const waterLevels = (grid, s) => (stepped(s) ? levelsOf(grid, s) : () => s.level);
+
 /** Metres along a dry stream over which its bed's lowest is averaged, for a ford's tilt (fordProfile). */
 const BOTTOM_SMOOTH = 2;
 
@@ -614,7 +618,8 @@ function streamBottom(area, s, beds) {
  * A ford road's level along `path` (`level`, levelProfile's) dipping through the streams under it: `{ at(s, x, y), water(s) }`,
  * the height at `s` metres along it of its point (x, y), and the water level it keeps above there where the ground was dry
  * (null: none). `beds`: sample to its stream. Across its width at each point of the path it reads the wet beds: its floor
- * there is FORD_WATER under the lowest one's water (the bed itself where shallower). A dry bed under the road's middle line
+ * there is FORD_WATER under the lowest one's water, a stepped stream's that of the section there (the bed itself where
+ * shallower). A dry bed under the road's middle line, or a wet stream's bed standing over its water there (a fall's groove),
  * gives the bed's lowest there, and across the road its floor follows the bed's fall along the stream (streamBottom), so it
  * meets the bed on either side without a lip. From each floor it rises 1 in FORD_RAMP along the road until it meets the level.
  * Null when it crosses no bed.
@@ -629,6 +634,12 @@ function fordProfile(area, path, width, prof, level, beds) {
         bottomOf = s => {
             if (!bottoms.has(s)) bottoms.set(s, streamBottom(area, s, beds));
             return bottoms.get(s);
+        },
+        // (a stepped stream's water there: the ford dips to the section it crosses, not the first)
+        levels = new Map(),
+        levelOf = (s, key) => {
+            if (!levels.has(s)) levels.set(s, waterLevels(area, s));
+            return levels.get(s)(key);
         };
     const keyAt = (x, y) => {
         const i = Math.round(x / SPACING),
@@ -646,10 +657,11 @@ function fordProfile(area, path, width, prof, level, beds) {
             n = Math.max(2, Math.ceil((2 * r) / SPACING) * 2);
         for (let q = 0; q <= n; q++) {
             const u = (2 * q) / n - 1,
-                s = beds.get(keyAt(path[k].x + nx * u * r, path[k].y + ny * u * r)),
-                w = s?.level;
+                key = keyAt(path[k].x + nx * u * r, path[k].y + ny * u * r),
+                s = beds.get(key),
+                w = s?.level == null ? null : levelOf(s, key);
             if (w == null) continue;
-            const h = area.heights[keyAt(path[k].x + nx * u * r, path[k].y + ny * u * r)];
+            const h = area.heights[key];
             if (!(h < w)) continue;
             const f = Math.max(h, w - FORD_WATER);
             if (f < floor[k]) {
@@ -658,10 +670,12 @@ function fordProfile(area, path, width, prof, level, beds) {
                 any = true;
             }
         }
-        const s = beds.get(keyAt(path[k].x, path[k].y));
-        if (s && s.level == null) {
+        // (and a wet stream's bed standing over its water there, as on a steep pass: dry where the road crosses)
+        const mk = keyAt(path[k].x, path[k].y),
+            s = beds.get(mk);
+        if (s && (s.level == null || wet[k] == null)) {
             const f = bottomOf(s).at(path[k].x, path[k].y);
-            if (f != null && f < floor[k]) {
+            if (f != null && f < floor[k] && (s.level == null || !(f < levelOf(s, mk)))) {
                 floor[k] = f;
                 wet[k] = null;
                 dry[k] = s;
@@ -749,13 +763,32 @@ export function grids(area, curve) {
  * causeway's faces (FACE_GRADE) rather than eased out. A road with `ford` dips through them instead (fordProfile), its sides
  * easing out in a bed it can wade, and keeps ground that was dry at or above the water, so the water keeps the stream's own
  * outline across it and can't run out along it; `ford` is then the keys its
- * dip reaches (laid again whenever the streams under it change). None for a road not levelled, or a stream (streams.js cuts
- * its own). The stack (stack.js) lays them.
+ * dip reaches (laid again whenever the streams under it change). `streams`: the wet streams under and over it; its bank, cut
+ * back into the ground beside it, keeps what holds their water above it (a section up a step keeps its banks). None for a road not levelled, or a
+ * stream (streams.js cuts its own). The stack (stack.js) lays them.
  */
-export function roadLevelPlan(area, curve, bare = area, beds = new Map()) {
+export function roadLevelPlan(area, curve, bare = area, beds = new Map(), streams = []) {
     if (curve.featureKind !== 'road' || !curve.level) return [];
     const path = curvePath(curve.anchors),
-        prof = curveProfile(curve);
+        prof = curveProfile(curve),
+        holds = waterHolds(area, streams),
+        levels = new Map(),
+        levelHere = (s, k) => {
+            if (!levels.has(s)) levels.set(s, waterLevels(area, s));
+            return levels.get(s)(k);
+        },
+        // (the area's sample on the road's middle line `d` metres along it: a stepped stream's section a ford wades is the one
+        // there, so a bed it doesn't wade, as below a fall beside it, keeps its faces)
+        lens = [0];
+    for (let q = 1; q < path.length; q++) lens.push(lens[q - 1] + Math.hypot(path[q].x - path[q - 1].x, path[q].y - path[q - 1].y));
+    const onLine = d => {
+        let q = 1;
+        while (q < path.length - 1 && lens[q] < d) q++;
+        const t = Math.min(1, Math.max(0, (d - lens[q - 1]) / (lens[q] - lens[q - 1] || 1))),
+            i = Math.min(area.nx - 1, Math.max(0, Math.round((path[q - 1].x + t * (path[q].x - path[q - 1].x)) / SPACING))),
+            j = Math.min(area.ny - 1, Math.max(0, Math.round((path[q - 1].y + t * (path[q].y - path[q - 1].y)) / SPACING)));
+        return j * area.nx + i;
+    };
     // The ground first, read before any of it changes, so the level is the ground's and not the road's own.
     const flat = levelProfile(bare, path, curve.width, prof),
         ford = curve.ford && beds.size ? fordProfile(area, path, curve.width, prof, flat, beds) : null,
@@ -776,7 +809,9 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map()) {
             if (!keep(near.keys[n])) continue;
             const off = Math.abs(profile(n) - G.heights.read(grid, near.keys[n])),
                 stream = grid === area ? beds.get(near.keys[n]) : undefined,
-                bed = !!stream && (!ford || (stream.level != null && G.heights.read(grid, near.keys[n]) < stream.level - WADE)),
+                bed =
+                    !!stream &&
+                    (!ford || (stream.level != null && G.heights.read(grid, near.keys[n]) < levelHere(stream, onLine(near.s[n])) - WADE)),
                 r = near.r[n],
                 shoulder = bed ? off / FACE_GRADE : Math.min(SHOULDER_MAX, Math.max(shoulderOf(2 * r), off / SHOULDER_GRADE));
             if (near.d[n] <= r || near.d[n] < r + shoulder) {
@@ -804,12 +839,34 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map()) {
                     // game draws no film of water over it; and ground it covered less deep than that isn't dug into either, so
                     // its edge runs on across the road where the stream's own was, not a step out where one sample deepened)
                     water = ford ? ford.water(near.s[n]) : null;
-                if (water == null) return Math.fround(v);
-                if (!(now < water)) return Math.fround(Math.max(v, Math.min(now, water + FORD_SHORE)));
-                return Math.fround(now > water - FORD_WATER ? Math.max(v, now) : v);
+                // (and its bank, cut back into the ground beside it, keeps what holds a stream's water above it: a section the
+                // road doesn't cross, up a step, keeps its banks)
+                const hold = grid === area && out > 0 ? holds.get(near.keys[n]) : undefined,
+                    kept = hold !== undefined && !(now < hold) ? Math.min(now, hold + FORD_SHORE) : -Infinity;
+                if (water == null) return Math.fround(Math.max(v, kept));
+                if (!(now < water)) return Math.fround(Math.max(v, kept, Math.min(now, water + FORD_SHORE)));
+                return Math.fround(Math.max(now > water - FORD_WATER ? Math.max(v, now) : v, kept));
             },
             ...(ford && { ford: new Set(idx.filter(n => dips(near.s[n])).map(n => near.keys[n])) }),
         });
+    }
+    return out;
+}
+
+/** The area's samples holding the water of wet streams `streams` (their beds, and the ground round them), each to the highest
+ *  water it holds there: a Map. A stream not cut yet (no `bed`) by the samples it will cut. */
+export function waterHolds(area, streams) {
+    const out = new Map(),
+        n = area.nx;
+    for (const s of streams) {
+        if (s.featureKind !== 'stream' || s.level == null) continue;
+        const level = waterLevels(area, s);
+        for (const k of s.bed ? s.bed.map(e => e[0]) : bedSamplesOf(area, s)) {
+            const l = level(k),
+                i = k % n;
+            for (const m of [k, i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, k - n, k + n])
+                if (m >= 0 && m < area.heights.length && !(out.get(m) >= l)) out.set(m, l);
+        }
     }
     return out;
 }
@@ -902,10 +959,11 @@ function causewayFaces(area, curve) {
     for (const s of area.curves) {
         if (s === curve || s.id === curve.id) break;
         if (s.featureKind !== 'stream' || !s.bed) continue;
+        const level = curve.ford && s.level != null ? waterLevels(area, s) : null;
         for (const e of s.bed) {
             const u = under.get(e[0]);
             if (e[3] === 0 || u === undefined || u !== e[2]) continue;
-            if (curve.ford && !(s.level != null && u < s.level - WADE)) continue;
+            if (curve.ford && !(level && u < level(e[0]) - WADE)) continue;
             out.add(e[0]);
         }
     }

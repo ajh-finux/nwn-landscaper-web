@@ -98,7 +98,7 @@ test('a levelled road and a stream move the objects standing on the ground they 
             { x: 20, y: 35 },
         ],
         width: 4,
-        texture: 'cobble',
+        texture: 'floorCobble',
         level: true,
     });
     assert.ok(r.objects?.length === 1, 'moved');
