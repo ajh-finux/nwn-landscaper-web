@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 
-// The Draw tool (ported from ajh-finux's draw-tools.js and paint-curve-editor.js): a Road, a Stream, a Cliff (cliffs.js: one side
+// The Draw tool (ported from ajh-finux's draw-tools.js and paint-curve-editor.js): a Road, a Stream, a Lake or a Coast
+// (lakes.js: a stream's bed inside a closed outline, or on the sea side of a shore, by a depth profile shown across in the
+// panel and as dots on the ground before it is cut), a Cliff (cliffs.js: one side
 // raised, or a plateau inside a closed outline) or a Forest edge (forests.js: Scatter's mix of trees beside it, or all over a
 // closed outline's inside). Clicks on the ground lay
 // a curve's anchors; dragging as you click pulls out its handles, and an anchor or handle drags to reshape it. Enter applies it
@@ -14,13 +16,13 @@
 // own width, and a stream's its own depth and banks, up to the next point that starts one.
 
 import { $, say } from './dom.js';
+import { SPACING } from './area.js';
 import { edit as editArea } from './edits.js';
 import { withLayer, pickableCurves, refreshLayers } from './layerpanel.js';
 import { itemShown, itemFree } from './layers.js';
 import { saveSoon } from './save.js';
 import { showWater } from './water.js';
 import {
-    curvePath,
     roadEdges,
     handlesOf,
     pathLength,
@@ -33,8 +35,18 @@ import {
     curveProfile,
 } from './roads.js';
 import { STREAM_WIDTH_MIN, STREAM_DEPTH_MIN, STREAM_DEPTH_MAX } from './streams.js';
+import {
+    shapeBed,
+    shapeSection,
+    LAKE_BANK_MIN,
+    LAKE_BANK_MAX,
+    LAKE_FADE_WIDTH,
+    COAST_WIDTH_MIN,
+    COAST_WIDTH_MAX,
+    COAST_SHELF_MIN,
+} from './lakes.js';
 import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
-import { linePath, lineHandles, sideReach } from './sides.js';
+import { linePath, curveLine, lineHandles, sideReach } from './sides.js';
 import { CLIFF_WIDTH_MAX, CLIFF_HEIGHT_MAX, CLIFF_FALLOFF_MAX, OUTLINE_MIN } from './cliffs.js';
 import { FOREST_SPACING_MIN, FOREST_SPACING_MAX } from './forests.js';
 import { FALL_HEIGHT_MAX } from './waterfalls.js';
@@ -52,14 +64,25 @@ let source = null;
 /** The curve being drawn or reshaped: `{ area, id (null: a new one), anchors, own (a saved road's or stream's texture or mix,
  *  null for a stream with none), chosen (the anchor Backspace takes out; null: the last) }`, or null. */
 let draft = null;
-/** What Draw draws: 'road', 'stream', 'cliff', 'forest-edge' or 'waterfall' (a curve's featureKind). */
+/** What Draw draws: 'road', 'stream', 'lake', 'coast', 'cliff', 'forest-edge' or 'waterfall' (a curve's featureKind, or a stream's
+ *  shape). */
 let kind = 'road';
-const NOUNS = { road: 'road', stream: 'stream', cliff: 'cliff', 'forest-edge': 'forest edge', waterfall: 'waterfall' };
+const NOUNS = {
+    road: 'road',
+    stream: 'stream',
+    lake: 'lake',
+    coast: 'coast',
+    cliff: 'cliff',
+    'forest-edge': 'forest edge',
+    waterfall: 'waterfall',
+};
 const noun = () => NOUNS[kind];
 /** Whether the kind being drawn has a side and may close round an outline. */
 const sided = () => kind === 'cliff' || kind === 'forest-edge';
-/** Whether the curve being drawn goes round a closed outline. */
-const closed = () => sided() && $('drawClosed').checked;
+/** Whether the kind being drawn cuts a bed (a stream, a lake or a coast: streams.js). */
+const bedKind = () => kind === 'stream' || kind === 'lake' || kind === 'coast';
+/** Whether the curve being drawn goes round a closed outline (a lake's always does). */
+const closed = () => kind === 'lake' || (sided() && $('drawClosed').checked);
 /** What a press holds: `{ kind: 'anchor' | 'in' | 'out' | 'pull', k }`, or null. */
 let drag = null;
 let hover = null;
@@ -73,16 +96,40 @@ const metres = v => Math.round(v * 1000) / 1000;
 const spot = p => ({ x: metres(p.x), y: metres(p.y) });
 /** The road's or stream's width the panel sets, metres. */
 export const roadWidth = () =>
-    Math.min(
-        sided() ? CLIFF_WIDTH_MAX : ROAD_WIDTH_MAX,
-        Math.max(kind === 'stream' ? STREAM_WIDTH_MIN : ROAD_WIDTH_MIN, +$('drawWidth').value || 4),
-    );
+    kind === 'coast'
+        ? Math.min(COAST_WIDTH_MAX, Math.max(COAST_WIDTH_MIN, +$('drawWidth').value || 12))
+        : Math.min(
+              sided() ? CLIFF_WIDTH_MAX : ROAD_WIDTH_MAX,
+              Math.max(kind === 'stream' ? STREAM_WIDTH_MIN : ROAD_WIDTH_MIN, +$('drawWidth').value || 4),
+          );
 const depth = () => Math.min(STREAM_DEPTH_MAX, Math.max(STREAM_DEPTH_MIN, +$('drawDepth').value || 1));
 const width = roadWidth;
-/** The road's or stream bed paint's soft edge the panel sets, metres (0: hard), at most half its width. */
-const fade = () => Math.min(fadeMax(width()), Math.max(0, +$('drawFade').value || 0));
-/** Whether the stream being drawn paints its bed, or the cliff its face. */
-const bedPaint = () => (kind === 'stream' && $('drawBed').checked) || (kind === 'cliff' && $('drawFace').checked);
+/** The road's or stream bed paint's soft edge the panel sets, metres (0: hard), at most half its width (a lake's, as a 20 m
+ *  stream's). */
+const fade = () => Math.min(fadeMax(kind === 'lake' ? LAKE_FADE_WIDTH : width()), Math.max(0, +$('drawFade').value || 0));
+/** Whether the stream, lake or coast being drawn paints its bed, or the cliff its face. */
+const bedPaint = () => (bedKind() && $('drawBed').checked) || (kind === 'cliff' && $('drawFace').checked);
+/** The lake's or coast's own values the panel sets, as its command takes them (lakes.js). */
+function shapeFields() {
+    if (kind === 'lake') {
+        const profile = $('drawProfile').value;
+        return {
+            shape: 'lake',
+            depth: depth(),
+            bank: clampTo(+$('drawBank').value, LAKE_BANK_MIN, LAKE_BANK_MAX, 4),
+            profile,
+            ...(profile === 'capped' && { cap: clampTo(+$('drawCap').value, STREAM_DEPTH_MIN, STREAM_DEPTH_MAX, 1.5) }),
+        };
+    }
+    const w = width();
+    return {
+        shape: 'coast',
+        width: w,
+        depth: depth(),
+        bank: clampTo(+$('drawShelf').value, COAST_SHELF_MIN, w - COAST_SHELF_MIN, Math.min(4, w / 2)),
+        sea: $('drawSea').value,
+    };
+}
 /** Whether the Draw panel's textures paint what is being drawn (a road always; a forest never). */
 const paints = () => kind === 'road' || bedPaint();
 const clampTo = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : d));
@@ -103,9 +150,7 @@ export function refreshDraw() {
         return;
     }
     // (a hidden layer's curves aren't drawn: layers.js)
-    const saved = a.curves
-        .filter(c => c.id !== draft?.id && itemShown(a, `curve:${c.id}`))
-        .map(c => onTop(a, c, linePath(c.anchors, !!c.closed)));
+    const saved = a.curves.filter(c => c.id !== draft?.id && itemShown(a, `curve:${c.id}`)).map(c => onTop(a, c, curveLine(c)));
     let d = null;
     if (draft?.anchors.length) {
         const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
@@ -119,11 +164,79 @@ export function refreshDraw() {
             handles: draft.anchors.length > 1 ? draft.anchors.flatMap((_p, k) => handlePairs(k)) : [],
             hover: !drag && hover ? hover : null,
             chosen: draft.chosen != null ? draft.anchors[draft.chosen] : null,
+            dots: plannedDots(a),
         };
     }
     ctx.view.setDrawOverlay({ saved, draft: d });
     showButtons();
+    showProfile(a);
     refreshLayers();
+}
+
+/** The lake's or coast's planned bed for the draft, as last worked out: `{ key, bed (shapeBed's), error }`. Worked out again
+ *  only when its points or fields change, not as the pointer moves. */
+let planned = null;
+function plan(a) {
+    if (!draft || (kind !== 'lake' && kind !== 'coast') || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return null;
+    const s = { anchors: draft.anchors.map(p => ({ ...p })), ...shapeFields() },
+        key = JSON.stringify(s);
+    if (planned?.key === key && planned.area === a) return planned;
+    planned = { key, area: a, s, bed: null, error: null };
+    try {
+        planned.bed = shapeBed(a, s, Infinity);
+    } catch (e) {
+        planned.error = e.message;
+    }
+    return planned;
+}
+
+/** Dots on the ground where the draft lake or coast will cut, from pale (shallow) to deep blue: how deep each sample's cut is
+ *  (`{ x, y, f }`, `f` its share of the deepest), at most about 4000 of them. */
+function plannedDots(a) {
+    const p = plan(a);
+    if (!p?.bed) return null;
+    const wet = $('drawWet').checked && $('drawWaterLevel').value !== '',
+        level = +$('drawWaterLevel').value,
+        cuts = [];
+    let most = 0;
+    for (const [k, d] of p.bed.depth) {
+        const under = a.heights[k],
+            cut = under - Math.min(under, (wet ? level : under) - d);
+        if (cut > 0.01) {
+            cuts.push([k, cut]);
+            most = Math.max(most, cut);
+        }
+    }
+    p.most = most;
+    const step = Math.max(1, Math.ceil(Math.sqrt(cuts.length / 4000)));
+    return cuts
+        .filter(([k]) => (k % a.nx) % step === 0 && Math.floor(k / a.nx) % step === 0)
+        .map(([k, cut]) => ({ x: (k % a.nx) * SPACING, y: Math.floor(k / a.nx) * SPACING, f: cut / most }));
+}
+
+/** The lake's or coast's cross-section in the panel, metres across and down: a lake through its deepest (its bank's width
+ *  until it has an outline), a coast from its shore out to sea. */
+function showProfile(a) {
+    const view = $('drawProfileView');
+    if (!view) return;
+    view.hidden = kind !== 'lake' && kind !== 'coast';
+    if (view.hidden) return;
+    const p = plan(a),
+        s = shapeFields(),
+        sec = shapeSection(s, p?.bed?.reach ?? null),
+        W = 240,
+        H = 64,
+        pad = 4,
+        down = d => pad + ((H - 2 * pad) * d) / s.depth;
+    const pts = sec.points.map(([x, d]) => `${((x / sec.width) * W).toFixed(1)},${down(d).toFixed(1)}`);
+    $('drawProfileBed').setAttribute('points', `0,${pad} ${pts.join(' ')} ${W},${pad}`);
+    const across = `${Math.round(sec.width * 10) / 10} m`,
+        deep = `${Math.round(Math.max(...sec.points.map(q => q[1])) * 100) / 100} m deep`;
+    $('drawProfileText').textContent = p?.error
+        ? `${p.error[0].toUpperCase() + p.error.slice(1)}.`
+        : kind === 'coast'
+          ? `Shore (left) to sea, ${across}; ${deep} at most.${p?.most ? ` Dots: the cut, ${p.most.toFixed(1)} m at the darkest.` : ''}`
+          : `${p?.bed ? 'Across its deepest' : 'Across a lake twice its bank (no outline yet)'}, ${across}; ${deep}.${p?.most ? ` Dots: the cut, ${p.most.toFixed(1)} m at the darkest.` : ''}`;
 }
 
 /** Path `path` of curve `c` as the view draws it: a cliff's at the highest ground round each point (its line runs along its
@@ -148,7 +261,12 @@ function onTop(a, c, path) {
 /** The outline of the ground the draft covers along `path`, for the view: a road's or stream's two edges; a cliff's or a forest's
  *  strip on its side (the line itself one edge of it); none round a closed outline. */
 function edgesOf(path, ring, anchors) {
-    if (kind === 'waterfall') return [];
+    if (kind === 'lake' || kind === 'waterfall') return [];
+    if (kind === 'coast') {
+        // (the line is its shore; its sea's far edge on the sea's side)
+        const [left, right] = roadEdges(path, 2 * width());
+        return [$('drawSea').value === 'left' ? left : right];
+    }
     if (!sided()) return roadEdges(path, width(), curveProfile({ width: width(), depth: depth(), anchors }));
     if (ring) return [];
     const side = $('drawSide').value,
@@ -238,12 +356,14 @@ function readSection() {
 function showButtons() {
     showSection();
     const n = draft?.anchors.length ?? 0,
-        stream = kind === 'stream',
+        _stream = kind === 'stream',
         forest = kind === 'forest-edge';
     $('drawApply').disabled = n < (closed() ? OUTLINE_MIN : 2);
     $('drawApply').title = {
         road: 'Paint the road',
         stream: 'Cut the stream',
+        lake: 'Cut the lake',
+        coast: 'Cut the coast',
         cliff: 'Raise the cliff',
         'forest-edge': 'Plant the trees',
         waterfall: 'Pour the waterfall',
@@ -256,11 +376,12 @@ function showButtons() {
     $('drawOwnWhat').textContent = forest ? 'Keep its trees' : 'Keep its texture';
     $('drawOwnRow').title = forest ? "Untick to plant Scatter's mix" : 'Untick to paint it with the texture or mix chosen below';
     showFields(kind);
-    $('drawFade').disabled = stream && !bedPaint();
+    $('drawFade').disabled = bedKind() && !bedPaint();
+    $('drawCap').disabled = $('drawProfile').value !== 'capped';
     $('drawFord').disabled = !$('drawLevelGround').checked;
     $('drawSide').disabled = closed();
     $('drawWidth').disabled = closed();
-    $('drawWidth').max = sided() ? String(CLIFF_WIDTH_MAX) : String(ROAD_WIDTH_MAX);
+    $('drawWidth').max = sided() ? String(CLIFF_WIDTH_MAX) : kind === 'coast' ? String(COAST_WIDTH_MAX) : String(ROAD_WIDTH_MAX);
     if (forest) showTrees();
     $('drawWaterLevel').disabled = !$('drawWet').checked;
     $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
@@ -268,6 +389,8 @@ function showButtons() {
     for (const [id, k] of [
         ['drawRoad', 'road'],
         ['drawStream', 'stream'],
+        ['drawLake', 'lake'],
+        ['drawCoast', 'coast'],
         ['drawCliff', 'cliff'],
         ['drawForest', 'forest-edge'],
         ['drawFall', 'waterfall'],
@@ -282,6 +405,30 @@ function showButtons() {
 const FIELDS = {
     road: ['drawWidthRow', 'drawFadeRow', 'drawLevelRow', 'drawFordRow', 'drawRoadNote'],
     stream: ['drawWidthRow', 'drawDepthRow', 'drawWaterLevelRow', 'drawFadeRow', 'drawWetRow', 'drawBedRow', 'drawStreamNote'],
+    lake: [
+        'drawDepthRow',
+        'drawBankRow',
+        'drawProfileRow',
+        'drawCapRow',
+        'drawWaterLevelRow',
+        'drawFadeRow',
+        'drawWetRow',
+        'drawBedRow',
+        'drawLakeNote',
+        'drawProfileView',
+    ],
+    coast: [
+        'drawWidthRow',
+        'drawDepthRow',
+        'drawShelfRow',
+        'drawSeaRow',
+        'drawWaterLevelRow',
+        'drawFadeRow',
+        'drawWetRow',
+        'drawBedRow',
+        'drawCoastNote',
+        'drawProfileView',
+    ],
     cliff: [
         'drawWidthRow',
         'drawHeightRow',
@@ -342,11 +489,12 @@ function setKind(k) {
 /** The lowest ground along the draft's line and round its ends (a bank's width and a metre out), to the 10 cm below: a
  *  stream's first level, which doesn't spill at its low end where the slope runs on down past it. */
 function lowestGround(a) {
-    if (!draft || draft.anchors.length < 2) return null;
-    const path = curvePath(draft.anchors),
-        reach = width() / 2 + 1,
+    if (!draft || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return null;
+    const path = linePath(draft.anchors, closed()),
+        reach = kind === 'coast' ? 1 : width() / 2 + 1,
         round = [];
-    for (const p of [path[0], path.at(-1)])
+    // (a lake's shore goes round: it has no ends)
+    for (const p of kind === 'lake' ? [] : [path[0], path.at(-1)])
         for (let k = 0; k < 16; k++)
             for (const r of [reach / 2, reach]) {
                 const q = { x: p.x + r * Math.cos((k * Math.PI) / 8), y: p.y + r * Math.sin((k * Math.PI) / 8) };
@@ -384,6 +532,8 @@ export function initDrawTool(c, paintSource) {
         }).observe($('drawBox'));
     document.fonts?.ready.then(() => steadyFields(true));
     $('drawWidth').oninput = refreshDraw;
+    for (const id of ['drawDepth', 'drawBank', 'drawShelf', 'drawCap', 'drawWaterLevel']) $(id).oninput = refreshDraw;
+    for (const id of ['drawProfile', 'drawSea']) $(id).onchange = refreshDraw;
     $('drawFade').oninput = refreshDraw;
     $('drawBed').onchange = showButtons;
     $('drawLevelGround').onchange = showButtons;
@@ -401,6 +551,8 @@ export function initDrawTool(c, paintSource) {
     });
     $('drawRoad').onclick = () => setKind('road');
     $('drawStream').onclick = () => setKind('stream');
+    $('drawLake').onclick = () => setKind('lake');
+    $('drawCoast').onclick = () => setKind('coast');
     $('drawCliff').onclick = () => setKind('cliff');
     $('drawForest').onclick = () => setKind('forest-edge');
     $('drawFall').onclick = () => setKind('waterfall');
@@ -449,7 +601,7 @@ function screenCurveAt(a, e) {
     let best = null,
         near = GRAB_PX;
     for (const c of pickableCurves(a))
-        for (const q of linePath(c.anchors, !!c.closed)) {
+        for (const q of curveLine(c)) {
             const s = ctx.view.screenAt(q.x, q.y),
                 d = s ? Math.hypot(s.x - e.clientX, s.y - e.clientY) : Infinity;
             if (d <= near) {
@@ -464,9 +616,9 @@ function groundCurveAt(a, p) {
     let best = null,
         near = Infinity;
     for (const c of pickableCurves(a)) {
-        // (a cliff or forest edge by its line: its strip may lie wide to one side)
-        const reach = c.featureKind === 'road' || c.featureKind === 'stream' ? widest(c) / 2 + 1 : 1.5;
-        for (const q of linePath(c.anchors, !!c.closed)) {
+        // (a cliff, forest edge, lake or coast by its line: its strip may lie wide to one side)
+        const reach = (c.featureKind === 'road' || c.featureKind === 'stream') && !c.shape ? widest(c) / 2 + 1 : 1.5;
+        for (const q of curveLine(c)) {
             const d = Math.hypot(q.x - p.x, q.y - p.y);
             if (d <= reach && d < near) {
                 near = d;
@@ -517,7 +669,7 @@ export function drawDown(e, p) {
     } else {
         const c = curveAt(a, p, e);
         if (c) {
-            kind = c.featureKind;
+            kind = c.shape ?? c.featureKind;
             const own = c.models
                 ? { models: c.models, min: c.min, max: c.max, solid: !!c.solid, steep: !!c.steep }
                 : c.mix
@@ -551,11 +703,20 @@ export function drawDown(e, p) {
                 $('drawFord').checked = !!c.ford;
             }
             $('drawOwn').checked = true;
-            if (kind === 'stream') {
+            if (bedKind()) {
                 $('drawDepth').value = c.depth;
                 $('drawWet').checked = c.level !== undefined;
                 if (c.level !== undefined) $('drawWaterLevel').value = Math.round(c.level * 1000) / 1000;
                 $('drawBed').checked = !!own;
+            }
+            if (kind === 'lake') {
+                $('drawBank').value = c.bank;
+                $('drawProfile').value = c.profile ?? 'bell';
+                if (c.cap != null) $('drawCap').value = c.cap;
+            }
+            if (kind === 'coast') {
+                $('drawShelf').value = c.bank;
+                $('drawSea').value = c.sea;
             }
             refreshDraw();
             showButtons();
@@ -647,7 +808,7 @@ export function drawKey(e) {
 /** Applies the draft as one edit: a new road or stream, or the open one redrawn. */
 function apply() {
     if (!draft || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return;
-    if (kind === 'stream') {
+    if (bedKind()) {
         applyStream();
         return;
     }
@@ -721,18 +882,18 @@ function applyStream() {
         anchors: wet
             ? sent(draft.anchors)
             : sent(draft.anchors).map(p => (p.section?.level == null ? p : { ...p, section: dropLevel(p.section) })),
-        width: roadWidth(),
-        depth: depth(),
+        ...(kind === 'stream' ? { width: roadWidth(), depth: depth() } : shapeFields()),
         ...(wet && { level }),
         ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
         ...(src && fade() > 0 && { fade: fade() }),
         ...(draft.id != null && { id: draft.id }),
     };
     let r;
+    const Noun = noun()[0].toUpperCase() + noun().slice(1);
     try {
         r = edit(a, cmd);
     } catch (err) {
-        say(`The stream wasn't cut: ${err.message}.`);
+        say(`The ${noun()} wasn't cut: ${err.message}.`);
         return;
     }
     const was = draft.id;
@@ -746,14 +907,16 @@ function applyStream() {
     if (r.objects) ctx.view.syncObjects();
     saveSoon();
     refreshDraw();
-    say(`${was != null ? `Stream ${was} cut anew` : `Stream ${r.curve} cut`}. Click it to change it again; Ctrl+Z takes it back.`);
+    say(`${was != null ? `${Noun} ${was} cut anew` : `${Noun} ${r.curve} cut`}. Click it to change it again; Ctrl+Z takes it back.`);
 }
 
 function remove() {
     if (draft?.id == null) return;
     const a = ctx.area(),
         id = draft.id,
-        was = a.curves.find(c => c.id === id)?.featureKind;
+        c = a.curves.find(q => q.id === id),
+        was = c?.featureKind,
+        what = c?.shape ?? was;
     const r = edit(a, { type: 'curveRemove', id });
     draft = null;
     if (was === 'stream') {
@@ -769,11 +932,13 @@ function remove() {
     say(
         {
             stream: `Stream ${id} removed: the ground it cut and painted is back, but where you changed it since. Ctrl+Z takes it back.`,
+            lake: `Lake ${id} removed: the ground it cut and painted is back, but where you changed it since. Ctrl+Z takes it back.`,
+            coast: `Coast ${id} removed: the ground it cut and painted is back, but where you changed it since. Ctrl+Z takes it back.`,
             road: `Road ${id} removed: the ground under it is back, but where it was painted over. Ctrl+Z takes it back.`,
             cliff: `Cliff ${id} removed: the ground under it is back, but where you changed it since. Ctrl+Z takes it back.`,
             'forest-edge': `Forest edge ${id} removed with its trees, but those you moved or changed: they stay. Ctrl+Z takes it back.`,
             waterfall: `Waterfall ${id} removed. Ctrl+Z takes it back.`,
-        }[was],
+        }[what],
     );
 }
 

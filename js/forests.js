@@ -16,7 +16,7 @@ import { SPACING, savedObject } from './area.js';
 import { pointsOnBase, firmUnder } from './footing.js';
 import { checkAnchors } from './roads.js';
 import { checkSections } from './sections.js';
-import { SIDES, linePath, stripReach, onSide, sideReach, outlineInside, frameAround } from './sides.js';
+import { SIDES, curveLine, stripReach, onSide, sideReach, outlineInside, frameAround } from './sides.js';
 
 /** The metres between a forest edge's cells, at least and at most (ajh-finux's range), and its strip's width. */
 export const FOREST_SPACING_MIN = 0.625;
@@ -133,7 +133,7 @@ export function liftForest(area, curve) {
  */
 export function forestTrees(area, c, others = area.objects) {
     const closed = !!c.closed,
-        path = linePath(c.anchors, closed),
+        path = curveLine(c),
         side = c.side ?? 'both',
         reach = closed ? 0 : sideReach(side, c.width),
         spacing = c.spacing;

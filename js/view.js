@@ -2697,6 +2697,26 @@ export class View {
         if (d.hover) along(handles, [d.anchors.at(-1), d.hover]);
         lines(main, 0xd8a24a);
         lines(handles, 0x7fc6ff);
+        // (a lake's or coast's planned cut: a dot on each sample it will lower, pale where shallow, deep blue where deepest)
+        if (d.dots?.length) {
+            const pos = new Float32Array(d.dots.length * 3),
+                col = new Float32Array(d.dots.length * 3);
+            d.dots.forEach((p, n) => {
+                const q = v(p);
+                pos.set([q.x, q.y, q.z], n * 3);
+                col.set([0.2 - 0.2 * p.f, 0.45 - 0.42 * p.f, 0.95 - 0.6 * p.f], n * 3);
+            });
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            const dots = new THREE.Points(
+                g,
+                new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true, depthTest: false }),
+            );
+            dots.renderOrder = 2;
+            this.scene.add(dots);
+            this.drawLines.push(dots);
+        }
     }
 
     /** Where area point (x, y) on the ground is on the page, in pixels as a pointer event gives them, or null when behind the

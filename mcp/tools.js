@@ -144,8 +144,34 @@ export const TOOLS = {
                         ford: !!c.ford,
                         anchors: c.anchors,
                     })),
+                lakes: a.curves
+                    .filter(c => c.shape === 'lake')
+                    .map(c => ({
+                        id: c.id,
+                        depth: c.depth,
+                        bank: c.bank,
+                        profile: c.profile,
+                        ...(c.cap != null && { floor: c.cap }),
+                        level: c.level ?? null,
+                        texture: c.texture ?? (c.mix ? 'a mix' : null),
+                        fade: c.fade ?? 0,
+                        anchors: c.anchors,
+                    })),
+                coasts: a.curves
+                    .filter(c => c.shape === 'coast')
+                    .map(c => ({
+                        id: c.id,
+                        width: c.width,
+                        shelf: c.bank,
+                        depth: c.depth,
+                        sea: c.sea,
+                        level: c.level ?? null,
+                        texture: c.texture ?? (c.mix ? 'a mix' : null),
+                        fade: c.fade ?? 0,
+                        anchors: c.anchors,
+                    })),
                 streams: a.curves
-                    .filter(c => c.featureKind === 'stream')
+                    .filter(c => c.featureKind === 'stream' && !c.shape)
                     .map(c => ({
                         id: c.id,
                         width: c.width,
@@ -479,13 +505,105 @@ export const TOOLS = {
             });
         },
     },
-    remove_stream: {
-        title: 'Remove a stream',
+    draw_lake: {
+        title: 'Cut a lake',
         description:
-            'Takes stream `id` away with its water: the ground it cut and painted comes back, except where someone changed it since.',
+            'Cuts a lake bed inside a closed outline round `anchors` (3 or more, the curve smooth through them), as the Draw tool’s ' +
+            'Lake does: `depth` metres at its deepest, falling from the shore by its `profile`: `bell` (smooth, deepest only at its ' +
+            'middle; the default), `steep` (full depth within a fifth of `bank`), `capped` (the bell, no deeper than `floor`: a flat ' +
+            'floor), or `bowl`, `shelf` and `flat` (over `bank` metres). A shorter `bank` is a steeper shore. Dry, or with `level` ' +
+            'holding water to it, as draw_stream’s, with the same refusals; the ground only goes down. `texture` and `fade` paint ' +
+            'its bed. With `id` (session_info’s lakes), that lake is cut anew. remove_stream takes it away.',
+        input: {
+            anchors: z
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .min(3)
+                .max(64),
+            depth: z.number().min(0.25).max(10).describe('Metres at its deepest (0.25 to 10)'),
+            bank: z.number().min(0.1).max(100).optional().describe('Metres from the shore its bed falls over (default 4)'),
+            profile: z.enum(['bell', 'steep', 'capped', 'bowl', 'shelf', 'flat']).optional().describe('Its bed’s shape (default bell)'),
+            floor: z.number().min(0.25).max(10).optional().describe('A capped lake’s floor depth, metres'),
+            level: z.number().min(-1000).max(1000).optional().describe('The water’s height in metres; none: a dry bed'),
+            texture: texture.optional().describe('A texture id from list_textures to paint the bed with; none: no paint'),
+            fade: z.number().min(0).max(10).optional().describe('Metres over which the bed’s paint fades in from the shore'),
+            id: z.number().int().min(1).optional().describe('A lake to cut anew'),
+        },
+        async run(ctx, { anchors, depth, bank = 4, profile = 'bell', floor, level, texture: t, fade, id }) {
+            onArea(areaOf(ctx), anchors);
+            return editing(ctx, {
+                type: 'curve',
+                featureKind: 'stream',
+                shape: 'lake',
+                anchors,
+                depth,
+                bank,
+                profile,
+                ...(profile === 'capped' && { cap: floor ?? Math.min(depth, 1.5) }),
+                ...(level !== undefined && { level }),
+                ...(t !== undefined && { texture: t }),
+                ...(t !== undefined && fade > 0 && { fade }),
+                ...(id !== undefined && { id }),
+            });
+        },
+    },
+    draw_coast: {
+        title: 'Cut a coast',
+        description:
+            'Cuts a sea bed beside a shore line through `anchors` (as draw_road’s), as the Draw tool’s Coast does: on its `sea` ' +
+            'side (left or right, walking it from its first point), out to `width` metres, a `shelf` metres wide falling to a fifth ' +
+            'of `depth`, then on down to `depth` at its far edge. Its ends are square; the land side is left as it is. It may not ' +
+            'cross itself. Dry, or with `level` holding water, as draw_stream’s, with the same refusals (its water may not reach the ' +
+            'area’s edge). `texture` and `fade` paint its bed. With `id` (session_info’s coasts), that coast is cut anew. ' +
+            'remove_stream takes it away.',
+        input: {
+            anchors: z
+                .array(z.object({ x: metres, y: metres, in: point.optional(), out: point.optional() }))
+                .min(2)
+                .max(64),
+            sea: z.enum(['left', 'right']).describe('The sea’s side, walking the line from its first point'),
+            width: z.number().min(1.25).max(100).describe('Metres out to sea (1.25 to 100)'),
+            shelf: z
+                .number()
+                .min(0.625)
+                .max(99.375)
+                .optional()
+                .describe('Metres of shallow shelf, at least 0.625 m under the width (default: a third of it)'),
+            depth: z.number().min(0.25).max(10).describe('Metres at its far edge (0.25 to 10)'),
+            level: z.number().min(-1000).max(1000).optional().describe('The water’s height in metres; none: a dry bed'),
+            texture: texture.optional().describe('A texture id from list_textures to paint the bed with; none: no paint'),
+            fade: z
+                .number()
+                .min(0)
+                .max(50)
+                .optional()
+                .describe('Metres over which the bed’s paint fades at its edges (at most half its width)'),
+            id: z.number().int().min(1).optional().describe('A coast to cut anew'),
+        },
+        async run(ctx, { anchors, sea, width, shelf, depth, level, texture: t, fade, id }) {
+            onArea(areaOf(ctx), anchors);
+            return editing(ctx, {
+                type: 'curve',
+                featureKind: 'stream',
+                shape: 'coast',
+                anchors,
+                sea,
+                width,
+                bank: shelf ?? Math.max(0.625, width / 3),
+                depth,
+                ...(level !== undefined && { level }),
+                ...(t !== undefined && { texture: t }),
+                ...(t !== undefined && fade > 0 && { fade }),
+                ...(id !== undefined && { id }),
+            });
+        },
+    },
+    remove_stream: {
+        title: 'Remove a stream, lake or coast',
+        description:
+            'Takes stream, lake or coast `id` away with its water: the ground it cut and painted comes back, except where someone changed it since.',
         input: { id: z.number().int().min(1) },
         async run(ctx, { id }) {
-            if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'stream') throw new Error(`no stream ${id}`);
+            if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'stream') throw new Error(`no stream, lake or coast ${id}`);
             return editing(ctx, { type: 'curveRemove', id });
         },
     },

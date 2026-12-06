@@ -255,6 +255,7 @@ const MADE = new Set([
     'water',
     'bandBed',
     'bandKept',
+    'carried',
     'kept',
     'trees',
     'owned',

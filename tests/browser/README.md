@@ -76,6 +76,14 @@ node tests/browser/draw-waterfalls.js         # waterfalls-*.png in tests/browse
 on the edge with Draw > Waterfall, checks the water and the view's falls, and takes the waterfall back with Ctrl+Z.
 
 ```sh
+node tests/browser/draw-lakes-coasts.js       # lake-*, coast-*, layer-*.png in tests/browser/out/
+```
+
+`draw-lakes-coasts.js` draws a lake and a coast with Draw > Lake and Draw > Coast, checks their water, reopens the area, then
+puts both in a new layer: hidden, neither line is drawn or opens on a click; locked, both are drawn but neither opens. Last,
+Select's Lines picks the lake by the side that closes its outline.
+
+```sh
 node tests/browser/open-delete.js             # open-delete-*.png in tests/browser/out/
 ```
 

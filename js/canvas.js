@@ -9,6 +9,7 @@
 import { Area, SPACING, TILE } from './area.js';
 import { generateHeightMap } from './noise.js';
 import { validCurves, curvesOnto } from './roads.js';
+import { streamBodies } from './streams.js';
 import { tidy as tidyGroups } from './groups.js';
 import { tidy as tidyLayers } from './layers.js';
 import { picturesForSave } from './pictures.js';
@@ -333,6 +334,21 @@ export class CanvasArea extends Area {
         c.ambience = a.ambience.map(moved);
         // The roads, onto the canvas's samples (their paint past the area's edge now the canvas's own ground).
         c.curves = curvesOnto(a, c.nx, c.ny, off);
+        // (a coast's sea runs on past the band to the canvas's edge, as its ground does: its water there too)
+        let nextId = Math.max(0, ...c.water.map(w => w.id ?? 0)) + 1;
+        for (const s of c.curves)
+            if (s.carried && s.level != null) {
+                let bodies;
+                try {
+                    bodies = streamBodies(c, s);
+                } catch {
+                    continue; // (its water as the area had it, the band's)
+                }
+                const gone = new Set(s.water);
+                c.water = c.water.filter(w => !gone.has(w.id));
+                s.water = bodies.map(() => nextId++);
+                c.water.push(...bodies.map((b, n) => ({ ...b, bounds: [...b.bounds], id: s.water[n] })));
+            }
         // The saved groups, but an imported object: those stay with the area's piece, which the canvas doesn't show (groups.js).
         c.groups = a.groups.map(g => ({ ...g, members: g.members.filter(m => !m.startsWith('original:')) }));
         tidyGroups(c);

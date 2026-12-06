@@ -25,7 +25,6 @@ import {
     paintRoad,
     liftRoad,
     paintKeys,
-    curvePath,
     pathReach,
     releaseCurves,
     brushCover,
@@ -33,7 +32,8 @@ import {
     curveNoun,
     roadHeightsOf,
 } from './roads.js';
-import { checkStream, releaseStreams, streamWater, streamReach } from './streams.js';
+import { checkStream, releaseStreams, streamWater, streamReach, bedPath } from './streams.js';
+import { shapeReach, LAKE_FADE_WIDTH } from './lakes.js';
 import { planStack } from './stack.js';
 import { checkSections, widest } from './sections.js';
 import { checkCliff, cliffRecord } from './cliffs.js';
@@ -486,8 +486,32 @@ const HANDLERS = {
                 if (curve.runs) checkCurvePaint(area, { ...cmd, fade: undefined }, 'cliff');
             } else if (cmd.featureKind === 'stream') {
                 const anchors = checkStream(area, cmd);
-                if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, 'stream');
-                curve = { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
+                if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, cmd.shape ?? 'stream');
+                if (old && (old.shape ?? null) !== (cmd.shape ?? null)) throw new Error(`no ${curveNoun(cmd)} ${cmd.id}`);
+                curve =
+                    cmd.shape === 'lake'
+                        ? {
+                              id,
+                              featureKind: 'stream',
+                              shape: 'lake',
+                              anchors,
+                              depth: cmd.depth,
+                              bank: cmd.bank,
+                              profile: cmd.profile ?? 'bell',
+                          }
+                        : cmd.shape === 'coast'
+                          ? {
+                                id,
+                                featureKind: 'stream',
+                                shape: 'coast',
+                                anchors,
+                                width: cmd.width,
+                                depth: cmd.depth,
+                                bank: cmd.bank,
+                                sea: cmd.sea,
+                            }
+                          : { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
+                if (cmd.shape === 'lake' && curve.profile === 'capped') curve.cap = cmd.cap;
                 if (cmd.level != null) curve.level = Math.fround(cmd.level);
                 // (its dry bed keeps walkable ground walkable: streams.js walkableBed; one saved before keeps its bed)
                 else curve.walk = true;
@@ -888,8 +912,11 @@ function checkCurvePaint(area, cmd, noun) {
     if (!ids.length || !ids.every(id => typeof id === 'string' && id)) throw new Error(`a ${noun}'s paint is a texture or a mix`);
     if (new Set(ids.filter(id => !area.palette.includes(id))).size > 255 - area.palette.length)
         throw new Error('the area has no room for another texture (255 at most)');
-    if (cmd.fade !== undefined && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
-        throw new Error(`a soft edge is 0 to half the ${noun}'s width`);
+    // (a lake has no width: its soft edge is as a 20 m stream's at most)
+    if (cmd.fade !== undefined && !(cmd.fade >= 0 && cmd.fade <= fadeMax(noun === 'lake' ? LAKE_FADE_WIDTH : cmd.width)))
+        throw new Error(
+            noun === 'lake' ? `a lake's soft edge is 0 to ${fadeMax(LAKE_FADE_WIDTH)} m` : `a soft edge is 0 to half the ${noun}'s width`,
+        );
 }
 
 /** Refuses body `k` of the area's water when a stream's. */
@@ -992,7 +1019,7 @@ function paintedOver(area, old, next, after) {
     const keys = new Set(old ? paintKeys(old) : []),
         bandKeys = new Set(old ? paintKeys(old, true) : []);
     if (next?.runs && next.featureKind === 'stream')
-        for (const k of pathReach(area, curvePath(next.anchors), widest(next) / 2).keys) keys.add(k);
+        for (const k of pathReach(area, bedPath(next), next.shape ? shapeReach(next) : widest(next) / 2).keys) keys.add(k);
     if (!keys.size && !bandKeys.size) return [];
     const over = new Set(old ? area.curves.slice(area.curves.indexOf(old) + 1) : []);
     if (next) {
@@ -1007,7 +1034,7 @@ function paintedOver(area, old, next, after) {
  *  road with `ford` whose heights reach its bed. */
 function underFords(area, after, s) {
     const at = after.indexOf(s),
-        reach = new Set(pathReach(area, curvePath(s.anchors), streamReach(s)).keys);
+        reach = new Set(pathReach(area, bedPath(s), streamReach(s)).keys);
     const ford = after.findIndex((c, k) => k < at && c.ford && c.level && (roadHeightsOf(c).area?.keys ?? []).some(q => reach.has(q)));
     if (ford < 0) return after;
     const out = after.filter(c => c !== s);

@@ -32,9 +32,10 @@ import {
     SHOULDER_MAX,
 } from './roads.js';
 import { SPACING } from './area.js';
-import { cutStream, streamBodies, streamReach, FLOOD_WORK_MAX } from './streams.js';
+import { cutStream, streamBodies, streamReach, bedPath, FLOOD_WORK_MAX } from './streams.js';
 import { widest } from './sections.js';
 import { cliffPlan } from './cliffs.js';
+import { coastBandOf, coastBanksOf } from './lakes.js';
 
 /** The heights curve `c` owns as Maps, sample to [beneath, its own]: `{ area, band }` (a stream's: its bed, but what the builder
  *  changed by hand). */
@@ -42,6 +43,9 @@ function ownedOf(c) {
     const out = { area: new Map(), band: new Map() };
     if (c.featureKind === 'stream') {
         for (const e of c.bed) if (e[3] !== 0) out.area.set(e[0], [e[1], e[2]]);
+        // (a coast's sea past the area's edge: kept as a road keeps its band heights)
+        const b = roadHeightsOf(c).band;
+        if (b) for (let n = 0; n < b.keys.length; n++) out.band.set(b.keys[n], [b.under[n], b.own[n]]);
         return out;
     }
     const { area, band } = roadHeightsOf(c);
@@ -123,8 +127,15 @@ export function planStack(area, before, after, id) {
     if (inPlace && N.featureKind === 'cliff')
         for (const p of cliffPlan(area, N)) for (const k of p.keys) reached[p.band ? 'band' : 'area'].add(k);
     else if (inPlace && levels(N))
-        for (const k of pathReach(area, curvePath(N.anchors), N.featureKind === 'stream' ? streamReach(N) : widest(N) / 2 + 16).keys)
+        for (const k of pathReach(
+            area,
+            N.featureKind === 'stream' ? bedPath(N) : curvePath(N.anchors),
+            N.featureKind === 'stream' ? streamReach(N) : widest(N) / 2 + 16,
+        ).keys)
             reached.area.add(k);
+    // (a coast changed in its place cuts under the curves over it past the area's edge too)
+    if (inPlace && N.shape === 'coast' && area.band)
+        for (const m of [coastBandOf(area, N), coastBanksOf(area, N)]) for (const k of m.keys()) reached.band.add(k);
     const nx = area.nx,
         bx = area.band?.nx ?? 0;
     const touches = c => {
@@ -187,10 +198,17 @@ export function planStack(area, before, after, id) {
         let next;
         if (c.featureKind === 'stream') {
             const others = new Map();
-            for (const s of streams) if (s.id !== c.id) for (const [k] of s.bed) others.set(k, s.id);
-            const old = (c === N ? O : c)?.bed ?? [];
-            const bed = cutStream(ground, c, {
+            for (const s of streams) if (s.id !== c.id) for (const [k] of s.bed) others.set(k, curveName(s));
+            const old = (c === N ? O : c)?.bed ?? [],
+                // (the band ground the builder changed by hand stays theirs, as the released bed samples do)
+                kept = (c === N ? O : c)?.shape === 'coast' && c.shape === 'coast' ? ((c === N ? O : c).bandKept ?? []) : [],
+                keep = new Set(kept),
+                // (on a canvas made from its area, so does how far out its sea reached: roads.js coastOnto)
+                carried = c.shape === 'coast' ? (c === N ? O : c)?.carried : undefined,
+                s = carried ? { ...c, carried } : c;
+            const bed = cutStream(ground, s, {
                 take: take('area'),
+                takeBand: k => !keep.has(k) && take('band')(k),
                 released: new Set(old.filter(e => e[3] === 0).map(e => e[0])),
                 others,
                 old: new Set(old.map(e => e[0])),
@@ -198,7 +216,11 @@ export function planStack(area, before, after, id) {
             });
             // (a stream cut again over changed ground keeps what the builder changed by hand)
             if (c !== N) for (const e of old) if (e[3] === 0 && !bed.some(b => b[0] === e[0])) bed.push(e);
-            next = { ...c, bed: bed.sort((a, b) => a[0] - b[0]) };
+            const band = bed.band;
+            delete bed.band;
+            next = { ...s, bed: bed.sort((a, b) => a[0] - b[0]) };
+            if (kept.length) next.bandKept = kept;
+            if (band.keys.length || c.bandHeights !== undefined) next = withRoadHeights(next, { keys: [], under: [], own: [] }, band);
             cut.add(next.id);
         } else {
             const parts = { area: { keys: [], under: [], own: [] }, band: { keys: [], under: [], own: [] } };
@@ -313,7 +335,10 @@ export function planStack(area, before, after, id) {
         for (const b of rest) {
             const wet = ground.flood(b);
             for (const k of beds)
-                if (wet[k]) throw new Error("the stream meets other water: keep it apart (streams don't join lakes or rivers yet)");
+                if (wet[k])
+                    throw new Error(
+                        `the ${curveNoun(out.find(s => cut.has(s.id) && s.bed.some(e => e[0] === k)) ?? {})} meets other water: keep it apart (it doesn't join other water yet)`,
+                    );
         }
     }
     const bandChanged = !!area.band && !!changed(area.band.heights, ground.band.heights, bx);

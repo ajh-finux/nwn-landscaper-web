@@ -25,6 +25,7 @@
 import { MAX_RISE, SPACING, TILE } from './area.js';
 import { checkAnchors, curvePath, pathLength, validRuns, roadLevelAt, curveProfile, curveName, curveNoun } from './roads.js';
 import { checkSections, profileReach, widest, gentlest } from './sections.js';
+import { checkShape, validShape, shapeReach, shapeBed, shapePath, coastBandOf, coastBanksOf } from './lakes.js';
 
 /** How far a step's lip stands over the higher water, so it holds that water (m). */
 const SILL = 0.02;
@@ -36,6 +37,8 @@ export const STREAM_DEPTH_MAX = 10;
 /** The most samples one stream cuts, and bodies of water it makes. */
 export const STREAM_SAMPLES_MAX = 12000;
 export const STREAM_BODIES_MAX = 128;
+/** The most bodies of water a coast's sea past the area's edge makes (one each band tile it reaches, at most). */
+const SEA_BODIES_MAX = 1024;
 /** Samples a side of the rectangle a stream's body of water is held to: a tile's. (A function: area.js imports this file.) */
 const patch = () => Math.round(TILE / SPACING);
 /** The most a stream with water cuts below the ground, past its depth (m). */
@@ -133,8 +136,16 @@ export function streamFootprint(area, path, width) {
  *  changing nothing: indoors, too wide, narrow, deep or shallow, its level no height, or its curve no length. Returns its
  *  anchors. */
 export function checkStream(area, spec) {
-    if (area.enclosed()) throw new Error('streams are cut outdoors, not in a cave or interior');
+    if (area.enclosed()) throw new Error(`${spec.shape ?? 'stream'}s are cut outdoors, not in a cave or interior`);
     const anchors = checkAnchors(spec.anchors);
+    if (spec.shape != null) {
+        if (anchors.some(p => p.section !== undefined)) throw new Error(`a ${spec.shape} has no sections`);
+        checkShape({ ...spec, anchors });
+        if (spec.level != null && !(finite(spec.level) && Math.abs(spec.level) <= 1000))
+            throw new Error(`a ${spec.shape}'s water level is a height in metres`);
+        if (!(pathLength(shapePath({ ...spec, anchors })) > 0)) throw new Error(`a ${spec.shape} runs between two different points`);
+        return anchors;
+    }
     checkSections(anchors, 'stream');
     if (!(spec.width >= STREAM_WIDTH_MIN && spec.width <= STREAM_WIDTH_MAX))
         throw new Error(`a stream is ${STREAM_WIDTH_MIN} to ${STREAM_WIDTH_MAX} m wide`);
@@ -185,7 +196,44 @@ export function levelsOf(grid, s, path = curvePath(s.anchors), prof = curveProfi
 }
 
 /** The most metres from its line stream `s` cuts: half its widest, and with water its gentlest banks' furthest reach. */
-export const streamReach = s => widest(s) / 2 + (s.level != null ? (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / gentlest(s, BANK_SLOPE) : 0);
+export const streamReach = s =>
+    (s.shape ? shapeReach(s) : widest(s) / 2) + (s.level != null ? (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / gentlest(s, BANK_SLOPE) : 0);
+
+/** The line stream `s` is drawn along: a lake's outline, closed (lakes.js), else its curve. */
+export const bedPath = s => (s.shape ? shapePath(s) : curvePath(s.anchors));
+
+/**
+ * Stream `s`'s bed over `ground`: `{ depth, past(extra), slope }`, `depth` a Map (ascending) from each sample it cuts to how
+ * deep, `past` the samples within `extra` metres beyond its edge, a Map to `{ e, bank }` (how far past, the bank's slope
+ * there), and `slope` its gentlest bank. A lake or a coast's from lakes.js.
+ */
+function bedOf(ground, s) {
+    if (s.shape) {
+        const b = shapeBed(ground, s, STREAM_SAMPLES_MAX);
+        return {
+            depth: b.depth,
+            band: () => coastBandOf(ground, s),
+            banks: () => coastBanksOf(ground, s),
+            at: () => null,
+            slope: BANK_SLOPE,
+            past: extra => new Map([...b.past(extra)].map(([k, e]) => [k, { e, bank: BANK_SLOPE }])),
+        };
+    }
+    const path = curvePath(s.anchors),
+        prof = curveProfile(s),
+        foot = footOf(ground, path, s, prof, 0),
+        depth = new Map();
+    for (const [k, v] of foot) depth.set(k, bedDepth(v.d, 2 * v.r, v.depth));
+    return {
+        depth,
+        path,
+        prof,
+        at: k => foot.get(k),
+        slope: prof ? prof.bankMin : BANK_SLOPE,
+        past: extra =>
+            new Map([...footOf(ground, path, s, prof, extra)].map(([k, v]) => [k, { e: v.d - v.r, bank: v.bank, depth: v.depth }])),
+    };
+}
 
 /**
  * The samples within `extra` metres past the edge of stream `s` along `path` (`prof`: its sections, curveProfile's, or null),
@@ -217,78 +265,132 @@ function footOf(ground, path, s, prof, extra) {
  * refused when `strict` (a stream drawn or changed), else left. `others`: the other streams' samples, sample to id. `old`: its
  * old bed's samples, where a stream cut again (not `strict`) isn't checked again. Throws when it can't be cut.
  */
-export function cutStream(ground, s, { take = () => true, released = new Set(), others = new Map(), old = new Set(), strict = true } = {}) {
+export function cutStream(
+    ground,
+    s,
+    { take = () => true, takeBand = () => true, released = new Set(), others = new Map(), old = new Set(), strict = true } = {},
+) {
     const wet = s.level != null,
         level = wet ? Math.fround(s.level) : null,
-        path = curvePath(s.anchors),
-        prof = curveProfile(s);
-    const foot = footOf(ground, path, s, prof, 0);
-    if (!foot.size) throw new Error('the stream lies outside the area');
+        noun = s.shape ?? 'stream',
+        shaped = bedOf(ground, s),
+        foot = shaped.depth;
+    if (!foot.size) throw new Error(`the ${noun} lies outside the area`);
     // (a stepped stream's level is its section's; where the ground stands over that water, down a fall's face, it cuts a
     // groove as a dry bed does rather than a canyon down to the water)
     const step = stepped(s),
-        levelAt = step ? levelsOf(ground, s, path, prof) : () => level,
+        levelAt = step ? levelsOf(ground, s, shaped.path, shaped.prof) : () => level,
         face = (k, v, under) => step && under > levelAt(k) + v.depth;
     const bed = [];
     /** Whether it cuts sample `k` (`what`: its bed's or its banks'), refusing one it can't. */
     const cuts = (k, what) => {
         if (released.has(k)) {
             if (strict)
-                throw new Error(`the stream's new ${what} over ground changed by hand since: move it away, or remove it and draw it again`);
+                throw new Error(
+                    `the ${noun}'s new ${what} over ground changed by hand since: move it away, or remove it and draw it again`,
+                );
             return false;
         }
         if (!take(k)) return false;
         if (!strict && old.has(k)) return true;
-        if (ground.chasm?.[k]) throw new Error('the stream crosses a chasm: take it round');
+        if (ground.chasm?.[k]) throw new Error(`the ${noun} crosses a chasm: take it round`);
         if (others.has(k))
             throw new Error(
                 what === 'bed lies'
-                    ? `the stream crosses stream ${others.get(k)}: end it short of the other (they don't join)`
-                    : `the stream's banks meet stream ${others.get(k)}: keep them further apart (they don't join)`,
+                    ? `the ${noun} crosses ${others.get(k)}: keep it short of the other (they don't join)`
+                    : `the ${noun}'s banks meet ${others.get(k)}: keep them further apart (they don't join)`,
             );
         return true;
     };
     const cut = new Map();
-    for (const [k, v] of foot) {
+    for (const [k, want] of foot) {
         if (!cuts(k, 'bed lies')) continue;
         const under = ground.heights[k],
-            owned = Math.fround(Math.min(under, (wet && !face(k, v, under) ? levelAt(k) : under) - bedDepth(v.d, 2 * v.r, v.depth)));
+            owned = Math.fround(Math.min(under, (wet && !face(k, shaped.at(k), under) ? levelAt(k) : under) - want));
         bed.push([k, under, owned]);
         cut.set(k, under - owned);
         ground.heights[k] = owned;
     }
+    // (on a canvas made from its area, a coast's sea and banks past that area's edge, as far out as they reached: roads.js coastOnto)
+    const carried = new Set();
+    if (s.carried && !ground.band)
+        for (const [k, want] of s.carried) {
+            if (foot.has(k) || !cuts(k, 'bed lies')) continue;
+            const under = ground.heights[k],
+                owned = Math.fround(Math.round(Math.min(under, (wet ? level : under) - want) * 100) / 100);
+            if (!(owned < under) || (!wet && want < 0)) continue;
+            carried.add(k);
+            bed.push([k, under, owned]);
+            ground.heights[k] = owned;
+        }
     if (!wet && s.walk) walkableBed(ground, bed, cut);
     // A wet stream's banks: past its width, the ground over the water slopes down to it instead of standing as a wall.
     if (wet) {
         // (sections' banks differ: the gentlest reaches furthest)
-        const slope = prof ? prof.bankMin : BANK_SLOPE,
+        const slope = shaped.slope,
             most = (CUT_BELOW_MAX + STREAM_DEPTH_MAX) / slope;
         // (as far out as the slope takes to meet the ground: a bank rising to ground that rises too reaches further)
-        let reach = Math.min(most, Math.max(0, ...bed.map(e => (face(e[0], foot.get(e[0]), e[1]) ? 0 : e[1] - levelAt(e[0])))) / slope),
+        let reach = Math.min(most, Math.max(0, ...bed.map(e => (face(e[0], shaped.at(e[0]), e[1]) ? 0 : e[1] - levelAt(e[0])))) / slope),
             wide = new Map();
         for (let round = 0; reach > 0 && round < 8; round++) {
-            wide = footOf(ground, path, s, prof, reach);
+            wide = shaped.past(reach);
             let short = 0;
             for (const [k, v] of wide)
-                if (v.d > v.r + reach - SPACING && !face(k, v, ground.heights[k]))
-                    short = Math.max(short, ground.heights[k] - (levelAt(k) + (v.d - v.r) * v.bank));
+                if (v.e > reach - SPACING && !face(k, v, ground.heights[k]))
+                    short = Math.max(short, ground.heights[k] - (levelAt(k) + v.e * v.bank));
             if (!(short > 0) || reach >= most) break;
             reach = Math.min(most, reach + short / slope + SPACING);
         }
         if (reach > 0)
             for (const [k, v] of wide) {
-                if (foot.has(k)) continue;
+                if (foot.has(k) || carried.has(k)) continue;
                 const under = ground.heights[k],
-                    owned = Math.fround(levelAt(k) + (v.d - v.r) * v.bank);
+                    owned = Math.fround(levelAt(k) + v.e * v.bank);
                 if (!(owned < under) || face(k, v, under) || !cuts(k, 'banks lie')) continue;
                 bed.push([k, under, owned]);
                 ground.heights[k] = owned;
             }
         if (step) sills(ground, bed, levelAt);
+        // (an area file keeps a bed this big at most, banks too: validStream; a lake's banks have no other bound)
+        if (bed.length - carried.size > STREAM_SAMPLES_MAX)
+            throw new Error(`the ${noun} and its banks are too large: draw it in smaller pieces`);
         if (bed.some(e => e[1] - e[2] > STREAM_DEPTH_MAX + CUT_BELOW_MAX))
-            throw new Error("the stream's level is far below the ground: it would cut a canyon, raise it");
+            throw new Error(`the ${noun}'s level is far below the ground: it would cut a canyon, raise it`);
     }
-    return bed.sort((a, b) => a[0] - b[0]);
+    bed.sort((a, b) => a[0] - b[0]);
+    // A coast's sea runs on past the area's edge, into the band round it: those heights kept as a levelled road keeps its own
+    // there (`bandHeights`, roads.js).
+    const out = { keys: [], under: [], own: [] };
+    if (shaped.band && ground.band)
+        for (const [k, want] of shaped.band()) {
+            if (!takeBand(k)) continue;
+            // (to the centimetre, as a save keeps the band: opened again, the same ground and the same sea over it)
+            const under = ground.band.heights[k],
+                owned = Math.fround(Math.round(Math.min(under, (wet ? level : under) - want) * 100) / 100);
+            if (!(owned < under)) continue;
+            out.keys.push(k);
+            out.under.push(under);
+            out.own.push(owned);
+            ground.band.heights[k] = owned;
+        }
+    // (its banks there as in the area: from the water up to the ground, not a step as tall as the ground stands over it)
+    if (shaped.banks && ground.band && wet) {
+        const cut = new Set(out.keys);
+        for (const [k, e] of shaped.banks()) {
+            if (cut.has(k) || !takeBand(k)) continue;
+            const under = ground.band.heights[k],
+                owned = Math.fround(Math.round((level + e * BANK_SLOPE) * 100) / 100);
+            if (!(owned < under)) continue;
+            out.keys.push(k);
+            out.under.push(under);
+            out.own.push(owned);
+            ground.band.heights[k] = owned;
+        }
+        const order = out.keys.map((_, x) => x).sort((x, y) => out.keys[x] - out.keys[y]);
+        for (const f of ['keys', 'under', 'own']) out[f] = order.map(x => out[f][x]);
+    }
+    bed.band = out;
+    return bed;
 }
 
 /** Where stepped stream's water at one level meets its bed at a lower one, that bed rises a little over the higher water (never
@@ -318,18 +420,26 @@ function sills(ground, bed, levelAt) {
  */
 export function streamBodies(ground, s, roadAt = () => null) {
     if (s.level == null) return [];
-    const n = ground.nx,
+    const noun = s.shape ?? 'stream',
+        n = ground.nx,
         levelAt = stepped(s) ? levelsOf(ground, s) : () => s.level,
         keys = new Set(s.bed.map(e => e[0])),
         below = new Set([...keys].filter(k => ground.heights[k] < levelAt(k)));
+    // (a coast's sea may reach the edge: it runs on into the band round the area, checked below; other water may not, nor a
+    // coast's on a canvas, which has no band to run on into)
+    const sea = s.shape === 'coast' && !!ground.band,
+        // (and on a canvas made from its area, where its sea reached the canvas's edge then: roads.js coastOnto)
+        carried = new Set(!ground.band && s.carried ? s.carried.map(e => e[0]) : []);
     for (const k of below) {
         const level = levelAt(k);
         const i = k % n,
             j = (k / n) | 0;
-        if (i === 0 || j === 0 || i === n - 1 || j === ground.ny - 1)
-            throw new Error("the stream's water reaches the area's edge: keep it dry there, or end it sooner");
-        for (const m of [k - 1, k + 1, k - n, k + n]) {
-            if (!(ground.heights[m] < level)) continue;
+        if (!sea && !carried.has(k) && (i === 0 || j === 0 || i === n - 1 || j === ground.ny - 1))
+            throw new Error(
+                `the ${noun}'s water reaches the area's edge: keep it dry there, or ${s.shape ? 'move it in' : 'end it sooner'}`,
+            );
+        for (const m of [i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, j > 0 ? k - n : -1, j < ground.ny - 1 ? k + n : -1]) {
+            if (m < 0 || !(ground.heights[m] < level)) continue;
             if (keys.has(m)) {
                 if (levelAt(m) < level)
                     throw new Error(
@@ -341,23 +451,64 @@ export function streamBodies(ground, s, roadAt = () => null) {
             if (by) {
                 const road = curveNoun(by) === 'road',
                     e = new Error(
-                        `${curveName(by)} lies below stream ${s.id}'s water where they meet, and the water would run out along ${road ? 'the road' : 'it'}: lower the water, or ${road ? 'take the road across where the ground is higher' : `raise the ${curveNoun(by)} there, or move it`}`,
+                        `${curveName(by)} lies below ${curveName(s)}'s water where they meet, and the water would run out along ${road ? 'the road' : 'it'}: lower the water, or ${road ? 'take the road across where the ground is higher' : `raise the ${curveNoun(by)} there, or move it`}`,
                     );
                 e.curve = by;
                 throw e;
             }
-            throw new Error("the stream's water would spill out of its bed: lower its level, or keep it dry");
+            throw new Error(`the ${noun}'s water would spill out of its bed: lower its level, or keep it dry`);
         }
     }
     const levels = [...new Set([...below].map(levelAt))].sort((a, b) => b - a),
         bodies = levels.flatMap(l => patches(ground, new Set([...below].filter(k => levelAt(k) === l)), l));
-    if (bodies.length > STREAM_BODIES_MAX) throw new Error('the stream needs too many pieces of water: draw it in shorter pieces');
+    // (a canvas's sea carried from its area takes as many as the band did)
+    if (bodies.length > STREAM_BODIES_MAX + (carried.size ? SEA_BODIES_MAX : 0))
+        throw new Error(`the ${noun} needs too many pieces of water: draw it in shorter pieces`);
+    if (sea) seaPastEdge(ground, s, below, bodies);
     return bodies;
 }
 
+/**
+ * Coast `s`'s sea past the area's edge: the band ground its water runs on over, from the bed samples under it on the edge
+ * (`below`), as bodies of one band tile's piece each (seeded past the edge: band.js floodWater floods them there, as the engine
+ * floods its halo), added to `bodies`. Held to its pieces as a stream's are to its own, ground changed later beyond them takes
+ * none of its water. Throws when that water would run onto band ground the coast didn't cut: past its shore.
+ */
+function seaPastEdge(ground, s, below, bodies) {
+    const band = ground.band,
+        n = band.n,
+        bx = band.nx,
+        mine = new Set([...coastBandOf(ground, s).keys(), ...(s.bandKept ?? [])]),
+        seen = new Set(),
+        stack = [];
+    for (const k of below) {
+        const i = k % ground.nx,
+            j = (k - i) / ground.nx;
+        if (i === 0 || j === 0 || i === ground.nx - 1 || j === ground.ny - 1) stack.push((j + n) * bx + i + n);
+    }
+    while (stack.length) {
+        const k = stack.pop(),
+            i = k % bx,
+            j = (k - i) / bx;
+        for (const m of [i > 0 ? k - 1 : -1, i < bx - 1 ? k + 1 : -1, j > 0 ? k - bx : -1, j < band.ny - 1 ? k + bx : -1]) {
+            if (m < 0 || seen.has(m) || band.inArea(m % bx, Math.floor(m / bx), ground) || !(band.heights[m] < s.level)) continue;
+            if (!mine.has(m))
+                throw new Error("the coast's water would run out past its shore beyond the area's edge: lower its level, or keep it dry");
+            seen.add(m);
+            stack.push(m);
+        }
+    }
+    const pieces = patches({ nx: bx, ny: band.ny }, seen, s.level, band.heights);
+    if (pieces.length > SEA_BODIES_MAX)
+        throw new Error("the coast's sea past the area's edge needs too many pieces of water: draw it shorter");
+    for (const b of pieces) bodies.push({ ...b, i: b.i - n, j: b.j - n, bounds: b.bounds.map(v => v - n) });
+}
+
 /** The bodies holding water `level` over samples `below` (each under it): one for each 4-connected piece within a tile, held
- *  to the piece's rectangle, so it floods that piece and no more. In sample order, so the same stream makes the same bodies. */
-function patches(area, below, level) {
+ *  to the piece's rectangle, so it floods that piece and no more. In sample order, so the same stream makes the same bodies.
+ *  With `heights`, each is seeded at its piece's lowest sample (the band's, saved to the centimetre, may round one up to the
+ *  level), else its first. */
+function patches(area, below, level, heights = null) {
     const n = area.nx,
         seen = new Set(),
         out = [];
@@ -370,12 +521,14 @@ function patches(area, below, level) {
         let i0 = Infinity,
             j0 = Infinity,
             i1 = -1,
-            j1 = -1;
+            j1 = -1,
+            seed = k;
         seen.add(k);
         while (stack.length) {
             const m = stack.pop(),
                 i = m % n,
                 j = (m / n) | 0;
+            if (heights && (heights[m] < heights[seed] || (heights[m] === heights[seed] && m < seed))) seed = m;
             i0 = Math.min(i0, i);
             i1 = Math.max(i1, i);
             j0 = Math.min(j0, j);
@@ -387,7 +540,7 @@ function patches(area, below, level) {
                     stack.push(q);
                 }
         }
-        out.push({ i: k % n, j: (k / n) | 0, level, bounds: [i0, j0, i1, j1] });
+        out.push({ i: seed % n, j: (seed / n) | 0, level, bounds: [i0, j0, i1, j1] });
     }
     return out;
 }
@@ -420,11 +573,25 @@ export function validStream(c, samples) {
     } catch {
         return false;
     }
-    if (!(c.width >= STREAM_WIDTH_MIN && c.width <= STREAM_WIDTH_MAX && c.depth >= STREAM_DEPTH_MIN && c.depth <= STREAM_DEPTH_MAX))
+    if (
+        c.shape !== undefined
+            ? !validShape(c)
+            : !(c.width >= STREAM_WIDTH_MIN && c.width <= STREAM_WIDTH_MAX && c.depth >= STREAM_DEPTH_MIN && c.depth <= STREAM_DEPTH_MAX)
+    )
         return false;
     if (c.level !== undefined && !finite(c.level)) return false;
     if (!Array.isArray(c.water) || !c.water.every(Number.isInteger)) return false;
-    if (!Array.isArray(c.bed) || c.bed.length > STREAM_SAMPLES_MAX) return false;
+    // (a coast on a canvas made from an area holds its sea past the edge as bed too, and how deep it cut there: roads.js coastOnto)
+    if (!Array.isArray(c.bed) || c.bed.length > (c.carried ? samples : STREAM_SAMPLES_MAX)) return false;
+    if (c.carried !== undefined) {
+        if (c.shape !== 'coast' || !Array.isArray(c.carried) || c.carried.length > samples) return false;
+        let at = -1;
+        for (const e of c.carried) {
+            if (!Array.isArray(e) || e.length !== 2 || !Number.isInteger(e[0]) || e[0] <= at || e[0] >= samples || !finite(e[1]))
+                return false;
+            at = e[0];
+        }
+    }
     const painted = typeof c.texture === 'string' || Array.isArray(c.mix?.textures);
     if (painted ? !validRuns(c.runs, samples) : c.runs !== undefined) return false;
     if (c.fade !== undefined && !(finite(c.fade) && c.fade >= 0)) return false;

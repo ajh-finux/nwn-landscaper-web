@@ -100,6 +100,8 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'draw_road',
         'remove_road',
         'draw_stream',
+        'draw_lake',
+        'draw_coast',
         'remove_stream',
         'draw_cliff',
         'remove_cliff',
@@ -234,7 +236,7 @@ test('draw_stream cuts a stream for everyone, and remove_stream gives the ground
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.ok(human.share.area.groundAt(20, 20) < before - 0.5);
     const id = (await call('session_info', {})).streams.at(-1).id;
-    assert.match((await call('remove_stream', { id: 999 })).error, /no stream 999/);
+    assert.match((await call('remove_stream', { id: 999 })).error, /no stream, lake or coast 999/);
     assert.equal((await call('remove_stream', { id })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(human.share.area.groundAt(20, 20), before);
@@ -259,6 +261,41 @@ test('draw_stream cuts a stream for everyone, and remove_stream gives the ground
     assert.equal((await call('remove_stream', { id: s.id })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(human.share.area.textureAt(18, 20), grass);
+});
+
+test('draw_lake and draw_coast cut for everyone; remove_stream gives the ground back', async () => {
+    const before = ctx.p.area.groundAt(13, 13);
+    const r = await call('draw_lake', {
+        anchors: [
+            { x: 8, y: 8 },
+            { x: 18, y: 8 },
+            { x: 18, y: 18 },
+            { x: 8, y: 18 },
+        ],
+        depth: 2,
+        profile: 'capped',
+        floor: 1,
+    });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    const c = await call('draw_coast', {
+        anchors: [
+            { x: 24, y: 3 },
+            { x: 24, y: 27 },
+        ],
+        sea: 'right',
+        width: 4,
+        depth: 2,
+    });
+    assert.equal(c.changed, true, JSON.stringify(c));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.ok(Math.abs(human.share.area.groundAt(13, 13) - (before - 1)) < 0.05);
+    const info = await call('session_info', {});
+    assert.deepEqual([info.lakes.length, info.coasts.length, info.lakes[0].floor, info.coasts[0].sea], [1, 1, 1, 'right']);
+    assert.ok(!info.streams.some(s => s.id === info.lakes[0].id));
+    for (const id of [info.lakes[0].id, info.coasts[0].id]) assert.equal((await call('remove_stream', { id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(human.share.area.groundAt(13, 13), before);
 });
 
 test('draw_road and draw_stream take sections: a square on the road, a pool in the stream, the same for everyone', async () => {

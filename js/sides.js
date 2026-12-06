@@ -53,6 +53,9 @@ function loopPath(anchors) {
 /** The line through `anchors` (curvePath), or with `closed` the outline round them, back to its first point. */
 export const linePath = (anchors, closed = false) => (closed ? loopPath(anchors) : curvePath(anchors));
 
+/** The line drawn curve `c` follows: round its outline when it is closed (a lake always is), else along it. */
+export const curveLine = c => linePath(c.anchors, !!c.closed || c.shape === 'lake');
+
 /** Anchor `k`'s two handles as points, for the view: handlesOf, or round the loop when `closed`. */
 export const lineHandles = (anchors, k, closed = false) => (closed ? loopHandles(anchors, k) : handlesOf(anchors, k));
 
@@ -61,8 +64,8 @@ export const areaFrame = g => ({ x0: 0, y0: 0, nx: g.nx, ny: g.ny });
 
 /**
  * The samples of `frame` within `reach` metres of open line `path` and beside it, not past its ends (with `ends`, those too): a Map from sample to
- * `{ d, sign, s }`, its distance from the line, which side it is on (1 left, -1 right, 0 on it) and how far along the line
- * (metres) its nearest point is. Ascending. `total` on the Map: the line's length.
+ * `{ d, sign, s, end }`, its distance from the line, which side it is on (1 left, -1 right, 0 on it), how far along the line
+ * (metres) its nearest point is, and past which end it lies (-1 the first, 1 the last, 0 neither). Ascending. `total` on the Map: the line's length.
  */
 export function stripReach(frame, path, reach, ends = false) {
     const { x0, y0, nx, ny } = frame,
@@ -99,7 +102,7 @@ export function stripReach(frame, path, reach, ends = false) {
                 if (was && was.d2 <= d2) continue;
                 const cross = dx * (y - a.y) - dy * (x - a.x),
                     // (nearest to the line past its ends: its strip ends square, it doesn't wrap round them)
-                    end = (k === 0 && raw < 0) || (k === last && raw > 1);
+                    end = k === 0 && raw < 0 ? -1 : k === last && raw > 1 ? 1 : 0;
                 best.set(key, { d2, end, sign: Math.abs(cross) < 1e-9 * (l || 1) ? 0 : Math.sign(cross), s: s0 + t * l });
             }
         s0 += l;
@@ -108,7 +111,7 @@ export function stripReach(frame, path, reach, ends = false) {
         [...best]
             .filter(e => ends || !e[1].end)
             .sort((p, q) => p[0] - q[0])
-            .map(([key, v]) => [key, { d: Math.sqrt(v.d2), sign: v.sign, s: v.s }]),
+            .map(([key, v]) => [key, { d: Math.sqrt(v.d2), sign: v.sign, s: v.s, end: v.end }]),
     );
     out.total = s0;
     return out;

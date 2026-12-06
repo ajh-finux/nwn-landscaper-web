@@ -13,7 +13,7 @@ import { itemFree } from './layers.js';
 import { $, el, say } from './dom.js';
 import { keymap } from './keys.js';
 import { SPACING } from './area.js';
-import { linePath } from './sides.js';
+import { curveLine } from './sides.js';
 import { streamWater } from './streams.js';
 import { curveNoun } from './roads.js';
 import {
@@ -343,7 +343,7 @@ export function initSelectTool(ctx) {
                 kind: 'curve',
                 id: c.id,
                 label: `${curveNoun(c)[0].toUpperCase()}${curveNoun(c).slice(1)} ${c.id}`,
-                lines: [linePath(c.anchors, !!c.closed)],
+                lines: [curveLine(c)],
                 points: c.anchors.map(p => ({ x: p.x, y: p.y })),
                 order: k,
             }));

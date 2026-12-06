@@ -25,7 +25,7 @@ import { paintOver } from './blend.js';
 import { mixPlan, patchAt, patchChoice } from './mix.js';
 import { checkAnchors, grids, layLayer, validRuns, validHeights } from './roads.js';
 import { checkSections } from './sections.js';
-import { SIDES, linePath, stripReach, sideReach, outlineInside, ease } from './sides.js';
+import { SIDES, curveLine, stripReach, sideReach, outlineInside, ease } from './sides.js';
 
 /** A cliff's height (m, either way), strip width and falloff (m), at least and at most. */
 export const CLIFF_HEIGHT_MIN = 0.25;
@@ -242,7 +242,7 @@ const steepBack = (height, fall) => 1.5 * Math.abs(height) > STEEP * fall;
  */
 export function cliffChange(frame, c, bounds = null) {
     const closed = !!c.closed,
-        path = linePath(c.anchors, closed),
+        path = curveLine(c),
         H = c.height,
         f0 = faceRun(H),
         fall = c.falloff ?? (closed || oldCliff(c) ? 0 : backRun(H)),

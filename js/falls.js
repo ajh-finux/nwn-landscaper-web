@@ -29,18 +29,25 @@ export const ROWS = 24;
 /** The most columns the view draws (a huge lake's every shore sample). */
 const COLUMNS_MAX = 20000;
 
-/** The ground and the water's surface (null: dry) at area point (x, y) of `area`, as the engine reads them, and the metres
- *  between its samples. */
+/** The ground and the water's surface (null: dry) at area point (x, y) of `area`, as the engine reads them (past the edge the
+ *  band's, its halo, as far as it reaches), and the metres between its samples. */
 export function terrainOf(area) {
     const n = area.nx,
-        ny = area.ny;
+        ny = area.ny,
+        band = area.band;
     return {
         spacing: SPACING,
-        ground: (x, y) => area.heightAt(x, y),
+        ground: (x, y) => area.groundAt(x, y),
         water: (x, y) => {
-            const i = Math.min(n - 1, Math.max(0, Math.round(x / SPACING))),
-                j = Math.min(ny - 1, Math.max(0, Math.round(y / SPACING))),
-                l = area.surfaceLevel[j * n + i];
+            const i = Math.round(x / SPACING),
+                j = Math.round(y / SPACING);
+            let l;
+            if (i >= 0 && j >= 0 && i < n && j < ny) l = area.surfaceLevel[j * n + i];
+            else if (band) {
+                const bi = Math.min(band.nx - 1, Math.max(0, i + band.n)),
+                    bj = Math.min(band.ny - 1, Math.max(0, j + band.n));
+                l = band.surfaceLevel[bj * band.nx + bi];
+            } else l = area.surfaceLevel[Math.min(ny - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))];
             return Number.isNaN(l) ? null : l;
         },
     };
@@ -195,8 +202,9 @@ export function fallColumns(area) {
         out = [];
     if (area.water.length) {
         const s = area.surfaceLevel;
-        for (let j = 0; j < area.ny && out.length < COLUMNS_MAX; j++)
-            for (let i = 0; i < n; i++) {
+        // (from the samples in its tiles: the last row and column lie on its edge, in none)
+        for (let j = 0; j < area.ny - 1 && out.length < COLUMNS_MAX; j++)
+            for (let i = 0; i < n - 1; i++) {
                 const top = s[j * n + i];
                 if (Number.isNaN(top)) continue;
                 for (const [di, dj] of [
@@ -205,9 +213,8 @@ export function fallColumns(area) {
                     [0, 1],
                     [0, -1],
                 ]) {
-                    const i2 = i + di,
-                        j2 = j + dj;
-                    if (i2 < 0 || j2 < 0 || i2 >= n || j2 >= area.ny || !Number.isNaN(s[j2 * n + i2])) continue;
+                    // (a neighbour past the edge is the band's, as the engine's halo)
+                    if (t.water((i + di) * SPACING, (j + dj) * SPACING) !== null) continue;
                     const c = march(t, [i * SPACING, j * SPACING], [di, dj], top);
                     if (c) out.push({ ...c, dir: [di, dj] });
                 }

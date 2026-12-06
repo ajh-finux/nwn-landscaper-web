@@ -20,7 +20,8 @@
 import { SPACING, toBase64, fromBase64 } from './area.js';
 import { mixPlan, patchShares } from './mix.js';
 import { paintPartsOver } from './blend.js';
-import { validStream } from './streams.js';
+import { validStream, bedPath, BANK_SLOPE } from './streams.js';
+import { shapeFoot, coastBandOf, coastBanksOf } from './lakes.js';
 import { checkSections, profileOf, profileReach } from './sections.js';
 import { validCliff, paintCliff } from './cliffs.js';
 import { validForest } from './forests.js';
@@ -31,7 +32,7 @@ import { validWaterfall } from './waterfalls.js';
 export const CURVE_KINDS = ['road', 'stream', 'cliff', 'forest-edge', 'waterfall'];
 
 /** What the builder calls a curve (or a curve command) of its kind: "road", "forest edge". */
-export const curveNoun = c => (c.featureKind ?? 'road').replace('-', ' ');
+export const curveNoun = c => c.shape ?? (c.featureKind ?? 'road').replace('-', ' ');
 
 /** A curve as the builder knows it: its kind and number, "cliff 3". */
 export const curveName = c => `${curveNoun(c)} ${c.id}`;
@@ -557,7 +558,7 @@ const BOTTOM_SMOOTH = 2;
  * Read straight across, so a bed falling steeply along its line doesn't read low from the samples downstream.
  */
 function streamBottom(area, s, beds) {
-    const path = curvePath(s.anchors),
+    const path = bedPath(s),
         inBed = (x, y) => {
             const i = Math.round(x / SPACING),
                 j = Math.round(y / SPACING);
@@ -848,7 +849,7 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G;
         if (grid !== area && !band) continue;
-        const foot = curveReach(grid, path, curve, prof, 0, origin),
+        const foot = curve.shape ? shapeFoot(grid, curve, Infinity) : curveReach(grid, path, curve, prof, 0, origin),
             idx = [],
             ok = grid === area ? take : takeBand;
         for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n]) && ok(foot.keys[n])) idx.push(n);
@@ -962,8 +963,16 @@ export const BAND_NEAR = BAND_CM;
 function release(area, L, drop) {
     let changed = false;
     const next = area.curves.map(c => {
-        const d = without(c, L, drop);
-        if (d !== c) changed = true;
+        let d = without(c, L, drop);
+        if (d !== c) {
+            changed = true;
+            // (a coast remembers the band ground the builder changed, as its bed's flags do in the area: cut again, it leaves it)
+            if (L === LAYERS.bandHeights && c.shape === 'coast') {
+                const kept = new Set(c.bandKept);
+                for (const k of owned(c, L).keys) if (drop(k)) kept.add(k);
+                d = { ...d, bandKept: [...kept].sort((p, q) => p - q) };
+            }
+        }
         return d;
     });
     if (changed) area.curves = next;
@@ -1059,13 +1068,20 @@ export function validHeights(h, samples) {
     return h.under.length === len && h.applied.length === len;
 }
 
+/** Whether `v` is a list of distinct sample keys, ascending, each below `n`. */
+const validKeys = (v, n) =>
+    Array.isArray(v) && v.length <= n && v.every((k, i) => Number.isInteger(k) && k >= 0 && k < n && (!i || k > v[i - 1]));
+
 /** Whether `v` is the list of curves as an area file keeps them (anything else is left out when the file opens): `samples`
  *  the area's, `bandSamples` its band's. */
 export function validCurves(v, samples, bandSamples = 0) {
     if (!Array.isArray(v) || v.length > CURVES_MAX) return false;
     return v.every(
         c =>
-            (c?.featureKind === 'stream' && validStream(c, samples)) ||
+            (c?.featureKind === 'stream' &&
+                validStream(c, samples) &&
+                (c.bandHeights === undefined || (c.shape === 'coast' && validHeights(c.bandHeights, bandSamples))) &&
+                (c.bandKept === undefined || (c.shape === 'coast' && validKeys(c.bandKept, bandSamples)))) ||
             (c?.featureKind === 'cliff' && validCliff(c, samples, bandSamples)) ||
             (c?.featureKind === 'forest-edge' && validForest(c)) ||
             (c?.featureKind === 'waterfall' && validWaterfall(c)) ||
@@ -1087,6 +1103,36 @@ export function validCurves(v, samples, bandSamples = 0) {
 }
 
 /**
+ * Coast `c`'s sea past `area`'s edge onto a canvas made from it (curvesOnto's `out`, the grid `nx` by `ny`, the area `off`
+ * samples in): its band ground becomes bed, and where the canvas reaches past the band, the band's edge carried out (canvas.js
+ * fromArea) too. A canvas has no band, so `carried` keeps how deep each of those samples is cut (streams.js cutStream: below its
+ * water, or its ground when dry; less than nothing on its banks) and the coast cut again there keeps its sea as far out.
+ */
+function coastOnto(area, c, out, nx, ny, off) {
+    const band = area.band,
+        b = owned(c, LAYERS.bandHeights),
+        mine = new Map(b ? b.keys.map((k, n) => [k, n]) : []),
+        kept = new Set(c.bandKept ?? []),
+        want = new Map(coastBandOf(area, c));
+    if (c.level != null) for (const [k, e] of coastBanksOf(area, c)) if (!want.has(k)) want.set(k, -e * BANK_SLOPE);
+    const carried = [],
+        at = (i, m) => Math.min(Math.max(i, 0), m - 1);
+    for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+            const bi = i - off + band.n,
+                bj = j - off + band.n;
+            if (band.inArea(bi, bj, area)) continue;
+            const k0 = at(bj, band.ny) * band.nx + at(bi, band.nx),
+                k = j * nx + i;
+            // (the band ground the builder changed by hand stays theirs there: its bed's flag)
+            if (kept.has(k0)) out.bed.push([k, band.heights[k0], band.heights[k0], 0]);
+            else if (mine.has(k0)) out.bed.push([k, b.under[mine.get(k0)], b.own[mine.get(k0)]]);
+            if (!kept.has(k0) && want.has(k0)) carried.push([k, want.get(k0)]);
+        }
+    if (carried.length) out.carried = carried;
+}
+
+/**
  * The curves of an area moved onto a larger grid (a canvas made from it, canvas.js fromArea): each sample (i, j) of the area's
  * grid is (i + off, j + off) on the new one, `nx` samples a row; a band sample (i, j) is (i - band.n + off, j - band.n + off),
  * kept where it lands on the new grid (`ny` rows); anchors move `off` samples. The band's samples become the grid's own.
@@ -1105,8 +1151,13 @@ export function curvesOnto(area, nx, ny, off) {
         };
         delete out.bandRuns;
         delete out.bandHeights;
-        // (a stream's bed lies in the area, so it all lands)
-        if (c.bed) out.bed = c.bed.map(([k, ...rest]) => [onto(area.nx, off, k), ...rest]);
+        delete out.bandKept;
+        // (a stream's bed lies in the area, so it all lands; a coast's sea past the edge becomes bed on the larger grid)
+        if (c.bed) {
+            out.bed = c.bed.map(([k, ...rest]) => [onto(area.nx, off, k), ...rest]);
+            if (c.shape === 'coast' && area.band) coastOnto(area, c, out, nx, ny, off);
+            out.bed.sort((p, q) => p[0] - q[0]);
+        }
         if (c.lip) out.lip = c.lip.map(([x, y]) => [x + metres, y + metres]);
         // (a forest edge's trees move with the objects they are)
         if (c.trees) out.trees = c.trees.map(([id, x, y, ...rest]) => [id, x + metres, y + metres, ...rest]);
@@ -1114,8 +1165,8 @@ export function curvesOnto(area, nx, ny, off) {
             [LAYERS.paint, LAYERS.bandPaint],
             [LAYERS.heights, LAYERS.bandHeights],
         ]) {
-            // (a layer the curve has none of stays out: a stream with no bed paint has no runs)
-            if (c[L.key] === undefined && c[B.key] === undefined) continue;
+            // (a layer the curve has none of stays out: a stream with no bed paint has no runs; a stream's heights are its bed)
+            if ((c[L.key] === undefined && c[B.key] === undefined) || (c.bed && L === LAYERS.heights)) continue;
             const all = [];
             const add = (o, from, di) => {
                 if (!o) return;
