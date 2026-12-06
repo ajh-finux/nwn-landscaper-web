@@ -14,13 +14,15 @@
 
 import { toBase64, fromBase64, savedObject, OBJECT_DEFAULTS, same } from './area.js';
 import { clashes } from './groups.js';
+import { LAYERS_MAX } from './layers.js';
+import { PICTURES_MAX } from './pictures.js';
 
 /** The engine's limit on one command (session.rs COMMAND_MAX), less room for the rest of its request. */
 export const CARRY_MAX = (2 << 20) - 256;
 /** The band's heights are saved to 1/CM metres. */
 const CM = 100;
 /** The lists of records with ids: one is put back field by field. */
-const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups'];
+const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays'];
 
 /** `v` as JSON with every object's keys sorted, so the same data reads the same whatever order its keys were written in. */
 export function canonical(v) {
@@ -394,6 +396,14 @@ function trimPalette(area, pal) {
     while (area.palette.length > 1 && added.has(area.palette.at(-1)) && !uses(area.palette.length - 1)) area.palette.pop();
 }
 
+/** The layer items held by a layer of `area` (or one `back` puts back) other than the one of id `id`. */
+function heldElsewhere(area, back, id) {
+    const out = new Set();
+    for (const l of [...(area.layers ?? []), ...back.map(x => x[1])])
+        if (l.id !== id && Array.isArray(l.items)) for (const m of l.items) out.add(m);
+    return out;
+}
+
 /** Puts records of list `f` back by id: one added is taken out, one taken out is put back at its place, one changed gets the
  *  fields that still hold what the change left. */
 function revertRecords(area, f, list, out) {
@@ -416,9 +426,19 @@ function revertRecords(area, f, list, out) {
                 for (const [k, p] of Object.entries(rest)) applyPatch(rec, k, p, out, rec);
                 continue;
             }
-            const before = out.done;
+            const before = out.done,
+                had = f === 'layers' && Array.isArray(rec.items) ? new Set(rec.items) : null;
             const v = view(rec);
             for (const [k, p] of Object.entries(e.o)) applyPatch(rec, k, p, out, v);
+            // (an item put back in a layer only while no other layer holds it: someone may have placed it since)
+            if (had && Array.isArray(rec.items)) {
+                const elsewhere = heldElsewhere(area, back, rec.id);
+                const items = rec.items.filter(m => had.has(m) || !elsewhere.has(m));
+                if (items.length !== rec.items.length) {
+                    rec.items = items;
+                    out.kept++;
+                }
+            }
             if (f === 'objects') for (const [k, d] of Object.entries(OBJECT_DEFAULTS)) if (!(k in rec)) rec[k] = d;
             if (out.done > before) note(f, rec, out);
         } else if (e.a === undefined) {
@@ -430,7 +450,21 @@ function revertRecords(area, f, list, out) {
                 out.kept++;
                 continue;
             }
+            // (at the most layers or pictures an area keeps, the undo gives way: not someone else's newer one)
+            const most = f === 'layers' ? LAYERS_MAX : f === 'underlays' ? PICTURES_MAX : Infinity;
+            if (area[f].length - gone.size + back.length >= most) {
+                out.kept++;
+                continue;
+            }
             const r = open(clone(e.b));
+            if (f === 'layers' && Array.isArray(r.items)) {
+                const elsewhere = heldElsewhere(area, back, r.id);
+                const items = r.items.filter(m => !elsewhere.has(m));
+                if (items.length !== r.items.length) {
+                    r.items = items;
+                    out.kept++;
+                }
+            }
             back.push([e.bi ?? Infinity, r]);
             byId.set(e.id, r);
             note(f, r, out);

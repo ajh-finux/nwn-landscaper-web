@@ -170,14 +170,21 @@
         <section id="underlayPanel" class="side-panel" hidden>
             <button type="button" class="panel-close" id="underlayClose" title="Close">×</button>
             <h3>Underlay</h3>
-            <p class="note">A see-through picture laid flat over the ground to trace over: a battlemat, a map from a book. Only you see it here; it isn't exported.</p>
+            <p class="note">See-through pictures laid flat over the ground to trace over: a battlemat, a map from a book. They aren't exported. Draw &gt; Layers can hold them.</p>
             <div class="underlay-row">
                 <button type="button" id="underlayPick">Choose picture…</button>
+                <button type="button" id="underlayAdd" hidden title="Another picture, over the others">Add picture…</button>
                 <button type="button" id="underlayRemove">Remove</button>
+            </div>
+            <div class="underlay-row" id="underlayListRow" hidden>
+                <label>Picture <select id="underlayList" title="The picture these settings change (the top first)"></select></label>
+                <button type="button" id="underlayUp" title="Over the picture above it">Up</button>
+                <button type="button" id="underlayDown" title="Under the picture below it">Down</button>
             </div>
             <input type="file" id="underlayFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
             <div id="underlayControls">
                 <label class="check"><input type="checkbox" id="underlayShown" checked> Show <small>(U)</small></label>
+                <label title="The Draw layer that holds it: hidden or locked with it">Layer <select id="underlayLayer"></select></label>
                 <div class="slider"><label for="underlayOpacity">See-through</label> <output id="underlayOpacityOut"></output>
                     <input type="range" id="underlayOpacity" min="0.1" max="1" step="0.05"></div>
                 <h4>Place</h4>
@@ -482,6 +489,18 @@
                 </div>
                 <label class="check" id="drawOwnRow" hidden><input type="checkbox" id="drawOwn" checked> <span id="drawOwnWhat">Keep its texture</span></label>
                 <div class="row-buttons"><button type="button" id="drawApply" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Take the road away: the ground under it comes back, but where it was painted over (Delete)">Delete road</button></div>
+                <section id="layerBox" class="layer-box" aria-label="Layers">
+                    <h4>Layers <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#layers" target="_blank" rel="noopener" title="Layers in the handbook" aria-label="Layers in the handbook">?</a></h4>
+                    <label title="New curves go in this layer (yours only)">Draw into <select id="layerActive"><option value="">No layer</option></select></label>
+                    <div id="layerList" class="layer-list"></div>
+                    <p class="note" id="layerInfo" role="status"></p>
+                    <div class="chips">
+                        <button type="button" id="layerNew" title="A new layer on top; the curve open in Draw goes in it">New layer</button>
+                        <button type="button" id="layerOut" title="Take the curve open in Draw out of its layer">Out of layer</button>
+                        <button type="button" id="layerImport" title="Read a layer file (.ls-layer.json) into this area as a new layer">Import layer…</button>
+                    </div>
+                    <input type="file" id="layerFile" accept=".json,application/json" hidden>
+                </section>
             </div>
             <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
             <div id="paintModes" class="chips" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag">Brush</button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes">Fill a shape</button></div>

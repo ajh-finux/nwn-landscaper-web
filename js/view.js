@@ -115,7 +115,7 @@ const LIGHTS_FRAGMENT = `
         reflectedLight.directDiffuse += diffuseColor.rgb * wash;
     }`;
 
-// The ground is drawn first of the opaque things, then the underlay over it (its own layer, setUnderlayPlace), then the rest.
+// The ground is drawn first of the opaque things, then the underlay over it (its own layers, setPictures), then the rest.
 const GROUND_ORDER = -1;
 const UNDERLAY_ORDER = -0.5;
 
@@ -359,8 +359,8 @@ export class View {
         this.ambienceKinds = new Map();
         this.night = false;
         this.ambienceMarking = false;
-        this.underlay = underlayMesh();
-        this.scene.add(this.underlay);
+        // The underlay's pictures by id (setPictures).
+        this.pictures = new Map();
         new ResizeObserver(() => this.resize()).observe(container);
         const loop = () => {
             requestAnimationFrame(loop);
@@ -905,37 +905,54 @@ export class View {
         this.controls.update();
     }
 
-    /** Lays picture `image` (an HTMLImageElement or canvas; null: none) flat over the ground, as underlay.js keeps it. */
-    setUnderlayPicture(image) {
-        const m = this.underlay.material;
-        m.map?.dispose();
-        m.map = null;
-        if (image) {
-            m.map = new THREE.Texture(image);
-            m.map.colorSpace = THREE.SRGBColorSpace;
-            m.map.anisotropy = 4;
-            m.map.needsUpdate = true;
-        }
-        m.needsUpdate = true;
-        this.underlay.visible = !!(m.map && this.underlayShown);
-    }
-
-    /** Where the underlay lies: `u` is { x, y (its middle, area metres), w, h (metres), angle (radians, anticlockwise),
-     *  opacity (0 to 1), shown }, or null for none. Flat at underlayHeight, so the ground's height neither hides nor bends it. */
-    setUnderlayPlace(u) {
-        const a = this.area;
-        this.underlayShown = !!(a && u?.shown && u.w > 0 && u.h > 0);
-        this.underlay.visible = this.underlayShown && !!this.underlay.material.map;
-        if (!this.underlayShown) return;
-        const height = underlayHeight(a),
-            pos = this.underlay.geometry.attributes.position;
-        UNDERLAY_UV.forEach(([s, t], k) => {
-            const p = pictureToArea(u, s, t);
-            pos.setXYZ(k, p.x, height, a.sizeY - p.y);
+    /** Lays the underlay's pictures flat over the ground, as underlay.js keeps them: `list` is `[{ id, u, image }]`, the first
+     *  drawn lowest; `u` where it lies ({ x, y (its middle, area metres), w, h (metres), angle (radians, anticlockwise), opacity
+     *  (0 to 1) }, null: not shown), `image` an HTMLImageElement or canvas (null: not loaded). Flat at underlayHeight, so the
+     *  ground's height neither hides nor bends them. */
+    setPictures(list) {
+        const a = this.area,
+            keep = new Set(list.map(p => p.id));
+        for (const [id, m] of this.pictures)
+            if (!keep.has(id)) {
+                this.scene.remove(m);
+                m.geometry.dispose();
+                m.material.map?.dispose();
+                m.material.dispose();
+                this.pictures.delete(id);
+            }
+        const height = a && list.some(p => p.u && p.image) ? underlayHeight(a) : 0;
+        list.forEach(({ id, u, image }, k) => {
+            let m = this.pictures.get(id);
+            if (!m) {
+                m = underlayMesh();
+                this.scene.add(m);
+                this.pictures.set(id, m);
+            }
+            const mat = m.material;
+            if (mat.map?.image !== (image ?? undefined)) {
+                mat.map?.dispose();
+                mat.map = null;
+                if (image) {
+                    mat.map = new THREE.Texture(image);
+                    mat.map.colorSpace = THREE.SRGBColorSpace;
+                    mat.map.anisotropy = 4;
+                    mat.map.needsUpdate = true;
+                }
+                mat.needsUpdate = true;
+            }
+            // (each over the one before it, all between the ground and what stands on it)
+            m.renderOrder = UNDERLAY_ORDER + k / 64;
+            m.visible = !!(a && image && u && u.w > 0 && u.h > 0);
+            if (!m.visible) return;
+            const pos = m.geometry.attributes.position;
+            UNDERLAY_UV.forEach(([s, t], n) => {
+                const q = pictureToArea(u, s, t);
+                pos.setXYZ(n, q.x, height, a.sizeY - q.y);
+            });
+            pos.needsUpdate = true;
+            m.geometry.computeBoundingSphere();
+            mat.opacity = Math.min(1, Math.max(0, u.opacity ?? 0.6));
         });
-        pos.needsUpdate = true;
-        this.underlay.geometry.computeBoundingSphere();
-        this.underlay.material.opacity = Math.min(1, Math.max(0, u.opacity ?? 0.6));
     }
 
     /** The whole area, as a dirty range. */

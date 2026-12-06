@@ -49,6 +49,8 @@ export function areaRequest() {
             originals: a.originals,
             // (kept in the export's header with the area's objects; none for an area without them, so its request is as before)
             groups: a.groups.length ? a.groups : undefined,
+            // (design organisation only: a hidden layer's curves are exported as any; none for an area without them)
+            layers: a.layers.length ? a.layers : undefined,
             ambience: ambienceForExport(a),
             falls: fallsForExport(a),
             // (as saved, none when never chosen: the engine reads an older area's ground and download from its atmosphere)

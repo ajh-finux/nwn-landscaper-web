@@ -427,12 +427,8 @@ test('set changes fields by path and id, deletes, and refuses what it may not to
     assert.throws(() => applyCommand(a, { type: 'set', changes: [{ path: ['shadow'], value: Number.NaN }] }), /finite/);
     assert.throws(() => applyCommand(a, { type: 'nothing' }), /no such edit/);
     assert.throws(() => applyCommand(a, { type: 'add', list: 'water', values: [] }), /no list/);
-    // The underlay is no undo step (it never was), and `step: false` joins the step before.
+    // `step: false` joins the step before.
     const steps = a.undoStack.length;
-    applyCommand(a, {
-        type: 'set',
-        changes: [{ path: ['underlay'], value: { x: 1, y: 1, w: 2, h: 2, angle: 0, opacity: 1, shown: true } }],
-    });
     applyCommand(a, { type: 'set', step: false, changes: [{ path: ['clearance'], value: 3 }] });
     assert.equal(a.undoStack.length, steps);
     applyCommand(a, { type: 'remove', list: 'things', ids: [3] });
@@ -631,6 +627,9 @@ test('every command type is covered here', () => {
             'removeMany',
             'moveMany',
             'group',
+            'layer',
+            'picture',
+            'layerImport',
             'revert',
             'undo',
             'redo',

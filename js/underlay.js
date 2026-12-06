@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The underlay: a picture laid flat over the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
-// moved by dragging, scaled by two points a known distance apart, turned. Where it lies is the area's (area.underlay, saved
-// with it); the picture itself the engine keeps beside the area (/api/underlay), so it is there on another computer too.
+// The underlay: pictures laid flat over the ground to trace over (a virtual tabletop battlemat, a map from a book), see-through,
+// each moved by dragging, scaled by two points a known distance apart, turned, shown or hidden, put over or under another.
+// Where each lies is the area's (area.underlays, pictures.js, saved with it); the pictures themselves the engine keeps beside
+// the area (/api/underlay?picture=<id>), so they are there on another computer too. The panel works on the chosen one.
 
 import { api, failure } from './api.js';
 import { CAVE_ROCK, VOID_BELOW } from './area.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
 import { edit, editLive } from './edits.js';
+import { MAIN, PICTURES_MAX, newPictureId, prunable } from './pictures.js';
+import { itemShown, itemFree } from './layers.js';
 
 /** What app.js gives this file (initUnderlay): `area()`, `readOnly()`, `view` and `saveSoon()`. */
 let ctx = null;
@@ -19,8 +22,10 @@ const MAX_BYTES = 16 << 20;
 // A foot, in metres: distances may be given in feet, as battlemats are (5 ft a square).
 const FOOT = 0.3048;
 
-/** The picture shown: the area it belongs to (by name), its image (null: none loaded) and whether loading it failed. */
-let shown = { name: null, image: null, failed: false };
+/** The pictures loaded: the area they belong to (by name), and by id each one's image (null: loading) or `failed`. */
+let shown = { name: null, images: new Map() };
+/** The picture the panel works on, by id (null: the area's first). This editor's own. */
+let chosen = null;
 /** What a press on the ground does while the panel says so: null (the tools have it), 'move' or 'measure'. */
 let mode = null;
 /** The first point of a measure (area metres), or null; and a drag under way: the pointer's start and the picture's. */
@@ -77,10 +82,20 @@ export function underlayHeight(a) {
     return a.enclosed() ? a.roof - CAVE_ROCK : 0;
 }
 
-/** Gives the area underlay `u` (null: none), as an edit (commands.js; undo leaves the underlay as it is, as it always has). With
- *  `live` (editLive's, or null), as part of a drag's edit: returns the edit, to give it to the next. */
-function setUnderlay(u, live) {
-    const cmd = { type: 'set', changes: [{ path: ['underlay'], value: u }] };
+/** The URL of picture `id` of area `name` on the engine (picture main: the one file an area had before there could be several). */
+const pictureUrl = (name, id) => `/api/underlay?name=${encodeURIComponent(name)}${id === MAIN ? '' : `&picture=${id}`}`;
+
+/** The picture the panel works on: the chosen one while it is there, else the topmost. */
+function current() {
+    const list = ctx.area()?.underlays ?? [];
+    return list.find(u => u.id === chosen) ?? list.at(-1) ?? null;
+}
+
+/** Gives the chosen picture value `v` (its fields to change), as an edit (commands.js `picture`). With `live` (editLive's, or null),
+ *  as part of a drag's edit: returns the edit, to give it to the next. */
+function setPicture(v, live, id = current()?.id) {
+    if (!id) return live;
+    const cmd = { type: 'picture', action: 'put', id, value: v };
     if (live === undefined) return edit(ctx.area(), cmd);
     if (live?.open) {
         live.update(cmd);
@@ -89,23 +104,74 @@ function setUnderlay(u, live) {
     return editLive(ctx.area(), cmd);
 }
 
-/** Shows the area's underlay as it lies now (after a change to area.underlay). */
+/** Shows the area's pictures as they lie now (after any change to area.underlays or its layers). */
 function place() {
-    const u = ctx.area()?.underlay;
-    ctx.view.setUnderlayPlace(shown.image && shown.name === ctx.area()?.name ? u : null);
+    const a = ctx.area();
+    const list = shown.name === a?.name ? (a?.underlays ?? []) : [];
+    ctx.view.setPictures(
+        list.map(u => ({
+            id: u.id,
+            u: u.shown && itemShown(a, `picture:${u.id}`) ? u : null,
+            image: shown.images.get(u.id)?.image ?? null,
+        })),
+    );
     refreshPanel();
 }
 
-/** The panel's fields from the area's underlay. */
+/** After any edit (app.js refreshAll): the pictures as they lie, and any new one loaded. */
+export function refreshPictures() {
+    if (!ctx) return;
+    place();
+    loadMissing();
+}
+
+/** The panel's fields from the chosen picture. */
 function refreshPanel() {
     const a = ctx.area(),
-        u = a?.underlay,
+        list = a?.underlays ?? [],
+        u = current(),
+        free = !!u && itemFree(a, `picture:${u.id}`),
         locked = !a || ctx.readOnly();
     $('underlayControls').hidden = !u;
     $('underlayRemove').hidden = !u;
     $('underlayPick').textContent = u ? 'Another picture…' : 'Choose picture…';
-    for (const id of ['underlayPick', 'underlayRemove', 'underlayMove', 'underlayMeasure', 'underlayFit', 'underlayWidth', 'underlayAngle'])
-        $(id).disabled = locked;
+    $('underlayAdd').hidden = !u;
+    $('underlayAdd').disabled = locked || list.length >= PICTURES_MAX;
+    const sel = $('underlayList');
+    sel.replaceChildren(
+        ...[...list]
+            .reverse()
+            .map((p, k) =>
+                Object.assign(document.createElement('option'), { value: p.id, textContent: p.name ?? `Picture ${list.length - k}` }),
+            ),
+    );
+    sel.value = u?.id ?? '';
+    $('underlayListRow').hidden = list.length < 2;
+    const k = u ? list.indexOf(u) : -1;
+    $('underlayUp').disabled = locked || !free || k < 0 || k === list.length - 1;
+    $('underlayDown').disabled = locked || !free || k <= 0;
+    for (const id of [
+        'underlayPick',
+        'underlayRemove',
+        'underlayMove',
+        'underlayMeasure',
+        'underlayFit',
+        'underlayWidth',
+        'underlayAngle',
+        'underlayShown',
+        'underlayOpacity',
+    ])
+        $(id).disabled = locked || (id !== 'underlayPick' && !!u && !free);
+    const layerSel = $('underlayLayer'),
+        holder = u ? a.layers.find(l => l.items.includes(`picture:${u.id}`)) : null;
+    layerSel.replaceChildren(
+        Object.assign(document.createElement('option'), { value: '', textContent: 'No layer' }),
+        ...(a?.layers ?? []).map(l =>
+            Object.assign(document.createElement('option'), { value: l.id, textContent: l.name, disabled: !!l.locked }),
+        ),
+    );
+    layerSel.value = holder?.id ?? '';
+    layerSel.disabled = locked || !u || !!holder?.locked;
     $('underlayMove').classList.toggle('active', mode === 'move');
     $('underlayMeasure').classList.toggle('active', mode === 'measure');
     if (!u) return;
@@ -114,47 +180,67 @@ function refreshPanel() {
     $('underlayOpacityOut').textContent = `${Math.round(u.opacity * 100)}% solid`;
     if (document.activeElement !== $('underlayWidth')) $('underlayWidth').value = +u.w.toFixed(1);
     if (document.activeElement !== $('underlayAngle')) $('underlayAngle').value = Math.round((u.angle * 180) / Math.PI);
-    $('underlayNote').textContent = shown.failed
+    const hiddenBy = itemShown(a, `picture:${u.id}`) ? null : 'its layer is hidden';
+    $('underlayNote').textContent = shown.images.get(u.id)?.failed
         ? 'The picture could not be loaded from the engine: choose it again.'
-        : `${u.w.toFixed(1)} × ${u.h.toFixed(1)} m.`;
+        : !free
+          ? `Its layer is ${hiddenBy ? 'hidden' : 'locked'} (Draw > Layers).`
+          : `${u.w.toFixed(1)} × ${u.h.toFixed(1)} m.`;
 }
 
-/** Loads image `blob` and shows it as the area's picture. */
-async function showPicture(name, blob) {
+/** Image `blob`, decoded. */
+async function decode(blob) {
     const url = URL.createObjectURL(blob);
     try {
         const img = new Image();
         img.src = url;
         await img.decode();
-        shown = { name, image: img, failed: false };
-        ctx.view.setUnderlayPicture(img);
         return img;
     } finally {
         URL.revokeObjectURL(url);
     }
 }
 
-/** After another area opens (app.js setArea): its picture, if it has one, from the engine. */
+/** Loads from the engine each picture of the area not loaded yet. */
+async function loadMissing() {
+    const a = ctx.area();
+    if (!a) return;
+    const name = a.name;
+    for (const u of a.underlays) {
+        if (shown.name !== name || shown.images.has(u.id)) continue;
+        shown.images.set(u.id, { image: null });
+        try {
+            const res = await api(pictureUrl(name, u.id));
+            if (!res.ok) throw new Error(res.statusText);
+            const image = await decode(await res.blob());
+            if (shown.name === name) shown.images.set(u.id, { image });
+        } catch {
+            // None shown: the panel says so.
+            if (shown.name === name) shown.images.set(u.id, { image: null, failed: true });
+        }
+        if (ctx.area()?.name === name) place();
+    }
+}
+
+/** Picture `id`'s bytes from the engine (a layer file carries them), or null. */
+export async function pictureBytes(id) {
+    const a = ctx?.area();
+    if (!a) return null;
+    const res = await api(pictureUrl(a.name, id));
+    return res.ok ? res.blob() : null;
+}
+
+/** After another area opens (app.js setArea): its pictures, from the engine. */
 export async function underlayAreaChanged() {
     if (!ctx) return;
     setMode(null);
     const a = ctx.area();
     if (shown.name !== a?.name) {
-        shown = { name: a?.name ?? null, image: null, failed: false };
-        ctx.view.setUnderlayPicture(null);
+        shown = { name: a?.name ?? null, images: new Map() };
+        chosen = null;
     }
     place();
-    if (!a?.underlay || shown.image) return;
-    const name = a.name;
-    try {
-        const res = await api(`/api/underlay?name=${encodeURIComponent(name)}`);
-        if (!res.ok) throw new Error(res.statusText);
-        if (ctx.area()?.name === name) await showPicture(name, await res.blob());
-    } catch {
-        // None shown: the panel says so.
-        if (shown.name === name) shown.failed = true;
-    }
-    if (ctx.area()?.name === name) place();
+    await loadMissing();
 }
 
 /** Turns the panel's ground mode on or off ('move', 'measure' or null). */
@@ -175,42 +261,72 @@ export function underlayEscape() {
     return true;
 }
 
-/** The U key: shows or hides the area's underlay. */
+/** The U key: shows or hides the chosen picture. */
 export function toggleUnderlay() {
-    const u = ctx.area()?.underlay;
-    if (!u) return;
-    setUnderlay({ ...u, shown: !u.shown });
+    const u = current();
+    if (!u || ctx.readOnly() || !itemFree(ctx.area(), `picture:${u.id}`)) return;
+    setPicture({ shown: !u.shown });
     place();
-    if (!ctx.readOnly()) ctx.saveSoon();
+    ctx.saveSoon();
 }
 
-/** Keeps `file` as the area's picture: sent to the engine, then shown (where it lay before, its height to the new shape). */
-async function pick(file) {
+/** The engine's pictures of the area nothing in it can bring back (pictures.js prunable), removed before another is added. Not
+ *  in a live session: another editor's picture may be on the engine before its edit reaches this one, and their undo may need
+ *  theirs; there the files stay until the area is replaced or deleted, and the engine clears old unnamed ones when full. */
+async function prune(a, keep) {
+    if (ctx.live?.()) return;
+    let pictures = [];
+    try {
+        const res = await api(`/api/underlay?name=${encodeURIComponent(a.name)}&list=1`);
+        if (!res.ok) return;
+        ({ pictures = [] } = await res.json());
+    } catch {
+        // (an engine from before several pictures: nothing to prune)
+        return;
+    }
+    for (const id of prunable(a, pictures)) if (id !== keep) await api(pictureUrl(a.name, id), { method: 'DELETE' });
+}
+
+/** Clears the engine's pictures of the open area that nothing can bring back (prune), before a layer file's are sent. */
+export async function prunePictures() {
+    const a = ctx?.area();
+    if (a && !ctx.readOnly()) await prune(a, null);
+}
+
+/** Keeps `file` as a picture of the area: the chosen one's bytes, or (`add`) a new one's. Sent to the engine, then shown (where
+ *  the chosen lay before, its height to the new shape; a new one over the whole area). */
+async function pick(file, add) {
     const a = ctx.area();
     if (!a || ctx.readOnly()) return;
     if (file.size > MAX_BYTES) {
         say(`${file.name} is over ${MAX_BYTES >> 20} MB: make it smaller first (a battlemat needs about 100 pixels a square).`);
         return;
     }
+    const old = add ? null : current();
+    if (add && a.underlays.length >= PICTURES_MAX) {
+        say(`An area keeps at most ${PICTURES_MAX} pictures.`);
+        return;
+    }
     let img;
     try {
-        img = await showPicture(a.name, file);
+        img = await decode(file);
     } catch {
         say(`${file.name} isn't a picture this browser can show (PNG, JPEG, WebP, GIF or BMP).`);
-        place();
         return;
     }
-    const res = await api(`/api/underlay?name=${encodeURIComponent(a.name)}`, { method: 'PUT', body: file });
+    // (the first picture is main: the file an area had before there could be several)
+    const id = old?.id ?? (a.underlays.some(u => u.id === MAIN) ? newPictureId() : MAIN);
+    if (!old) await prune(a, id);
+    const res = await api(pictureUrl(a.name, id), { method: 'PUT', body: file });
     if (!res.ok) {
         say(`The picture wasn't kept: ${await failure(res)}`);
-        shown = { name: a.name, image: null, failed: false };
-        ctx.view.setUnderlayPicture(null);
-        if (a.underlay) underlayAreaChanged();
-        else place();
         return;
     }
+    shown.images.set(id, { image: img });
     const aspect = img.naturalWidth / img.naturalHeight;
-    setUnderlay(a.underlay ? { ...a.underlay, h: a.underlay.w / aspect, shown: true } : fitToArea(a, aspect));
+    const name = a.underlays.length || add ? { name: file.name.slice(0, 120) } : {};
+    setPicture(old ? { h: old.w / aspect, shown: true, ...name } : { ...fitToArea(a, aspect), ...name }, undefined, id);
+    chosen = id;
     place();
     ctx.saveSoon();
     say(`Underlay: ${file.name}. Move it, scale it by two points a known distance apart, or set its width.`);
@@ -219,13 +335,13 @@ async function pick(file) {
 /** The press of a move or measure at the canvas: taken before the tools see it. */
 function down(e) {
     if (!mode || e.button !== 0 || e.target !== ctx.view.renderer.domElement) return;
-    const a = ctx.area(),
+    const u = current(),
         p = ctx.view.pick(e.clientX, e.clientY);
     e.stopImmediatePropagation();
     e.preventDefault();
-    if (!a?.underlay || !p) return;
+    if (!u || !p) return;
     if (mode === 'move') {
-        drag = { from: { x: p.x, y: p.y }, start: { x: a.underlay.x, y: a.underlay.y } };
+        drag = { id: u.id, from: { x: p.x, y: p.y }, start: { x: u.x, y: u.y } };
         e.target.setPointerCapture?.(e.pointerId);
         return;
     }
@@ -254,13 +370,15 @@ async function measure(from, to) {
         input: { label: 'Distance', value: '', placeholder: 'e.g. 1.5 or 5 ft' },
         submit: v => (parseDistance(v) > 0 ? undefined : 'A distance: a number of metres, or of feet with "ft".'),
     });
-    const a = ctx.area();
-    if (text === null || !a?.underlay) return;
-    const k = parseDistance(text) / now;
-    setUnderlay(scaleAbout(a.underlay, from, k));
+    const u = current();
+    if (text === null || !u) return;
+    const k = parseDistance(text) / now,
+        s = scaleAbout(u, from, k);
+    setPicture({ x: s.x, y: s.y, w: s.w, h: s.h });
     place();
     ctx.saveSoon();
-    say(`Scaled by ${k.toFixed(3)}: the picture is ${a.underlay.w.toFixed(1)} × ${a.underlay.h.toFixed(1)} m.`);
+    const after = current();
+    say(`Scaled by ${k.toFixed(3)}: the picture is ${after.w.toFixed(1)} × ${after.h.toFixed(1)} m.`);
 }
 
 /** Wires the Underlay panel. `c`: { area(), readOnly(), view, saveSoon() } from app.js. */
@@ -272,14 +390,15 @@ export function initUnderlay(c) {
     document.addEventListener(
         'pointermove',
         e => {
-            const a = ctx.area();
-            if (!drag || !a?.underlay) return;
+            const u = ctx.area()?.underlays.find(x => x.id === drag?.id);
+            if (!drag || !u) return;
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (!p) return;
             e.stopImmediatePropagation();
-            drag.live = setUnderlay(
-                { ...a.underlay, x: drag.start.x + p.x - drag.from.x, y: drag.start.y + p.y - drag.from.y },
+            drag.live = setPicture(
+                { x: drag.start.x + p.x - drag.from.x, y: drag.start.y + p.y - drag.from.y },
                 drag.live ?? null,
+                drag.id,
             );
             place();
         },
@@ -299,37 +418,65 @@ export function initUnderlay(c) {
     canvas.addEventListener('contextmenu', e => {
         if (mode) e.preventDefault();
     });
-    $('underlayPick').onclick = () => $('underlayFile').click();
+    let adding = false;
+    $('underlayPick').onclick = () => {
+        adding = !current();
+        $('underlayFile').click();
+    };
+    $('underlayAdd').onclick = () => {
+        adding = true;
+        $('underlayFile').click();
+    };
     $('underlayFile').onchange = () => {
         const f = $('underlayFile').files[0];
         $('underlayFile').value = '';
-        if (f) pick(f);
+        if (f) pick(f, adding);
     };
-    $('underlayRemove').onclick = async () => {
-        const a = ctx.area();
-        if (!a?.underlay || ctx.readOnly()) return;
-        const res = await api(`/api/underlay?name=${encodeURIComponent(a.name)}`, { method: 'DELETE' });
-        if (!res.ok) {
-            say(`The picture wasn't removed: ${await failure(res)}`);
-            return;
-        }
-        setUnderlay(null);
-        shown = { name: a.name, image: null, failed: false };
-        ctx.view.setUnderlayPicture(null);
+    $('underlayList').onchange = () => {
+        chosen = $('underlayList').value || null;
+        setMode(null);
+        place();
+    };
+    // (the list shows the top first: Up puts the picture over the one above it)
+    const reorder = up => {
+        const list = ctx.area()?.underlays ?? [],
+            u = current(),
+            k = list.indexOf(u);
+        if (!u || ctx.readOnly()) return;
+        const before = up ? (list[k + 2]?.id ?? null) : list[k - 1]?.id;
+        if (before === undefined) return;
+        edit(ctx.area(), { type: 'picture', action: 'move', id: u.id, before });
+        place();
+        ctx.saveSoon();
+    };
+    $('underlayUp').onclick = () => reorder(true);
+    $('underlayDown').onclick = () => reorder(false);
+    $('underlayRemove').onclick = () => {
+        const u = current();
+        if (!u || ctx.readOnly()) return;
+        // (its bytes stay on the engine until another picture is added, so Ctrl+Z brings it back)
+        edit(ctx.area(), { type: 'picture', action: 'remove', id: u.id });
+        chosen = null;
         setMode(null);
         place();
         ctx.saveSoon();
     };
+    $('underlayLayer').onchange = () => {
+        const u = current();
+        if (!u || ctx.readOnly()) return;
+        edit(ctx.area(), { type: 'layer', action: 'put', id: $('underlayLayer').value || null, items: [`picture:${u.id}`] });
+        place();
+        ctx.saveSoon();
+    };
     $('underlayShown').onchange = () => {
-        const u = ctx.area()?.underlay;
+        const u = current();
         if (u && u.shown !== $('underlayShown').checked) toggleUnderlay();
     };
     // (one edit for a drag of the slider)
     let fading = null;
     $('underlayOpacity').oninput = () => {
-        const u = ctx.area()?.underlay;
-        if (!u) return;
-        fading = setUnderlay({ ...u, opacity: Number($('underlayOpacity').value) }, fading);
+        if (!current()) return;
+        fading = setPicture({ opacity: Number($('underlayOpacity').value) }, fading);
         place();
     };
     $('underlayOpacity').onchange = () => {
@@ -346,25 +493,27 @@ export function initUnderlay(c) {
         if (mode) say('Click a point of the picture, then a second one a distance you know from it (the corners of a square).');
     };
     $('underlayFit').onclick = () => {
-        const a = ctx.area();
-        if (!a?.underlay) return;
-        setUnderlay({ ...fitToArea(a, a.underlay.w / a.underlay.h), opacity: a.underlay.opacity, shown: a.underlay.shown });
+        const a = ctx.area(),
+            u = current();
+        if (!u) return;
+        const { opacity: _o, shown: _s, ...fit } = fitToArea(a, u.w / u.h);
+        setPicture(fit);
         place();
         ctx.saveSoon();
     };
     $('underlayWidth').onchange = () => {
-        const a = ctx.area(),
+        const u = current(),
             w = Number($('underlayWidth').value);
-        if (!a?.underlay || !(w > 0)) return;
-        setUnderlay(scaleAbout(a.underlay, a.underlay, w / a.underlay.w));
+        if (!u || !(w > 0)) return;
+        const s = scaleAbout(u, u, w / u.w);
+        setPicture({ w: s.w, h: s.h });
         place();
         ctx.saveSoon();
     };
     $('underlayAngle').onchange = () => {
-        const a = ctx.area(),
-            deg = Number($('underlayAngle').value);
-        if (!a?.underlay || !Number.isFinite(deg)) return;
-        setUnderlay({ ...a.underlay, angle: (deg * Math.PI) / 180 });
+        const deg = Number($('underlayAngle').value);
+        if (!current() || !Number.isFinite(deg)) return;
+        setPicture({ angle: (deg * Math.PI) / 180 });
         place();
         ctx.saveSoon();
     };

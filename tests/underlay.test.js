@@ -38,13 +38,22 @@ test('a picture first lies over the whole area, as large as fits, its shape kept
     assert.deepEqual([tall.w, tall.h], [40, 80]);
 });
 
-test('where the underlay lies is kept with the area', () => {
+test('where the underlay lies is kept with the area: one picture as before, several as underlays', () => {
     const a = Area.create('aa', 4, 'flat', 0);
-    assert.equal(a.underlay, null);
-    a.underlay = { x: 1, y: 2, w: 30, h: 20, angle: 0.5, opacity: 0.4, shown: false };
-    const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
-    assert.deepEqual(back.underlay, a.underlay);
-    assert.equal(Area.fromJSON(JSON.parse(JSON.stringify(Area.create('bb', 3, 'flat', 0).toJSON()))).underlay, null);
+    assert.deepEqual(a.underlays, []);
+    assert.equal(a.toJSON().underlay, null);
+    const old = { x: 1, y: 2, w: 30, h: 20, angle: 0.5, opacity: 0.4, shown: false };
+    // (an area saved with one underlay opens with it as picture main, and saves it as it was)
+    const opened = Area.fromJSON({ ...JSON.parse(JSON.stringify(a.toJSON())), underlay: old });
+    assert.deepEqual(opened.underlays, [{ id: 'main', order: 0, ...old }]);
+    const saved = JSON.parse(JSON.stringify(opened.toJSON()));
+    assert.deepEqual(saved.underlay, old);
+    assert.equal(saved.underlays, undefined);
+    opened.underlays.push({ id: 'p1', order: 1, x: 5, y: 5, w: 10, h: 10, angle: 0, opacity: 1, shown: true, name: 'map.png' });
+    const two = JSON.parse(JSON.stringify(opened.toJSON()));
+    assert.equal(two.underlay, undefined);
+    assert.deepEqual(Area.fromJSON(two).underlays, opened.underlays);
+    assert.deepEqual(Area.fromJSON(JSON.parse(JSON.stringify(Area.create('bb', 3, 'flat', 0).toJSON()))).underlays, []);
 });
 
 test('each spot of the picture lies where the old in-shader mapping put it, turned and scaled', () => {

@@ -95,6 +95,16 @@ area opened again with its group; Ungroup from the list and Ctrl+Z. Then, shared
 the group, the host deletes a member, the guest ungroups it, and both pages hold the same area after each step.
 
 ```sh
+node tests/browser/layers.js                  # layers-*.png in tests/browser/out/
+```
+
+`layers.js` works design layers: three cliffs, the first opened in Draw and put in a new layer; hidden, its line isn't drawn
+and a click there opens nothing, and Ctrl+Z shows it again; locked, nothing in it opens. Two underlay pictures, the second put in
+the layer; the layer saved to a layer file (the browser's download) and imported into another area as one Ctrl+Z, its curve a
+new number there. Then, shared live with a second browser: the guest hides the layer, the host locks it and makes another, and
+the guest's Ctrl+Z shows it again but keeps the host's lock and layer, both pages the same after each step.
+
+```sh
 node tests/browser/live-select.js             # live-select-*.png in tests/browser/out/
 ```
 

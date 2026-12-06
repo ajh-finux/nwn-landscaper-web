@@ -9,6 +9,7 @@
 // `members` is a plain set of identities. His saved groups (groups.js) hook in at expand() (a hit on a member takes its whole
 // group) and pivot() (a group turns round its first member), and are made, renamed and let go from the panel's Groups.
 
+import { itemFree } from './layers.js';
 import { $, el, say } from './dom.js';
 import { keymap } from './keys.js';
 import { SPACING } from './area.js';
@@ -335,14 +336,17 @@ export function initSelectTool(ctx) {
     function lineEntries() {
         const a = ctx.area();
         if (!a) return [];
-        const out = a.curves.map((c, k) => ({
-            kind: 'curve',
-            id: c.id,
-            label: `${curveNoun(c)[0].toUpperCase()}${curveNoun(c).slice(1)} ${c.id}`,
-            lines: [linePath(c.anchors, !!c.closed)],
-            points: c.anchors.map(p => ({ x: p.x, y: p.y })),
-            order: k,
-        }));
+        // (a hidden or locked layer's curves can't be picked: layers.js)
+        const out = a.curves
+            .filter(c => itemFree(a, `curve:${c.id}`))
+            .map((c, k) => ({
+                kind: 'curve',
+                id: c.id,
+                label: `${curveNoun(c)[0].toUpperCase()}${curveNoun(c).slice(1)} ${c.id}`,
+                lines: [linePath(c.anchors, !!c.closed)],
+                points: c.anchors.map(p => ({ x: p.x, y: p.y })),
+                order: k,
+            }));
         a.water.forEach((b, k) => {
             if (streamWater(a, b)) return; // (a stream's water is its curve's)
             out.push({

@@ -26,7 +26,7 @@ import {
 } from './palette.js';
 import { stillThere } from './packs.js';
 import { cancelShape, shapeKey, shapeOn } from './shapetool.js';
-import { cancelDraw, drawKey, refreshDraw, openCurve } from './drawtool.js';
+import { cancelDraw, drawKey, refreshDraw, openCurve, openCurveId } from './drawtool.js';
 import { initSelectTool } from './selecttool.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
 import { initPacks } from './packsdialog.js';
@@ -62,7 +62,18 @@ import { unlistedOf, unlistedRows } from './unlisted.js';
 import { initHeightmap } from './heightmap.js';
 import { initLegacyPurge } from './legacy-purge-ui.js';
 import { purgeRefusal } from './legacy-purge.js';
-import { initUnderlay, underlayAreaChanged, underlayEscape, toggleUnderlay, showUnderlay, hideUnderlay } from './underlay.js';
+import {
+    initUnderlay,
+    underlayAreaChanged,
+    underlayEscape,
+    toggleUnderlay,
+    showUnderlay,
+    hideUnderlay,
+    refreshPictures,
+    pictureBytes,
+    prunePictures,
+} from './underlay.js';
+import { initLayers, refreshLayers } from './layerpanel.js';
 import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables, models, footing } from './place.js';
 import { initScatter, showScatterables } from './scatter.js';
 import { initAmbienceTool, setAmbienceOpen, showAmbienceTool, loadParticles } from './ambiencetool.js';
@@ -671,7 +682,17 @@ initScatter({ ...editor, busy: currentStroke });
 initAmbienceTool({ ...editor, models: () => models, library, saveSoon: () => saveSoon(), say });
 
 initSky({ ...editor, saveSoon });
-initUnderlay({ ...editor, saveSoon });
+initUnderlay({ ...editor, saveSoon, live: () => !!share?.has(area) });
+initLayers({
+    area: () => area,
+    readOnly: locked,
+    apply: cmd => applyAll(cmd),
+    openCurve: openCurveId,
+    hasTexture: id => library.byId.has(id) || !!area?.palette.includes(id),
+    pictureBytes,
+    prunePictures,
+    madeBy: 'NWN Landscaper',
+});
 initMenus();
 
 $('btnSky').onclick = () => {
@@ -968,6 +989,8 @@ function refreshAll() {
     if (tool === 'light' && !skyOpen) showLightTool();
     refreshSky();
     refreshDraw();
+    refreshPictures();
+    refreshLayers();
     showMissing();
     saveSoon();
 }

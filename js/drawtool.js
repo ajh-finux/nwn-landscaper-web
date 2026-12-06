@@ -14,7 +14,9 @@
 // own width, and a stream's its own depth and banks, up to the next point that starts one.
 
 import { $, say } from './dom.js';
-import { edit } from './edits.js';
+import { edit as editArea } from './edits.js';
+import { withLayer, pickableCurves, refreshLayers } from './layerpanel.js';
+import { itemShown, itemFree } from './layers.js';
 import { saveSoon } from './save.js';
 import { showWater } from './water.js';
 import {
@@ -62,6 +64,11 @@ const closed = () => sided() && $('drawClosed').checked;
 let drag = null;
 let hover = null;
 
+/** An edit; a new curve goes in the layer chosen in Layers (layerpanel.js). */
+const edit = (a, cmd) => editArea(a, cmd.type === 'curve' && cmd.id === undefined ? withLayer(cmd) : cmd);
+/** The saved curve open, by id (null: none or a new one): the Layers panel puts it in a layer. */
+export const openCurveId = () => draft?.id ?? null;
+
 const metres = v => Math.round(v * 1000) / 1000;
 const spot = p => ({ x: metres(p.x), y: metres(p.y) });
 /** The road's or stream's width the panel sets, metres. */
@@ -89,13 +96,16 @@ export function refreshDraw() {
     const a = ctx.area();
     if (draft && draft.area !== a) draft = null;
     // (undo may take away the road being reshaped)
-    if (draft?.id != null && !a.curves.some(c => c.id === draft.id)) draft = null;
+    if (draft?.id != null && (!a.curves.some(c => c.id === draft.id) || !itemFree(a, `curve:${draft.id}`))) draft = null;
     if (ctx.tool() !== 'draw' || !a) {
         ctx.view.setDrawOverlay(null);
         $('palette').classList.remove('draw-stream');
         return;
     }
-    const saved = a.curves.filter(c => c.id !== draft?.id).map(c => onTop(a, c, linePath(c.anchors, !!c.closed)));
+    // (a hidden layer's curves aren't drawn: layers.js)
+    const saved = a.curves
+        .filter(c => c.id !== draft?.id && itemShown(a, `curve:${c.id}`))
+        .map(c => onTop(a, c, linePath(c.anchors, !!c.closed)));
     let d = null;
     if (draft?.anchors.length) {
         const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
@@ -113,6 +123,7 @@ export function refreshDraw() {
     }
     ctx.view.setDrawOverlay({ saved, draft: d });
     showButtons();
+    refreshLayers();
 }
 
 /** Path `path` of curve `c` as the view draws it: a cliff's at the highest ground round each point (its line runs along its
@@ -422,7 +433,8 @@ let opening = null;
 /** Opens saved curve `id` as a click on it does (the Select tool's Open). False when the area has none of that id. */
 export function openCurve(id) {
     const c = ctx.area()?.curves.find(x => x.id === id);
-    if (!c) return false;
+    // (one in a hidden or locked layer can't be picked)
+    if (!c || !itemFree(ctx.area(), `curve:${c.id}`)) return false;
     draft = null;
     opening = c;
     try {
@@ -436,7 +448,7 @@ export function openCurve(id) {
 function screenCurveAt(a, e) {
     let best = null,
         near = GRAB_PX;
-    for (const c of a.curves)
+    for (const c of pickableCurves(a))
         for (const q of linePath(c.anchors, !!c.closed)) {
             const s = ctx.view.screenAt(q.x, q.y),
                 d = s ? Math.hypot(s.x - e.clientX, s.y - e.clientY) : Infinity;
@@ -451,7 +463,7 @@ function screenCurveAt(a, e) {
 function groundCurveAt(a, p) {
     let best = null,
         near = Infinity;
-    for (const c of a.curves) {
+    for (const c of pickableCurves(a)) {
         // (a cliff or forest edge by its line: its strip may lie wide to one side)
         const reach = c.featureKind === 'road' || c.featureKind === 'stream' ? widest(c) / 2 + 1 : 1.5;
         for (const q of linePath(c.anchors, !!c.closed)) {

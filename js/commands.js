@@ -46,20 +46,22 @@ import { pointsOnBase, firmUnder, groundOf, followGround, standing, followFrom }
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
+import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId } from './layers.js';
+import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
 const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
 /** The brushes that move the ground, so the water floods again when they end. */
 const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chasm']);
-/** What a `set` may change: the fields undo brings back, and the underlay (which undo leaves alone, as before). */
-const SETTABLE = new Set([...UNDO_FIELDS, 'underlay']);
+/** What a `set` may change: the fields undo brings back. */
+const SETTABLE = new Set(UNDO_FIELDS);
 /** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
 const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'heights']);
 /** The commands that leave the roads' ground to the roads (roads.js watchCurves): theirs, and those that put a state back. */
-const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'undo', 'redo', 'revert', 'set', 'legacyPurge']);
+const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'layerImport', 'undo', 'redo', 'revert', 'set', 'legacyPurge']);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
-const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'undo', 'redo']);
+const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'layerImport', 'undo', 'redo']);
 /** The lists `add` and `remove` work on, with the counter that gives their ids. */
 const LISTS = { objects: 'nextObjectId', things: 'nextThingId' };
 
@@ -138,6 +140,9 @@ export function endCommand(area, run) {
     if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area);
     // (a member taken out by this edit, or by someone else's before it, leaves its group: groups.js)
     if (tidyGroups(area)) out.groups = true;
+    // (a curve or picture taken away leaves its layer: layers.js)
+    if (tidyPictures(area)) out.pictures = true;
+    if (tidyLayers(area)) out.layers = true;
     area.asSaved();
     if (run.before) area.beginStroke(run.before);
     return out;
@@ -460,6 +465,7 @@ const HANDLERS = {
     curve: {
         check(area, cmd, state) {
             if (!CURVE_KINDS.includes(cmd.featureKind)) throw new Error(`no such curve: ${cmd.featureKind}`);
+            if (cmd.layer !== undefined && !isLayerId(cmd.layer)) throw new Error("a curve's layer is a layer's id");
             let old = null;
             if (cmd.id !== undefined) {
                 old = area.curves.find(c => c.id === cmd.id);
@@ -520,13 +526,10 @@ const HANDLERS = {
             Object.assign(state, { old, id, plan: planStack(area, area.curves, after, id) });
         },
         apply(area, cmd, state) {
-            if (!state.old) area.nextCurveId++;
-            if (cmd.featureKind === 'forest-edge') return { ...drawForest(area, cmd, state.anchors, state.old, state.id), curve: state.id };
-            if (state.fall) {
-                area.curves = state.old ? area.curves.map(c => (c === state.old ? state.fall : c)) : [...area.curves, state.fall];
-                return { curve: state.id, fall: true };
-            }
-            return stacked(area, state, state.id);
+            const out = drawCurve(area, cmd, state);
+            // (a new curve drawn while a layer is chosen goes in it: layers.js; none when it is locked or gone)
+            if (!state.old && isLayerId(cmd.layer)) applyLayerCommand(area, { action: 'put', id: cmd.layer, items: [`curve:${state.id}`] });
+            return out;
         },
     },
     /** `{ id }`: curve `id` taken away, what it still owns (paint and heights) put back (a stream's water gone too), and the
@@ -796,6 +799,64 @@ const HANDLERS = {
         check: (_area, cmd) => checkGroupCommand(cmd),
         apply: (area, cmd) => ({ ...applyGroupCommand(area, cmd), groups: true }),
     },
+    /** A design layer made, renamed, removed (its items stay, in no layer), shown or hidden, locked or not, moved in the order,
+     *  or items put into one (layers.js applyLayerCommand: what it does when the area changed meanwhile). */
+    layer: {
+        check: (_area, cmd) => checkLayerCommand(cmd),
+        apply: (area, cmd) => ({ ...applyLayerCommand(area, cmd), layers: true }),
+    },
+    /** `{ action: 'put', id, value }`, `{ action: 'remove', id }` or `{ action: 'move', id, before }`: an underlay picture placed,
+     *  changed, taken away (its bytes stay on the engine until another is added, so undo brings it back) or put under another
+     *  (pictures.js applyPictureCommand). */
+    picture: {
+        check: (_area, cmd) => checkPictureCommand(cmd),
+        apply: (area, cmd) => ({ ...applyPictureCommand(area, cmd), pictures: true }),
+        update: (area, cmd) => ({ ...applyPictureCommand(area, cmd), pictures: true }),
+    },
+    /** `{ id, name, hidden?, locked?, curves: [curve commands], pictures: [{ id, value }] }`: a layer file read in (layers.js
+     *  planLayerImport) as one edit: each curve drawn as a `curve` command draws it, here, with an id of this area's; each picture
+     *  placed (its bytes sent to the engine first); then a new layer holding them. A curve that no longer fits is left out. */
+    layerImport: {
+        check(_area, cmd) {
+            checkLayerCommand({ action: 'create', id: cmd.id, name: cmd.name });
+            if (!Array.isArray(cmd.curves) || !Array.isArray(cmd.pictures)) throw new Error('an import has curves and pictures');
+            for (const c of cmd.curves)
+                if (!CURVE_KINDS.includes(c?.featureKind) || c.id !== undefined) throw new Error('an imported curve is a new one');
+            for (const p of cmd.pictures) checkPictureCommand({ action: 'put', ...p });
+        },
+        apply(area, cmd) {
+            const items = [];
+            let rect = null,
+                wet = null;
+            for (const c of cmd.curves) {
+                const state = {};
+                try {
+                    HANDLERS.curve.check(area, c, state);
+                } catch {
+                    continue;
+                }
+                const out = HANDLERS.curve.apply(area, c, state) ?? {};
+                rect = union(union(rect, out.rect ?? null), out.heights ?? null);
+                wet = union(wet, out.wet ?? null);
+                items.push(`curve:${state.id}`);
+            }
+            for (const p of cmd.pictures) if (applyPictureCommand(area, { action: 'put', ...p }).picture) items.push(`picture:${p.id}`);
+            const { layer } = applyLayerCommand(area, { action: 'create', id: cmd.id, name: cmd.name, items });
+            if (layer && (cmd.hidden || cmd.locked)) {
+                if (cmd.hidden) applyLayerCommand(area, { action: 'show', id: layer.id, hidden: true });
+                if (cmd.locked) applyLayerCommand(area, { action: 'lock', id: layer.id, locked: true });
+            }
+            return {
+                layer: area.layers.find(l => l.id === layer?.id) ?? null,
+                imported: items,
+                rect,
+                wet,
+                layers: true,
+                pictures: true,
+                band: true,
+            };
+        },
+    },
     /** A change carried whole (revert.js carryChange), put back where the area still holds what it left: a live session's
      *  undo of one's own change, and (the change flipped) its redo. */
     revert: {
@@ -865,6 +926,17 @@ function reflood(area, always = false) {
  * command returns it: `heights` the rectangle when any height did (the view redraws the shadows there), `wet` the water
  * flooded again, and `objects` those that moved with the ground under them (footing.js followGround).
  */
+/** Curve command `cmd`, checked (its `state`), drawn. */
+function drawCurve(area, cmd, state) {
+    if (!state.old) area.nextCurveId++;
+    if (cmd.featureKind === 'forest-edge') return { ...drawForest(area, cmd, state.anchors, state.old, state.id), curve: state.id };
+    if (state.fall) {
+        area.curves = state.old ? area.curves.map(c => (c === state.old ? state.fall : c)) : [...area.curves, state.fall];
+        return { curve: state.id, fall: true };
+    }
+    return stacked(area, state, state.id);
+}
+
 function stacked(area, { old, plan }, id) {
     // (the objects standing on ground it moves move with it, and a forest's stay its own)
     const under = plan.rect || plan.bandChanged ? groundOf(area) : null,

@@ -10,6 +10,8 @@ import { Area, SPACING, TILE } from './area.js';
 import { generateHeightMap } from './noise.js';
 import { validCurves, curvesOnto } from './roads.js';
 import { tidy as tidyGroups } from './groups.js';
+import { tidy as tidyLayers } from './layers.js';
+import { picturesForSave } from './pictures.js';
 
 /** Tiles a block covers each way, and its samples a side less one (blocks share their edge row, as pieces do). */
 export const BLOCK_TILES = 16;
@@ -65,8 +67,8 @@ const HEADER_FIELDS = [
     'settings',
     'originals',
     'groups',
+    'layers',
     'created',
-    'underlay',
 ];
 
 /** A canvas being edited: an Area over the whole canvas, with the engine's block versions and the blocks changed since the
@@ -199,6 +201,8 @@ export class CanvasArea extends Area {
         if (o.nextCurveId <= 1) delete o.nextCurveId;
         // (no groups: no key, as an area's)
         if (!o.groups.length) delete o.groups;
+        if (!o.layers.length) delete o.layers;
+        Object.assign(o, picturesForSave(this.underlays));
         o.lights = this.lightsForExport();
         const prefix = this.canvas.tagPrefix ? { tagPrefix: this.canvas.tagPrefix } : {};
         return {
@@ -332,6 +336,9 @@ export class CanvasArea extends Area {
         // The saved groups, but an imported object: those stay with the area's piece, which the canvas doesn't show (groups.js).
         c.groups = a.groups.map(g => ({ ...g, members: g.members.filter(m => !m.startsWith('original:')) }));
         tidyGroups(c);
+        // The layers, as the area had them (curves keep their ids); its pictures are the area's, kept under its name, as before.
+        c.layers = structuredClone(a.layers);
+        tidyLayers(c);
         if (a.lights) {
             c.lights = Array.from({ length: tiles * tilesY }, () => [0, 0]);
             for (let ty = 0; ty < a.tilesY; ty++)

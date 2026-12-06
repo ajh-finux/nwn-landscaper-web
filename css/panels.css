@@ -612,3 +612,46 @@ input[type="color"] {
     top: 12px;
     z-index: 1;
 }
+
+/* Draw's layers: two lines each, its show and lock ticks, name and count over its buttons. */
+.layer-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 4px 0;
+}
+.layer-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(4em, 1fr) minmax(0, auto);
+    align-items: center;
+    gap: 2px 6px;
+    padding: 3px 5px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+.layer-row.active {
+    border-color: var(--accent, #d9a441);
+}
+.layer-row.hidden-layer .layer-name {
+    opacity: 0.55;
+}
+.layer-row .layer-name,
+.layer-row .layer-count {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.layer-row label.check {
+    margin: 0;
+    gap: 2px;
+}
+.layer-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 4px;
+}
+.layer-actions button {
+    flex: 1;
+    min-width: 0;
+    padding: 1px 0;
+}

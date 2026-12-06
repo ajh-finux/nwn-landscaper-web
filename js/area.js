@@ -12,6 +12,8 @@ import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
 import { validCurves } from './roads.js';
 import { readGroups, tidy as tidyGroups } from './groups.js';
+import { readLayers, tidy as tidyLayers } from './layers.js';
+import { readPictures, picturesForSave } from './pictures.js';
 
 export const TILE = 10;
 export const DEFAULT_TEXTURE = 'grassMedium';
@@ -93,6 +95,8 @@ export const UNDO_FIELDS = [
     'lights',
     'curves',
     'groups',
+    'layers',
+    'underlays',
 ];
 
 /** How bright a chasm wall is `t` of the way down (0 at the rim, 1 at the floor), in the game's colours: the fade landscaper
@@ -161,9 +165,11 @@ export class Area {
         this.curves = [];
         this.nextCurveId = 1;
         this.settings = null;
-        // A picture laid flat over the ground to trace over (underlay.js): where it lies { x, y, w, h, angle, opacity, shown };
-        // the engine keeps the picture itself. null: none.
-        this.underlay = null;
+        // Pictures laid flat over the ground to trace over (underlay.js, pictures.js): where each lies { id, order, x, y, w, h,
+        // angle, opacity, shown, name? }; the engine keeps the pictures themselves.
+        this.underlays = [];
+        // Design layers (layers.js): [{ id, name, order, items: ['curve:3', 'picture:main'], hidden?, locked? }], top first.
+        this.layers = [];
         // An imported area's own objects, as the editor changed them: { removed: ["Creature List:3"], moved: { "Placeable List:7": { x, y, bearing } } }.
         this.originals = { removed: [], moved: {}, edited: {} };
         // Saved groups (groups.js): [{ id, name, members: ['object:3', 'thing:7', 'original:Door List:2'] }], the first member what
@@ -972,13 +978,16 @@ export class Area {
             created: this.created,
             // (no key for an area made before origins were recorded)
             ...(this.origin && { origin: this.origin }),
-            underlay: this.underlay,
+            // (one picture as before: `underlay`; several: `underlays`)
+            ...picturesForSave(this.underlays),
             band: this.band?.toJSON(this) ?? null,
             // (no keys at all for an area that never had a curve, so its file is as before)
             ...(this.curves.length && { curves: this.curves }),
             ...(this.nextCurveId > 1 && { nextCurveId: this.nextCurveId }),
             // (no key for an area without groups, so its file is as before)
             ...(this.groups.length && { groups: this.groups }),
+            // (no key for an area without layers, so its file is as before)
+            ...(this.layers.length && { layers: this.layers }),
         };
     }
 
@@ -1017,12 +1026,14 @@ export class Area {
         if (validCurves(o.curves, area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND))) area.curves = o.curves;
         area.nextCurveId = Math.max(Number.isInteger(o.nextCurveId) ? o.nextCurveId : 1, ...area.curves.map(c => c.id + 1));
         if (o.settings) area.settings = o.settings;
-        if (o.underlay && typeof o.underlay === 'object') area.underlay = o.underlay;
+        area.underlays = readPictures(o);
         if (o.originals)
             area.originals = { removed: o.originals.removed ?? [], moved: o.originals.moved ?? {}, edited: o.originals.edited ?? {} };
         area.nextObjectId = o.nextObjectId ?? Math.max(0, ...area.objects.map(x => x.id ?? 0)) + 1;
         area.groups = readGroups(o.groups);
         tidyGroups(area);
+        area.layers = readLayers(o.layers);
+        tidyLayers(area);
         // (before the band's fill, which keeps the beds of rivers running out past the edge)
         if (o.water) area.water = o.water;
         area.giveWaterIds();
