@@ -14,7 +14,7 @@ import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
-import { FLOW_SPEED, fallColumns, fallStrips, flowTexture } from './falls.js';
+import { FLOW_SPEED, fallStrips, flowTexture, sheetColumns } from './falls.js';
 import { REACH, groundNormals } from './normals.js';
 import { fogRange, waterView, workShare } from './atmosphere.js';
 import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
@@ -2328,7 +2328,7 @@ export class View {
     }
 
     /** The falling water (falls.js): where water spills over a drop into lower water, and along the lips drawn with Draw >
-     *  Waterfall, a sheet of white water tinted by the area's water colour, its streaks running down as the game's do. After
+     *  Waterfall, a sheet of thin water tinted by the area's water colour, its streaks running down as the game's do. After
      *  the water changes. */
     updateFalls() {
         if (this.falls) {
@@ -2337,20 +2337,24 @@ export class View {
             this.falls.material.dispose();
         }
         this.falls = null;
-        const { pos, v, uv } = fallStrips(fallColumns(this.area), this.area.sizeY);
+        const { pos, v, edge, uv } = fallStrips(sheetColumns(this.area), this.area.sizeY);
         if (!pos.length) return;
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        // (the water's colour at the lip, whitening to foam at the foot)
-        const lip = new THREE.Color(waterView(this.area.atmosphere).color).lerp(new THREE.Color(0xffffff), 0.55),
+        // (as the game's: the water's colour lightened, a little paler at the foot; thin and glassy over the lip, thickening
+        // into streaks lower down, its open sides fading out, and fading out at its foot)
+        const tint = new THREE.Color(waterView(this.area.atmosphere).color).lerp(new THREE.Color(0xffffff), 0.5),
             white = new THREE.Color(0xffffff),
-            colors = new Float32Array(v.length * 3),
+            colors = new Float32Array(v.length * 4),
             c = new THREE.Color();
-        for (let k = 0; k < v.length; k++)
-            c.copy(lip)
-                .lerp(white, v[k] ** 2)
-                .toArray(colors, k * 3);
-        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        for (let k = 0; k < v.length; k++) {
+            c.copy(tint)
+                .lerp(white, 0.3 * v[k] ** 2)
+                .toArray(colors, k * 4);
+            const foot = Math.min(1, Math.max(0, (1 - v[k]) / 0.1));
+            colors[k * 4 + 3] = 0.8 * (0.35 + 0.65 * Math.min(1, v[k] / 0.12)) * (1 - edge[k]) * foot * foot * (3 - 2 * foot);
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 4));
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         if (!this.flowMap) {
             this.flowMap = new THREE.DataTexture(flowTexture(), 128, 256, THREE.RGBAFormat);
@@ -2367,7 +2371,6 @@ export class View {
                 map: this.flowMap,
                 vertexColors: true,
                 transparent: true,
-                opacity: 0.95,
                 depthWrite: false,
                 side: THREE.DoubleSide,
             }),

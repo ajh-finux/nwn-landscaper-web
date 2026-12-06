@@ -229,21 +229,106 @@ export function fallColumns(area) {
     return out;
 }
 
+/**
+ * The columns the view draws for `area`'s falls: `cols` (fallColumns'), but each sample's found falls that face about the same
+ * way as one, falling straight off the water's edge, not along the grid (the engine's falls.rs `sheet_columns`); along the grid
+ * a diagonal edge drew a pane a sample wide each way at every step, crossed at odd angles.
+ */
+export function sheetColumns(area, cols = fallColumns(area)) {
+    const t = terrainOf(area),
+        bySample = new Map(),
+        out = [];
+    for (const c of cols) {
+        // (a drawn fall's columns as they are)
+        if (!Number.isInteger(c.dir[0]) || !Number.isInteger(c.dir[1]) || c.start[0] % SPACING || c.start[1] % SPACING) {
+            out.push(c);
+            continue;
+        }
+        const k = `${Math.round(c.start[0] / SPACING)},${Math.round(c.start[1] / SPACING)}`;
+        if (!bySample.has(k)) bySample.set(k, []);
+        bySample.get(k).push(c);
+    }
+    for (const [k, axis] of bySample) {
+        const [i, j] = k.split(',').map(Number),
+            top = t.water(i * SPACING, j * SPACING);
+        // The way the edge faces out: away from the low ground and lower water within 6 samples (high banks don't count); that
+        // far, a narrow stream's step falls on down the stream, not fanned out round its lip's curve.
+        let nx = 0,
+            ny = 0;
+        for (let dj = -6; dj <= 6; dj++)
+            for (let di = -6; di <= 6; di++) {
+                const d2 = di * di + dj * dj;
+                if (!d2 || d2 > 36) continue;
+                const x = (i + di) * SPACING,
+                    y = (j + dj) * SPACING,
+                    w = t.water(x, y),
+                    low = w === null ? t.ground(x, y) < top - BRINK : w < top - MIN_DROP;
+                if (low) {
+                    nx += di / Math.sqrt(d2);
+                    ny += dj / Math.sqrt(d2);
+                }
+            }
+        const l = Math.hypot(nx, ny);
+        // (one way only: a straight edge here, falling straight off it; turned by the rock round it, a narrow fall's columns
+        // crossed lower down, twisting it)
+        if (top === null || l < 1e-3 || axis.length < 2) {
+            out.push(...axis);
+            continue;
+        }
+        const n = [nx / l, ny / l],
+            dot = c => c.dir[0] * n[0] + c.dir[1] * n[1],
+            facing = axis.filter(c => dot(c) > 0.2);
+        out.push(...axis.filter(c => dot(c) <= 0.2));
+        if (!facing.length) continue;
+        const own = facing.reduce((a, b) => (dot(b) > dot(a) ? b : a));
+        const c = dot(own) > 0.995 ? null : march(t, [i * SPACING, j * SPACING], n, top);
+        // (where it can't fall that way, the found column nearest that way, if near enough)
+        if (c) out.push({ ...c, dir: n });
+        else if (dot(own) > 0.7) out.push(own);
+    }
+    return out;
+}
+
 /** The flow texture's metres across a repeat, and how its coordinate runs down (repeats per square-root metre fallen), as the
  *  engine maps it; and the repeats a second it scrolls down by. */
 export const FLOW_ACROSS = 3,
     FLOW_DOWN = 0.8,
     FLOW_SPEED = 1.5;
 
+/** How wide (m) the edge a fall's open side fades out over is, as the game's fringe (generator/falls.rs FRINGE). */
+export const FRINGE = 0.9;
+
+/** Smooth value noise, 0 to 1, one lattice cell a unit (the engine's falls.rs `wave`). */
+function wave(x, y) {
+    const h = (a, b) => {
+        let n = Math.imul(a, 374761393) ^ Math.imul(b, 668265263);
+        n = Math.imul(n ^ (n >>> 13), 1274126177);
+        return ((n ^ (n >>> 16)) & 0xffff) / 65535;
+    };
+    const xi = Math.floor(x),
+        yi = Math.floor(y),
+        fx = smooth(x - xi),
+        fy = smooth(y - yi),
+        row = b => h(xi, b) + (h(xi + 1, b) - h(xi, b)) * fx;
+    return row(yi) + (row(yi + 1) - row(yi)) * fy;
+}
+
+function smooth(t) {
+    const c = Math.min(1, Math.max(0, t));
+    return c * c * (3 - 2 * c);
+}
+
 /**
  * The view's sheets for `cols` (fallColumns'): triangles in three.js's frame (x east, y up, z = `sizeY` - y), joining each
  * column to its neighbour a sample to its side falling the same way, so a wide fall is one sheet; a side with no neighbour
- * ends half a sample out. For each vertex `v`: 0 at the lip to 1 at the foot; and `uv`, the flow texture's coordinates as the
- * engine gives them (across: metres along the lip; down: faster the further it has fallen).
+ * ends half a sample out, wavering in and out down the fall, then fades out over FRINGE m. For each vertex `v`: 0 at the lip to 1 at the foot; `edge`: 1 where
+ * the fringe fades to nothing, else 0; and `uv`, the flow texture's coordinates as the engine gives them (across: metres along
+ * the lip; down: faster the further it has fallen).
  */
 export function fallStrips(cols, sizeY) {
     const pos = [],
         v = [],
+        edge = [],
         uv = [],
         cell = new Map(),
         key = (x, y) => `${Math.round(x / SPACING)},${Math.round(y / SPACING)}`;
@@ -252,64 +337,90 @@ export function fallStrips(cols, sizeY) {
         if (!cell.has(k)) cell.set(k, []);
         cell.get(k).push(c);
     }
-    /** The column whose start lies about a sample from `c`'s to side `side` (+1: right of the way it falls), falling alike. */
+    /** The nearest column among the 8 samples round `c`'s to side `side` (+1: right of the way it falls), falling alike: a
+     *  diagonal edge's neighbours lie a diagonal away. */
     const beside = (c, side) => {
-        const x = c.start[0] + c.dir[1] * side * SPACING,
-            y = c.start[1] - c.dir[0] * side * SPACING;
         let best = null,
-            near = SPACING * 0.6;
+            near = Infinity;
         for (let di = -1; di <= 1; di++)
             for (let dj = -1; dj <= 1; dj++)
-                for (const o of cell.get(key(x + di * SPACING, y + dj * SPACING)) ?? []) {
-                    const d = Math.hypot(o.start[0] - x, o.start[1] - y);
-                    if (o !== c && d < near && o.dir[0] * c.dir[0] + o.dir[1] * c.dir[1] > 0.7) {
+                for (const o of cell.get(key(c.start[0] + di * SPACING, c.start[1] + dj * SPACING)) ?? []) {
+                    const ox = o.start[0] - c.start[0],
+                        oy = o.start[1] - c.start[1],
+                        across = (ox * c.dir[1] - oy * c.dir[0]) * side,
+                        d = Math.hypot(ox, oy);
+                    if (
+                        o !== c &&
+                        across > 0.25 * SPACING &&
+                        d < SPACING * 1.5 &&
+                        d < near &&
+                        o.dir[0] * c.dir[0] + o.dir[1] * c.dir[1] > 0.6
+                    ) {
                         best = o;
                         near = d;
                     }
                 }
         return best;
     };
-    /** Column `c`'s line `side` half samples to its right (0: its own), with each point's texture coordinates. */
-    const line = (c, side = 0) => {
-        const lateral = c.dir[0] * c.start[1] - c.dir[1] * c.start[0] - side * SPACING * 0.5,
-            pts = c.points.map(p => [p[0] + c.dir[1] * side * SPACING * 0.5, p[1] - c.dir[0] * side * SPACING * 0.5, p[2]]),
+    /** Column `c`'s line `side` half samples to its right (0: its own), with each point's texture coordinates; `open` (+1 right,
+     *  -1 left): an open side, wavering in and out down the fall and drawn in at the lip, as the game's (falls.rs `emit`). */
+    const line = (c, side = 0, open = 0) => {
+        const across = c.dir[0] * c.start[1] - c.dir[1] * c.start[0],
+            lateral = across - side * SPACING * 0.5,
+            pts = [],
             down = [];
         let along = -OVERLAP;
         for (let r = 0; r < ROWS; r++) {
             if (r) along += Math.hypot(...[0, 1, 2].map(q => c.points[r][q] - c.points[r - 1][q]));
             down.push(-Math.sqrt(Math.max(0, along) + 0.25) * FLOW_DOWN);
+            const sway = open
+                    ? (0.5 * wave(across + open * 17, along / 4.5) +
+                          0.18 * wave(across + open * 3, along / 1.8) +
+                          0.08 * wave(across - open * 5, along / 0.9)) *
+                      (1 - 0.45 * (1 - smooth((along - 0.2) / 1.6)))
+                    : 0,
+                w = side * SPACING * 0.5 + open * sway,
+                p = c.points[r];
+            pts.push([p[0] + c.dir[1] * w, p[1] - c.dir[0] * w, p[2]]);
         }
         return { pts, u: lateral / FLOW_ACROSS, down };
     };
     const out = p => [p[0], p[2], sizeY - p[1]];
-    const sheet = (a, b) => {
+    const sheet = (a, b, fadeA = 0, fadeB = 0) => {
         for (let r = 0; r + 1 < ROWS; r++) {
             const t0 = r / (ROWS - 1),
                 t1 = (r + 1) / (ROWS - 1);
-            for (const [l, q, t] of [
-                [a, r, t0],
-                [b, r, t0],
-                [b, r + 1, t1],
-                [a, r, t0],
-                [b, r + 1, t1],
-                [a, r + 1, t1],
+            for (const [l, q, t, e] of [
+                [a, r, t0, fadeA],
+                [b, r, t0, fadeB],
+                [b, r + 1, t1, fadeB],
+                [a, r, t0, fadeA],
+                [b, r + 1, t1, fadeB],
+                [a, r + 1, t1, fadeA],
             ]) {
                 pos.push(...out(l.pts[q]));
                 v.push(t);
+                edge.push(e);
                 uv.push(l.u, l.down[q]);
             }
         }
     };
+    const fringe = 1 + (2 * FRINGE) / SPACING;
     for (const c of cols) {
         const right = beside(c, 1);
-        sheet(line(c), right ? line(right) : line(c, 1));
-        if (!beside(c, -1)) sheet(line(c, -1), line(c));
+        sheet(line(c), right ? line(right) : line(c, 1, 1));
+        if (!right) sheet(line(c, 1, 1), line(c, fringe, 1), 0, 1);
+        if (!beside(c, -1)) {
+            sheet(line(c, -1, -1), line(c));
+            sheet(line(c, -fringe, -1), line(c, -1, -1), 1, 0);
+        }
     }
-    return { pos, v, uv };
+    return { pos, v, edge, uv };
 }
 
-/** The flow texture's pixels (RGBA, `w` by `h`, repeating both ways with no seam): pale streaks, fine across and long down, their
- *  alpha their density, as the engine draws the game's (generator/falls.rs flow_texture). */
+/** The flow texture's pixels (RGBA, `w` by `h`, repeating both ways with no seam): near-white streaks, fine across and long down,
+ *  over thin grey-cyan water the ground shows through, their alpha their density, as the engine draws the game's
+ *  (generator/falls.rs flow_texture). */
 export function flowTexture(w = 128, h = 256) {
     const hash = (x, y, seed) => {
         let q = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seed, 1274126177);
@@ -331,7 +442,8 @@ export function flowTexture(w = 128, h = 256) {
         return column(xi) + (column(xi + 1) - column(xi)) * ease(x - xi);
     };
     const out = new Uint8Array(w * h * 4),
-        base = [0.86, 0.89, 0.91];
+        base = [0.78, 0.86, 0.86],
+        top = [0.97, 0.99, 0.99];
     for (let y = 0; y < h; y++)
         for (let x = 0; x < w; x++) {
             const u = x / w,
@@ -339,10 +451,11 @@ export function flowTexture(w = 128, h = 256) {
                 streak =
                     0.45 * noise(u, v, 18, 2, 1) + 0.3 * noise(u, v, 36, 4, 2) + 0.15 * noise(u, v, 72, 6, 3) + 0.1 * noise(u, v, 9, 1, 4),
                 f0 = Math.min(1, Math.max(0, streak * 0.75 + noise(u, v, 3, 3, 5) * 0.25 + (noise(u, v, 96, 48, 6) - 0.5) * 0.12)),
-                f = Math.min(1, Math.max(0, (f0 - 0.3) / 0.45)),
+                // (heavier and lighter bands across the sheet, as the game's, so the streaks aren't even)
+                f = Math.min(1, Math.max(0, ((f0 - 0.3) / 0.45) * (0.45 + 0.9 * noise(u, v, 5, 1, 12)))),
                 k = (y * w + x) * 4;
-            for (let c = 0; c < 3; c++) out[k + c] = Math.round((base[c] + (1 - base[c]) * f) * 255);
-            out[k + 3] = Math.round((0.72 + 0.26 * f) * 255);
+            for (let c = 0; c < 3; c++) out[k + c] = Math.round((base[c] + (top[c] - base[c]) * f) * 255);
+            out[k + 3] = Math.round((0.42 + 0.55 * f ** 1.2) * 255);
         }
     return out;
 }

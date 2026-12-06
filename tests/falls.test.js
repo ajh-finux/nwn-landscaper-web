@@ -11,7 +11,7 @@ import './browser.js';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { fallColumns, fallStrips, FLOW_ACROSS, MIN_DROP, ROWS } = await import('../js/falls.js');
+const { fallColumns, fallStrips, FLOW_ACROSS, MIN_DROP, ROWS, sheetColumns } = await import('../js/falls.js');
 
 const S = 0.625;
 /** A plateau at 8 m west of x = 20 with a pond in a notch (floor 7, a sill at x = 20), a cliff, and ground at 1 m east with a
@@ -50,10 +50,12 @@ test('a pond spilling over a cliff into a pool below falls: a column a sample al
         for (let r = 1; r < ROWS; r++) assert.ok(c.points[r][2] <= c.points[r - 1][2] + 1e-4);
         for (const p of c.points) assert.ok(p[2] >= a.heightAt(p[0], p[1]) - 1e-3, `in the rock at ${p}`);
     }
-    // The view's sheet: each column joined to the next, a half-sample edge at each side of the fall.
-    const { pos, v, uv } = fallStrips(cols, a.sizeY);
-    assert.equal(pos.length, (cols.length + 1) * (ROWS - 1) * 18);
+    // The view's sheet: each column joined to the next, a half-sample edge at each side of the fall, then a fringe fading out.
+    const { pos, v, edge, uv } = fallStrips(cols, a.sizeY);
+    assert.equal(pos.length, (cols.length + 3) * (ROWS - 1) * 18);
     assert.equal(v.length * 3, pos.length);
+    assert.equal(edge.length, v.length);
+    assert.equal(edge.filter(e => e === 1).length, 2 * (ROWS - 1) * 3, 'the fringes fade out at their outer edges');
     assert.equal(uv.length * 3, pos.length * 2);
     // The texture as the game has it: across, metres along the lip a repeat every FLOW_ACROSS; one coordinate at each
     // corner the sheets share; down, running on as it falls.
@@ -66,8 +68,9 @@ test('a pond spilling over a cliff into a pool below falls: a column a sample al
             t = [uv[k * 2], uv[k * 2 + 1]];
         if (at.has(p)) assert.ok(Math.hypot(at.get(p)[0] - t[0], at.get(p)[1] - t[1]) < 1e-4, `${at.get(p)} and ${t} at ${p}`);
         else at.set(p, t);
-        // (a fall east: the lip runs north, u its y over the repeat; z in the view is sizeY - y)
-        assert.ok(Math.abs(t[0] - (a.sizeY - pos[k * 3 + 2]) / FLOW_ACROSS) < 1e-4);
+        // (a fall east: the lip runs north, u its y over the repeat; z in the view is sizeY - y; an open side wavers up to
+        // 1.45 m off its own)
+        assert.ok(Math.abs(t[0] - (a.sizeY - pos[k * 3 + 2]) / FLOW_ACROSS) < 1.5 / FLOW_ACROSS);
     }
     assert.ok(uv[uv.length - 1] < uv[1] - 1, 'further down the texture at the foot');
 });
@@ -137,4 +140,30 @@ test('a stream stepping down at a cliff (a section at its own level) falls there
         assert.deepEqual(c.dir, [1, 0]);
         assert.equal(c.foot[2], Math.fround(2.5));
     }
+});
+
+test('over a diagonal lip the view draws one sheet falling straight off it, not panes along the grid crossing at each step', () => {
+    // A pond on a plateau south-west of the line x + y = 30, its edge a staircase of samples; a pool under the cliff.
+    const a = Area.create('fd', 4, 'flat', 5);
+    a.created = 'test';
+    for (let j = 0; j < a.ny; j++)
+        for (let i = 0; i < a.nx; i++) {
+            const d = i * S + j * S,
+                inside = Math.abs(i * S - j * S) < 12;
+            a.heights[j * a.nx + i] = d < 30 ? (inside && d > 14 ? 7 : 8) : d < 30.7 ? (inside ? 7.52 : 8) : inside && d > 31.5 ? 0.3 : 1;
+        }
+    a.water = [
+        { i: Math.round(11 / S), j: Math.round(11 / S), level: 7.5, id: 1 },
+        { i: Math.round(18 / S), j: Math.round(18 / S), level: 0.8, id: 2 },
+    ];
+    a.floodWater();
+    const found = fallColumns(a),
+        cols = sheetColumns(a, found);
+    assert.ok(found.length > 20, `${found.length} found`);
+    assert.ok(cols.length < found.length * 0.75, `${cols.length} of ${found.length}: one a sample`);
+    const diagonal = cols.filter(c => Math.abs(c.dir[0] - Math.SQRT1_2) < 0.05 && Math.abs(c.dir[1] - Math.SQRT1_2) < 0.05);
+    assert.ok(diagonal.length > cols.length * 0.6, `${diagonal.length} of ${cols.length} fall straight off the lip`);
+    // One sheet: its two ends fade out, not every step's pane.
+    const { edge } = fallStrips(cols, a.sizeY);
+    assert.ok(edge.filter(e => e === 1).length <= 4 * (ROWS - 1) * 3, `${edge.filter(e => e === 1).length / ((ROWS - 1) * 3)} open sides`);
 });
