@@ -28,12 +28,12 @@ import {
     roadLevelPlan,
     roadLevelAt,
     waterHolds,
+    bankRoom,
     curveName,
     curveNoun,
     BAND_NEAR,
     SHOULDER_MAX,
 } from './roads.js';
-import { SPACING } from './area.js';
 import {
     cutStream,
     streamBodies,
@@ -74,29 +74,55 @@ function ownedOf(c) {
 const CUT_NEAR = 0.01;
 
 /**
- * How far (m) each of `keys` (grid `grid`'s) lies from the nearest of `cut`, the samples a road laid again reaches but may not
- * take (none of its own there before, and the ground beneath unchanged: a builder's own), up to `most`: a Map, key to metres.
- * A levelled road's bank widens when the ground beneath it rises, as under a cliff made taller; cut off there, it left a step
- * a metre high across the grass, a wall the game's paths went round. Its bank eases out within this room instead.
+ * The plans of levelled road `list[q]` laid over `ground` (roads.js roadLevelPlan) under the curves after it in `list`: its level
+ * read from the ground without the streams under it, where they show (it crosses them flat), and its bank keeping the water of
+ * the wet streams under and over it, whichever was drawn first (`N`, the changed one, by the bed it will cut).
  */
-function bankRoom(grid, keys, cut, most) {
-    const nx = grid.nx,
-        ny = grid.heights.length / nx,
-        R = Math.ceil(most / SPACING),
-        want = new Set(keys),
-        room = new Map();
-    for (const c of cut) {
-        const ci = c % nx,
-            cj = (c - ci) / nx;
-        for (let j = Math.max(0, cj - R); j <= Math.min(ny - 1, cj + R); j++)
-            for (let i = Math.max(0, ci - R); i <= Math.min(nx - 1, ci + R); i++) {
-                const k = j * nx + i;
-                if (!want.has(k)) continue;
-                const d = Math.hypot(i - ci, j - cj) * SPACING;
-                if (d <= most && !(room.get(k) <= d)) room.set(k, d);
+function roadPlans(ground, list, q, N) {
+    let bare = ground;
+    const beds = new Map(),
+        streams = list
+            .slice(q + 1)
+            .flatMap(s => (s.featureKind !== 'stream' || s.level == null ? [] : [s === N ? { ...s, bed: undefined } : s]));
+    for (let b = 0; b < q; b++) {
+        const s = list[b];
+        if (s.featureKind !== 'stream') continue;
+        streams.push(s);
+        if (bare === ground) {
+            bare = Object.create(ground);
+            bare.heights = ground.heights.slice();
+        }
+        for (const e of s.bed ?? [])
+            if (e[3] !== 0 && bare.heights[e[0]] === e[2]) {
+                bare.heights[e[0]] = e[1];
+                beds.set(e[0], s);
             }
     }
-    return room;
+    return roadLevelPlan(ground, list[q], bare, beds, streams);
+}
+
+/**
+ * The samples levelled road `list[q]` reached when last laid (roadPlans' keys, by grid), over the ground it was laid on: the
+ * area with the curves over it and its own heights taken off (`ownedBy`: a curve's owned heights, stack.js ownedOf).
+ */
+function reachOf(area, list, q, ownedBy) {
+    const ground = Object.create(area);
+    ground.heights = area.heights.slice();
+    if (area.band) {
+        ground.band = Object.create(area.band);
+        ground.band.heights = area.band.heights.slice();
+    }
+    for (let b = list.length - 1; b >= q; b--) {
+        if (!levels(list[b])) continue;
+        for (const [g, G] of [
+            ['area', ground],
+            ['band', ground.band],
+        ])
+            if (G)
+                for (const [k, [under, own]] of ownedBy(list[b])[g])
+                    if (g === 'band' ? Math.abs(G.heights[k] - own) <= BAND_NEAR : G.heights[k] === own) G.heights[k] = under;
+    }
+    return Object.fromEntries(roadPlans(ground, list, q, null).map(p => [p.band ? 'band' : 'area', new Set(p.keys)]));
 }
 
 /** Whether curve `c` changes heights (a cliff is one more layer, laid as a levelled road is: cliffs.js cliffPlan). */
@@ -360,32 +386,13 @@ function layStack(area, before, after, id, fixed, retry, now) {
             cut.add(next.id);
         } else {
             const parts = { area: { keys: [], under: [], own: [] }, band: { keys: [], under: [], own: [] } };
-            // (its level read from the ground without the streams under it, where they show: it crosses them flat)
-            let bare = ground;
-            const beds = new Map(),
-                // (and the wet streams over it: its bank keeps their water too, whichever was drawn first; the changed one by
-                // the bed it will cut)
-                streams = out
-                    .slice(q + 1)
-                    .flatMap(s => (s.featureKind !== 'stream' || s.level == null ? [] : [s === N ? { ...s, bed: undefined } : s]));
-            for (let b = 0; b < q; b++) {
-                const s = out[b];
-                if (s.featureKind !== 'stream') continue;
-                streams.push(s);
-                if (bare === ground) {
-                    bare = Object.create(ground);
-                    bare.heights = ground.heights.slice();
-                }
-                for (const e of s.bed)
-                    if (e[3] !== 0 && bare.heights[e[0]] === e[2]) {
-                        bare.heights[e[0]] = e[1];
-                        beds.set(e[0], s);
-                    }
-            }
-            for (const p of c.featureKind === 'cliff' ? cliffPlan(ground, c) : roadLevelPlan(ground, c, bare, beds, streams)) {
+            // (a ford laid again takes too the ground its reach grows over, as when a stream under it goes and its dip with
+            // it: ground it didn't reach before isn't ground the builder took from it by hand)
+            const reached = was && c.ford ? reachOf(area, before, before.indexOf(byId.get(c.id)), ownedBy) : null;
+            for (const p of c.featureKind === 'cliff' ? cliffPlan(ground, c) : roadPlans(ground, out, q, N)) {
                 // (a ford's dip is laid again wherever it reaches, as the streams under it may have moved it)
                 const g = p.band ? 'band' : 'area',
-                    t = take(g),
+                    t = reached ? k => take(g)(k) || !reached[g]?.has(k) : take(g),
                     ok = p.ford ? k => t(k) || p.ford.has(k) : t,
                     o = parts[g];
                 const vals = [],

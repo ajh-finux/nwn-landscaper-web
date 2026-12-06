@@ -257,3 +257,83 @@ test("a ford on a stepped stream's upper section, by the fall's lip, raises the 
         assert.ok(edges > 40);
     }
 });
+
+test('a ford drawn first gives back what the stream under it took when the stream goes: the ford alone, undo and redo too', () => {
+    const twin = () => area((x, y) => cliff(x) + 0.5 * Math.min(Math.abs(y - 10), Math.abs(y - 25)));
+    const long = x =>
+        road(x, {
+            anchors: [
+                { x, y: 2 },
+                { x, y: 38 },
+            ],
+        });
+    const at = y =>
+        stepped({
+            anchors: [
+                { x: 5, y },
+                { x: 20, y, section: { level: 2.5 } },
+                { x: 35, y },
+            ],
+        });
+    const made = (make, cmds) => {
+        const a = make();
+        for (const c of cmds) applyCommand(a, c);
+        return a;
+    };
+    for (const x of [12, 19]) {
+        const a = made(canyon, [long(x), stepped()]),
+            withStream = named(a);
+        applyCommand(a, { type: 'curveRemove', id: 2 });
+        assert.equal(named(a), named(made(canyon, [long(x)])), `the ford at ${x} alone`);
+        a.undo();
+        assert.equal(named(a), withStream, 'undone');
+        a.redo();
+        assert.equal(named(a), named(made(canyon, [long(x)])), 'redone');
+    }
+    // Two fords, two streams, one taken away: as the fords with the other alone.
+    for (const [gone, left] of [
+        [3, 25],
+        [4, 10],
+    ])
+        assert.equal(
+            named(made(twin, [long(12), long(28), at(10), at(25), { type: 'curveRemove', id: gone }])),
+            named(made(twin, [long(12), long(28), at(left)])),
+            `stream ${gone} taken away`,
+        );
+});
+
+test("a levelled road's bank stops at water it doesn't cross, whichever was drawn first", () => {
+    // On the cliff top by a fall, its bank eases down the cliff but not over the pool below, nor over a stream at the cliff's
+    // foot: that water and the bed holding it stay as they are.
+    const foot = {
+        type: 'curve',
+        featureKind: 'stream',
+        anchors: [
+            { x: 23, y: 20 },
+            { x: 35, y: 20 },
+        ],
+        width: 3,
+        depth: 1,
+        level: 2.5,
+        texture: 'sand',
+    };
+    for (const s of [stepped(), foot]) {
+        const alone = canyon();
+        applyCommand(alone, s);
+        const water = [...alone.surfaceLevel.keys()].filter(q => alone.surfaceLevel[q] === 2.5);
+        assert.ok(water.length > 40);
+        for (const x of [17, 19])
+            for (const ford of [true, undefined])
+                for (const a of both(canyon, s, road(x, { ford }))) {
+                    const what = `${s === foot ? 'a stream at the foot' : 'the pool below the fall'}, ${ford ? 'a ford' : 'a causeway'} at ${x}`;
+                    for (const q of water) {
+                        const where = `(${((q % a.nx) * S).toFixed(2)}, ${(Math.floor(q / a.nx) * S).toFixed(2)})`;
+                        assert.equal(a.surfaceLevel[q], 2.5, `${what}: water at ${where}`);
+                        assert.ok(
+                            a.heights[q] <= alone.heights[q] + 0.01,
+                            `${what}: the bed at ${where} ${a.heights[q]} vs ${alone.heights[q]}`,
+                        );
+                    }
+                }
+    }
+});

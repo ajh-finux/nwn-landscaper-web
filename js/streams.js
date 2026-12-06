@@ -456,6 +456,9 @@ function bedOf(ground, s) {
 /** The samples stream `s` cuts its bed into over `ground` (not its banks). */
 export const bedSamplesOf = (ground, s) => bedOf(ground, s).depth.keys();
 
+/** How deep stream `s` cuts its bed at each sample it cuts over `ground`: a Map, sample to metres. */
+export const bedDepthsOf = (ground, s) => bedOf(ground, s).depth;
+
 /**
  * The samples within `extra` metres past the edge of stream `s` along `path` (`prof`: its sections, curveProfile's, or null),
  * ascending: a Map, sample to `{ d, r, depth, bank }`, its distance from the line, and the half width, depth and bank slope

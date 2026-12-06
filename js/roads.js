@@ -20,7 +20,7 @@
 import { SPACING, toBase64, fromBase64 } from './area.js';
 import { mixPlan, patchShares } from './mix.js';
 import { paintPartsOver } from './blend.js';
-import { validStream, bedPath, stepped, levelsOf, bedSamplesOf } from './streams.js';
+import { validStream, bedPath, stepped, levelsOf, bedSamplesOf, bedDepthsOf } from './streams.js';
 import { shapeFoot } from './lakes.js';
 import { checkSections, profileOf, profileReach } from './sections.js';
 import { validCliff, paintCliff } from './cliffs.js';
@@ -772,6 +772,7 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map(), stream
     const path = curvePath(curve.anchors),
         prof = curveProfile(curve),
         holds = waterHolds(area, streams),
+        apart = waterApart(area, bare, path, curve, prof, streams),
         levels = new Map(),
         levelHere = (s, k) => {
             if (!levels.has(s)) levels.set(s, waterLevels(area, s));
@@ -820,6 +821,16 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map(), stream
                 face.push(bed);
             }
         }
+        // (its bank eases out before the water it doesn't cross)
+        const before =
+            grid === area && apart.size
+                ? bankRoom(
+                      grid,
+                      idx.filter(n => near.d[n] > near.r[n]).map(n => near.keys[n]),
+                      near.keys.filter(k => apart.has(k)),
+                      SHOULDER_MAX,
+                  )
+                : null;
         out.push({
             band: grid !== area,
             grid,
@@ -827,10 +838,11 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map(), stream
             bank: q => near.d[idx[q]] > near.r[idx[q]],
             // (`room`: how far the bank may run on before ground the road may not take, when laid again: stack.js bankRoom)
             value: (q, now, room = Infinity) => {
-                const n = idx[q],
-                    level = profile(n),
+                const n = idx[q];
+                if (before && apart.has(near.keys[n])) return Math.fround(now);
+                const level = profile(n),
                     out = near.d[n] - near.r[n],
-                    span = Math.min(reach[q], out + room),
+                    span = Math.min(reach[q], out + Math.min(room, before?.get(near.keys[n]) ?? Infinity)),
                     t = span > 0 ? Math.max(0, out / span) : 0,
                     w = face[q] ? 1 - Math.min(1, t) : 1 - t * t * (3 - 2 * t);
                 const v = now + (level - now) * w,
@@ -849,6 +861,64 @@ export function roadLevelPlan(area, curve, bare = area, beds = new Map(), stream
             },
             ...(ford && { ford: new Set(idx.filter(n => dips(near.s[n])).map(n => near.keys[n])) }),
         });
+    }
+    return out;
+}
+
+/**
+ * How far (m) each of `keys` (grid `grid`'s) lies from the nearest of `cut`, the samples a road laid again reaches but may not
+ * take (none of its own there before, and the ground beneath unchanged: a builder's own), up to `most`: a Map, key to metres.
+ * A levelled road's bank widens when the ground beneath it rises, as under a cliff made taller; cut off there, it left a step
+ * a metre high across the grass, a wall the game's paths went round. Its bank eases out within this room instead.
+ */
+export function bankRoom(grid, keys, cut, most) {
+    const nx = grid.nx,
+        ny = grid.heights.length / nx,
+        R = Math.ceil(most / SPACING),
+        want = new Set(keys),
+        room = new Map();
+    for (const c of cut) {
+        const ci = c % nx,
+            cj = (c - ci) / nx;
+        for (let j = Math.max(0, cj - R); j <= Math.min(ny - 1, cj + R); j++)
+            for (let i = Math.max(0, ci - R); i <= Math.min(nx - 1, ci + R); i++) {
+                const k = j * nx + i;
+                if (!want.has(k)) continue;
+                const d = Math.hypot(i - ci, j - cj) * SPACING;
+                if (d <= most && !(room.get(k) <= d)) room.set(k, d);
+            }
+    }
+    return room;
+}
+
+/**
+ * The samples of `area` round water a levelled road along `path` (curve `curve`, profile `prof`) doesn't cross, of the wet stream
+ * lines `streams`: a Set. Each section of a stream whose water lies nowhere under the road's own width gives its bed and the
+ * ground round it; the road's bank stops before them, so a road on a cliff top doesn't bury the pool under a fall or a stream at
+ * the cliff's foot, whichever was drawn first. Water lies all along a bed but down a step's face (streams.js cutStream), where
+ * `bare` (the ground without the streams under the road) stands over it by more than the bed's depth.
+ */
+function waterApart(area, bare, path, curve, prof, streams) {
+    const out = new Set(),
+        lines = streams.filter(s => s.featureKind === 'stream' && !s.shape && s.level != null);
+    if (!lines.length) return out;
+    const near = curveReach(area, path, curve, prof, 0),
+        foot = new Set(),
+        n = area.nx;
+    for (let q = 0; q < near.keys.length; q++) if (near.d[q] <= near.r[q]) foot.add(near.keys[q]);
+    for (const s of lines) {
+        // (by the samples it cuts and the ground beneath them and the road: the same drawn before the road or after it)
+        const level = waterLevels(area, s),
+            depth = bedDepthsOf(area, s),
+            steps = stepped(s),
+            crossed = new Set();
+        for (const [k, d] of depth) if (foot.has(k) && !(steps && bare.heights[k] > level(k) + d)) crossed.add(level(k));
+        for (const k of depth.keys()) {
+            if (crossed.has(level(k))) continue;
+            const i = k % n;
+            for (const m of [k, i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, k - n, k + n])
+                if (m >= 0 && m < area.heights.length && !foot.has(m)) out.add(m);
+        }
     }
     return out;
 }
