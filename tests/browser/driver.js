@@ -18,6 +18,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 
 // tests/browser.js stands in for a browser in `node --test`, and its fetch() is a fake engine: loaded with this driver, the
 // driver's "is the engine up?" never reaches the real engine and the editor seems never to start. Either order fails at once.
@@ -247,6 +248,21 @@ export class Editor {
             timeout: 60000,
         });
         await this.settle();
+        await this.drawing();
+    }
+
+    /** Throws when the view can't draw: no WebGL, its context lost, or a shader that didn't compile (a loaded machine's
+     *  software GL can fail so, and every capture after is blank). */
+    async drawing() {
+        const why = await this.eval(() => {
+            const r = window.landscaper?.view?.renderer;
+            if (!r) return document.getElementById('nowebgl')?.hidden === false ? 'the page found no WebGL' : 'the view has no renderer';
+            if (r.getContext().isContextLost()) return "the view's WebGL context was lost";
+            const bad = (r.info.programs ?? []).find(p => p.diagnostics && !p.diagnostics.runnable);
+            return bad ? `a shader didn't compile: ${bad.diagnostics.programLog || bad.name}` : '';
+        });
+        const shader = this.errors.find(e => e.includes('Shader Error') || e.includes('CONTEXT_LOST'));
+        if (why || shader) throw await this.explain(new Error(`the view isn't drawing: ${why || shader.split('\n')[0]}`));
     }
 
     /** Reloads the page, as a builder pressing F5: it opens the area last open. Waits for the open area's save first, so the
@@ -663,7 +679,89 @@ export class Editor {
         this.cdp ??= await this.page.context().newCDPSession(this.page);
         const { data } = await this.cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...box, scale: 1 } });
         mkdirSync(dirname(resolve(path)), { recursive: true });
-        writeFileSync(path, Buffer.from(data, 'base64'));
+        const png = Buffer.from(data, 'base64');
+        writeFileSync(path, png);
+        await this.drawing();
+        if (view) {
+            // (the colour the view clears to, as the capture shows it: linear in three.js, sRGB on the page)
+            const back = await this.eval(() => {
+                const c = {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    copy(o) {
+                        Object.assign(this, { r: o.r, g: o.g, b: o.b });
+                        return this;
+                    },
+                };
+                window.landscaper.view.renderer.getClearColor(c);
+                const srgb = v => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
+                return [srgb(c.r), srgb(c.g), srgb(c.b)];
+            });
+            const { other, backdrop } = blankness(png, back);
+            // (a drawn view has no colour but its backdrop over half of it, and some ground or objects; a blank one is the page
+            // behind it, or its backdrop alone, but for the panels over it)
+            if (other > 0.5 || backdrop > 0.97)
+                throw await this.explain(
+                    new Error(`the view drew nothing: ${path} is mostly ${other > 0.5 ? 'one colour' : 'its backdrop'}`),
+                );
+        }
         return path;
     }
+}
+
+/** Of PNG `png` (8-bit, not interlaced, as Chrome writes them): the share `backdrop` colour ([r, g, b], within 2 a channel)
+ *  covers, and the share the commonest other colour covers. */
+export function blankness(png, backdrop = null) {
+    let at = 8,
+        w = 0,
+        h = 0,
+        bpp = 0;
+    const idat = [];
+    while (at < png.length) {
+        const len = png.readUInt32BE(at),
+            type = png.toString('latin1', at + 4, at + 8),
+            body = png.subarray(at + 8, at + 8 + len);
+        if (type === 'IHDR') {
+            w = body.readUInt32BE(0);
+            h = body.readUInt32BE(4);
+            if (body[8] !== 8 || body[12] !== 0) throw new Error('blankness(): only 8-bit, non-interlaced PNGs');
+            bpp = { 0: 1, 2: 3, 4: 2, 6: 4 }[body[9]];
+            if (!bpp) throw new Error('blankness(): a palette PNG');
+        } else if (type === 'IDAT') idat.push(body);
+        at += 12 + len;
+    }
+    const raw = inflateSync(Buffer.concat(idat)),
+        row = w * bpp;
+    let prev = new Uint8Array(row),
+        back = 0;
+    const count = new Map();
+    for (let y = 0; y < h; y++) {
+        const f = raw[y * (row + 1)],
+            src = raw.subarray(y * (row + 1) + 1, (y + 1) * (row + 1)),
+            cur = new Uint8Array(row);
+        for (let x = 0; x < row; x++) {
+            const a = x >= bpp ? cur[x - bpp] : 0,
+                b = prev[x],
+                c = x >= bpp ? prev[x - bpp] : 0,
+                p = a + b - c,
+                pa = Math.abs(p - a),
+                pb = Math.abs(p - b),
+                pc = Math.abs(p - c);
+            const add = f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >> 1 : f === 4 ? (pa <= pb && pa <= pc ? a : pb <= pc ? b : c) : 0;
+            cur[x] = (src[x] + add) & 255;
+        }
+        for (let x = 0; x < row; x += bpp) {
+            // (grey PNGs: one channel for all three)
+            const c = bpp < 3 ? [cur[x], cur[x], cur[x]] : [cur[x], cur[x + 1], cur[x + 2]];
+            if (backdrop && c.every((v, q) => Math.abs(v - backdrop[q]) <= 2)) {
+                back++;
+                continue;
+            }
+            const key = (c[0] << 16) | (c[1] << 8) | c[2];
+            count.set(key, (count.get(key) ?? 0) + 1);
+        }
+        prev = cur;
+    }
+    return { other: count.size ? Math.max(...count.values()) / (w * h) : 0, backdrop: back / (w * h) };
 }
