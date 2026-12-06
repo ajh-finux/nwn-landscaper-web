@@ -8,6 +8,7 @@
   band, its bed following the profile and its water too, so no wall shows at the edge, its shore past an end opening
   out to open sea. Their waterlines run smoothly between the ground's samples, and a lake brimming at a cliff top falls
   into the water below; at the area's edge the view's falls are the game's, into the band's water too. On a canvas made
-  from an area, a coast's sea runs on to the canvas's edge and stays there when the coast is changed. Click one to change
+  from an area, a coast's sea runs on to the canvas's edge as it did in the band, and follows the coast there when it is
+  moved or turned; ground changed by hand on that sea floor stays yours. Click one to change
   or delete it.
   The AI tools have `draw_lake` and `draw_coast`. From ajh-finux's fork.

@@ -74,6 +74,34 @@ const HEADER_FIELDS = [
 
 /** A canvas being edited: an Area over the whole canvas, with the engine's block versions and the blocks changed since the
  *  last save. */
+/**
+ * Coast record `r` as a canvas saved before kept it, how deep each sample past its old area's edge was cut (`carried`), with
+ * where that area lies instead (`frame`, roads.js coastOnto). Make a canvas centres the area with the same room on every side,
+ * and every carried sample lies in that room, the sea crossing the edge carried from the first sample past it: so the room
+ * reaches one sample further in than the carried sample furthest from the canvas's edge, rounded up to whole tiles. (Its bed
+ * isn't a guide: ground kept by hand past the edge was in it too. Piece 1 tells it only until pieces are recut.)
+ */
+function carriedToFrame(r, c) {
+    if (r?.carried === undefined) return r;
+    const { carried, ...out } = r,
+        t = TILE / SPACING,
+        { nx, ny } = c;
+    let far = -1;
+    for (const [k] of carried) {
+        const i = k % nx,
+            j = (k / nx) | 0;
+        far = Math.max(far, Math.min(i, nx - 1 - i, j, ny - 1 - j));
+    }
+    let room = far < 0 ? null : Math.ceil((far + 1) / t) * t;
+    if (room === null) {
+        const p = c.canvas.pieces.find(q => q.id === 1),
+            ph = p?.h ?? p?.w;
+        if (p && Number.isInteger(p.x) && p.x === p.y && 2 * p.x + p.w === c.tiles && 2 * p.y + ph === c.tilesY) room = p.x * t;
+    }
+    if (room !== null && nx - 2 * room >= 2 && ny - 2 * room >= 2) out.frame = [room, room, nx - 2 * room, ny - 2 * room];
+    return out;
+}
+
 export class CanvasArea extends Area {
     constructor(name, tiles, tilesY = tiles, ground = 0) {
         super(name, tiles, undefined, undefined, undefined, tilesY);
@@ -337,7 +365,7 @@ export class CanvasArea extends Area {
         // (a coast's sea runs on past the band to the canvas's edge, as its ground does: its water there too)
         let nextId = Math.max(0, ...c.water.map(w => w.id ?? 0)) + 1;
         for (const s of c.curves)
-            if (s.carried && s.level != null) {
+            if (s.frame && s.level != null) {
                 let bodies;
                 try {
                     bodies = streamBodies(c, s);
@@ -447,7 +475,7 @@ export class CanvasArea extends Area {
         c.canvas.tagPrefix = typeof h.tagPrefix === 'string' && h.tagPrefix ? h.tagPrefix : null;
         c.water = Array.isArray(h.water) ? h.water : [];
         // (read against the canvas's own samples: the area read above was 3 tiles)
-        c.curves = validCurves(h.curves, c.nx * c.ny) ? h.curves : [];
+        c.curves = validCurves(h.curves, c.nx * c.ny, 0, c.nx) ? h.curves.map(r => carriedToFrame(r, c)) : [];
         c.nextCurveId = Math.max(Number.isInteger(h.nextCurveId) ? h.nextCurveId : 1, ...c.curves.map(r => r.id + 1));
         dropEmpty(c);
         c.floodWater();

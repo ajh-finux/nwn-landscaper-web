@@ -391,7 +391,13 @@ function coastEntry(area, s) {
     const key = JSON.stringify([area.nx, area.ny, area.band.nx, area.band.n, s.anchors, s.width, s.bank, s.depth, s.sea]);
     let e = bands.get(key);
     if (!e) {
-        const depth = shapeBed(area, s, Infinity).depth;
+        // (a coast on a canvas may lie wholly past its old area's edge, its sea all in the band: frameBandOf)
+        let depth = new Map();
+        try {
+            depth = shapeBed(area, s, Infinity).depth;
+        } catch {
+            /* none inside */
+        }
         e = { depth, band: smoothBand(area, coastBand(area, s, depth), depth), banks: null };
         if (bands.size >= 4) bands.delete(bands.keys().next().value);
         bands.set(key, e);
@@ -401,6 +407,39 @@ function coastEntry(area, s) {
 export function coastBandOf(area, s) {
     if (!area.band || s.shape !== 'coast') return new Map();
     return coastEntry(area, s).band;
+}
+
+/**
+ * Coast `s` on a canvas made from its area, `s.frame` ([i0, j0, nx, ny]) that area's samples on canvas `grid`: the canvas round
+ * the old area is its band, so the sea there is worked out from the coast as it is now, as the area's band would hold it
+ * (coastBandOf over a band reaching the canvas's edge). `{ bed, banks, outside(k) }`: Maps from the canvas's samples past the
+ * old area's edge to how deep (coastBandOf) and how far past the bed (coastBanksOf), and whether a canvas sample lies past it.
+ */
+export function frameBandOf(grid, s) {
+    const [i0, j0, nx, ny] = s.frame,
+        outside = k => {
+            const i = k % grid.nx,
+                j = (k - i) / grid.nx;
+            return i < i0 || j < j0 || i >= i0 + nx || j >= j0 + ny;
+        },
+        bed = new Map(),
+        banks = new Map();
+    if (s.shape !== 'coast') return { bed, banks, outside };
+    const n = Math.max(0, i0, j0, grid.nx - i0 - nx, grid.ny - j0 - ny),
+        bnx = nx + 2 * n,
+        band = { n, nx: bnx, ny: ny + 2 * n, offset: n * SPACING, inArea: (i, j) => i >= n && j >= n && i < n + nx && j < n + ny },
+        area = { nx, ny, band },
+        t = { ...s, anchors: s.anchors.map(p => ({ ...p, x: p.x - i0 * SPACING, y: p.y - j0 * SPACING })) };
+    const onto = (from, to) => {
+        for (const [k, v] of from) {
+            const i = (k % bnx) - n + i0,
+                j = Math.floor(k / bnx) - n + j0;
+            if (i >= 0 && j >= 0 && i < grid.nx && j < grid.ny) to.set(j * grid.nx + i, v);
+        }
+    };
+    onto(coastBandOf(area, t), bed);
+    onto(coastBanksOf(area, t), banks);
+    return { bed, banks, outside };
 }
 
 /** The band's bed is smoothed over this many samples (a Gaussian's sigma), and its shore drawn where that's this deep (m). */

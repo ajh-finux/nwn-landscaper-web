@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area } = await import('../js/area.js');
-const { applyCommand } = await import('../js/commands.js');
+const { applyCommand, startCommand, endCommand, changeOf } = await import('../js/commands.js');
+const { carrySize, CARRY_MAX } = await import('../js/revert.js');
 const { lakeDepthAt, coastDepthAt, shapeSection, shapeBed } = await import('../js/lakes.js');
 const { validCurves } = await import('../js/roads.js');
 const { fallColumns, MIN_DROP } = await import('../js/falls.js');
@@ -484,7 +485,7 @@ test('a coast on a canvas made from its area keeps its sea past the edge as its 
     const [c] = curvesOnto(a, a.band.nx, a.band.ny, a.band.n);
     assert.equal(c.bandHeights, undefined);
     assert.ok(c.bed.length > a.curves[0].bed.length);
-    assert.ok(validCurves([c], a.band.nx * a.band.ny));
+    assert.ok(validCurves([c], a.band.nx * a.band.ny, 0, a.band.nx));
 });
 
 test("falls at the area's edge as the engine finds them: from its tiles' samples, and out into water past the edge, in the band", () => {
@@ -741,4 +742,151 @@ test('a lake and a coast go in a layer, are hidden and locked with it, and trave
     assert.deepEqual([...b.heights], [...a.heights], 'cut the same');
     assert.deepEqual([...b.band.heights], [...a.band.heights], 'its sea past the edge too');
     assert.equal(b.water.length, a.water.length);
+});
+
+test("on a canvas made from its area, a coast moved or turned has its sea past the old edge where it now is, as a band's", async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    // (the old area lies at canvas x 50 to 90; read along canvas y 70)
+    const at = (c, x) => c.heights[k(c, x, 70)],
+        id = a.curves[0].id;
+    const changed = more => {
+        const c = CanvasArea.fromArea(a, 'lkcv', 5);
+        applyCommand(c, { ...eastSea({ level: 4.5, anchors: c.curves[0].anchors }), id, ...more(c.curves[0].anchors) });
+        return c;
+    };
+    // Moved east past the old edge: land to the drawn shore, no wall where the old edge was, the sea deepening from the shore out.
+    const east = changed(an => ({ anchors: an.map(p => ({ ...p, x: 120 })) }));
+    for (const x of [88, 90, 92, 95, 100, 110, 115]) nearly(at(east, x), 5, 1e-6);
+    assert.ok(at(east, 121) < 4.5, `sea from the shore: ${at(east, 121)}`);
+    for (const x of [121, 125, 130]) assert.ok(at(east, x + 2.5) <= at(east, x) + 0.01, `no ridge at ${x}`);
+    assert.ok(at(east, 139.375) < 2, 'on out to the canvas edge');
+    // Its sea turned west: none left past the old east edge.
+    const west = changed(() => ({ sea: 'left' }));
+    for (const x of [92, 95, 110, 130, 139.375]) nearly(at(west, x), 5, 1e-6);
+    // Moved back inside the old area: the same.
+    const inside = changed(an => ({ anchors: an.map(p => ({ ...p, x: 60 })) }));
+    for (const x of [92, 95, 110, 130, 139.375]) nearly(at(inside, x), 5, 1e-6);
+});
+
+test('on a canvas, ground changed by hand on the sea floor past the old edge stays theirs when the coast is changed, as in the band', async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    const c = CanvasArea.fromArea(a, 'lkcv', 5),
+        key = k(c, 110, 70);
+    applyCommand(c, { type: 'stroke', tool: 'raise', radius: 1.5, strength: 1, points: [{ x: 110, y: 70, dt: 0.5 }] });
+    const raised = c.heights[key];
+    applyCommand(c, { ...eastSea({ level: 4.6, depth: 4, anchors: c.curves[0].anchors }), id: c.curves[0].id });
+    assert.equal(c.heights[key], raised, 'kept');
+    assert.ok(c.heights[k(c, 120, 70)] < 1.5, 'and the rest cut deeper');
+    applyCommand(c, {
+        ...eastSea({ level: 4.6, depth: 3, anchors: c.curves[0].anchors.map(p => ({ ...p, x: p.x + 5 })) }),
+        id: c.curves[0].id,
+    });
+    assert.equal(c.heights[key], raised, 'kept when it moves too');
+});
+
+test("a coast on a canvas far larger than its area changes: no sample count too large for a call's arguments", async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    const c = CanvasArea.fromArea(a, 'lkcv', 16);
+    assert.ok(c.curves[0].bed.length > 1e5, `a big bed: ${c.curves[0].bed.length}`);
+    applyCommand(c, { ...eastSea({ level: 4.6, anchors: c.curves[0].anchors }), id: c.curves[0].id });
+    assert.ok(c.heights[k(c, 300, 200)] < 4.6, 'its sea out to the far edge');
+    // (and it keeps where the area was, a few numbers, not every sample's depth)
+    assert.deepEqual(c.curves[0].frame, [16 * 16, 16 * 16, a.nx, a.ny]);
+    assert.equal(c.curves[0].carried, undefined);
+});
+
+test('a canvas saved when a coast kept how deep it cut past the edge opens with where its area was instead', async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    const c = CanvasArea.fromArea(a, 'lkcv', 5),
+        hd = JSON.parse(JSON.stringify(c.header()));
+    delete hd.curves[0].frame;
+    // (how deep it cut each bed sample past the old edge, as the old format kept)
+    const [x0, y0] = [50 / S, 50 / S],
+        inside = key => key % c.nx >= x0 && key % c.nx < x0 + a.nx && ((key / c.nx) | 0) >= y0 && ((key / c.nx) | 0) < y0 + a.ny;
+    hd.curves[0].carried = hd.curves[0].bed.filter(e => !inside(e[0])).map(e => [e[0], e[1] - e[2]]);
+    assert.ok(hd.curves[0].carried.length > 1000);
+    const d = CanvasArea.fromHeader({ header: hd, version: 'v', blocks: {} }, {});
+    assert.deepEqual(d.curves[0].frame, [x0, y0, a.nx, a.ny]);
+    assert.equal(d.curves[0].carried, undefined);
+});
+
+test("a canvas saved the old way whose pieces were recut since finds its area from the coast's own bed", async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const P = await import('../js/pieces.js');
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    const c = CanvasArea.fromArea(a, 'lkcv', 5),
+        frame = c.curves[0].frame,
+        inside = k => {
+            const i = k % c.nx,
+                j = (k / c.nx) | 0;
+            return i >= frame[0] && i < frame[0] + frame[2] && j >= frame[1] && j < frame[1] + frame[3];
+        };
+    // The same change on the canvas as made, to compare with.
+    const want = CanvasArea.fromArea(a, 'lkcv', 5);
+    applyCommand(want, { ...eastSea({ level: 4.6, anchors: want.curves[0].anchors }), id: want.curves[0].id });
+    for (const [label, recut] of [
+        ['one piece', st => P.grid(st, 1, 1, c.tiles, c.tilesY)],
+        ['four pieces', st => P.grid(st, 2, 2, c.tiles, c.tilesY)],
+    ]) {
+        const r = recut({ canvas: 'lkcv', pieces: c.canvas.pieces, nextId: c.canvas.pieceNextId });
+        assert.equal(r.error, undefined, label);
+        const hd = JSON.parse(JSON.stringify(c.header()));
+        hd.pieces = r.pieces;
+        hd.pieceNextId = r.nextId;
+        delete hd.curves[0].frame;
+        // (how deep it cut each bed sample past the old edge, as the old format kept)
+        hd.curves[0].carried = hd.curves[0].bed.filter(e => !inside(e[0])).map(e => [e[0], e[1] - e[2]]);
+        // (ground kept by hand past the edge was in the bed but not carried: out at the canvas's edge, and one sample past the area's)
+        const kept = [k(c, 139.375, 70), k(c, 90.625, 30)].map(key => [key, c.heights[key], c.heights[key], 0]);
+        hd.curves[0].carried = hd.curves[0].carried.filter(e => !kept.some(q => q[0] === e[0]));
+        hd.curves[0].bed = [...hd.curves[0].bed.filter(e => !kept.some(q => q[0] === e[0])), ...kept].sort((p, q) => p[0] - q[0]);
+        const d = CanvasArea.fromHeader({ header: hd, version: 'v', blocks: {} }, {});
+        d.heights.set(c.heights);
+        d.materials.set(c.materials);
+        d.floodWater();
+        assert.deepEqual(d.curves[0].frame, frame, label);
+        applyCommand(d, { ...eastSea({ level: 4.6, anchors: d.curves[0].anchors }), id: d.curves[0].id });
+        let off = 0;
+        for (let i = 0; i < d.heights.length; i++)
+            if (!kept.some(q => q[0] === i) && Math.abs(d.heights[i] - want.heights[i]) > 0.011) off++;
+        assert.equal(off, 0, `${label}: the same sea as the canvas as made, but the ground kept by hand`);
+    }
+});
+
+test("a coast whose area frame isn't within the canvas is left out when the canvas opens", async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    const c = CanvasArea.fromArea(a, 'lkcv', 5);
+    for (const frame of [
+        [20000, 0, 65, 2],
+        [200, 0, 65, 65],
+        [0, 200, 65, 65],
+    ]) {
+        const hd = JSON.parse(JSON.stringify(c.header()));
+        hd.curves[0].frame = frame;
+        assert.deepEqual(CanvasArea.fromHeader({ header: hd, version: 'v', blocks: {} }, {}).curves, [], JSON.stringify(frame));
+    }
+    const ok = JSON.parse(JSON.stringify(c.header()));
+    assert.equal(CanvasArea.fromHeader({ header: ok, version: 'v', blocks: {} }, {}).curves.length, 1, 'its own frame opens');
+});
+
+test('a coast changed on a canvas made from its area can be undone while sharing: what it carries is under the limit', async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    const c = CanvasArea.fromArea(a, 'lkcv', 5),
+        run = startCommand(c, { ...eastSea({ level: 4.6, anchors: c.curves[0].anchors }), id: c.curves[0].id });
+    endCommand(c, run);
+    const size = carrySize(changeOf(c, run));
+    assert.ok(size <= CARRY_MAX, `${size} bytes`);
 });

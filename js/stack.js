@@ -35,7 +35,7 @@ import { SPACING } from './area.js';
 import { cutStream, streamBodies, streamReach, bedPath, FLOOD_WORK_MAX } from './streams.js';
 import { widest } from './sections.js';
 import { cliffPlan } from './cliffs.js';
-import { coastBandOf, coastBanksOf } from './lakes.js';
+import { coastBandOf, coastBanksOf, frameBandOf } from './lakes.js';
 
 /** The heights curve `c` owns as Maps, sample to [beneath, its own]: `{ area, band }` (a stream's: its bed, but what the builder
  *  changed by hand). */
@@ -136,6 +136,12 @@ export function planStack(area, before, after, id) {
     // (a coast changed in its place cuts under the curves over it past the area's edge too)
     if (inPlace && N.shape === 'coast' && area.band)
         for (const m of [coastBandOf(area, N), coastBanksOf(area, N)]) for (const k of m.keys()) reached.band.add(k);
+    // (and on a canvas, past its old area's edge)
+    const frame = N?.shape === 'coast' ? (O?.frame ?? N.frame) : undefined;
+    if (inPlace && frame && !area.band) {
+        const f = frameBandOf(area, { ...N, frame });
+        for (const m of [f.bed, f.banks]) for (const k of m.keys()) reached.area.add(k);
+    }
     const nx = area.nx,
         bx = area.band?.nx ?? 0;
     const touches = c => {
@@ -203,9 +209,9 @@ export function planStack(area, before, after, id) {
                 // (the band ground the builder changed by hand stays theirs, as the released bed samples do)
                 kept = (c === N ? O : c)?.shape === 'coast' && c.shape === 'coast' ? ((c === N ? O : c).bandKept ?? []) : [],
                 keep = new Set(kept),
-                // (on a canvas made from its area, so does how far out its sea reached: roads.js coastOnto)
-                carried = c.shape === 'coast' ? (c === N ? O : c)?.carried : undefined,
-                s = carried ? { ...c, carried } : c;
+                // (on a canvas made from its area, the coast keeps where that area was: its sea past there is the band's)
+                frame = c.shape === 'coast' ? (c === N ? O : c)?.frame : undefined,
+                s = frame ? { ...c, frame } : c;
             const bed = cutStream(ground, s, {
                 take: take('area'),
                 takeBand: k => !keep.has(k) && take('band')(k),
@@ -214,8 +220,11 @@ export function planStack(area, before, after, id) {
                 old: new Set(old.map(e => e[0])),
                 strict: c === N,
             });
-            // (a stream cut again over changed ground keeps what the builder changed by hand)
-            if (c !== N) for (const e of old) if (e[3] === 0 && !bed.some(b => b[0] === e[0])) bed.push(e);
+            // (a stream cut again over changed ground keeps what the builder changed by hand; a coast changed on a canvas too,
+            // past its old area's edge, as the band keeps it)
+            const has = new Set(bed.map(b => b[0])),
+                past = c === N && frame ? frameBandOf(ground, s).outside : null;
+            for (const e of old) if (e[3] === 0 && !has.has(e[0]) && (c !== N || past?.(e[0]))) bed.push(e);
             const band = bed.band;
             delete bed.band;
             next = { ...s, bed: bed.sort((a, b) => a[0] - b[0]) };
