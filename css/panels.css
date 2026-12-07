@@ -385,7 +385,7 @@ input[type="color"] {
     gap: 6px;
     margin-bottom: 6px;
 }
-/* (the Draw tool shows Paint's panel without its Brush and Fill a shape, and a new road without Keep its texture) */
+/* (the Draw tool shows Paint's panel without its Brush and Fill a shape, and a new road without Keep its texture or mix) */
 #paintModes[hidden],
 #drawOwnRow[hidden],
 #drawFields [hidden],

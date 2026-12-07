@@ -373,10 +373,8 @@ function showButtons() {
     $('drawDelete').textContent = `Delete ${noun()}`;
     // (a reopened curve keeps its own texture or mix, or a forest its trees, unless this is unticked)
     $('drawOwnRow').hidden = draft?.id == null || !(forest || (paints() && draft?.own));
-    $('drawOwnWhat').textContent = forest ? 'Keep its trees' : kind === 'road' ? 'Keep saved road material' : 'Keep its texture';
-    $('drawOwnRow').title = forest
-        ? "Untick to plant Scatter's mix"
-        : 'Untick to paint it with the texture or mix chosen below';
+    $('drawOwnWhat').textContent = forest ? 'Keep its trees' : 'Keep its texture or mix';
+    $('drawOwnRow').title = forest ? "Untick to plant Scatter's mix" : 'Untick to paint it with the texture or mix chosen below';
     showFields(kind);
     $('drawFade').disabled = bedKind() && !bedPaint();
     $('drawCap').disabled = $('drawProfile').value !== 'capped';
