@@ -641,15 +641,22 @@ test('every command type is covered here', () => {
 test('Megalith places a native stone circle and its saved group as one undo step', () => {
     const a = Area.create('stones', 4, 'flat', 2);
     const command = {
-        type: 'megalith', blueprint: 'rock01', groupId: 'stone-circle',
-        centre: { x: 20, y: 20 }, rim: { x: 26, y: 20 }, count: 8,
+        type: 'megalith',
+        blueprint: 'rock01',
+        groupId: 'stone-circle',
+        centre: { x: 20, y: 20 },
+        rim: { x: 26, y: 20 },
+        count: 8,
     };
     const result = applyCommand(a, command);
     assert.equal(a.undoStack.length, 1);
     assert.equal(result.added.length, 8);
     assert.ok(a.things.every(t => t.kind === 'placeable' && t.blueprint === 'rock01'));
     for (const t of a.things) assert.ok(Math.abs(Math.hypot(t.x - 20, t.y - 20) - 6) < 1e-9);
-    assert.deepEqual(a.groups[0].members, a.things.map(t => `thing:${t.id}`));
+    assert.deepEqual(
+        a.groups[0].members,
+        a.things.map(t => `thing:${t.id}`),
+    );
 
     const reopened = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
     assert.deepEqual(reopened.things, a.things);

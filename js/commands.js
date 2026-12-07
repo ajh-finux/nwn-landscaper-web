@@ -827,17 +827,24 @@ const HANDLERS = {
                 throw new Error('Choose a placeable blueprint.');
             state.points = planStoneCircle(area, cmd);
             checkGroupCommand({
-                action: 'create', id: cmd.groupId, name: 'Stone circle',
+                action: 'create',
+                id: cmd.groupId,
+                name: 'Stone circle',
                 members: state.points.map((_, i) => `thing:${area.nextThingId + i}`),
             });
         },
         apply(area, cmd, state) {
             const values = state.points.map((p, i) => ({
-                ...p, id: area.nextThingId + i, kind: 'placeable', blueprint: cmd.blueprint,
+                ...p,
+                id: area.nextThingId + i,
+                kind: 'placeable',
+                blueprint: cmd.blueprint,
             }));
             const { added } = HANDLERS.add.apply(area, { list: 'things', values }, state);
             const { group } = applyGroupCommand(area, {
-                action: 'create', id: cmd.groupId, name: 'Stone circle',
+                action: 'create',
+                id: cmd.groupId,
+                name: 'Stone circle',
                 members: added.map(thing => `thing:${thing.id}`),
             });
             return { added, group, groups: true };

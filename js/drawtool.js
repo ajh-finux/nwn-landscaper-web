@@ -370,9 +370,7 @@ function showButtons() {
         forest = kind === 'forest-edge';
     const stone = kind === 'megalith';
     const placement = stone ? stonePlan(ctx?.area()) : null;
-    $('drawApply').disabled = stone
-        ? !placement.points || !$('drawStoneBlueprint').value
-        : n < (closed() ? OUTLINE_MIN : 2);
+    $('drawApply').disabled = stone ? !placement.points || !$('drawStoneBlueprint').value : n < (closed() ? OUTLINE_MIN : 2);
     if (stone) $('drawStoneFit').textContent = placement.error ?? (placement.points ? `${placement.points.length} stone positions` : '');
     $('drawApply').title = {
         road: 'Paint the road',
