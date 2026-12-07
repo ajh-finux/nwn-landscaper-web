@@ -4,7 +4,9 @@
 // Levelled roads by water, on new flat areas: by a stepped stream's fall down a cliff (draw-fords.js's), a ford drawn first, a
 // stream drawn under it and taken away again leaves the ground as the ford alone made it; a road on the cliff top by the fall,
 // drawn before the stream or after it, keeps its bank off the pool under the fall; and a causeway on a slope above a lake
-// makes the same ground in either order, the lake's water whole. Each checked in the area's data and screenshotted.
+// makes the same ground in either order, the lake's water whole; a lake drawn under a ford and taken away leaves the ford's
+// paint as the ford alone made it; a causeway across a lake given a new texture stays cut by the lake. Each checked in the
+// area's data and screenshotted.
 // Run: node tests/browser/draw-road-water.js [OUT] (README.md here). Exit 1 on a failure.
 
 import { strict as assert } from 'node:assert';
@@ -190,7 +192,68 @@ try {
     }
     const orders = differ(shore[0], shore[1]);
     assert.equal(orders.n, 0, `the causeway by the lake: ${orders.n} samples differ between the orders, up to ${orders.most.toFixed(2)} m`);
-    console.log('ok: a ford gives back what a stream under it took; a road keeps its bank off the pool below a fall and a lake');
+
+    // 4. A ford bending along a lake and across it, the lake drawn after it and taken away: the ford alone, its paint too.
+    const paint = () =>
+        L(() => {
+            const a = window.landscaper.area();
+            return Array.from(
+                a.materials,
+                (m, q) => `${a.palette[m]} ${a.blend[q] >> 8 ? `${a.palette[a.blend[q] & 255]} ${a.blend[q] >> 8}` : ''}`,
+            );
+        });
+    const flat = async name => {
+        await ed.newArea(name, { tiles: 6 });
+        return Math.fround((await L(() => window.landscaper.area().heightAt(24, 12))) - 0.6);
+    };
+    const bend = {
+        ...road(0, cobble, { ford: true }),
+        anchors: [
+            { x: 4, y: 21 },
+            { x: 16, y: 21 },
+            { x: 28, y: 12 },
+            { x: 44, y: 12 },
+        ],
+    };
+    let level = await flat('fordlakea');
+    await ed.apply(bend);
+    const fordAlone = await paint();
+    await flat('fordlakeb');
+    await ed.apply(bend);
+    await ed.apply(lake(level));
+    await look('roadwater-8-ford-lake', [44, 34, level + 14], [24, 14, level]);
+    await ed.apply({ type: 'curveRemove', id: await L(() => window.landscaper.area().curves.find(c => c.shape).id) });
+    const left = (await paint()).filter((p, q) => p !== fordAlone[q]).length;
+    assert.equal(left, 0, `the lake taken away: ${left} samples painted unlike the ford alone`);
+    await look('roadwater-9-lake-gone', [44, 34, level + 14], [24, 14, level]);
+
+    // 5. A causeway across a lake, drawn before it, given a new texture: still cut by the lake, its water whole.
+    // (a texture unlike grass, so the new paint shows)
+    const other = await L(c => {
+        const all = [...document.querySelectorAll('#paletteBody .swatch')].filter(e => e.dataset.texture && e.dataset.texture !== c);
+        return (all.find(e => /^(sand|dirt|gravel|mud|stone)/i.test(e.title)) ?? all.find(e => !/grass/i.test(e.title)))?.dataset.texture;
+    }, cobble);
+    console.log(`retextured with ${other}`);
+    const across = {
+        ...road(0, cobble),
+        anchors: [
+            { x: 24, y: 2 },
+            { x: 24, y: 40 },
+        ],
+    };
+    level = await flat('retexture');
+    await ed.apply(across);
+    await ed.apply(lake(level));
+    const cut = await state();
+    await look('roadwater-10-causeway-lake', [44, 34, level + 14], [24, 12, level]);
+    const rid = await L(() => window.landscaper.area().curves.find(c => c.featureKind === 'road').id);
+    await ed.apply({ ...across, texture: other, id: rid });
+    const kept = differ(await state(), cut);
+    assert.equal(kept.n, 0, `the causeway's new texture: ${kept.n} samples differ, up to ${kept.most.toFixed(2)} m`);
+    await look('roadwater-11-causeway-retextured', [44, 34, level + 14], [24, 12, level]);
+    console.log(
+        'ok: a ford gives back what a stream under it took; a road keeps its bank off the pool below a fall and a lake; lake and ford, lake and retextured causeway',
+    );
 } catch (err) {
     await ed.screenshot(join(out, 'failed.png')).catch(() => {});
     console.error(err);
