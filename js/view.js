@@ -2343,7 +2343,8 @@ export class View {
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         // (as the game's: the water's colour lightened, a little paler at the foot; thin and glassy over the lip, thickening
         // into streaks lower down, its open sides fading out, and fading out at its foot)
-        const tint = new THREE.Color(waterView(this.area.atmosphere).color).lerp(new THREE.Color(0xffffff), 0.5),
+        const look = waterView(this.area.atmosphere),
+            tint = new THREE.Color(look.fall ?? look.color).lerp(new THREE.Color(0xffffff), 0.5),
             white = new THREE.Color(0xffffff),
             colors = new Float32Array(v.length * 4),
             c = new THREE.Color();

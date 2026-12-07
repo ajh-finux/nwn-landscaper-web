@@ -16,17 +16,23 @@ const NIGHT = sky('#000000', '#505050', '#1e1e1e', 7);
 
 /** The looks the area's water can take (the atmosphere's `water`, which the export gives the water's meshes: a game water
  *  texture, a tint it is multiplied by): `water` null is the rural tiles' clear water, as areas had before looks. `view` is
- *  how the editor draws it, near enough. */
+ *  how the editor draws it, near enough. The engine draws the three dark looks, as set here, with its own textures
+ *  (nwn-landscaper src/generator/water.rs): their `view` colour is that texture's average, `fall` its falls' colour. */
 export const WATER_LOOKS = [
     { id: 'clear', name: 'Clear', water: null, view: { color: 0x2c6a86, opacity: 0.62 } },
-    { id: 'murky', name: 'Murky', water: { texture: 'trm02_water01', tint: '#a09880' }, view: { color: 0x403c2a, opacity: 0.88 } },
+    {
+        id: 'murky',
+        name: 'Murky',
+        water: { texture: 'trm02_water01', tint: '#a09880' },
+        view: { color: 0x292f2e, opacity: 0.95, fall: 0x59636a },
+    },
     {
         id: 'stagnant',
         name: 'Stagnant green',
         water: { texture: 'tds01_water01', tint: '#948c70' },
-        view: { color: 0x2f3a24, opacity: 0.92 },
+        view: { color: 0x212d1e, opacity: 0.95, fall: 0x47584d },
     },
-    { id: 'dark', name: 'Dark pool', water: { texture: 'ttf01_water01' }, view: { color: 0x1a2024, opacity: 0.85 } },
+    { id: 'dark', name: 'Dark pool', water: { texture: 'ttf01_water01' }, view: { color: 0x15181e, opacity: 0.96, fall: 0x3c4554 } },
 ];
 
 /** The look of area atmosphere `a`'s water: one of WATER_LOOKS, or `null` for one set by hand that matches none. */

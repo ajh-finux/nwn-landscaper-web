@@ -113,6 +113,33 @@ test("the swamp's water is murky, every other preset's clear, and an area saved 
     assert.deepEqual(waterView(old), { color: 0x2c6a86, opacity: 0.62 });
 });
 
+test('the dark looks keep the texture and tint the engine knows them by, and are drawn as its own water for them', () => {
+    // (nwn-landscaper src/generator/water.rs OWN: each look's stock texture and tint, its deep and ripple colours)
+    const own = {
+        murky: [{ texture: 'trm02_water01', tint: '#a09880' }, [0.12, 0.14, 0.13], [0.58, 0.64, 0.7]],
+        stagnant: [{ texture: 'tds01_water01', tint: '#948c70' }, [0.1, 0.14, 0.08], [0.46, 0.55, 0.52]],
+        dark: [{ texture: 'ttf01_water01' }, [0.05, 0.06, 0.075], [0.42, 0.48, 0.58]],
+    };
+    const rgb = c => [c >> 16, (c >> 8) & 255, c & 255];
+    for (const [id, [water, deep, sheen]] of Object.entries(own)) {
+        const look = WATER_LOOKS.find(l => l.id === id);
+        assert.deepEqual(look.water, water, id);
+        // a fall into it takes its deep colour half way to its ripples' (water.rs fall_tint)
+        assert.deepEqual(
+            rgb(look.view.fall),
+            deep.map((d, i) => Math.round(((d + sheen[i]) / 2) * 255)),
+            id,
+        );
+        // the surface: dark, nearer its deep colour than its ripples', in its own hue
+        const c = rgb(look.view.color);
+        for (let i = 0; i < 3; i++) assert.ok(c[i] >= deep[i] * 255 - 1 && c[i] < (deep[i] + sheen[i]) * 127.5, `${id} ${i}`);
+        assert.ok(look.view.opacity >= 0.95, id);
+    }
+    // Murky is grey-green, not brown: no more red than green
+    const [r, g] = rgb(WATER_LOOKS.find(l => l.id === 'murky').view.color);
+    assert.ok(r < g);
+});
+
 test("the game's grass is off in a new area and survives saving", () => {
     const a = Area.create('aa', 3, 'flat', 5);
     assert.equal(a.atmosphere.grass, undefined, 'off unless turned on');
