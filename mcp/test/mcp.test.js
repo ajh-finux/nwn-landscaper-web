@@ -523,6 +523,55 @@ test('draw_road fords a stream: it dips onto the bed, the same for everyone; a f
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
 });
 
+test('paint, fill_shape and the draw tools lay a texture turned and mirrored, the same for everyone', async () => {
+    const synced = () => until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    const square = (x, y) => [0, 1, 2, 3].map(k => ({ x: x + (k === 1 || k === 2 ? 4 : 0), y: y + (k >= 2 ? 4 : 0) }));
+    const r = await call('fill_shape', { points: square(2, 22), texture: 'sand', turn: 90, mirror: true });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    const s = await call('stroke', { tool: 'paint', points: [{ x: 15, y: 24 }], radius: 1.5, strength: 1, texture: 'dirt', turn: 180 });
+    assert.equal(s.changed, true, JSON.stringify(s));
+    const road = await call('draw_road', {
+        anchors: [
+            { x: 4, y: 28 },
+            { x: 26, y: 28 },
+        ],
+        width: 3,
+        texture: 'dirt',
+        turn: 270,
+    });
+    assert.equal(road.changed, true, JSON.stringify(road));
+    await synced();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.equal(human.share.area.textureAt(4, 24), 'sand~90m');
+    assert.equal(human.share.area.textureAt(15, 24), 'dirt~180');
+    assert.equal(human.share.area.textureAt(15, 28), 'dirt~270');
+    // Turn 0 without a mirror is the texture itself; the list marks a texture the area paints turned as in the area.
+    const plain = await call('fill_shape', { points: square(20, 20), texture: 'rock', turn: 0, mirror: false });
+    assert.equal(plain.changed, true, JSON.stringify(plain));
+    await synced();
+    assert.equal(human.share.area.textureAt(22, 22), 'rock');
+    const listed = await call('list_textures', {});
+    if (listed.textures?.length) assert.ok(listed.textures.filter(t => t.id === 'sand').every(t => t.in_area));
+    // Free angles are refused by the schema, before anything is sent.
+    const head = engine.e.log.length;
+    for (const turn of [45, -90, 360])
+        assert.ok((await call('fill_shape', { points: square(2, 2), texture: 'sand', turn })).isError, `turn ${turn}`);
+    assert.ok((await call('draw_road', { anchors: square(2, 2).slice(0, 2), width: 3, texture: 'dirt', mirror: 'yes' })).isError);
+    // A texture already turned takes no turn or mirror on top (no `dirt~90~180`), and only paint's stroke turns one.
+    const twice = await call('fill_shape', { points: square(2, 2), texture: 'dirt~90', turn: 180 });
+    assert.match(twice.error ?? '', /already turned/);
+    assert.match(
+        (await call('draw_road', { anchors: square(2, 2).slice(0, 2), width: 3, texture: 'dirt~m', mirror: true })).error ?? '',
+        /already turned/,
+    );
+    const dig = await call('stroke', { tool: 'dig', points: [{ x: 5, y: 5 }], radius: 1, flatten_to: 0, texture: 'dirt', turn: 90 });
+    assert.match(dig.error ?? '', /turn and mirror are for paint, not dig/);
+    assert.match((await call('stroke', { tool: 'raise', points: [{ x: 5, y: 5 }], radius: 1, mirror: false })).error ?? '', /for paint/);
+    assert.equal(engine.e.log.length, head, 'nothing was sent');
+    for (let k = 0; k < 4; k++) await call('undo', {});
+    await synced();
+});
+
 test('view_map is a PNG of the size asked, of the area or a region', async () => {
     const m = await call('view_map', { size: 300 });
     assert.equal(m.images.length, 1);

@@ -14,6 +14,7 @@ import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { inspect } from './inspect.js';
+import { TURN, turnOf, turnedId } from '../js/turn.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -32,6 +33,19 @@ const region = z
     .object({ x0: metres, y0: metres, x1: metres, y1: metres })
     .describe('A rectangle in metres: x east, y north, from the area’s south-west corner');
 const texture = z.string().min(1).max(64).describe('A texture id from list_textures');
+/** Paint's Turn and Mirror (js/turn.js): how a texture is laid. Each turn or mirror of a texture is one of the area's 255. */
+const turn = z
+    .union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)])
+    .optional()
+    .describe('Degrees the texture is turned, clockwise seen from above: 0 (default), 90, 180 or 270');
+const mirror = z.boolean().optional().describe('Lay the texture mirrored, left for right, before its turn (default false)');
+/** Texture `t` (or none) laid turned and mirrored so: its palette id. A texture already turned (`dirt~90`) takes no more. */
+const laid = (t, degrees, flip) => {
+    if (t === undefined) return t;
+    if (t.includes(TURN) && (degrees !== undefined || flip !== undefined))
+        throw new Error(`${t} is already turned: give its library texture with turn and mirror, or the turned id alone`);
+    return turnedId(t, degrees ?? 0, !!flip);
+};
 const radius = z.number().min(0.5).max(50).describe('Brush radius in metres (0.5 to 50)');
 const bearing = z.number().finite().min(-360).max(360).describe('Degrees: 0 faces east, 90 north');
 const ids = z.array(z.number().int().min(0)).min(1).max(LIMITS.records);
@@ -264,9 +278,12 @@ export const TOOLS = {
             const all = (await ctx.lib.textures()).filter(t => `${t.id} ${t.name} ${t.category}`.toLowerCase().includes(q));
             return answer({
                 total: all.length,
-                textures: all
-                    .slice(0, limit)
-                    .map(t => ({ id: t.id, name: t.name, category: t.category, in_area: !!a?.palette.includes(t.id) })),
+                textures: all.slice(0, limit).map(t => ({
+                    id: t.id,
+                    name: t.name,
+                    category: t.category,
+                    in_area: !!a?.palette.some(p => turnOf(p).id === t.id),
+                })),
             });
         },
     },
@@ -316,7 +333,7 @@ export const TOOLS = {
             'A brush stroke along `points`, as the editor’s brushes make one. raise and lower move the ground under the brush’s ' +
             'middle by 0.4 × strength m a point, less towards its rim (so a 6 m hill is 15 points on one spot at strength 1, or ' +
             '`repeat`); smooth evens it out; flatten pulls it to `flatten_to` m; paint lays `texture` (`softness` 0 hard to 1 soft ' +
-            'edge); dig cuts a floor at `flatten_to` painted `texture`; chasm drops the ground away (`fill` true fills it in). ' +
+            'edge; `turn` and `mirror` lay it turned); dig cuts a floor at `flatten_to` painted `texture`; chasm drops the ground away (`fill` true fills it in). ' +
             'Objects standing on the ground it moves move up or down with it.',
         input: {
             tool: z.enum(['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig', 'chasm']),
@@ -326,6 +343,8 @@ export const TOOLS = {
             repeat: z.number().int().min(1).max(100).optional().describe('Go over the points this many times (default 1)'),
             flatten_to: z.number().finite().min(-100).max(200).optional(),
             texture: texture.optional(),
+            turn,
+            mirror,
             softness: z.number().min(0).max(1).optional(),
             fill: z.boolean().optional(),
         },
@@ -335,13 +354,15 @@ export const TOOLS = {
             if (n > LIMITS.points) return answer({ error: `${n} points: at most ${LIMITS.points} in one stroke` });
             onArea(a, args.points, args.radius + (a.band?.offset ?? 0));
             if ((args.tool === 'paint' || args.tool === 'dig') && !args.texture) return answer({ error: `${args.tool} needs a texture` });
+            if (args.tool !== 'paint' && (args.turn !== undefined || args.mirror !== undefined))
+                return answer({ error: `turn and mirror are for paint, not ${args.tool}` });
             if ((args.tool === 'flatten' || args.tool === 'dig') && args.flatten_to === undefined)
                 return answer({ error: `${args.tool} needs flatten_to` });
             const points = [];
             for (let k = 0; k < (args.repeat ?? 1); k++) for (const p of args.points) points.push({ x: p.x, y: p.y, dt: 0.1 });
             const cmd = { type: 'stroke', tool: args.tool, radius: args.radius, strength: args.strength ?? 0.5, points };
             if (args.flatten_to !== undefined) cmd.flattenTo = args.flatten_to;
-            if (args.texture) cmd.texture = args.texture;
+            if (args.texture) cmd.texture = args.tool === 'paint' ? laid(args.texture, args.turn, args.mirror) : args.texture;
             if (args.tool === 'paint') cmd.softness = args.softness ?? 0;
             if (args.tool === 'chasm') cmd.fill = !!args.fill;
             return editing(ctx, cmd);
@@ -351,23 +372,26 @@ export const TOOLS = {
         title: 'Fill a shape with paint',
         description:
             'Paints the ground inside the outline `points` (at least 3 corners, closed back to the first), as the Paint tool’s ' +
-            'Fill a shape does: `texture`, fading in over `fade` metres inside the outline (0, the default, is a hard edge). ' +
+            'Fill a shape does: `texture` (laid turned by `turn` and `mirror`), fading in over `fade` metres inside the outline (0, ' +
+            'the default, is a hard edge). ' +
             'Past the area’s edge it paints the scenery band too.',
         input: {
             points: z.array(point).min(3).max(LIMITS.points),
             texture,
+            turn,
+            mirror,
             fade: z.number().min(0).max(50).optional().describe('Metres the paint fades in from the outline (default 0)'),
         },
-        async run(ctx, { points, texture: t, fade = 0 }) {
+        async run(ctx, { points, texture: t, turn: d, mirror: m, fade = 0 }) {
             const a = areaOf(ctx);
             onArea(a, points, a.band?.offset ?? 0);
-            return editing(ctx, { type: 'shapePaint', points, texture: t, fade });
+            return editing(ctx, { type: 'shapePaint', points, texture: laid(t, d, m), fade });
         },
     },
     draw_road: {
         title: 'Draw a road',
         description:
-            'Paints a road `width` metres wide with `texture` along a smooth curve through `anchors` (2 to 64 points, in order), ' +
+            'Paints a road `width` metres wide with `texture` (laid turned by `turn` and `mirror`) along a smooth curve through `anchors` (2 to 64 points, in order), ' +
             'as the Draw tool’s Road does. An anchor’s optional `in` and `out` are its handles, offsets in metres from it; ' +
             'without them the curve runs smoothly through its neighbours. With `id` (from session_info’s roads), that road is ' +
             'redrawn: the ground it left gets back what was under it, except where someone has painted or reshaped it since. ' +
@@ -401,12 +425,14 @@ export const TOOLS = {
                 .max(64),
             width: z.number().min(1).max(30).describe('Metres (1 to 30)'),
             texture,
+            turn,
+            mirror,
             id: z.number().int().min(1).optional().describe('A road to redraw'),
             fade: z.number().min(0).max(15).optional().describe('Metres its edge fades in over (default 0: hard; at most half its width)'),
             level: z.boolean().optional().describe('Level the ground under it (default false)'),
             ford: z.boolean().optional().describe('With level: dip through the streams it crosses, under their water (default false)'),
         },
-        async run(ctx, { anchors, width, texture: t, id, fade = 0, level = false, ford = false }) {
+        async run(ctx, { anchors, width, texture: t, turn: d, mirror: m, id, fade = 0, level = false, ford = false }) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
             return editing(ctx, {
@@ -414,7 +440,7 @@ export const TOOLS = {
                 featureKind: 'road',
                 anchors,
                 width,
-                texture: t,
+                texture: laid(t, d, m),
                 ...(fade > 0 && { fade: Math.min(fade, width / 2) }),
                 ...(level && { level: true }),
                 ...(ford && { ford: true }),
@@ -443,7 +469,7 @@ export const TOOLS = {
             'backs up its bed. Refused, nothing changed, when the water would spill sideways out of its bed (in the area or the ' +
             'band), reach a canvas’s edge, or the bed would cross a chasm: a level no higher than the ground at the stream’s low ' +
             'end keeps it in. ' +
-            'With `texture`, its bed is painted bank to bank, dry or under water, its edge fading over `fade` metres; without, it ' +
+            'With `texture` (laid turned by `turn` and `mirror`), its bed is painted bank to bank, dry or under water, its edge fading over `fade` metres; without, it ' +
             'paints nothing. With `id` (from session_info’s streams), that stream is cut anew: the ground it left comes back, its ' +
             'heights and paint, except where someone changed them since; it stays under the roads drawn over it, which fill ' +
             'its new bed (or ford it). A stream that crosses a road with `ford` goes under that road, whenever it is drawn. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
@@ -486,6 +512,8 @@ export const TOOLS = {
             depth: z.number().min(0.25).max(10).describe('Metres (0.25 to 10)'),
             level: z.number().min(-1000).max(1000).optional().describe('The water’s height in metres; none: a dry bed'),
             texture: texture.optional().describe('A texture id from list_textures to paint the bed with; none: no paint'),
+            turn,
+            mirror,
             fade: z
                 .number()
                 .min(0)
@@ -494,7 +522,7 @@ export const TOOLS = {
                 .describe('Metres over which the bed’s paint fades at its banks (at most half its width)'),
             id: z.number().int().min(1).optional().describe('A stream to cut anew'),
         },
-        async run(ctx, { anchors, width, depth, level, texture: t, fade, id }) {
+        async run(ctx, { anchors, width, depth, level, texture: t, turn: d, mirror: m, fade, id }) {
             onArea(areaOf(ctx), anchors);
             return editing(ctx, {
                 type: 'curve',
@@ -503,7 +531,7 @@ export const TOOLS = {
                 width,
                 depth,
                 ...(level !== undefined && { level }),
-                ...(t !== undefined && { texture: t }),
+                ...(t !== undefined && { texture: laid(t, d, m) }),
                 ...(t !== undefined && fade > 0 && { fade }),
                 ...(id !== undefined && { id }),
             });
@@ -516,7 +544,7 @@ export const TOOLS = {
             'Lake does: `depth` metres at its deepest, falling from the shore by its `profile`: `bell` (smooth, deepest only at its ' +
             'middle; the default), `steep` (full depth within a fifth of `bank`), `capped` (the bell, no deeper than `floor`: a flat ' +
             'floor), or `bowl`, `shelf` and `flat` (over `bank` metres). A shorter `bank` is a steeper shore. Dry, or with `level` ' +
-            'holding water to it, as draw_stream’s, with the same refusals, but its water may not reach the area’s edge nor stand higher than a lake, sea or pond it meets; the ground only goes down. `texture` and `fade` paint ' +
+            'holding water to it, as draw_stream’s, with the same refusals, but its water may not reach the area’s edge nor stand higher than a lake, sea or pond it meets; the ground only goes down. `texture` (`turn`, `mirror`) and `fade` paint ' +
             'its bed. With `id` (session_info’s lakes), that lake is cut anew. remove_stream takes it away.',
         input: {
             anchors: z
@@ -529,10 +557,12 @@ export const TOOLS = {
             floor: z.number().min(0.25).max(10).optional().describe('A capped lake’s floor depth, metres'),
             level: z.number().min(-1000).max(1000).optional().describe('The water’s height in metres; none: a dry bed'),
             texture: texture.optional().describe('A texture id from list_textures to paint the bed with; none: no paint'),
+            turn,
+            mirror,
             fade: z.number().min(0).max(10).optional().describe('Metres over which the bed’s paint fades in from the shore'),
             id: z.number().int().min(1).optional().describe('A lake to cut anew'),
         },
-        async run(ctx, { anchors, depth, bank = 4, profile = 'bell', floor, level, texture: t, fade, id }) {
+        async run(ctx, { anchors, depth, bank = 4, profile = 'bell', floor, level, texture: t, turn: d, mirror: m, fade, id }) {
             onArea(areaOf(ctx), anchors);
             return editing(ctx, {
                 type: 'curve',
@@ -544,7 +574,7 @@ export const TOOLS = {
                 profile,
                 ...(profile === 'capped' && { cap: floor ?? Math.min(depth, 1.5) }),
                 ...(level !== undefined && { level }),
-                ...(t !== undefined && { texture: t }),
+                ...(t !== undefined && { texture: laid(t, d, m) }),
                 ...(t !== undefined && fade > 0 && { fade }),
                 ...(id !== undefined && { id }),
             });
@@ -557,7 +587,7 @@ export const TOOLS = {
             'side (left or right, walking it from its first point), out to `width` metres, a `shelf` metres wide falling to a fifth ' +
             'of `depth`, then on down to `depth` at its far edge. Its ends are square; the land side is left as it is. It may not ' +
             'cross itself. Dry, or with `level` holding water, as draw_stream’s, with the same refusals, but its sea runs on past ' +
-            'the area’s edge into the band, out to sea. `texture` and `fade` paint its bed. With `id` (session_info’s coasts), that coast is cut anew. ' +
+            'the area’s edge into the band, out to sea. `texture` (`turn`, `mirror`) and `fade` paint its bed. With `id` (session_info’s coasts), that coast is cut anew. ' +
             'remove_stream takes it away.',
         input: {
             anchors: z
@@ -575,6 +605,8 @@ export const TOOLS = {
             depth: z.number().min(0.25).max(10).describe('Metres at its far edge (0.25 to 10)'),
             level: z.number().min(-1000).max(1000).optional().describe('The water’s height in metres; none: a dry bed'),
             texture: texture.optional().describe('A texture id from list_textures to paint the bed with; none: no paint'),
+            turn,
+            mirror,
             fade: z
                 .number()
                 .min(0)
@@ -583,7 +615,7 @@ export const TOOLS = {
                 .describe('Metres over which the bed’s paint fades at its edges (at most half its width)'),
             id: z.number().int().min(1).optional().describe('A coast to cut anew'),
         },
-        async run(ctx, { anchors, sea, width, shelf, depth, level, texture: t, fade, id }) {
+        async run(ctx, { anchors, sea, width, shelf, depth, level, texture: t, turn: d, mirror: m, fade, id }) {
             onArea(areaOf(ctx), anchors);
             return editing(ctx, {
                 type: 'curve',
@@ -595,7 +627,7 @@ export const TOOLS = {
                 bank: shelf ?? Math.max(0.625, width / 3),
                 depth,
                 ...(level !== undefined && { level }),
-                ...(t !== undefined && { texture: t }),
+                ...(t !== undefined && { texture: laid(t, d, m) }),
                 ...(t !== undefined && fade > 0 && { fade }),
                 ...(id !== undefined && { id }),
             });
@@ -625,7 +657,7 @@ export const TOOLS = {
             'would leave a strip of ground narrower than 5 m against the area’s edge, it runs on to the edge; a closed outline stays as drawn. `rough` (0 to 1, default 1) makes its top edge wander and dip as rock does, the same every ' +
             'time. A height below zero lowers it. With `closed`, the anchors go round an outline and its inside is raised, a ' +
             'plateau, sheer at the outline or rising over `falloff` metres inward from it (side and width unused). With ' +
-            '`texture`, its face is painted with it, not the slope behind its top; a ridge’s sides are painted where steep. With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
+            '`texture` (`turn`, `mirror`), its face is painted with it, not the slope behind its top; a ridge’s sides are painted where steep. With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
             'under it, except where someone changed it since. Past the area’s edge it raises the scenery band too. Objects ' +
             'standing on the ground it changes move up or down with it.',
         input: {
@@ -645,9 +677,11 @@ export const TOOLS = {
             rough: z.number().min(0).max(1).optional().describe('How much its top edge wanders and dips, 0 to 1 (default 1)'),
             closed: z.boolean().optional().describe('The anchors go round an outline (3 at least): a plateau inside it'),
             texture: texture.optional().describe('A texture id from list_textures to paint its steep face with; none: no paint'),
+            turn,
+            mirror,
             id: z.number().int().min(1).optional().describe('A cliff to redraw'),
         },
-        async run(ctx, { anchors, height, side = 'left', width = 8, falloff, rough, closed = false, texture: t, id }) {
+        async run(ctx, { anchors, height, side = 'left', width = 8, falloff, rough, closed = false, texture: t, turn: d, mirror: m, id }) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
             return editing(ctx, {
@@ -658,7 +692,7 @@ export const TOOLS = {
                 ...(closed ? { closed: true } : { side, width }),
                 ...(falloff !== undefined && { falloff }),
                 ...(rough !== undefined && { rough }),
-                ...(t !== undefined && { texture: t }),
+                ...(t !== undefined && { texture: laid(t, d, m) }),
                 ...(id !== undefined && { id }),
             });
         },

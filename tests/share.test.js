@@ -1121,3 +1121,16 @@ test("an undo doesn't put back a group whose member someone has grouped since: t
     assert.deepEqual(ann.area.groups, [], "Bob's undo takes his group away");
     await stopAll(eds);
 });
+
+test('a turned or mirrored texture painted by one editor reaches the other as its own texture', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds;
+    edit(ann, stroke('paint', 9, 10, { texture: 'rootyRoad~90m', softness: 0 }));
+    edit(bob, stroke('paint', 9, 20, { texture: 'rootyRoad~270', softness: 0 }));
+    await converge(engine, eds);
+    for (const c of eds) {
+        assert.equal(c.area.textureAt(10, 10), 'rootyRoad~90m', c.name);
+        assert.equal(c.area.textureAt(10, 20), 'rootyRoad~270', c.name);
+    }
+    await stopAll(eds);
+});

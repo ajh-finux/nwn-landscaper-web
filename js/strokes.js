@@ -21,6 +21,7 @@ import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
 import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
 import { initDrawTool, drawDown, drawMove, drawUp, roadWidth } from './drawtool.js';
+import { turnedId } from './turn.js';
 
 /** What app.js gives this file (initStrokes): `area()`, `tool()`, `readOnly()`, `view`, the Things tool (`thingsTool`),
  *  `selectTool(id)`, the Paint tool's `paintTexture()`, `mixOn()`, `currentMix()`, `picking()`, `setPicking(on)` and
@@ -116,29 +117,39 @@ function floorPaint() {
     return { texture: id, bare: false };
 }
 const FULL_TEXTURES = 'This area has 255 textures, the most it can: paint with one it already has.';
+/** The same, when the paint is turned or mirrored: that is a texture of its own. */
+const FULL_TURNED =
+    'This area has 255 textures, the most it can, and each turn or mirror of a texture counts as one: paint with one it already has, or set Turn to 0° and Mirror off.';
 
 /** What Paint paints now, as a stroke or a shape carries it: `{ mix }` (its textures, weights, patch size, soft edge and seed),
  *  `{ texture, softness }`, or `{ error }` when the mix is empty or the area's palette has no room for it. */
 function paintSource() {
     const a = ctx.area();
+    // (Turn and Mirror lay every texture of a mix the same way: a turned texture is a palette entry of its own, turn.js.)
+    const { degrees, mirror } = ctx.paintTurn?.() ?? { degrees: 0, mirror: false };
+    const turned = id => turnedId(id, degrees, mirror);
     if (ctx.mixOn()) {
         const mix = ctx.currentMix(),
-            ids = mix.textures.map(t => t.id);
+            ids = mix.textures.map(t => turned(t.id));
         if (!ids.length) return { error: 'The mix is empty: click textures in the panel to add them, or choose One texture.' };
         const missing = ids.filter(id => !a.palette.includes(id)).length;
         if (a.palette.length + missing > 255)
-            return { error: `This area has room for ${255 - a.palette.length} more textures; the mix needs ${missing}.` };
+            return {
+                error:
+                    `This area has room for ${255 - a.palette.length} more textures; the mix needs ${missing}.` +
+                    (degrees || mirror ? ' Each turn or mirror of a texture counts as one.' : ''),
+            };
         return {
             mix: {
-                textures: mix.textures.map(t => ({ id: t.id, weight: t.weight })),
+                textures: mix.textures.map((t, k) => ({ id: ids[k], weight: t.weight })),
                 patch: mix.patch,
                 soft: mix.soft,
                 seed: mix.seed,
             },
         };
     }
-    const texture = ctx.paintTexture();
-    if (!a.canPaint(texture)) return { error: FULL_TEXTURES };
+    const texture = turned(ctx.paintTexture());
+    if (!a.canPaint(texture)) return { error: texture === ctx.paintTexture() ? FULL_TEXTURES : FULL_TURNED };
     return { texture, softness: +ctx.softnessIn.value };
 }
 

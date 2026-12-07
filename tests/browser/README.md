@@ -76,6 +76,16 @@ black (the view's textures, and the pixels on the road and beside it), takes it 
 `tests/fixtures/draw-before-cliffs.json` from the file, under its own name and another.
 
 ```sh
+LANDSCAPER_TEXTURES=<library> node tests/browser/texture-turn.js [OUT] [--texture NAME] [--export]   # turn-*.png
+```
+
+`texture-turn.js` fills eight squares with one texture (Rooty road unless `--texture` names another) through Paint's Fill a
+shape, at each Turn plain and mirrored, checks each is its own palette entry, screenshots the panel and each square from above,
+and takes the last square back with Ctrl+Z and again with Ctrl+Y. With `--export` it exports the area and copies the game
+folder it wrote (module and haks) to `OUT/turn-export`, for `nwn-director`. The library must have the texture: point
+`LANDSCAPER_TEXTURES` at one that does.
+
+```sh
 node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
 ```
 

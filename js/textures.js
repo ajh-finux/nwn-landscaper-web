@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { api } from './api.js';
+import { turnOf, turnPixels } from './turn.js';
 
 const LAYER = 512;
 
@@ -27,11 +28,22 @@ export function missingLayer() {
     return missingPixels;
 }
 
+/** The catalog's entries by id, where a turned id (turn.js) finds its texture's entry. */
+class TurnedMap extends Map {
+    get(id) {
+        return super.has(id) ? super.get(id) : super.get(turnOf(id).id);
+    }
+
+    has(id) {
+        return super.has(id) || super.has(turnOf(id).id);
+    }
+}
+
 /** The texture library: its catalog from the engine, and each texture's pixels at the layer size, loaded once and kept. */
 export class TextureLibrary {
     constructor() {
         this.catalog = []; // [{ id, name, category, render, swatch, ... }]
-        this.byId = new Map();
+        this.byId = new TurnedMap();
         this.pixels = new Map(); // id -> Promise<Uint8ClampedArray> (LAYER² RGBA)
     }
 
@@ -46,11 +58,12 @@ export class TextureLibrary {
         }
         // (Loaded again after a texture pack came or went: a texture that left, or a pack's that may have changed, is read anew.)
         const was = this.byId;
-        this.byId = new Map();
+        this.byId = new TurnedMap();
         for (const t of this.catalog) this.byId.set(t.id, t);
         for (const id of [...this.pixels.keys()]) {
             const t = this.byId.get(id);
-            if (!t || t.pack || JSON.stringify(t) !== JSON.stringify(was.get(id))) this.pixels.delete(id);
+            if (!t || turnOf(id).degrees || turnOf(id).mirror || t.pack || JSON.stringify(t) !== JSON.stringify(was.get(id)))
+                this.pixels.delete(id);
         }
         return this.catalog.length > 0;
     }
@@ -61,6 +74,14 @@ export class TextureLibrary {
 
     /** RGBA pixels of a texture at the layer size. */
     layerPixels(id) {
+        const turn = turnOf(id);
+        if (!this.pixels.has(id) && turn.id !== id && this.byId.has(id)) {
+            // (A turned texture: its texture's pixels, turned as the export turns its copy.)
+            this.pixels.set(
+                id,
+                this.layerPixels(turn.id).then(px => turnPixels(px, LAYER, turn.degrees, turn.mirror)),
+            );
+        }
         if (!this.pixels.has(id)) {
             const t = this.byId.get(id);
             const p = new Promise((resolve, reject) => {

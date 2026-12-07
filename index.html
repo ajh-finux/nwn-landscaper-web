@@ -527,6 +527,8 @@
                     </div>
                 </div>
             </div>
+            <div id="paintTurnRow" class="paint-turn"><div class="paint-turn-head"><span class="paint-turn-name">Turn</span><label class="check" title="Lay the texture mirrored, left for right. Each turn or mirror of a texture is one of the area's 255 textures"><input type="checkbox" id="paintMirror"> Mirror</label></div>
+                <div class="chips" role="group" aria-label="How the texture is turned"><button id="paintTurn0" type="button" class="active" aria-pressed="true" title="Lay the texture as it comes">0°</button><button id="paintTurn90" type="button" aria-pressed="false" title="Lay the texture a quarter turn clockwise">90°</button><button id="paintTurn180" type="button" aria-pressed="false" title="Lay the texture upside down">180°</button><button id="paintTurn270" type="button" aria-pressed="false" title="Lay the texture a quarter turn anticlockwise">270°</button></div></div>
             <input id="paletteSearch" type="search" placeholder="Search textures…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false">
             <p id="paletteNoMatch" class="note" hidden>No texture matches.</p>
             <div id="paletteBody"></div>

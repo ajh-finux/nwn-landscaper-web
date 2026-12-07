@@ -155,6 +155,20 @@
     color: var(--text);
     background: #3a4452;
 }
+/* (Turn and Mirror: the swatches show the texture as it is laid) */
+.paint-turn-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.paint-turn-name {
+    font-size: 13px;
+}
+#paletteBody .swatch img,
+#mixStrip img {
+    transform: var(--paint-turn, none);
+}
 .mix-options {
     display: flex;
     align-items: center;
