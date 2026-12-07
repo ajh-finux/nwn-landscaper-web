@@ -15,7 +15,10 @@
 // works on a canvas as on an area. The chosen point inside a curve may start a section (sections.js): the part from it has its
 // own width, and a stream's its own depth and banks, up to the next point that starts one.
 
-import { $, say } from './dom.js';
+import { $, el, say } from './dom.js';
+import { api, json } from './api.js';
+import { newGroupId } from './groups.js';
+import { MEGALITH_MAX, planStoneCircle, stoneCirclePoints } from './megalith.js';
 import { SPACING } from './area.js';
 import { edit as editArea } from './edits.js';
 import { withLayer, pickableCurves, refreshLayers } from './layerpanel.js';
@@ -65,7 +68,7 @@ let source = null;
  *  null for a stream with none), chosen (the anchor Backspace takes out; null: the last) }`, or null. */
 let draft = null;
 /** What Draw draws: 'road', 'stream', 'lake', 'coast', 'cliff', 'forest-edge' or 'waterfall' (a curve's featureKind, or a stream's
- *  shape). */
+ *  shape), or 'megalith' for a stone-circle group. */
 let kind = 'road';
 const NOUNS = {
     road: 'road',
@@ -75,6 +78,7 @@ const NOUNS = {
     cliff: 'cliff',
     'forest-edge': 'forest edge',
     waterfall: 'waterfall',
+    megalith: 'stone circle',
 };
 const noun = () => NOUNS[kind];
 /** Whether the kind being drawn has a side and may close round an outline. */
@@ -153,18 +157,23 @@ export function refreshDraw() {
     const saved = a.curves.filter(c => c.id !== draft?.id && itemShown(a, `curve:${c.id}`)).map(c => onTop(a, c, curveLine(c)));
     let d = null;
     if (draft?.anchors.length) {
-        const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
-            path = draft.anchors.length > 1 ? linePath(draft.anchors, ring) : [],
+        const stone = kind === 'megalith',
+            ring = closed() && draft.anchors.length >= OUTLINE_MIN,
             anchors = sent(draft.anchors);
+        let path = [];
+        if (anchors.length > 1) {
+            path = stone ? stoneCirclePoints(...anchors, 64) : linePath(anchors, ring);
+            if (stone) path.push(path[0]);
+        }
         d = {
             path: onTop(a, { featureKind: kind }, path),
-            edges: path.length ? edgesOf(path, ring, anchors) : [],
+            edges: path.length && !stone ? edgesOf(path, ring, anchors) : [],
             anchors: draft.anchors,
             sections: anchors.filter(p => p.section),
-            handles: draft.anchors.length > 1 ? draft.anchors.flatMap((_p, k) => handlePairs(k)) : [],
-            hover: !drag && hover ? hover : null,
+            handles: !stone && draft.anchors.length > 1 ? draft.anchors.flatMap((_p, k) => handlePairs(k)) : [],
+            hover: !stone && !drag && hover ? hover : null,
             chosen: draft.chosen != null ? draft.anchors[draft.chosen] : null,
-            dots: plannedDots(a),
+            dots: stone ? (stonePlan(a).points ?? []).map(p => ({ ...p, f: 0 })) : plannedDots(a),
         };
     }
     ctx.view.setDrawOverlay({ saved, draft: d });
@@ -276,6 +285,7 @@ function edgesOf(path, ring, anchors) {
 
 /** Anchor `k`'s handles as [anchor, handle, 'in' | 'out'], for the view and to take hold of. */
 function handlePairs(k) {
+    if (kind === 'megalith') return [];
     const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
         h = ring ? lineHandles(draft.anchors, k, true) : handlesOf(draft.anchors, k),
         p = draft.anchors[k],
@@ -358,7 +368,12 @@ function showButtons() {
     const n = draft?.anchors.length ?? 0,
         _stream = kind === 'stream',
         forest = kind === 'forest-edge';
-    $('drawApply').disabled = n < (closed() ? OUTLINE_MIN : 2);
+    const stone = kind === 'megalith';
+    const placement = stone ? stonePlan(ctx?.area()) : null;
+    $('drawApply').disabled = stone
+        ? !placement.points || !$('drawStoneBlueprint').value
+        : n < (closed() ? OUTLINE_MIN : 2);
+    if (stone) $('drawStoneFit').textContent = placement.error ?? (placement.points ? `${placement.points.length} stone positions` : '');
     $('drawApply').title = {
         road: 'Paint the road',
         stream: 'Cut the stream',
@@ -367,6 +382,7 @@ function showButtons() {
         cliff: 'Raise the cliff',
         'forest-edge': 'Plant the trees',
         waterfall: 'Pour the waterfall',
+        megalith: 'Place the stones',
     }[kind].concat(' (Enter)');
     $('drawCancel').disabled = !draft;
     $('drawDelete').hidden = draft?.id == null;
@@ -394,6 +410,7 @@ function showButtons() {
         ['drawCliff', 'cliff'],
         ['drawForest', 'forest-edge'],
         ['drawFall', 'waterfall'],
+        ['drawMegalith', 'megalith'],
     ]) {
         $(id).classList.toggle('active', kind === k);
         $(id).setAttribute('aria-pressed', String(kind === k));
@@ -441,6 +458,7 @@ const FIELDS = {
     ],
     'forest-edge': ['drawWidthRow', 'drawSpacingRow', 'drawDensityRow', 'drawSideRow', 'drawClosedRow', 'drawTrees', 'drawForestNote'],
     waterfall: ['drawFallHeightRow', 'drawFallSoundRow', 'drawFallNote'],
+    megalith: ['drawStoneFields'],
 };
 const ALL_FIELDS = [...new Set(Object.values(FIELDS).flat())];
 
@@ -556,6 +574,19 @@ export function initDrawTool(c, paintSource) {
     $('drawCliff').onclick = () => setKind('cliff');
     $('drawForest').onclick = () => setKind('forest-edge');
     $('drawFall').onclick = () => setKind('waterfall');
+    $('drawMegalith').onclick = () => {
+        setKind('megalith');
+        if (!$('drawStoneBlueprint').options.length) findStoneBlueprints();
+    };
+    $('drawStoneFind').onclick = findStoneBlueprints;
+    $('drawStoneQuery').addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        e.stopPropagation();
+        findStoneBlueprints();
+    });
+    $('drawStoneCount').max = String(MEGALITH_MAX);
+    $('drawStoneCount').oninput = $('drawStoneBlueprint').onchange = refreshDraw;
     $('drawSide').onchange = refreshDraw;
     $('drawClosed').onchange = () => {
         refreshDraw();
@@ -645,6 +676,22 @@ function grab(e) {
 export function drawDown(e, p) {
     const a = ctx.area();
     if (draft && draft.area !== a) draft = null;
+    if (kind === 'megalith') {
+        draft ??= { area: a, id: null, anchors: [], chosen: null };
+        drag = grab(e);
+        if (!drag) {
+            if (draft.anchors.length === 2) {
+                say('Drag the centre or rim to adjust the circle. Enter places the stones.');
+                return false;
+            }
+            draft.anchors.push(spot(p));
+            drag = { kind: 'anchor', k: draft.anchors.length - 1 };
+        }
+        draft.chosen = drag.k;
+        refreshDraw();
+        say(draft.anchors.length === 1 ? 'Click the rim to set the radius.' : 'Drag either point to adjust. Enter places the stones.');
+        return true;
+    }
     if (draft) {
         drag = grab(e);
         if (drag) {
@@ -740,6 +787,10 @@ export function drawDown(e, p) {
 }
 
 function hint() {
+    if (kind === 'megalith') {
+        say('Click the rim to set the radius. Escape cancels.');
+        return;
+    }
     const n = draft.anchors.length;
     if (n < (closed() ? OUTLINE_MIN : 2)) say(`Click the next point of the ${noun()} (drag as you click to curve it). Escape drops it.`);
     else
@@ -808,6 +859,10 @@ export function drawKey(e) {
 /** Applies the draft as one edit: a new road or stream, or the open one redrawn. */
 function apply() {
     if (!draft || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return;
+    if (kind === 'megalith') {
+        applyStoneCircle();
+        return;
+    }
     if (bedKind()) {
         applyStream();
         return;
@@ -856,6 +911,63 @@ function apply() {
     saveSoon();
     refreshDraw();
     say(`${was != null ? `Road ${was} redrawn` : `Road ${r.curve} drawn`}. Click it to change it again; Ctrl+Z takes it back.`);
+}
+
+let stoneSearch = 0;
+
+async function findStoneBlueprints() {
+    const find = ++stoneSearch;
+    const box = $('drawStoneBlueprint');
+    const status = $('drawStoneResults');
+    const query = $('drawStoneQuery').value.trim();
+    box.replaceChildren();
+    status.textContent = 'Finding placeables…';
+    showButtons();
+    try {
+        const response = await api(`/api/blueprints?kind=placeable&q=${encodeURIComponent(query)}&limit=60`);
+        if (!response.ok) throw new Error('Search failed. Try again.');
+        const { blueprints = [] } = await json(response);
+        if (find !== stoneSearch) return;
+        box.replaceChildren(...blueprints.map(b => el('option', { value: b.resref, textContent: b.name || b.resref })));
+        status.textContent = blueprints.length ? '' : 'No placeables found. Try a different search.';
+    } catch (error) {
+        if (find === stoneSearch) status.textContent = error.message;
+    } finally {
+        if (find === stoneSearch && kind === 'megalith') showButtons();
+    }
+}
+
+function stoneDraft() {
+    const [centre, rim] = draft.anchors;
+    return { centre, rim, count: +$('drawStoneCount').value };
+}
+
+function stonePlan(area) {
+    if (!area || draft?.anchors.length !== 2) return {};
+    try {
+        return { points: planStoneCircle(area, stoneDraft()) };
+    } catch (error) {
+        return { error: error.message };
+    }
+}
+
+function applyStoneCircle() {
+    const blueprint = $('drawStoneBlueprint').value;
+    if (!blueprint) {
+        say('Choose a placeable for the stones.');
+        return;
+    }
+    try {
+        const r = edit(ctx.area(), { type: 'megalith', blueprint, groupId: newGroupId(), ...stoneDraft() });
+        draft = null;
+        hover = null;
+        ctx.thingsTool.refreshAll();
+        saveSoon();
+        refreshDraw();
+        say(`Placed ${r.added.length} stones as one editable group. Ctrl+Z takes it back.`);
+    } catch (error) {
+        say(error.message);
+    }
 }
 
 const dropLevel = ({ level: _, ...rest }) => rest;

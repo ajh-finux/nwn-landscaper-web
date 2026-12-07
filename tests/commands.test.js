@@ -626,6 +626,7 @@ test('every command type is covered here', () => {
             'legacyPurge',
             'removeMany',
             'moveMany',
+            'megalith',
             'group',
             'layer',
             'picture',
@@ -635,4 +636,32 @@ test('every command type is covered here', () => {
             'redo',
         ]),
     );
+});
+
+test('Megalith places a native stone circle and its saved group as one undo step', () => {
+    const a = Area.create('stones', 4, 'flat', 2);
+    const command = {
+        type: 'megalith', blueprint: 'rock01', groupId: 'stone-circle',
+        centre: { x: 20, y: 20 }, rim: { x: 26, y: 20 }, count: 8,
+    };
+    const result = applyCommand(a, command);
+    assert.equal(a.undoStack.length, 1);
+    assert.equal(result.added.length, 8);
+    assert.ok(a.things.every(t => t.kind === 'placeable' && t.blueprint === 'rock01'));
+    for (const t of a.things) assert.ok(Math.abs(Math.hypot(t.x - 20, t.y - 20) - 6) < 1e-9);
+    assert.deepEqual(a.groups[0].members, a.things.map(t => `thing:${t.id}`));
+
+    const reopened = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+    assert.deepEqual(reopened.things, a.things);
+    assert.deepEqual(reopened.groups, a.groups);
+    assert.throws(() => applyCommand(a, { ...command, rim: { x: 45, y: 20 } }), /inside the area/);
+    assert.throws(() => applyCommand(a, { ...command, count: 65 }), /Choose 3/);
+    assert.equal(a.undoStack.length, 1);
+    assert.deepEqual(a.things, reopened.things);
+    a.undo();
+    assert.equal(a.things.length, 0);
+    assert.equal(a.groups.length, 0);
+    a.redo();
+    assert.deepEqual(a.things, reopened.things);
+    assert.deepEqual(a.groups, reopened.groups);
 });

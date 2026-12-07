@@ -48,6 +48,7 @@ import { pointsOnBase, firmUnder, groundOf, followGround, standing, followFrom }
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
+import { planStoneCircle } from './megalith.js';
 import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId } from './layers.js';
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
 
@@ -817,6 +818,29 @@ const HANDLERS = {
                 area.originals = { ...area.originals, removed: [...area.originals.removed, ...keys], moved };
             }
             return { removed, originals: keys };
+        },
+    },
+    /** A circle of native placeable blueprints, with its editable group in the same undo step. */
+    megalith: {
+        check(area, cmd, state) {
+            if (typeof cmd.blueprint !== 'string' || !/^[a-z0-9_]{1,16}$/i.test(cmd.blueprint))
+                throw new Error('Choose a placeable blueprint.');
+            state.points = planStoneCircle(area, cmd);
+            checkGroupCommand({
+                action: 'create', id: cmd.groupId, name: 'Stone circle',
+                members: state.points.map((_, i) => `thing:${area.nextThingId + i}`),
+            });
+        },
+        apply(area, cmd, state) {
+            const values = state.points.map((p, i) => ({
+                ...p, id: area.nextThingId + i, kind: 'placeable', blueprint: cmd.blueprint,
+            }));
+            const { added } = HANDLERS.add.apply(area, { list: 'things', values }, state);
+            const { group } = applyGroupCommand(area, {
+                action: 'create', id: cmd.groupId, name: 'Stone circle',
+                members: added.map(thing => `thing:${thing.id}`),
+            });
+            return { added, group, groups: true };
         },
     },
     /** `{ action: 'create', id, name, members }`, `{ action: 'rename', id, name }` or `{ action: 'ungroup', id }`: a saved group
