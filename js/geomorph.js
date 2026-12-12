@@ -1,0 +1,564 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// Geomorphs (the engine's docs/DESIGN-geomorphs.md): a square of whole tiles cut from an area with every grid and list it holds,
+// kept in a set beside the areas, and stamped into another area turned by 90° steps and mirrored, its paint mapped to that
+// area's palette by texture name and its records given fresh ids and tags. Where a stamp meets ground already there, the
+// shared sample row takes the mean of the two and half a tile each side eases towards it (the seam); rock stays rock.
+//
+// A geomorph as the engine's set files and API carry it: { id, name, kind ('cave' | 'interior'), roof, base, palette (texture
+// ids), sockets, ground: { size, heights, materials, blend, chasm, lights }, lists: { objects, things, entrances, water,
+// ambience } }. The ground's grids are an area file's (base64), (size·16+1)² samples, rows from the south; the lists' points are
+// metres from the geomorph's south-west corner, water seeds its samples. Nothing here reads the page: commands.js applies it.
+
+import { SPACING, TILE, VOID_BELOW, CAVE_ROCK, toBase64, fromBase64 } from './area.js';
+import { blendValue, secondOf, weightOf } from './blend.js';
+
+// (16 samples a tile, area.js TILE / SPACING: written out, as area.js imports this file for validLayout)
+const PER_TILE = 16;
+/** Samples each side of a seam that ease towards it: half a tile. */
+export const SEAM = PER_TILE / 2;
+/** The sides, and the area kinds a geomorph's kind stamps into. */
+export const SIDES = ['n', 'e', 's', 'w'];
+export const AREA_KIND = { cave: 'underground', interior: 'interior' };
+/** The width of a socket's opening a tile edge reads (the middle 8 m) and the least open width that makes a passage (6 m). */
+const SOCKET_SPAN = 8;
+const PASSAGE = 6;
+/** Floor levels count in steps of this many metres (the engine's TRANSITION). */
+export const LEVEL_STEP = 5;
+
+/** The geomorph kind of `area`, or null when it has none (open ground: not yet). */
+export function kindOf(area) {
+    return area.kind === 'underground' ? 'cave' : area.kind === 'interior' ? 'interior' : null;
+}
+
+/** The floor level a cave's or interior's sockets count from: its rock's foot (the roof less the rock a new one starts with). */
+export function baseOf(area) {
+    return area.roof != null ? area.roof - CAVE_ROCK : 0;
+}
+
+// --- Turning and mirroring ----------------------------------------------------------------------------------------------------
+
+/** Sample (i, j) of a square grid `n` samples a side, mirrored west to east when `mirror`, then turned `turn` × 90°
+ *  anticlockwise: where it lands, [i, j]. Exact on the grid: nothing is resampled. */
+export function turnIndex(i, j, n, turn, mirror) {
+    if (mirror) i = n - 1 - i;
+    for (let t = 0; t < (turn & 3); t++) [i, j] = [n - 1 - j, i];
+    return [i, j];
+}
+
+/** Point (x, y) (metres) of a square `s` metres a side, mirrored and turned as turnIndex. */
+export function turnPoint(x, y, s, turn, mirror) {
+    if (mirror) x = s - x;
+    for (let t = 0; t < (turn & 3); t++) [x, y] = [s - y, x];
+    return [x, y];
+}
+
+/** A bearing (radians anticlockwise from east) mirrored and turned as turnIndex, kept in [0, 2π) to the millionth. */
+export function turnBearing(b, turn, mirror) {
+    let r = (mirror ? Math.PI - b : b) + ((turn & 3) * Math.PI) / 2;
+    r %= 2 * Math.PI;
+    if (r < 0) r += 2 * Math.PI;
+    return Math.round(r * 1e6) / 1e6;
+}
+
+/** Sides' sockets ({ n, e, s, w }: n and s read west to east, e and w south to north) mirrored and turned as turnIndex. */
+export function turnSockets(sockets, turn, mirror) {
+    let s = { n: [...sockets.n], e: [...sockets.e], s: [...sockets.s], w: [...sockets.w] };
+    if (mirror) s = { n: [...s.n].reverse(), s: [...s.s].reverse(), e: s.w, w: s.e };
+    for (let t = 0; t < (turn & 3); t++) s = { w: s.n, n: [...s.e].reverse(), e: s.s, s: [...s.w].reverse() };
+    return s;
+}
+
+/** Ground `g` (readGround's) mirrored and turned as turnIndex: a new one. */
+export function turnGround(g, turn, mirror) {
+    const { n, size } = g,
+        out = {
+            size,
+            n,
+            heights: new Float32Array(n * n),
+            materials: new Uint8Array(n * n),
+            blend: g.blend ? new Uint16Array(n * n) : null,
+            chasm: g.chasm ? new Uint8Array(n * n) : null,
+            lights: g.lights ? new Array(size * size) : null,
+        };
+    for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+            const [a, b] = turnIndex(i, j, n, turn, mirror),
+                from = j * n + i,
+                to = b * n + a;
+            out.heights[to] = g.heights[from];
+            out.materials[to] = g.materials[from];
+            if (g.blend) out.blend[to] = g.blend[from];
+            if (g.chasm) out.chasm[to] = g.chasm[from];
+        }
+    if (g.lights)
+        for (let ty = 0; ty < size; ty++)
+            for (let tx = 0; tx < size; tx++) {
+                const [a, b] = turnIndex(tx, ty, size, turn, mirror);
+                out.lights[b * size + a] = [...g.lights[ty * size + tx]];
+            }
+    return out;
+}
+
+/** Lists `lists` (a geomorph's) mirrored and turned as turnIndex in a square of `size` tiles: new copies. A thing's outline
+ *  keeps its winding (a mirror reverses its corners). */
+export function turnLists(lists, size, turn, mirror) {
+    const s = size * TILE,
+        n = size * PER_TILE + 1,
+        at = r => {
+            const [x, y] = turnPoint(r.x, r.y, s, turn, mirror);
+            return { x: round(x), y: round(y) };
+        };
+    const turned = r => ('bearing' in r ? { bearing: turnBearing(r.bearing ?? 0, turn, mirror) } : {});
+    return {
+        objects: (lists?.objects ?? []).map(o => ({ ...structuredClone(o), ...at(o), ...turned(o) })),
+        ambience: (lists?.ambience ?? []).map(o => ({ ...structuredClone(o), ...at(o), ...turned(o) })),
+        things: (lists?.things ?? []).map(t => {
+            const c = { ...structuredClone(t), ...at(t), ...turned(t) };
+            if (Array.isArray(t.outline)) {
+                const o = t.outline.map(([x, y]) => turnPoint(x, y, s, turn, mirror).map(round));
+                c.outline = mirror ? o.reverse() : o;
+            }
+            return c;
+        }),
+        entrances: (lists?.entrances ?? []).map(e => ({ ...structuredClone(e), ...at(e), dir: turnBearing(e.dir ?? 0, turn, mirror) })),
+        water: (lists?.water ?? []).map(w => {
+            const [i, j] = turnIndex(w.i, w.j, n, turn, mirror);
+            const { bounds: _, ...rest } = structuredClone(w);
+            return { ...rest, i, j };
+        }),
+    };
+}
+
+const round = v => Math.round(v * 1000) / 1000;
+
+// --- Ground as the files carry it ---------------------------------------------------------------------------------------------
+
+/** A geomorph's `ground` (base64 grids, as saved) as arrays: { size, n, heights, materials, blend, chasm, lights }. */
+export function readGround(o) {
+    const size = o.size,
+        n = size * PER_TILE + 1,
+        heights = new Float32Array(fromBase64(o.heights).buffer.slice(0));
+    if (heights.length !== n * n) throw new Error(`a ${size}-tile geomorph's heights are ${n * n} samples`);
+    const materials = o.materials ? fromBase64(o.materials) : new Uint8Array(n * n);
+    if (materials.length !== n * n) throw new Error('its paint is another size');
+    let blend = null;
+    if (o.blend) {
+        const b = fromBase64(o.blend);
+        if (b.length === 2 * n * n) {
+            blend = new Uint16Array(n * n);
+            for (let k = 0; k < n * n; k++) blend[k] = blendValue(b[2 * k], b[2 * k + 1]);
+        }
+    }
+    const chasm = o.chasm ? fromBase64(o.chasm) : null;
+    const lights = Array.isArray(o.lights) && o.lights.length === size * size ? o.lights : null;
+    return { size, n, heights, materials, blend, chasm: chasm?.length === n * n ? chasm : null, lights };
+}
+
+/** Arrays `g` (readGround's) as the files carry them. */
+export function groundJSON(g) {
+    let blend = null;
+    if (g.blend?.some(v => v >= 256)) {
+        const b = new Uint8Array(2 * g.blend.length);
+        g.blend.forEach((v, k) => {
+            if (v < 256) return;
+            b[2 * k] = secondOf(v);
+            b[2 * k + 1] = weightOf(v);
+        });
+        blend = toBase64(b);
+    }
+    return {
+        size: g.size,
+        heights: toBase64(new Uint8Array(g.heights.buffer.slice(0))),
+        materials: toBase64(g.materials),
+        blend,
+        chasm: g.chasm?.includes(1) ? toBase64(g.chasm) : null,
+        lights: g.lights?.some(p => p[0] || p[1]) ? g.lights : null,
+    };
+}
+
+// --- Cutting one out ------------------------------------------------------------------------------------------------------------
+
+/** Whether tile rectangle (tx, ty, `size` a side) lies inside `area`. */
+export function fits(area, tx, ty, size) {
+    return Number.isInteger(tx) && Number.isInteger(ty) && tx >= 0 && ty >= 0 && tx + size <= area.tiles && ty + size <= area.tilesY;
+}
+
+/** The geomorph of `area`'s square of `size` tiles from tile (tx, ty) (its south-west corner): every grid, its own palette (only
+ *  the textures it uses), and the records standing in it, their points from its corner. No id, name or sockets (the engine reads
+ *  those when it is saved). */
+export function cutGeomorph(area, tx, ty, size) {
+    const kind = kindOf(area);
+    if (!kind) throw new Error('only a cave or an interior can be saved as a geomorph');
+    if (!fits(area, tx, ty, size)) throw new Error(`a square of ${size} tiles from tile ${tx}, ${ty} doesn't fit in the area`);
+    const n = size * PER_TILE + 1,
+        i0 = tx * PER_TILE,
+        j0 = ty * PER_TILE,
+        g = {
+            size,
+            n,
+            heights: new Float32Array(n * n),
+            materials: new Uint8Array(n * n),
+            blend: new Uint16Array(n * n),
+            chasm: area.chasm ? new Uint8Array(n * n) : null,
+            lights: area.lights ? [] : null,
+        };
+    const palette = [],
+        index = new Map(),
+        map = m => {
+            if (!index.has(m)) {
+                index.set(m, palette.length);
+                palette.push(area.palette[m]);
+            }
+            return index.get(m);
+        };
+    for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+            const k = (j0 + j) * area.nx + i0 + i,
+                o = j * n + i;
+            g.heights[o] = area.heights[k];
+            g.materials[o] = map(area.materials[k]);
+            const v = area.blend[k];
+            if (v >= 256) g.blend[o] = blendValue(map(secondOf(v)), weightOf(v));
+            if (g.chasm) g.chasm[o] = area.chasm[k];
+        }
+    if (g.lights)
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) g.lights.push([...area.lightAt(tx + x, ty + y)]);
+    const x0 = tx * TILE,
+        y0 = ty * TILE,
+        s = size * TILE,
+        inside = r => r.x >= x0 && r.x < x0 + s && r.y >= y0 && r.y < y0 + s,
+        local = r => ({ ...structuredClone(r), x: round(r.x - x0), y: round(r.y - y0) });
+    const lists = {
+        objects: area.objects.filter(inside).map(local),
+        things: area.things.filter(inside).map(t => {
+            const c = local(t);
+            if (Array.isArray(t.outline)) c.outline = t.outline.map(([x, y]) => [round(x - x0), round(y - y0)]);
+            return c;
+        }),
+        entrances: area.entrances.filter(inside).map(local),
+        ambience: area.ambience.filter(inside).map(local),
+        water: area.water
+            .filter(w => w.i >= i0 && w.i <= i0 + n - 1 && w.j >= j0 && w.j <= j0 + n - 1)
+            .map(w => {
+                const { bounds: _, ...rest } = structuredClone(w);
+                return { ...rest, i: w.i - i0, j: w.j - j0 };
+            }),
+    };
+    return { kind, roof: area.roof, base: baseOf(area), palette, ground: groundJSON(g), lists };
+}
+
+// --- Sockets --------------------------------------------------------------------------------------------------------------------
+
+/** The sockets of ground `g` (readGround's) as the engine reads them: along each side, the middle 8 m of each tile edge, open
+ *  where its samples are floor (under the rock's top, not chasm) over at least 6 m, at the floor's level in 5 m steps from
+ *  `base`; `wide` when the whole tile edge is open. For the mock engine and the starter set; the engine's reader is the one. */
+export function readSockets(g, roof, base) {
+    const n = g.n,
+        top = roof - VOID_BELOW,
+        span = SOCKET_SPAN / SPACING,
+        open = k => g.heights[k] < top && !g.chasm?.[k];
+    const side = at => {
+        const out = [];
+        for (let t = 0; t < g.size; t++) {
+            const from = t * PER_TILE,
+                mid = from + PER_TILE / 2;
+            let count = 0,
+                all = 0,
+                sum = 0;
+            for (let d = 0; d <= PER_TILE; d++) {
+                const k = at(from + d),
+                    inMid = Math.abs(from + d - mid) <= span / 2;
+                if (!open(k)) continue;
+                all++;
+                if (inMid) {
+                    count++;
+                    sum += g.heights[k];
+                }
+            }
+            if ((count - 1) * SPACING < PASSAGE) {
+                out.push(null);
+                continue;
+            }
+            const level = Math.round((sum / count - base) / LEVEL_STEP);
+            out.push({ level, width: all === PER_TILE + 1 ? 'wide' : 'passage' });
+        }
+        return out;
+    };
+    return {
+        n: side(d => (n - 1) * n + d),
+        s: side(d => d),
+        e: side(d => d * n + n - 1),
+        w: side(d => d * n),
+    };
+}
+
+/** Whether side `a` (read as its own side reads) meets side `b` of the neighbour across it: closed to closed, open to open at
+ *  the same level and width. Both are read in the same direction along the shared line (n/s west to east, e/w south to north). */
+export function sidesMeet(a, b) {
+    return a.length === b.length && a.every((x, k) => (x === null) === (b[k] === null) && (!x || (x.level === b[k].level && x.width === b[k].width)));
+}
+
+// --- Stamping -------------------------------------------------------------------------------------------------------------------
+
+/** Refuses stamping geomorph `gm` into `area` at tile (tx, ty) when it can't be: another kind of area, or not fitting. */
+export function checkStamp(area, gm, tx, ty) {
+    const kind = kindOf(area);
+    if (!kind) throw new Error('geomorphs stamp into a cave or an interior');
+    if (gm.kind && gm.kind !== kind) throw new Error(`a ${gm.kind} geomorph doesn't stamp into a ${kind}`);
+    const size = gm.ground?.size;
+    if (!Number.isInteger(size) || size < 1) throw new Error('the geomorph has no ground');
+    if (!fits(area, tx, ty, size)) throw new Error(`a geomorph of ${size} tiles at tile ${tx}, ${ty} doesn't fit in the area`);
+}
+
+/**
+ * Stamps geomorph `gm` into `area` with its south-west corner at tile (tx, ty), mirrored (`mirror`, west to east) and then
+ * turned `turn` × 90° anticlockwise: every grid copied (paint mapped to the area's palette by texture id), the area's records
+ * standing in the square taken out and the geomorph's put in with fresh ids and tags, then the seam blended where the square
+ * meets ground already there (`seam`). A cave's heights are lifted by the difference of the two roofs, so rock stays at the
+ * area's. Returns { rect (samples), added, removed, entrances }.
+ */
+export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam = true }) {
+    checkStamp(area, gm, tx, ty);
+    const g = turnGround(readGround(gm.ground), turn, mirror),
+        { n, size } = g,
+        nx = area.nx,
+        i0 = tx * PER_TILE,
+        j0 = ty * PER_TILE,
+        lift = area.roof != null && gm.roof != null ? area.roof - gm.roof : 0;
+    const map = (gm.palette ?? []).map(id => area.materialIndex(id));
+    const mat = m => map[m] ?? 0;
+    // The rows where the square meets ground already there, as they were.
+    const edges = seam ? seamEdges(area, i0, j0, n) : [];
+    if (g.chasm?.includes(1)) area.chasm ??= new Uint8Array(area.nx * area.ny);
+    for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+            const k = (j0 + j) * nx + i0 + i,
+                o = j * n + i;
+            area.heights[k] = g.heights[o] + lift;
+            area.materials[k] = mat(g.materials[o]);
+            const v = g.blend?.[o] ?? 0;
+            area.blend[k] = v >= 256 ? blendValue(mat(secondOf(v)), weightOf(v)) : 0;
+            if (area.chasm) area.chasm[k] = g.chasm?.[o] ?? 0;
+        }
+    if (g.lights || area.lights)
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) area.setLight(tx + x, ty + y, g.lights?.[y * size + x] ?? [0, 0]);
+    for (const e of edges) blendSeam(area, e);
+    const lists = turnLists(gm.lists, size, turn, mirror);
+    const { added, removed, entrances } = placeLists(area, lists, tx, ty, size, lift);
+    const pad = edges.length ? SEAM : 0;
+    return {
+        rect: {
+            i0: Math.max(0, i0 - pad),
+            j0: Math.max(0, j0 - pad),
+            i1: Math.min(nx - 1, i0 + n - 1 + pad),
+            j1: Math.min(area.ny - 1, j0 + n - 1 + pad),
+        },
+        added,
+        removed,
+        entrances,
+    };
+}
+
+/** The area's records in the square (tx, ty, `size` tiles) taken out and `lists` (turned, from the square's corner) put in, with
+ *  fresh ids, tags (a cave entrance's door from the area's next id) and heights lifted by `lift`. */
+function placeLists(area, lists, tx, ty, size, lift) {
+    const x0 = tx * TILE,
+        y0 = ty * TILE,
+        s = size * TILE,
+        i0 = tx * PER_TILE,
+        j0 = ty * PER_TILE,
+        last = size * PER_TILE,
+        inside = r => r.x >= x0 && r.x < x0 + s && r.y >= y0 && r.y < y0 + s;
+    const removed = [...area.objects.filter(inside), ...area.things.filter(inside)];
+    area.objects = area.objects.filter(r => !inside(r));
+    area.things = area.things.filter(r => !inside(r));
+    area.entrances = area.entrances.filter(r => !inside(r));
+    area.ambience = area.ambience.filter(r => !inside(r));
+    area.water = area.water.filter(w => !(w.i >= i0 && w.i <= i0 + last && w.j >= j0 && w.j <= j0 + last));
+    const moved = r => ({ x: round(r.x + x0), y: round(r.y + y0), ...(Number.isFinite(r.z) ? { z: round(r.z + lift) } : {}) });
+    const added = [];
+    for (const o of lists.objects) {
+        const r = { ...o, ...moved(o), id: area.nextObjectId++ };
+        area.objects.push(r);
+        added.push(r);
+    }
+    for (const t of lists.things) {
+        const id = area.nextThingId++,
+            r = { ...t, ...moved(t), id };
+        if (Array.isArray(t.outline)) r.outline = t.outline.map(([x, y]) => [round(x + x0), round(y + y0)]);
+        if (t.tag) r.tag = freshTag(t.tag, area.name, id);
+        area.things.push(r);
+        added.push(r);
+    }
+    const entrances = lists.entrances.map(e => {
+        const r = { ...e, ...moved(e), id: area.newEntranceId() };
+        if (Number.isFinite(e.floor)) r.floor = round(e.floor + lift);
+        area.entrances.push(r);
+        return r;
+    });
+    for (const a of lists.ambience) area.ambience.push({ ...a, ...moved(a) });
+    for (const w of lists.water) area.water.push({ ...w, i: w.i + i0, j: w.j + j0, level: w.level + lift, id: area.newWaterId() });
+    return { added, removed, entrances };
+}
+
+/** A fresh tag for a copy of a thing tagged `tag`, given id `id` in area `name`: a plain one's (`WP_<area>_<id>`) made again for
+ *  this area, any other's number at its end made the new id's, so two copies never share a tag. */
+export function freshTag(tag, name, id) {
+    const plain = /^(WP|TRG|T)_.*_\d+$/.exec(tag);
+    if (plain) return `${plain[1]}_${name}_${id}`.slice(0, 32);
+    const stem = tag.replace(/_\d+$/, '');
+    const end = `_${id}`;
+    return stem.slice(0, 32 - end.length) + end;
+}
+
+/** The sides of the square (south-west sample i0, j0, `n` a side) that meet ground of the area: each with its shared row's
+ *  heights and paint as they were before the stamp. */
+function seamEdges(area, i0, j0, n) {
+    const { nx, ny } = area,
+        out = [],
+        last = n - 1;
+    const side = (name, at, inward) => {
+        const before = [];
+        for (let d = 0; d < n; d++) {
+            const k = at(d);
+            before.push({ h: area.heights[k], m: area.materials[k], c: area.chasm?.[k] ?? 0 });
+        }
+        out.push({ name, at, inward, before });
+    };
+    // (inward: the step from the shared row into the square; outward is its opposite)
+    if (j0 + last < ny - 1) side('n', d => (j0 + last) * nx + i0 + d, -nx);
+    if (j0 > 0) side('s', d => j0 * nx + i0 + d, nx);
+    if (i0 + last < nx - 1) side('e', d => (j0 + d) * nx + i0 + last, -1);
+    if (i0 > 0) side('w', d => (j0 + d) * nx + i0, 1);
+    return out;
+}
+
+/** A sample's weight `d` samples from the seam: 1 on it, easing (smoothstep) to 0 half a tile away. */
+export function seamWeight(d) {
+    const t = Math.min(1, d / SEAM);
+    return 1 - t * t * (3 - 2 * t);
+}
+
+/** Blends seam `e` (seamEdges'): where both sides' shared samples are open ground (or both are, out of a cave), the shared row
+ *  becomes their mean and half a tile each side eases towards it; the paint across it is softened over the same strip with the
+ *  other side's paint. Rock stays rock: a sample in the rock's top is never moved, and floor is never raised into it. */
+function blendSeam(area, e) {
+    const top = area.enclosed() ? area.roof - VOID_BELOW : Infinity,
+        h = area.heights,
+        rock = k => h[k] >= top || !!area.chasm?.[k];
+    // (half the other side's paint on the seam, easing to none half a tile away; a heavier weight already there is kept)
+    const soften = (q, other, w) => {
+        if (other === area.materials[q]) return;
+        const weight = Math.round(127 * w);
+        if (weight > weightOf(area.blend[q])) area.blend[q] = blendValue(other, weight);
+    };
+    e.before.forEach((was, d) => {
+        const k = e.at(d);
+        // (rock or chasm either side: nothing to blend, they don't meet as floor)
+        if (was.h >= top || was.c || rock(k)) return;
+        const a = h[k],
+            mean = (a + was.h) / 2,
+            ours = area.materials[k],
+            theirs = was.m;
+        const ease = (delta, other, sign) => {
+            for (let s = 1; s < SEAM; s++) {
+                const q = k + sign * s * e.inward;
+                if (rock(q)) continue;
+                const w = seamWeight(s);
+                if (delta) h[q] = Math.min(h[q] + delta * w, top - 0.01);
+                soften(q, other, w);
+            }
+        };
+        // (into the square, and out of it into the ground beyond)
+        ease(mean - a, theirs, 1);
+        ease(mean - was.h, ours, -1);
+        soften(k, theirs, 1);
+        h[k] = Math.min(mean, top - 0.01);
+    });
+}
+
+// --- A layout kept with the area -----------------------------------------------------------------------------------------------
+
+/** A fingerprint of `area`'s ground in slot `slot` of layout `layout` (its heights' bits and paint), to tell a slot the builder
+ *  has changed since it was stamped. The seam's strip is left out, as a neighbour's reroll blends it again. */
+export function slotSum(area, layout, slot) {
+    const n = layout.size * PER_TILE,
+        i0 = (layout.origin[0] + slot.x * layout.size) * PER_TILE,
+        j0 = (layout.origin[1] + slot.y * layout.size) * PER_TILE,
+        bits = new Uint32Array(area.heights.buffer, area.heights.byteOffset, area.heights.length);
+    let s = 0x811c9dc5;
+    for (let j = SEAM; j <= n - SEAM; j++)
+        for (let i = SEAM; i <= n - SEAM; i++) {
+            const k = (j0 + j) * area.nx + i0 + i;
+            s = Math.imul(s ^ bits[k], 0x01000193) >>> 0;
+            s = Math.imul(s ^ area.materials[k], 0x01000193) >>> 0;
+        }
+    return s;
+}
+
+/** Whether slot `slot` of the area's layout has been edited since it was stamped. */
+export function slotEdited(area, slot) {
+    return !!area.layout && slot.sum !== undefined && slotSum(area, area.layout, slot) !== slot.sum;
+}
+
+/** Whether `o` reads as a layout: { set, seed, settings, size, origin: [tx, ty], slots: [{ x, y, id, turn, mirror, sum? }] }. */
+export function validLayout(o) {
+    return (
+        !!o &&
+        typeof o === 'object' &&
+        typeof o.set === 'string' &&
+        Number.isInteger(o.size) &&
+        Array.isArray(o.origin) &&
+        o.origin.length === 2 &&
+        Array.isArray(o.slots) &&
+        o.slots.every(s => Number.isInteger(s?.x) && Number.isInteger(s?.y) && typeof s.id === 'string')
+    );
+}
+
+/**
+ * Stamps the slots of `layout` (validLayout's) given by index in `which` (all when null), each with geomorph `geomorphs[slot.id]`,
+ * then keeps the layout in the area with each stamped slot's fingerprint (and its neighbours', whose seam it blended, when they
+ * were unedited). A slot is stamped where the layout's origin and the set's size put it. Returns { rect, added, removed }.
+ */
+export function stampLayout(area, layout, geomorphs, which = null) {
+    if (!validLayout(layout)) throw new Error('not a layout');
+    const slots = layout.slots,
+        pick = which ?? slots.map((_, k) => k),
+        size = layout.size;
+    const before = new Map(slots.map(s => [s, area.layout ? !slotEdited(area, s) : true]));
+    for (const k of pick) {
+        const s = slots[k];
+        if (!s) throw new Error(`no slot ${k}`);
+        const gm = geomorphs[s.id];
+        if (!gm) throw new Error(`no geomorph ${s.id} to stamp`);
+        if (gm.ground?.size !== size) throw new Error(`geomorph ${s.id} isn't ${size} tiles a side`);
+        checkStamp(area, gm, layout.origin[0] + s.x * size, layout.origin[1] + s.y * size);
+    }
+    let rect = null;
+    const added = [],
+        removed = [];
+    for (const k of pick) {
+        const s = slots[k],
+            r = stampGeomorph(area, geomorphs[s.id], {
+                tx: layout.origin[0] + s.x * size,
+                ty: layout.origin[1] + s.y * size,
+                turn: s.turn ?? 0,
+                mirror: !!s.mirror,
+            });
+        rect = rect ? { i0: Math.min(rect.i0, r.rect.i0), j0: Math.min(rect.j0, r.rect.j0), i1: Math.max(rect.i1, r.rect.i1), j1: Math.max(rect.j1, r.rect.j1) } : r.rect;
+        added.push(...r.added);
+        removed.push(...r.removed);
+    }
+    const kept = structuredClone(layout),
+        stamped = new Set(pick);
+    kept.slots.forEach((s, k) => {
+        const old = slots[k];
+        // (a stamped slot is fresh; one beside it is fresh again if it was before; any other keeps what it had)
+        if (stamped.has(k) || before.get(old)) s.sum = slotSum(area, kept, s);
+        else s.sum = old.sum;
+    });
+    area.layout = kept;
+    return { rect, added, removed };
+}

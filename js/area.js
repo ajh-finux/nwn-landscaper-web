@@ -14,6 +14,7 @@ import { validCurves, CURVES_MAX } from './roads.js';
 import { readGroups, tidy as tidyGroups } from './groups.js';
 import { readLayers, tidy as tidyLayers } from './layers.js';
 import { readPictures, picturesForSave } from './pictures.js';
+import { validLayout } from './geomorph.js';
 import * as dm from './dmath.js';
 
 export const TILE = 10;
@@ -98,6 +99,7 @@ export const UNDO_FIELDS = [
     'groups',
     'layers',
     'underlays',
+    'layout',
 ];
 
 /** How bright a chasm wall is `t` of the way down (0 at the rim, 1 at the floor), in the game's colours: the fade landscaper
@@ -173,6 +175,8 @@ export class Area {
         this.underlays = [];
         // Design layers (layers.js): [{ id, name, order, items: ['curve:3', 'picture:main'], hidden?, locked? }], top first.
         this.layers = [];
+        // The geomorph layout it was generated from (geomorph.js validLayout), kept for rerolls: null when none.
+        this.layout = null;
         // An imported area's own objects, as the editor changed them: { removed: ["Creature List:3"], moved: { "Placeable List:7": { x, y, bearing } } }.
         this.originals = { removed: [], moved: {}, edited: {} };
         // Saved groups (groups.js): [{ id, name, members: ['object:3', 'thing:7', 'original:Door List:2'] }], the first member what
@@ -991,6 +995,8 @@ export class Area {
             ...(this.groups.length && { groups: this.groups }),
             // (no key for an area without layers, so its file is as before)
             ...(this.layers.length && { layers: this.layers }),
+            // (no key for an area not generated from geomorphs)
+            ...(this.layout && { layout: this.layout }),
         };
     }
 
@@ -1051,6 +1057,7 @@ export class Area {
         tidyGroups(area);
         area.layers = readLayers(o.layers);
         tidyLayers(area);
+        if (validLayout(o.layout)) area.layout = o.layout;
         // (before the band's fill, which keeps the beds of rivers running out past the edge)
         if (o.water) area.water = o.water;
         area.giveWaterIds();
