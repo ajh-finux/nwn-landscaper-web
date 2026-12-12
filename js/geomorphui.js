@@ -118,7 +118,7 @@ async function loadSets() {
     const opts = (withNew = false) => [
         ...sets
             .filter(s => !s.damaged)
-            .map(s => el('option', { value: s.name, textContent: `${s.name} (${s.count}, ${s.size}×${s.size})` })),
+            .map(s => el('option', { value: s.name, textContent: `${s.title ?? s.name} (${s.count}, ${s.size}×${s.size})` })),
         ...(withNew ? [el('option', { value: '', textContent: 'New set…' })] : []),
     ];
     const keep = id => $(id).value;

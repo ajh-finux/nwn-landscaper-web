@@ -537,13 +537,22 @@ export function validLayout(o) {
     );
 }
 
+/** Layout `o` as an area file keeps it (its `geomorphs.layout`; one the engine stamped has no `origin` or `floor`: the area's
+ *  corner, no lift), or null when it isn't one. */
+export function readLayout(o) {
+    if (!o || typeof o !== 'object') return null;
+    const l = { ...o, origin: o.origin ?? [0, 0], floor: Number.isFinite(o.floor) ? o.floor : 0 };
+    return validLayout(l) ? l : null;
+}
+
 /**
  * Stamps the slots of `layout` (validLayout's) given by index in `which` (all when null), each with geomorph `geomorphs[slot.id]`,
  * then keeps the layout in the area with each stamped slot's fingerprint (and its neighbours', whose seam it blended, when they
  * were unedited). A slot is stamped where the layout's origin and the set's size put it. Returns { rect, added, removed }.
  */
-export function stampLayout(area, layout, geomorphs, which = null) {
-    if (!validLayout(layout)) throw new Error('not a layout');
+export function stampLayout(area, given, geomorphs, which = null) {
+    const layout = readLayout(given);
+    if (!layout) throw new Error('not a layout');
     const slots = layout.slots,
         pick = which ?? slots.map((_, k) => k),
         size = layout.size;
@@ -580,7 +589,7 @@ export function stampLayout(area, layout, geomorphs, which = null) {
         added.push(...r.added);
         removed.push(...r.removed);
     }
-    const kept = structuredClone(layout),
+    const kept = readLayout(structuredClone(layout)),
         stamped = new Set(pick);
     kept.slots.forEach((s, k) => {
         const old = slots[k];

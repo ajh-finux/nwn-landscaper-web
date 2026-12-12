@@ -14,7 +14,7 @@ import { validCurves, CURVES_MAX } from './roads.js';
 import { readGroups, tidy as tidyGroups } from './groups.js';
 import { readLayers, tidy as tidyLayers } from './layers.js';
 import { readPictures, picturesForSave } from './pictures.js';
-import { validLayout } from './geomorph.js';
+import { readLayout, slotEdited } from './geomorph.js';
 import * as dm from './dmath.js';
 
 export const TILE = 10;
@@ -995,8 +995,10 @@ export class Area {
             ...(this.groups.length && { groups: this.groups }),
             // (no key for an area without layers, so its file is as before)
             ...(this.layers.length && { layers: this.layers }),
-            // (no key for an area not generated from geomorphs)
-            ...(this.layout && { layout: this.layout }),
+            // (no key for an area not generated from geomorphs; `edited`, the slots changed since they were stamped, for the engine)
+            ...(this.layout && {
+                geomorphs: { layout: this.layout, edited: this.layout.slots.filter(s => slotEdited(this, s)).map(s => [s.x, s.y]) },
+            }),
         };
     }
 
@@ -1057,7 +1059,7 @@ export class Area {
         tidyGroups(area);
         area.layers = readLayers(o.layers);
         tidyLayers(area);
-        if (validLayout(o.layout)) area.layout = o.layout;
+        area.layout = readLayout(o.geomorphs?.layout);
         // (before the band's fill, which keeps the beds of rivers running out past the edge)
         if (o.water) area.water = o.water;
         area.giveWaterIds();
