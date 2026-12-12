@@ -104,18 +104,28 @@ function setPicture(v, live, id = current()?.id) {
     return editLive(ctx.area(), cmd);
 }
 
+/** A picture drawn by the editor over the others (geomorphui.js's slot grid): { id, u, image }, or null. */
+let overlay = null;
+
+/** Lays `o` ({ id, u, image }, as setPictures takes them) over the area's pictures, or takes it away (null). */
+export function setOverlay(o) {
+    overlay = o;
+    if (ctx) place();
+}
+
 /** Shows the area's pictures as they lie now (after any change to area.underlays or its layers). */
 function place() {
     const a = ctx.area();
     const list = shown.name === a?.name ? (a?.underlays ?? []) : [];
-    ctx.view.setPictures(
-        list.map(u => ({
+    ctx.view.setPictures([
+        ...list.map(u => ({
             id: u.id,
             // (a look to match isn't laid on the ground)
             u: u.shown && !u.look && itemShown(a, `picture:${u.id}`) ? u : null,
             image: shown.images.get(u.id)?.image ?? null,
         })),
-    );
+        ...(overlay ? [overlay] : []),
+    ]);
     refreshPanel();
 }
 

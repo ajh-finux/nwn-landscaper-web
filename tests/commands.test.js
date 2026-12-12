@@ -647,6 +647,9 @@ test('every command type is covered here', () => {
         new Set([
             'stroke',
             'shapePaint',
+            // (geomorph.test.js)
+            'geomorphStamp',
+            'geomorphLayout',
             'curve',
             'curveRemove',
             'chasmEdge',

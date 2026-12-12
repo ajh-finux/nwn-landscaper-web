@@ -15,17 +15,17 @@ const { TERRAIN_STARTERS } = await import('../js/starters.js');
 const root = new URL('../', import.meta.url);
 const all = START_GROUPS.flatMap(g => g.starts);
 
-test('the starts are a group of blank grounds and a group of starter landscapes, five each', () => {
+test('the starts are a group of blank grounds and a group of starter landscapes, five blank and six starters', () => {
     assert.deepEqual(
         START_GROUPS.map(g => [g.title, g.starts.map(s => s.value)]),
         [
             ['Blank', ['flat', 'hills', 'rough', 'cave', 'interior']],
-            ['Starter landscapes', ['canyon', 'snowy-pass', 'dunes', 'lake-valley', 'descending-cave']],
+            ['Starter landscapes', ['canyon', 'snowy-pass', 'dunes', 'lake-valley', 'descending-cave', 'geomorphs']],
         ],
     );
     // (every landscape New area can seed is offered, and nothing else: the descending crypt and dungeon are gone)
     const landscapes = START_GROUPS[1].starts.map(s => s.value);
-    assert.deepEqual(landscapes.filter(v => v !== 'descending-cave').sort(), Object.keys(TERRAIN_STARTERS).sort());
+    assert.deepEqual(landscapes.filter(v => v !== 'descending-cave' && v !== 'geomorphs').sort(), Object.keys(TERRAIN_STARTERS).sort());
     for (const s of all) {
         assert.ok(s.name && s.text, `${s.value} has a name and a line on what it makes`);
         assert.ok(!/[.(]$/.test(s.text) && !s.text.includes('('), `${s.value}: one plain line`);

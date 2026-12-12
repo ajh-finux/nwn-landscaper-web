@@ -81,6 +81,7 @@
                 <button type="button" class="menu-item" id="btnHaks" hidden title="Your module's haks: Place and Scatter offer their placeables, and exports bake them"><span>Module haks…</span></button>
                 <button type="button" class="menu-item" id="btnHeightmap" title="Replace this area's ground with a greyscale heightmap image"><span>Import heightmap…</span></button>
                 <button type="button" class="menu-item" id="btnUnderlay" title="A see-through picture laid flat over the ground to trace over: a battlemat or a map"><span>Underlay…</span></button>
+                <button type="button" class="menu-item" id="btnGeomorphs" title="Save a square of a cave as a geomorph, stamp one, or generate the area from a set"><span>Geomorphs…</span></button>
                 <button type="button" class="menu-item" id="btnPurge" hidden title="An imported outdoor area: its tileset's ground painted over with grass, the objects cut from its tiles taken out"><span>Clear the original tiles…</span></button>
             </div>
         </div>
@@ -204,6 +205,77 @@
                 </div>
                 <p class="note" id="underlayNote"></p>
             </div>
+        </section>
+        <section id="geoPanel" class="side-panel" hidden>
+            <button type="button" class="panel-close" id="geoClose" title="Close">×</button>
+            <h3>Geomorphs</h3>
+            <p class="note">Squares of whole tiles kept in sets beside your areas, whose sides meet at the middle of tile edges: save one from a cave, stamp it into another turned or mirrored, or generate a whole cave from a set.</p>
+            <h4>Save as geomorph</h4>
+            <div class="underlay-row">
+                <button type="button" id="geoSavePick" title="Click the ground: the square is laid round the tile you click">Pick square</button>
+                <label>Set <select id="geoSaveSet"></select></label>
+            </div>
+            <div class="underlay-fields" id="geoSaveNewRow">
+                <label>New set <input type="text" id="geoSaveNew" maxlength="16" placeholder="caves2" pattern="[a-z0-9_]{1,16}"></label>
+                <label>Size <input type="number" id="geoSaveSize" min="1" max="16" step="1" value="4"> <small>tiles</small></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Id <input type="text" id="geoSaveId" maxlength="16" placeholder="deadend" pattern="[a-z0-9_]{1,16}"></label>
+                <label>Name <input type="text" id="geoSaveName" maxlength="40" placeholder="Dead end"></label>
+            </div>
+            <div class="underlay-row">
+                <button type="button" id="geoSave" class="primary">Save</button>
+                <button type="button" id="geoSaveOverride" hidden disabled title="Save again with the sockets you clicked">Save sockets</button>
+            </div>
+            <h4>Stamp</h4>
+            <div class="underlay-fields">
+                <label>Set <select id="geoStampSet"></select></label>
+                <label>Geomorph <select id="geoStampId"></select></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Turn <select id="geoStampTurn"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+                <label class="check"><input type="checkbox" id="geoStampMirror"> Mirror</label>
+                <button type="button" id="geoStampPlace" title="Click the ground: stamped round the nearest tile corner">Place</button>
+            </div>
+            <h4>Generate</h4>
+            <div class="underlay-fields">
+                <label>Set <select id="geoGenSet"></select></label>
+                <label>Slots across <input type="number" id="geoGenW" min="1" max="32" value="3"></label>
+                <label>up <input type="number" id="geoGenH" min="1" max="32" value="3"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Entrance <select id="geoGenEntrance"><option value="">none</option><option value="n">north</option><option value="e">east</option><option value="s">south</option><option value="w" selected>west</option></select></label>
+                <label title="The slot along that side (from the west or the south)">at <input type="number" id="geoGenEntranceAt" min="0" max="31" value="1"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Exit <select id="geoGenExit"><option value="">none</option><option value="n">north</option><option value="e" selected>east</option><option value="s">south</option><option value="w">west</option></select></label>
+                <label title="The slot along that side (from the west or the south)">at <input type="number" id="geoGenExitAt" min="0" max="31" value="1"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Loops <select id="geoGenLoops"><option value="none">none</option><option value="few" selected>a few</option><option value="many">many</option></select></label>
+                <label>Dead ends <select id="geoGenDeadEnds"><option value="keep" selected>keep</option><option value="prune">prune</option></select></label>
+            </div>
+            <div class="underlay-fields">
+                <label title="Floor levels in 5 m steps">Levels from <input type="number" id="geoGenLevelMin" min="-8" max="8" value="0"></label>
+                <label>to <input type="number" id="geoGenLevelMax" min="-8" max="8" value="0"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Seed <input type="number" id="geoGenSeed" min="0" step="1"></label>
+                <button type="button" id="geoGenSeedNew" title="Another seed at random">🎲</button>
+            </div>
+            <div class="underlay-row">
+                <button type="button" id="geoGenerate" class="primary" title="A layout of the set over this area, every slot stamped">Generate</button>
+                <button type="button" id="geoRerollAll" title="A new seed: every slot but the locked ones again">Reroll all</button>
+            </div>
+            <div id="geoSlot" hidden>
+                <div class="underlay-row">
+                    <button type="button" id="geoReroll" title="Another geomorph that fits the slot's neighbours">Reroll slot</button>
+                    <button type="button" id="geoLock" title="Kept as it is through Reroll all">Lock slot</button>
+                    <button type="button" id="geoDone" title="Stop choosing slots: the layout stays with the area">Done</button>
+                </div>
+                <p class="note" id="geoSlotNote"></p>
+            </div>
+            <p class="note" id="geoNote" role="status"></p>
         </section>
         <section id="skyPanel" class="side-panel" hidden>
             <button type="button" class="panel-close" id="skyClose" title="Close">×</button>

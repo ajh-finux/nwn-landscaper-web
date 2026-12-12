@@ -11,6 +11,7 @@ import { ask } from './ask.js';
 import { browserCopy, saveNew } from './save.js';
 import { TERRAIN_STARTERS, seedTerrain, starterSettings } from './starters.js';
 import { bigAreaOk } from './webdemo.js';
+import { generateNew } from './geomorphui.js';
 
 /** What app.js gives this file (initNewArea): `setArea(a)`, the Things tool (`thingsTool`) and the texture `library`. */
 let ctx = null;
@@ -60,6 +61,7 @@ export const START_GROUPS = [
             { value: 'dunes', name: 'Dune desert', text: 'Wind-piled dunes, all walkable' },
             { value: 'lake-valley', name: 'Valley with a lake', text: 'A meadow ringed by hills' },
             { value: 'descending-cave', name: 'Descending cave', text: 'Five floors down through rock' },
+            { value: 'geomorphs', name: 'Generated cave', text: 'Joined from a set of geomorphs, from a seed' },
         ],
     },
 ];
@@ -195,7 +197,11 @@ async function create(name, form) {
     if (!(await bigAreaOk(tiles($('newW').value), tiles($('newH').value)))) return;
     const starter = DESCENT_STARTERS[start],
         terrain = TERRAIN_STARTERS[start];
-    const created = Area.create(name, tiles($('newW').value), starter?.from ?? (terrain ? 'flat' : start), base, tiles($('newH').value));
+    // (a generated cave starts as the rock a set's geomorphs are cut from: its floor at 0)
+    const geo = start === 'geomorphs';
+    const created = geo
+        ? Area.create(name, tiles($('newW').value), 'cave', 0, tiles($('newH').value))
+        : Area.create(name, tiles($('newW').value), starter?.from ?? (terrain ? 'flat' : start), base, tiles($('newH').value));
     if (starter || terrain) {
         // (the library comes from the engine a moment after the page starts)
         const library = ctx.library;
@@ -219,6 +225,7 @@ async function create(name, form) {
     }
     $('newDialog').close('ok');
     ctx.setArea(created);
+    if (geo) await generateNew();
 }
 
 /** Whether an area called `name` exists: in the engine's list, or kept in this browser. */

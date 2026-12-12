@@ -33,6 +33,7 @@ const REVIEW_LOOKS = 4;
 const HELD_MARGIN = 4;
 import { importOf, planPurge, purgeRefusal } from '../js/legacy-purge.js';
 import { toBase64 } from '../js/area.js';
+import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -180,6 +181,37 @@ async function pictureImages(ctx, a, list) {
     }
     return { images, missing };
 }
+
+/** The engine's answer to a geomorph route, or throws its refusal (with the unmet connection of a generate, when it names one). */
+async function geomorphCall(ctx, method, path, body) {
+    const r = method === 'GET' ? await ctx.engine.get(path) : await ctx.engine.post(path, body);
+    if (r.status >= 400) {
+        const c = r.body?.connection;
+        const where = c ? (c.b ? ` (between slots ${c.a.join(',')} and ${c.b.join(',')})` : ` (at slot ${c.a.join(',')}, ${c.side})`) : '';
+        throw new Error(`${r.body?.error ?? `the engine answered ${r.status}`}${where}`);
+    }
+    return r.body;
+}
+
+const gq = o => new URLSearchParams(o).toString();
+
+/** The geomorphs `ids` of set `set`, whole and ready to stamp, by id. */
+async function geomorphsFor(ctx, set, ids) {
+    const info = await geomorphCall(ctx, 'GET', `/api/geomorph-set?${gq({ set })}`);
+    const out = {};
+    for (const id of new Set(ids)) {
+        const got = await geomorphCall(ctx, 'GET', `/api/geomorph?${gq({ set, id })}`);
+        out[id] = { ...got.geomorph, ground: got.ground, kind: info.kind, roof: info.roof, clearance: info.clearance ?? null };
+    }
+    return { info, geomorphs: out };
+}
+
+const setName = z
+    .string()
+    .regex(/^[a-z0-9_]{1,16}$/)
+    .describe('A set’s name: 1 to 16 of a-z, 0-9 and _');
+const tileAt = z.number().int().min(0).max(31);
+const side = z.object({ side: z.enum(['n', 'e', 's', 'w']), index: z.number().int().min(0).max(31) });
 
 /** Each tool: `title`, `description`, `input` (a zod shape) and `run(ctx, args)`. */
 export const TOOLS = {
@@ -1793,6 +1825,169 @@ export const TOOLS = {
                 type: 'set',
                 changes: changes.map(c => ('value' in c ? { path: c.path, value: c.value } : { path: c.path })),
             });
+        },
+    },
+    list_geomorphs: {
+        title: 'List geomorphs',
+        description:
+            'The sets of geomorphs in the engine’s workspace (squares of whole tiles, cave or interior, whose sides meet at the ' +
+            'middle of tile edges), or with `set`, its geomorphs: id, name and sockets per side (n and s read west to east, e and ' +
+            'w south to north; null closed, else the floor level in 5 m steps).',
+        input: { set: setName.optional() },
+        async run(_ctx, { set }) {
+            if (!set) return answer(await geomorphCall(_ctx, 'GET', '/api/geomorphs'));
+            const s = await geomorphCall(_ctx, 'GET', `/api/geomorph-set?${gq({ set })}`);
+            return answer({
+                name: s.name,
+                size: s.size,
+                kind: s.kind,
+                geomorphs: s.geomorphs.map(g => ({ id: g.id, name: g.name, sockets: g.sockets, override: g.override ?? null })),
+            });
+        },
+    },
+    save_geomorph: {
+        title: 'Save as geomorph',
+        description:
+            'Saves a square of whole tiles of this cave or interior, `size` tiles a side from tile (tx, ty) (its south-west ' +
+            'corner), as geomorph `id` of set `set`: every grid and everything standing in it. A new set takes its size and kind ' +
+            'from this first save. Answers the sockets the engine read on its edges.',
+        input: {
+            set: setName,
+            id: setName,
+            name: z.string().max(40).optional(),
+            tx: tileAt,
+            ty: tileAt,
+            size: z.number().int().min(1).max(16),
+        },
+        async run(ctx, { set, id, name, tx, ty, size }) {
+            const a = areaOf(ctx);
+            const gm = cutGeomorph(a, tx, ty, size);
+            const body = { name: name || id, size, ground: gm.ground, lists: gm.lists, palette: gm.palette, kind: gm.kind, roof: gm.roof };
+            if (gm.clearance != null) body.clearance = gm.clearance;
+            const got = await geomorphCall(ctx, 'POST', `/api/geomorph-save?${gq({ set, id })}`, body);
+            return answer({ saved: `${set}/${id}`, sockets: got.geomorph?.sockets ?? null, base: got.geomorph?.base ?? null });
+        },
+    },
+    stamp_geomorph: {
+        title: 'Stamp a geomorph',
+        description:
+            'Stamps geomorph `id` of set `set` into this area (of the set’s kind) with its south-west corner at tile (tx, ty), ' +
+            'mirrored west to east first when `mirror`, then turned `turn` × 90° anticlockwise: its ground, paint (by texture name), ' +
+            'lights, water and everything standing on it, with fresh ids and tags; what stood in the square is taken out. Where ' +
+            'it meets open ground already there the seam is blended over half a tile. One undo takes it back.',
+        input: {
+            set: setName,
+            id: setName,
+            tx: tileAt,
+            ty: tileAt,
+            turn: z.number().int().min(0).max(3).optional(),
+            mirror: z.boolean().optional(),
+        },
+        async run(ctx, { set, id, tx, ty, turn = 0, mirror = false }) {
+            areaOf(ctx);
+            const { geomorphs } = await geomorphsFor(ctx, set, [id]);
+            return editing(ctx, { type: 'geomorphStamp', geomorph: geomorphs[id], tx, ty, turn, mirror });
+        },
+    },
+    generate_geomorphs: {
+        title: 'Generate from geomorphs',
+        description:
+            'Lays a layout of set `set` over this area from its south-west corner (`slots` across and up, each the set’s size) ' +
+            'and stamps every slot, as one undoable edit; the layout is kept with the area for rerolls. `entrance` and `exit` ' +
+            'open off a side of the layout at a slot along it (from the west or the south). The same seed and settings give the ' +
+            'same layout. A layout already there keeps its locked slots (lock_geomorph_slot) when `reroll` is true.',
+        input: {
+            set: setName.optional().describe('The set; left out with reroll, the layout’s own'),
+            slots: z.tuple([z.number().int().min(1).max(32), z.number().int().min(1).max(32)]).optional(),
+            entrance: side.nullable().optional(),
+            exit: side.nullable().optional(),
+            loops: z.enum(['none', 'few', 'many']).optional(),
+            dead_ends: z.enum(['keep', 'prune']).optional(),
+            levels: z.tuple([z.number().int().min(-8).max(8), z.number().int().min(-8).max(8)]).optional(),
+            seed: z
+                .number()
+                .int()
+                .min(0)
+                .max(2 ** 53 - 1)
+                .optional(),
+            reroll: z.boolean().optional(),
+        },
+        async run(ctx, args) {
+            const a = areaOf(ctx);
+            const old = args.reroll ? a.layout : null;
+            if (args.reroll && !old) return answer({ error: 'this area has no layout to reroll: generate one first' });
+            const set = old?.set ?? args.set;
+            if (!set) return answer({ error: 'name the set to generate from (list_geomorphs)' });
+            const locked = (old?.slots ?? []).filter(x => x.locked);
+            const seed = args.seed ?? Math.floor(Math.random() * 2 ** 31);
+            const st = old
+                ? rerollAllBody(old, seed)
+                : {
+                      slots: args.slots ?? [3, 3],
+                      entrance: args.entrance ?? null,
+                      exit: args.exit ?? null,
+                      loops: args.loops ?? 'few',
+                      dead_ends: args.dead_ends ?? 'keep',
+                      seed,
+                      levels: args.levels ?? [0, 0],
+                      locked: [],
+                  };
+            const { layout } = await geomorphCall(ctx, 'POST', `/api/geomorph-generate?${gq({ set })}`, st);
+            const { info, geomorphs } = await geomorphsFor(
+                ctx,
+                set,
+                layout.slots.map(x => x.id),
+            );
+            if (info.kind !== kindOf(a)) return answer({ error: `${set} is a set for ${info.kind} areas; this one is ${a.kind}` });
+            const kept = keepLayout(a, layout, info.roof, locked);
+            const which = kept.slots.map((x, k) => (x.locked ? -1 : k)).filter(k => k >= 0);
+            const r = await editing(ctx, { type: 'geomorphLayout', layout: kept, geomorphs, slots: which });
+            return answer({
+                seed: layout.seed,
+                slots: kept.slots.map(x => `${x.x},${x.y} ${x.id} turn ${x.turn ?? 0}${x.mirror ? ' mirrored' : ''}`),
+                edit: r.content?.[0]?.text ?? null,
+            });
+        },
+    },
+    reroll_geomorph_slot: {
+        title: 'Reroll a geomorph slot',
+        description:
+            'Another geomorph for slot (x, y) of this area’s layout, one that fits its neighbours, stamped in its place as one ' +
+            'undoable edit. A slot edited since it was stamped is refused unless `force`, as its edits would be lost.',
+        input: { x: z.number().int().min(0).max(31), y: z.number().int().min(0).max(31), force: z.boolean().optional() },
+        async run(ctx, { x, y, force = false }) {
+            const a = areaOf(ctx),
+                l = a.layout,
+                k = l?.slots.findIndex(s => s.x === x && s.y === y) ?? -1;
+            if (k < 0) return answer({ error: `no slot ${x},${y} in this area’s layout` });
+            const s = l.slots[k];
+            if (s.locked) return answer({ error: 'that slot is locked' });
+            if (slotEdited(a, s) && !force)
+                return answer({ error: 'that slot was edited since it was stamped: pass force to reroll it anyway' });
+            const { layout } = await geomorphCall(
+                ctx,
+                'POST',
+                `/api/geomorph-generate?${gq({ set: l.set })}`,
+                rerollBody(l, s, Math.floor(Math.random() * 2 ** 31)),
+            );
+            const fresh = layout.slots.find(o => o.x === x && o.y === y);
+            const next = structuredClone(l);
+            Object.assign(next.slots[k], { id: fresh.id, turn: fresh.turn, mirror: fresh.mirror, level: fresh.level ?? 0 });
+            const { geomorphs } = await geomorphsFor(ctx, l.set, [fresh.id]);
+            return editing(ctx, { type: 'geomorphLayout', layout: next, geomorphs, slots: [k] });
+        },
+    },
+    lock_geomorph_slot: {
+        title: 'Lock a geomorph slot',
+        description: 'Locks slot (x, y) of this area’s layout (kept through a reroll of the layout) or, with `locked: false`, unlocks it.',
+        input: { x: z.number().int().min(0).max(31), y: z.number().int().min(0).max(31), locked: z.boolean().optional() },
+        async run(ctx, { x, y, locked = true }) {
+            const a = areaOf(ctx),
+                slots = structuredClone(a.layout?.slots ?? []),
+                s = slots.find(o => o.x === x && o.y === y);
+            if (!s) return answer({ error: `no slot ${x},${y} in this area’s layout` });
+            s.locked = locked;
+            return editing(ctx, { type: 'set', changes: [{ path: ['layout', 'slots'], value: slots }] });
         },
     },
     undo: {

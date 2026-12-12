@@ -53,6 +53,7 @@ import { applyRule, checkRule } from './rules.js';
 import { Band } from './band.js';
 import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId } from './layers.js';
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
+import { stampGeomorph, stampLayout, checkStamp } from './geomorph.js';
 import * as dm from './dmath.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
@@ -719,6 +720,32 @@ const HANDLERS = {
             b.blend.set(f.blend);
             b.first = null;
             return { band: true, wet: reflood(area, true) };
+        },
+    },
+    /** `{ geomorph, tx, ty, turn, mirror, seam?, level?, floor? }`: geomorph `geomorph` (geomorph.js, as the engine carries it)
+     *  stamped with its south-west corner at tile (tx, ty), mirrored and then turned `turn` × 90° anticlockwise, at `level` (5 m
+     *  steps over `floor`) when given; `seam: false` leaves the seam unblended. */
+    geomorphStamp: {
+        check: (area, cmd) => checkStamp(area, cmd.geomorph, cmd.tx, cmd.ty),
+        apply(area, cmd) {
+            const r = stampGeomorph(area, cmd.geomorph, {
+                tx: cmd.tx,
+                ty: cmd.ty,
+                turn: cmd.turn ?? 0,
+                mirror: !!cmd.mirror,
+                seam: cmd.seam !== false,
+                level: Number.isInteger(cmd.level) ? cmd.level : null,
+                floor: cmd.floor ?? 0,
+            });
+            return { rect: r.rect, added: r.added, removed: r.removed, wet: reflood(area, true) };
+        },
+    },
+    /** `{ layout, geomorphs, slots? }`: the slots of `layout` (geomorph.js validLayout) at indices `slots` (all when left out)
+     *  stamped, each with `geomorphs[id]`, and the layout kept with the area: Generate, and a reroll. */
+    geomorphLayout: {
+        apply(area, cmd) {
+            const r = stampLayout(area, cmd.layout, cmd.geomorphs, cmd.slots ?? null);
+            return { rect: r.rect, added: r.added, removed: r.removed, wet: reflood(area, true) };
         },
     },
     /** `{ heights }`: the whole ground's heights (base64 of their Float32 bytes, as a save keeps them): a heightmap's. */
