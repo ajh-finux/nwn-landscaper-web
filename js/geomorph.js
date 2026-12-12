@@ -6,10 +6,12 @@
 // area's palette by texture name and its records given fresh ids and tags. Where a stamp meets ground already there, the
 // shared sample row takes the mean of the two and half a tile each side eases towards it (the seam); rock stays rock.
 //
-// A geomorph as the engine's set files and API carry it: { id, name, kind ('cave' | 'interior'), roof, base, palette (texture
-// ids), sockets, ground: { size, heights, materials, blend, chasm, lights }, lists: { objects, things, entrances, water,
-// ambience } }. The ground's grids are an area file's (base64), (size·16+1)² samples, rows from the south; the lists' points are
-// metres from the geomorph's south-west corner, water seeds its samples. Nothing here reads the page: commands.js applies it.
+// A geomorph as the engine's API carries it (its docs/DESIGN-geomorphs.md and the set files): { id, name, kind (the area's:
+// 'underground' or 'interior'), roof, base (the height its sockets' levels count from), palette (texture ids), sockets,
+// ground: { width, heights, paint, chasm?, blend? }, lists: { objects, things, entrances, water, ambience, lights } }. The
+// ground's grids are a canvas block's (base64), `width` samples a side (size·16+1), rows from the south; the lists' points are
+// metres from the geomorph's south-west corner, water seeds its samples, lights a pair a tile. Nothing here reads the page:
+// commands.js applies it.
 
 import { SPACING, TILE, VOID_BELOW, CAVE_ROCK, toBase64, fromBase64 } from './area.js';
 import { blendValue, secondOf, weightOf } from './blend.js';
@@ -18,18 +20,14 @@ import { blendValue, secondOf, weightOf } from './blend.js';
 const PER_TILE = 16;
 /** Samples each side of a seam that ease towards it: half a tile. */
 export const SEAM = PER_TILE / 2;
-/** The sides, and the area kinds a geomorph's kind stamps into. */
+/** The sides. */
 export const SIDES = ['n', 'e', 's', 'w'];
-export const AREA_KIND = { cave: 'underground', interior: 'interior' };
-/** The width of a socket's opening a tile edge reads (the middle 8 m) and the least open width that makes a passage (6 m). */
-const SOCKET_SPAN = 8;
-const PASSAGE = 6;
 /** Floor levels count in steps of this many metres (the engine's TRANSITION). */
 export const LEVEL_STEP = 5;
 
-/** The geomorph kind of `area`, or null when it has none (open ground: not yet). */
+/** The geomorph kind of `area` (its own: 'underground' or 'interior'), or null when it has none (open ground: not yet). */
 export function kindOf(area) {
-    return area.kind === 'underground' ? 'cave' : area.kind === 'interior' ? 'interior' : null;
+    return area.enclosed() ? area.kind : null;
 }
 
 /** The floor level a cave's or interior's sockets count from: its rock's foot (the roof less the rock a new one starts with). */
@@ -135,13 +133,15 @@ const round = v => Math.round(v * 1000) / 1000;
 
 // --- Ground as the files carry it ---------------------------------------------------------------------------------------------
 
-/** A geomorph's `ground` (base64 grids, as saved) as arrays: { size, n, heights, materials, blend, chasm, lights }. */
-export function readGround(o) {
-    const size = o.size,
-        n = size * PER_TILE + 1,
-        heights = new Float32Array(fromBase64(o.heights).buffer.slice(0));
+/** A geomorph's `ground` (base64 grids, a canvas block's) and its `lights` (a pair a tile, or none) as arrays: { size, n,
+ *  heights, materials, blend, chasm, lights }. */
+export function readGround(o, lights = null) {
+    const n = o.width,
+        size = (n - 1) / PER_TILE;
+    if (!Number.isInteger(size) || size < 1) throw new Error(`a geomorph's ground is a whole number of tiles, not ${n} samples`);
+    const heights = new Float32Array(fromBase64(o.heights).buffer.slice(0));
     if (heights.length !== n * n) throw new Error(`a ${size}-tile geomorph's heights are ${n * n} samples`);
-    const materials = o.materials ? fromBase64(o.materials) : new Uint8Array(n * n);
+    const materials = o.paint ? fromBase64(o.paint) : new Uint8Array(n * n);
     if (materials.length !== n * n) throw new Error('its paint is another size');
     let blend = null;
     if (o.blend) {
@@ -152,13 +152,20 @@ export function readGround(o) {
         }
     }
     const chasm = o.chasm ? fromBase64(o.chasm) : null;
-    const lights = Array.isArray(o.lights) && o.lights.length === size * size ? o.lights : null;
-    return { size, n, heights, materials, blend, chasm: chasm?.length === n * n ? chasm : null, lights };
+    return {
+        size,
+        n,
+        heights,
+        materials,
+        blend,
+        chasm: chasm?.length === n * n ? chasm : null,
+        lights: Array.isArray(lights) && lights.length === size * size ? lights : null,
+    };
 }
 
-/** Arrays `g` (readGround's) as the files carry them. */
+/** Arrays `g` (readGround's) as the API carries them: the ground (lights aside, which go in the lists). */
 export function groundJSON(g) {
-    let blend = null;
+    const out = { width: g.n, heights: toBase64(new Uint8Array(g.heights.buffer.slice(0))), paint: toBase64(g.materials) };
     if (g.blend?.some(v => v >= 256)) {
         const b = new Uint8Array(2 * g.blend.length);
         g.blend.forEach((v, k) => {
@@ -166,17 +173,14 @@ export function groundJSON(g) {
             b[2 * k] = secondOf(v);
             b[2 * k + 1] = weightOf(v);
         });
-        blend = toBase64(b);
+        out.blend = toBase64(b);
     }
-    return {
-        size: g.size,
-        heights: toBase64(new Uint8Array(g.heights.buffer.slice(0))),
-        materials: toBase64(g.materials),
-        blend,
-        chasm: g.chasm?.includes(1) ? toBase64(g.chasm) : null,
-        lights: g.lights?.some(p => p[0] || p[1]) ? g.lights : null,
-    };
+    if (g.chasm?.includes(1)) out.chasm = toBase64(g.chasm);
+    return out;
 }
+
+/** The size in tiles of geomorph `gm`. */
+export const sizeOf = gm => (gm?.ground?.width - 1) / PER_TILE;
 
 // --- Cutting one out ------------------------------------------------------------------------------------------------------------
 
@@ -245,44 +249,40 @@ export function cutGeomorph(area, tx, ty, size) {
                 const { bounds: _, ...rest } = structuredClone(w);
                 return { ...rest, i: w.i - i0, j: w.j - j0 };
             }),
+        ...(g.lights?.some(p => p[0] || p[1]) && { lights: g.lights }),
     };
-    return { kind, roof: area.roof, base: baseOf(area), palette, ground: groundJSON(g), lists };
+    return { kind, roof: area.roof, clearance: area.clearance, base: baseOf(area), palette, ground: groundJSON(g), lists };
 }
 
 // --- Sockets --------------------------------------------------------------------------------------------------------------------
 
-/** The sockets of ground `g` (readGround's) as the engine reads them: along each side, the middle 8 m of each tile edge, open
- *  where its samples are floor (under the rock's top, not chasm) over at least 6 m, at the floor's level in 5 m steps from
- *  `base`; `wide` when the whole tile edge is open. For the mock engine and the starter set; the engine's reader is the one. */
+/** The sockets of ground `g` (readGround's) as the engine reads them (its contract, for the tests and a preview before a
+ *  save; the engine's reader is the one kept): for tile edge k of each side, the 13 samples k·16+2 to k·16+14 on the edge row;
+ *  floor where under the rock's top (`roof` less 0.3 m) and not chasm; open when 5 or more are floor, `wide` when all 17 of the
+ *  tile edge are; its level the median floor's height over `base` in 5 m steps. */
 export function readSockets(g, roof, base) {
     const n = g.n,
         top = roof - VOID_BELOW,
-        span = SOCKET_SPAN / SPACING,
-        open = k => g.heights[k] < top && !g.chasm?.[k];
+        floor = k => g.heights[k] < top && !g.chasm?.[k];
     const side = at => {
         const out = [];
         for (let t = 0; t < g.size; t++) {
             const from = t * PER_TILE,
-                mid = from + PER_TILE / 2;
-            let count = 0,
-                all = 0,
-                sum = 0;
+                mid = [];
+            let all = 0;
             for (let d = 0; d <= PER_TILE; d++) {
-                const k = at(from + d),
-                    inMid = Math.abs(from + d - mid) <= span / 2;
-                if (!open(k)) continue;
+                const k = at(from + d);
+                if (!floor(k)) continue;
                 all++;
-                if (inMid) {
-                    count++;
-                    sum += g.heights[k];
-                }
+                if (d >= 2 && d <= 14) mid.push(g.heights[k]);
             }
-            if ((count - 1) * SPACING < PASSAGE) {
+            if (mid.length < 5) {
                 out.push(null);
                 continue;
             }
-            const level = Math.round((sum / count - base) / LEVEL_STEP);
-            out.push({ level, width: all === PER_TILE + 1 ? 'wide' : 'passage' });
+            mid.sort((a, b) => a - b);
+            const median = mid.length % 2 ? mid[(mid.length - 1) / 2] : (mid[mid.length / 2 - 1] + mid[mid.length / 2]) / 2;
+            out.push({ level: Math.round((median - base) / LEVEL_STEP), width: all === PER_TILE + 1 ? 'wide' : 'passage' });
         }
         return out;
     };
@@ -292,6 +292,17 @@ export function readSockets(g, roof, base) {
         e: side(d => d * n + n - 1),
         w: side(d => d * n),
     };
+}
+
+/** A geomorph's sockets as the generator matches them: its override where it has one ("closed": closed), else the read one. */
+export function effectiveSockets(gm) {
+    const out = {};
+    for (const side of SIDES)
+        out[side] = (gm.sockets?.[side] ?? []).map((s, k) => {
+            const o = gm.override?.[side]?.[k];
+            return o === 'closed' ? null : (o ?? s);
+        });
+    return out;
 }
 
 /** Whether side `a` (read as its own side reads) meets side `b` of the neighbour across it: closed to closed, open to open at
@@ -306,8 +317,9 @@ export function sidesMeet(a, b) {
 export function checkStamp(area, gm, tx, ty) {
     const kind = kindOf(area);
     if (!kind) throw new Error('geomorphs stamp into a cave or an interior');
-    if (gm.kind && gm.kind !== kind) throw new Error(`a ${gm.kind} geomorph doesn't stamp into a ${kind}`);
-    const size = gm.ground?.size;
+    const noun = k => (k === 'underground' ? 'cave' : k);
+    if (gm.kind && gm.kind !== kind) throw new Error(`a ${noun(gm.kind)}'s geomorph doesn't stamp into an ${noun(kind)}`.replace('an cave', 'a cave'));
+    const size = sizeOf(gm);
     if (!Number.isInteger(size) || size < 1) throw new Error('the geomorph has no ground');
     if (!fits(area, tx, ty, size)) throw new Error(`a geomorph of ${size} tiles at tile ${tx}, ${ty} doesn't fit in the area`);
 }
@@ -316,17 +328,20 @@ export function checkStamp(area, gm, tx, ty) {
  * Stamps geomorph `gm` into `area` with its south-west corner at tile (tx, ty), mirrored (`mirror`, west to east) and then
  * turned `turn` × 90° anticlockwise: every grid copied (paint mapped to the area's palette by texture id), the area's records
  * standing in the square taken out and the geomorph's put in with fresh ids and tags, then the seam blended where the square
- * meets ground already there (`seam`). A cave's heights are lifted by the difference of the two roofs, so rock stays at the
- * area's. Returns { rect (samples), added, removed, entrances }.
+ * meets ground already there (`seam`). Its rock stays rock at the area's roof; its floor is lifted by the difference of the two
+ * roofs, or for a slot of a layout (`level`, in 5 m steps) to that level over `floor`, the height of level 0 (its heights less
+ * its base, plus the level's). Returns { rect (samples), added, removed, entrances }.
  */
-export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam = true }) {
+export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam = true, level = null, floor = 0 }) {
     checkStamp(area, gm, tx, ty);
-    const g = turnGround(readGround(gm.ground), turn, mirror),
+    const g = turnGround(readGround(gm.ground, gm.lists?.lights), turn, mirror),
         { n, size } = g,
         nx = area.nx,
         i0 = tx * PER_TILE,
         j0 = ty * PER_TILE,
-        lift = area.roof != null && gm.roof != null ? area.roof - gm.roof : 0;
+        roof = gm.roof ?? area.roof,
+        rockTop = roof - VOID_BELOW,
+        lift = Number.isInteger(level) ? level * LEVEL_STEP - (gm.base ?? 0) + floor : area.roof - roof;
     const map = (gm.palette ?? []).map(id => area.materialIndex(id));
     const mat = m => map[m] ?? 0;
     // The rows where the square meets ground already there, as they were.
@@ -336,7 +351,7 @@ export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam
         for (let i = 0; i < n; i++) {
             const k = (j0 + j) * nx + i0 + i,
                 o = j * n + i;
-            area.heights[k] = g.heights[o] + lift;
+            area.heights[k] = g.heights[o] >= rockTop ? area.roof : g.heights[o] + lift;
             area.materials[k] = mat(g.materials[o]);
             const v = g.blend?.[o] ?? 0;
             area.blend[k] = v >= 256 ? blendValue(mat(secondOf(v)), weightOf(v)) : 0;
@@ -503,7 +518,9 @@ export function slotEdited(area, slot) {
     return !!area.layout && slot.sum !== undefined && slotSum(area, area.layout, slot) !== slot.sum;
 }
 
-/** Whether `o` reads as a layout: { set, seed, settings, size, origin: [tx, ty], slots: [{ x, y, id, turn, mirror, sum? }] }. */
+/** Whether `o` reads as a layout: the engine's generate answer ({ set, size, seed, settings, entrance, exit, slots: [{ x, y, id,
+ *  turn, mirror, level }], links }) with where it lies in the area, `origin` [tx, ty], the height of its level 0, `floor`, and
+ *  each stamped slot's fingerprint, `sum`. */
 export function validLayout(o) {
     return (
         !!o &&
@@ -533,7 +550,7 @@ export function stampLayout(area, layout, geomorphs, which = null) {
         if (!s) throw new Error(`no slot ${k}`);
         const gm = geomorphs[s.id];
         if (!gm) throw new Error(`no geomorph ${s.id} to stamp`);
-        if (gm.ground?.size !== size) throw new Error(`geomorph ${s.id} isn't ${size} tiles a side`);
+        if (sizeOf(gm) !== size) throw new Error(`geomorph ${s.id} isn't ${size} tiles a side`);
         checkStamp(area, gm, layout.origin[0] + s.x * size, layout.origin[1] + s.y * size);
     }
     let rect = null;
@@ -546,6 +563,8 @@ export function stampLayout(area, layout, geomorphs, which = null) {
                 ty: layout.origin[1] + s.y * size,
                 turn: s.turn ?? 0,
                 mirror: !!s.mirror,
+                level: Number.isInteger(s.level) ? s.level : null,
+                floor: layout.floor ?? 0,
             });
         rect = rect ? { i0: Math.min(rect.i0, r.rect.i0), j0: Math.min(rect.j0, r.rect.j0), i1: Math.max(rect.i1, r.rect.i1), j1: Math.max(rect.j1, r.rect.j1) } : r.rect;
         added.push(...r.added);

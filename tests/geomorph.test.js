@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { Area } = await import('../js/area.js');
+const { Area, VOID_BELOW } = await import('../js/area.js');
 const { stamp } = await import('../js/tools.js');
 const g = await import('../js/geomorph.js');
 const { applyCommand } = await import('../js/commands.js');
@@ -175,4 +175,19 @@ test('a stamp of another kind, or past the edge, is refused', () => {
     const gm = g.cutGeomorph(dugCave(), 0, 0, 4);
     assert.throws(() => applyCommand(Area.create('i', 8, 'interior'), { type: 'geomorphStamp', geomorph: gm, tx: 0, ty: 0 }), /cave/);
     assert.throws(() => applyCommand(Area.create('c', 8, 'cave'), { type: 'geomorphStamp', geomorph: gm, tx: 5, ty: 0 }), /fit/);
+});
+
+test('a slot is stamped at its level over the layout floor, its rock at the area roof', () => {
+    const src = Area.create('src', 4, 'cave', 0);
+    const gm = g.cutGeomorph(src, 0, 0, 4);
+    // (a floor at 0, a strip dug into it)
+    for (let k = 0; k < src.nx; k++) src.heights[32 * src.nx + k] = 0;
+    const dug = g.cutGeomorph(src, 0, 0, 4);
+    const b = Area.create('lvl', 4, 'cave', 0);
+    b.roof = 16;
+    b.heights.fill(16);
+    applyCommand(b, { type: 'geomorphStamp', geomorph: dug, tx: 0, ty: 0, level: 2 });
+    assert.equal(b.heights[32 * b.nx + 5], 10);
+    assert.equal(b.heights[5], 16);
+    assert.ok(gm.roof - VOID_BELOW > 0);
 });
