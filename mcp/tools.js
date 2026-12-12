@@ -32,6 +32,7 @@ import {
     confirmBody,
     confirmPath,
     dataUrlBytes,
+    defaultTrees,
     drawSteps,
     FEATURE_KINDS,
     featureSteps,
@@ -2102,11 +2103,7 @@ export const TOOLS = {
             let plants = null;
             if (args.draw?.trees !== false) {
                 const wanted =
-                    args.trees ??
-                    (await ctx.lib.placeableList())
-                        .filter(p => /\btrees?\b/i.test(`${p.name} ${p.label}`))
-                        .slice(0, 3)
-                        .map(p => p.model);
+                    args.trees ?? defaultTrees((await ctx.lib.placeableList()).filter(p => /\btrees?\b/i.test(`${p.name} ${p.label}`)));
                 const list = [];
                 for (const m of wanted) {
                     const row = await ctx.lib.placeable(m);

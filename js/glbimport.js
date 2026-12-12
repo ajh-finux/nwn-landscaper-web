@@ -7,6 +7,17 @@
 // The dialog (glbdialog.js) and the MCP's import_model both use it. Design: the engine's docs/DESIGN-glb-import.md, "Where
 // each part runs"; the route and the features file: its import contract.
 
+/** How many trees a tree patch plants by default, and the trees left out of the default: a model's woods are green. */
+export const PLANTS_DEFAULT = 3;
+const ODD_TREES = /snow|dead|burn|palm|stump|fallen|log/i;
+
+/** The default trees of `list` (placeables `{ model, name }` a tree search found, in its order): the first green ones, else
+ *  the first. */
+export function defaultTrees(list) {
+    const green = list.filter(p => !ODD_TREES.test(p.name ?? ''));
+    return (green.length ? green : list).slice(0, PLANTS_DEFAULT).map(p => p.model);
+}
+
 /** The dialog's choices and their defaults (the design's decisions 4 and the smoothing it lists). */
 export const TILES_DEFAULT = 16;
 export const TILES_MIN = 3;

@@ -23,6 +23,7 @@ import {
     confirmBody,
     confirmPath,
     dataUrlBytes,
+    defaultTrees,
     drawSteps,
     featureSteps,
     referenceValue,
@@ -40,9 +41,6 @@ const choices = {};
 const plants = new Set();
 let busy = false;
 
-/** How many trees the dialog picks by default when Scatter's mix is empty. */
-const PLANTS_DEFAULT = 3;
-const ODD_TREES = /snow|dead|burn|palm|stump|fallen|log/i;
 /** The roles as the dialog names them. */
 const ROLE_NAMES = {
     grass: 'Grass',
@@ -144,10 +142,7 @@ async function showPlants() {
         return;
     }
     if (!plants.size) {
-        // (a green tree for a model's woods: not a snowy, dead, burnt or palm one)
-        const trees = models.search('tree', { limit: 200 }).results;
-        const green = trees.filter(p => !ODD_TREES.test(p.name));
-        const start = scatterMix.size ? [...scatterMix.keys()] : (green.length ? green : trees).slice(0, PLANTS_DEFAULT).map(p => p.model);
+        const start = scatterMix.size ? [...scatterMix.keys()] : defaultTrees(models.search('tree', { limit: 200 }).results);
         for (const m of start) plants.add(m);
     }
     const found = models.search('tree', { limit: 24, first: plants }).results;

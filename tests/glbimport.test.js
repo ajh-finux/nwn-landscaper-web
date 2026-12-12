@@ -218,3 +218,12 @@ test('a reference picture comes from the route’s data URL and lies over the wh
     });
     assert.equal(g.referenceValue({ x: 160, y: 160 }, 'Low view', true, 2).look, true);
 });
+
+test('a tree patch plants green trees by default, not snowy, dead or palm ones', () => {
+    const found = ['Tree, Pine, Snowy 1', 'Tree', 'Tree, Dead', 'Tree, Palm', 'Oak tree', 'Tree, Willow', 'Tree, Elm'].map((name, k) => ({
+        model: `t${k}`,
+        name,
+    }));
+    assert.deepEqual(g.defaultTrees(found), ['t1', 't4', 't5']);
+    assert.deepEqual(g.defaultTrees(found.slice(2, 4)), ['t2', 't3']);
+});
