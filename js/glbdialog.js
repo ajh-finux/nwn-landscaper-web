@@ -10,7 +10,7 @@ import { $, el, say } from './dom.js';
 import { api, engine } from './api.js';
 import { ask } from './ask.js';
 import { Area } from './area.js';
-import { browserCopy, flushSave, saveNew } from './save.js';
+import { browserCopy, flushSave, loadArea, saveNew } from './save.js';
 import { edit } from './edits.js';
 import { categoriesOf } from './palette.js';
 import { scatterMix, DEFAULT_SHARE, newSeed } from './scatter.js';
@@ -325,9 +325,15 @@ async function create() {
     }
     let a;
     try {
-        a = r.area_json ? Area.fromJSON(r.area_json) : await openSaved(r.area ?? name);
-        // (an engine that answers with the area alone has not kept it: it is saved as a new area's first save)
-        if (r.area_json && !(await saveNew(a, true))) throw new Error('the engine refused to keep it');
+        // (the engine keeps the area it made, as a new area's first save; one that only answers with it has it kept here)
+        a = await loadArea(r.area ?? name, false).catch(err => {
+            if (!r.area_json) throw err;
+            return null;
+        });
+        if (!a) {
+            a = Area.fromJSON(r.area_json);
+            if (!(await saveNew(a, true))) throw new Error('the engine refused to keep it');
+        }
     } catch (err) {
         status(`The area was made but couldn't be opened: ${err.message}`);
         setBusy(false);
@@ -368,13 +374,6 @@ async function create() {
             title: `Made ${a.name}`,
             text: `${text}\n\n${result.refused.map(x => `${x.label}: ${x.why}`).join('\n')}`,
         });
-}
-
-/** The area the engine saved as `name`. */
-async function openSaved(name) {
-    const res = await api(`/api/area?name=${encodeURIComponent(name)}`);
-    if (!res.ok) throw new Error(`the engine has no area ${name}`);
-    return Area.fromJSON(await res.json());
 }
 
 /** Wires the dialog. `c`: { setArea, library, readOnly, refreshAll, view } from app.js. */
