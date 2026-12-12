@@ -1,7 +1,7 @@
 # nwn-bake's copies of the files STYLE.md shares, at the release below, as scripts/shared-files.sh --pin wrote them.
 # Change them only with that command (see the top of scripts/shared-files.sh).
-tag v0.9.1
-06a2b91003e8ed2464e48d4c640cb47abf0f1047459b2a011be1eee15ad2d3d0  STYLE.md
+tag v0.9.2
+0e65ca7f619358fb85134dc5c2de287af978cfaf95444f19a03524861b7633bd  STYLE.md
 7b74eeb1ebe344a2a3a705b7eaaf67d5887ca8ad3e8acec7f82acf92a66b04f1  scripts/check.sh
 372bed1779efc3517beccae19ba8597f8613ae6119958a569dbe46460a2478db  .editorconfig
 0cfc838de758f333008d72a906f52e8fa074c3059885a2fe91710a2d5150c438  _typos.toml
