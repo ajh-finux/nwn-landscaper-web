@@ -367,12 +367,12 @@ async function create() {
     setBusy(false);
     upload = null;
     $('modelDialog').close('ok');
-    const text = `${a.name} made from the model, with ${refs} reference picture${refs === 1 ? '' : 's'} (Underlay). ${reportText(result)}`;
-    say(text);
+    const made = `${a.name} made from the model, with ${refs} reference picture${refs === 1 ? '' : 's'} (Underlay).`;
+    say(`${made} ${reportText(result)}`);
     if (result.refused.length)
         await ask({
             title: `Made ${a.name}`,
-            text: `${text}\n\n${result.refused.map(x => `${x.label}: ${x.why}`).join('\n')}`,
+            text: `${made} ${reportText(result, { why: false })}\n\nNot drawn, and why:\n\n${result.refused.map(x => `• ${x.label}: ${x.why}`).join('\n\n')}`,
         });
 }
 

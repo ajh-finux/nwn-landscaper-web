@@ -499,8 +499,8 @@ export async function drawSteps(steps, run, area, progress = () => {}) {
     return { drawn, refused };
 }
 
-/** What drawSteps did, in plain words for the status line or an AI. */
-export function reportText({ drawn, refused }) {
+/** What drawSteps did, in plain words for the status line or an AI; `why` false leaves out the reasons (listed apart). */
+export function reportText({ drawn, refused }, { why = true } = {}) {
     const order = Object.keys(NOUNS);
     const made = order.filter(k => drawn[k]).map(k => counted(drawn[k], k));
     const parts = [made.length ? `Drew ${made.join(', ')}.` : 'Drew no features.'];
@@ -511,10 +511,14 @@ export function reportText({ drawn, refused }) {
             `Not drawn: ${order
                 .filter(k => by[k])
                 .map(k => counted(by[k], k))
-                .join(', ')} (${refused
-                .slice(0, 3)
-                .map(r => `${r.label}: ${r.why}`)
-                .join('; ')}${refused.length > 3 ? '; …' : ''}).`,
+                .join(', ')}${
+                why
+                    ? ` (${refused
+                          .slice(0, 3)
+                          .map(r => `${r.label}: ${r.why}`)
+                          .join('; ')}${refused.length > 3 ? '; …' : ''})`
+                    : ''
+            }.`,
         );
     }
     parts.push('Each is one undo step (Ctrl+Z).');

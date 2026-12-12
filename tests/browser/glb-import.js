@@ -4,7 +4,7 @@
 // File > New area from a 3D model, as a builder runs it: the model chosen, read, its preview and colour groups shown, Create,
 // and the area that opens with its references and the features drawn. Screenshots of each step and of the area.
 //
-//   node tests/browser/glb-import.js MODEL.glb [OUT] [--tiles N] [--name NAME]   against the engine's real route
+//   node tests/browser/glb-import.js MODEL.glb [OUT] [--tiles N] [--name NAME] [--role N=ROLE]...   the engine's real route
 //   node tests/browser/glb-import.js --mock [OUT]                                  a stand-in route (the import contract's answers)
 //
 // The engine is LANDSCAPER_BIN (one with the GLB import route) or `landscaper`. With --mock, a proxy in front of it answers the
@@ -25,6 +25,9 @@ const flag = (name, d) => {
     const k = args.indexOf(name);
     return k >= 0 ? args.splice(k, 2)[1] : d;
 };
+// (--role N=ROLE, any number: the builder changes colour group N's role in the dialog, its rows counted from 0)
+const roles = [];
+for (let k = args.indexOf('--role'); k >= 0; k = args.indexOf('--role')) roles.push(args.splice(k, 2)[1].split('='));
 const mock = args.includes('--mock');
 if (mock) args.splice(args.indexOf('--mock'), 1);
 const tiles = Number(flag('--tiles', mock ? 8 : 16));
@@ -158,6 +161,16 @@ try {
             texture: g.querySelector('.model-texture').value,
         })),
     );
+    for (const [row, role] of roles)
+        await ed.eval(
+            ([row, role]) => {
+                const select = document.querySelectorAll('.model-role')[row];
+                select.value = role;
+                select.dispatchEvent(new Event('change'));
+            },
+            [Number(row), role],
+        );
+    summary.roles = roles;
     await dialogShot('2-preview.png');
     await ed.eval(() => {
         const d = document.querySelector('#modelDialog form');
