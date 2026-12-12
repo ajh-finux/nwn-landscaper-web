@@ -212,6 +212,9 @@ export async function fakeEngine(area) {
             e.job = { job: 1, running: false, step: 'done', result: { ...result, cached: false } };
             return send(202, { job: 1, running: true, step: 'exporting the area', eta_s: 30 });
         }
+        // (a test's own routes: { status?, body } or nothing)
+        const extra = await e.routes?.(req.method, u, body);
+        if (extra) return send(extra.status ?? 200, extra.body);
         send(404, { error: `no ${u.pathname} in the fake engine` });
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));

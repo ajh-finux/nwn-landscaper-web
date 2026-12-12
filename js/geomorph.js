@@ -581,3 +581,16 @@ export function stampLayout(area, layout, geomorphs, which = null) {
     area.layout = kept;
     return { rect, added, removed };
 }
+
+/** Layout `layout` (the engine's) as area `area` keeps it: at its south-west corner, its `floor` the lift that puts the highest
+ *  level's geomorphs under the area's roof as they were under their set's (`roof`), so the top level keeps the set's headroom
+ *  and a lower one 5 m more a level; the slots in `locked` (by place) kept locked. */
+export function keepLayout(area, layout, roof, locked = []) {
+    const top = Math.max(0, ...layout.slots.map(x => x.level ?? 0));
+    const out = { ...structuredClone(layout), origin: [0, 0], floor: area.roof - roof - top * LEVEL_STEP };
+    for (const x of out.slots) if (locked.some(l => l.x === x.x && l.y === x.y)) x.locked = true;
+    return out;
+}
+
+/** Slot `s` as the engine's generate takes a locked one. */
+export const lockOf = s => ({ x: s.x, y: s.y, id: s.id, turn: s.turn ?? 0, mirror: !!s.mirror, level: s.level ?? 0 });

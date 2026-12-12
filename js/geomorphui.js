@@ -9,7 +9,7 @@
 import { $, el, say } from './dom.js';
 import { ask } from './ask.js';
 import { TILE } from './area.js';
-import { cutGeomorph, kindOf, readGround, readSockets, effectiveSockets, slotEdited, sizeOf, SIDES } from './geomorph.js';
+import { cutGeomorph, kindOf, readGround, readSockets, effectiveSockets, slotEdited, sizeOf, keepLayout, lockOf, SIDES } from './geomorph.js';
 import * as gapi from './geomorphapi.js';
 import { setOverlay } from './underlay.js';
 
@@ -272,8 +272,6 @@ function settings(seed, locked = []) {
     };
 }
 
-const lockOf = s => ({ x: s.x, y: s.y, id: s.id, turn: s.turn, mirror: s.mirror, level: s.level ?? 0 });
-
 /** Generates a layout with seed `seed` and stamps it (`again`: a reroll of the area's layout, its locked slots kept). */
 async function generateAll(seed, again = false) {
     const a = ctx.area();
@@ -301,7 +299,7 @@ async function generateAll(seed, again = false) {
     const layout = await gapi.generate(set, st).catch(err => {
         throw unmet(err);
     });
-    const kept = keepLayout(a, layout, s, locked);
+    const kept = keepLayout(a, layout, s.roof, locked);
     const geomorphs = await gapi.geomorphsOf(kept);
     const which = kept.slots.map((x, k) => (x.locked ? -1 : k)).filter(k => k >= 0);
     ctx.apply({ type: 'geomorphLayout', layout: kept, geomorphs, slots: which });
@@ -310,16 +308,6 @@ async function generateAll(seed, again = false) {
     setMode('slot');
     say(`Generated ${w}×${h} slots of ${set} (seed ${layout.seed}): click a slot to reroll or lock it.`);
     refresh();
-}
-
-/** Layout `layout` (the engine's) as the area keeps it: at its south-west corner, its `floor` the lift that puts the highest
- *  level's geomorphs under the area's roof as they were under the set's (so the top level keeps the set's headroom, a lower
- *  one 5 m more a level), the slots in `locked` kept locked. */
-function keepLayout(a, layout, s, locked) {
-    const top = Math.max(0, ...layout.slots.map(x => x.level ?? 0));
-    const out = { ...structuredClone(layout), origin: [0, 0], floor: a.roof - s.roof - top * 5 };
-    for (const x of out.slots) if (locked.some(l => l.x === x.x && l.y === x.y)) x.locked = true;
-    return out;
 }
 
 /** A refusal with the engine's unmet connection said in words. */
