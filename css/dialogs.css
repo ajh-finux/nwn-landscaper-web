@@ -200,6 +200,9 @@ dialog .start-card {
 .start-card[data-start="descending-cave"] .pic {
     background-image: url("start/descending-cave.webp");
 }
+.start-card[data-start="geomorphs"] .pic {
+    background-image: url("start/geomorphs.webp");
+}
 #startNote {
     margin: 6px 0 0;
     min-height: 1.3em;

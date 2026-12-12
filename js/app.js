@@ -114,6 +114,7 @@ import { initMissingModels, showMissingModels } from './missingmodels.js';
 import { edit, editsFor } from './edits.js';
 import { initShare, joinIfLive, share } from './shareui.js';
 import { redrawOf } from './share.js';
+import { initGeomorphs, toggleGeomorphs, geomorphsOpen, refresh as refreshGeomorphs } from './geomorphui.js';
 
 /** An icon from icons.js: fixed SVG markup, written in this repository (no data reaches it). */
 function setIcon(e, name) {
@@ -208,6 +209,8 @@ let selecting = null;
 let underlayOpen = false;
 function updatePanels() {
     if (underlayOpen && skyOpen) underlayOpen = false;
+    // (the Geomorphs panel lies there too: another one opened closes it)
+    if ((skyOpen || underlayOpen) && geomorphsOpen()) toggleGeomorphs(false);
     $('underlayPanel').hidden = !underlayOpen;
     $('btnUnderlay').classList.toggle('active', underlayOpen);
     if (underlayOpen) showUnderlay();
@@ -217,7 +220,7 @@ function updatePanels() {
     // (its Ground box's cost reads the paint as it is now)
     if (opening) refreshSky();
     // (either lies over the tools' panels)
-    const over = skyOpen || underlayOpen;
+    const over = skyOpen || underlayOpen || geomorphsOpen();
     $('palette').hidden = over || (tool !== 'paint' && tool !== 'draw');
     // (Draw paints with the Paint panel's texture or mix: the panel is Draw's too, with its own box over it)
     $('drawBox').hidden = tool !== 'draw';
@@ -740,6 +743,11 @@ $('btnUnderlay').onclick = () => {
     skyOpen = false;
     updatePanels();
 };
+$('btnGeomorphs').onclick = () => {
+    skyOpen = underlayOpen = false;
+    toggleGeomorphs();
+};
+initGeomorphs({ ...editor, apply: cmd => applyAll(cmd), opened: () => updatePanels() });
 $('underlayClose').onclick = () => {
     underlayOpen = false;
     updatePanels();
@@ -1036,6 +1044,7 @@ function refreshAll() {
     refreshSky();
     refreshDraw();
     refreshPictures();
+    refreshGeomorphs();
     refreshLayers();
     showMissing();
     saveSoon();
