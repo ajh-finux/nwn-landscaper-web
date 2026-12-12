@@ -22,8 +22,14 @@ const { fakeEngine } = await import('./fakeengine.js');
 const start = Area.create('gcave', 12, 'cave', 0);
 // (a cross dug in the first square: passages through the middle of its second tiles)
 for (const [a, b] of [
-    [[0, 15], [40, 15]],
-    [[15, 0], [15, 40]],
+    [
+        [0, 15],
+        [40, 15],
+    ],
+    [
+        [15, 0],
+        [15, 40],
+    ],
 ])
     applyCommand(start, {
         type: 'stroke',
@@ -52,7 +58,15 @@ async function routes(method, u, body) {
     if (u.pathname === '/api/geomorph-save') {
         const b = JSON.parse(body);
         const s = sets.get(q.get('set')) ?? { name: q.get('set'), size: b.size, kind: b.kind, roof: b.roof, geomorphs: [] };
-        const g = { id: q.get('id'), name: b.name, base: 0, sockets: readSockets(readGround(b.ground), b.roof, 0), palette: b.palette, lists: b.lists, ground: b.ground };
+        const g = {
+            id: q.get('id'),
+            name: b.name,
+            base: 0,
+            sockets: readSockets(readGround(b.ground), b.roof, 0),
+            palette: b.palette,
+            lists: b.lists,
+            ground: b.ground,
+        };
         s.geomorphs = [...s.geomorphs.filter(x => x.id !== g.id), g];
         sets.set(s.name, s);
         return { body: { geomorph: { ...g, ground: undefined } } };
@@ -62,7 +76,16 @@ async function routes(method, u, body) {
             slots = [];
         for (let y = 0; y < b.slots[1]; y++)
             for (let x = 0; x < b.slots[0]; x++)
-                slots.push(b.locked.find(l => l.x === x && l.y === y) ?? { x, y, id: set.geomorphs[0].id, turn: (b.seed + x) % 4, mirror: (x + y) % 2 === 1, level: 0 });
+                slots.push(
+                    b.locked.find(l => l.x === x && l.y === y) ?? {
+                        x,
+                        y,
+                        id: set.geomorphs[0].id,
+                        turn: (b.seed + x) % 4,
+                        mirror: (x + y) % 2 === 1,
+                        level: 0,
+                    },
+                );
         return { body: { layout: { set: set.name, size: set.size, seed: b.seed, settings: b, slots, links: [] } } };
     }
     return null;
@@ -117,10 +140,12 @@ after(async () => {
 test('save_geomorph reads the sockets; list_geomorphs lists the set and its geomorphs', async () => {
     const r = await call('save_geomorph', { set: 'dug', id: 'cross', name: 'Crossing', tx: 0, ty: 0, size: 4 });
     assert.equal(r.isError, false, JSON.stringify(r));
-    assert.deepEqual(
-        Object.fromEntries(Object.entries(r.sockets).map(([s, l]) => [s, l.map(x => (x ? 1 : 0)).join('')])),
-        { n: '0100', e: '0100', s: '0100', w: '0100' },
-    );
+    assert.deepEqual(Object.fromEntries(Object.entries(r.sockets).map(([s, l]) => [s, l.map(x => (x ? 1 : 0)).join('')])), {
+        n: '0100',
+        e: '0100',
+        s: '0100',
+        w: '0100',
+    });
     assert.deepEqual((await call('list_geomorphs')).sets, [{ name: 'dug', size: 4, kind: 'underground', count: 1 }]);
     assert.equal((await call('list_geomorphs', { set: 'dug' })).geomorphs[0].name, 'Crossing');
 });

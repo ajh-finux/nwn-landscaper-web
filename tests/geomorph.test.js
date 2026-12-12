@@ -40,14 +40,20 @@ test('a geomorph turned four times, or mirrored twice, is the one it was', () =>
     assert.deepEqual(t.lights, ground.lights);
     const m = g.turnGround(g.turnGround(ground, 0, true), 0, true);
     same(m.heights, ground.heights);
-    // (a turn really moves it)
+    // (a turn moves it)
     assert.notDeepEqual(Array.from(g.turnGround(ground, 1, false).heights), Array.from(ground.heights));
     let lists = gm.lists;
     for (let k = 0; k < 4; k++) lists = g.turnLists(lists, 4, 1, false);
     const r3 = v => Math.round(v * 1000) / 1000;
-    assert.deepEqual(lists.objects.map(o => [o.x, o.y, r3(o.bearing)]), gm.lists.objects.map(o => [o.x, o.y, o.bearing]));
+    assert.deepEqual(
+        lists.objects.map(o => [o.x, o.y, r3(o.bearing)]),
+        gm.lists.objects.map(o => [o.x, o.y, o.bearing]),
+    );
     const twice = g.turnLists(g.turnLists(gm.lists, 4, 0, true), 4, 0, true);
-    assert.deepEqual(twice.things.map(o => [o.x, o.y, r3(o.bearing)]), gm.lists.things.map(o => [o.x, o.y, o.bearing]));
+    assert.deepEqual(
+        twice.things.map(o => [o.x, o.y, r3(o.bearing)]),
+        gm.lists.things.map(o => [o.x, o.y, o.bearing]),
+    );
     let s = { n: [1, 2, 3, 4], e: [5, 6, 7, 8], s: [9, 10, 11, 12], w: [13, 14, 15, 16] };
     for (let k = 0; k < 4; k++) s = g.turnSockets(s, 1, false);
     assert.deepEqual(s, { n: [1, 2, 3, 4], e: [5, 6, 7, 8], s: [9, 10, 11, 12], w: [13, 14, 15, 16] });
@@ -60,10 +66,17 @@ test('turned sockets are the turned ground read again', () => {
         read = gr => g.readSockets(gr, a.roof, gm.base);
     for (const mirror of [false, true])
         for (let turn = 0; turn < 4; turn++)
-            assert.deepEqual(read(g.turnGround(ground, turn, mirror)), g.turnSockets(read(ground), turn, mirror), `turn ${turn} mirror ${mirror}`);
+            assert.deepEqual(
+                read(g.turnGround(ground, turn, mirror)),
+                g.turnSockets(read(ground), turn, mirror),
+                `turn ${turn} mirror ${mirror}`,
+            );
     // (the L opens west at its second tile's edge, at the floor's level)
     assert.equal(read(ground).w[1]?.level, 0);
-    assert.equal(read(ground).e.every(x => x === null), true);
+    assert.equal(
+        read(ground).e.every(x => x === null),
+        true,
+    );
 });
 
 test('stamped turned and mirrored, then stamped back the other way, gives the same ground', () => {
@@ -115,7 +128,10 @@ test('a seam between two flat floors at the same level changes nothing; rock is 
     const was = b.heights.slice();
     applyCommand(b, { type: 'geomorphStamp', geomorph: gm, tx: 2, ty: 2, turn: 1, mirror: false });
     same(b.heights, was);
-    assert.equal(b.blend.some(v => v >= 256), false);
+    assert.equal(
+        b.blend.some(v => v >= 256),
+        false,
+    );
     // A floor 1 m higher stamped beside rock and beside floor: the floor eases, the rock stays at the roof.
     const high = Area.create('high', 4, 'cave');
     high.heights.fill(high.roof - 5);
@@ -157,7 +173,10 @@ test('a layout is kept with the area, its edited slots told, and undone in one s
     const rock = b.heights.slice();
     applyCommand(b, { type: 'geomorphLayout', layout, geomorphs: { l: gm } });
     assert.equal(b.layout.slots.length, 4);
-    assert.equal(b.layout.slots.some(s => g.slotEdited(b, s)), false);
+    assert.equal(
+        b.layout.slots.some(s => g.slotEdited(b, s)),
+        false,
+    );
     const back = Area.fromJSON(JSON.parse(JSON.stringify(b)));
     assert.deepEqual(back.layout, b.layout);
     stamp(b, 'raise', 60, 60, 3, 1, 1);

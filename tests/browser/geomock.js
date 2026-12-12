@@ -17,7 +17,12 @@ function turnSockets(sockets, turn, mirror) {
 }
 
 const effective = g =>
-    Object.fromEntries(SIDES.map(side => [side, g.sockets[side].map((s, k) => (g.override?.[side]?.[k] === 'closed' ? null : (g.override?.[side]?.[k] ?? s)))]));
+    Object.fromEntries(
+        SIDES.map(side => [
+            side,
+            g.sockets[side].map((s, k) => (g.override?.[side]?.[k] === 'closed' ? null : (g.override?.[side]?.[k] ?? s))),
+        ]),
+    );
 const meet = (a, b) => a.every((x, k) => (x === null) === (b[k] === null) && (!x || (x.level === b[k].level && x.width === b[k].width)));
 
 function rng(seed) {
@@ -38,7 +43,8 @@ export function generate(set, st) {
         cands = [];
     for (const g of set.geomorphs)
         for (const mirror of g.no_mirror ? [false] : [false, true])
-            for (let turn = 0; turn < 4; turn++) cands.push({ id: g.id, turn, mirror, s: turnSockets(effective(g), turn, mirror), weight: g.weight ?? 1 });
+            for (let turn = 0; turn < 4; turn++)
+                cands.push({ id: g.id, turn, mirror, s: turnSockets(effective(g), turn, mirror), weight: g.weight ?? 1 });
     const outer = (x, y, side) => {
         const at = e => e && e.side === side && e.index === (side === 'n' || side === 's' ? x : y);
         const edge = { n: y === h - 1, s: y === 0, e: x === w - 1, w: x === 0 }[side];
@@ -58,7 +64,11 @@ export function generate(set, st) {
             nn = grid.get(`${x},${y + 1}`);
         return (!wn || meet(wn.s.e, c.s.w)) && (!sn || meet(sn.s.n, c.s.s)) && (!en || meet(en.s.w, c.s.e)) && (!nn || meet(nn.s.s, c.s.n));
     };
-    for (const [k, l] of locked) grid.set(k, cands.find(c => c.id === l.id && c.turn === l.turn && c.mirror === !!l.mirror));
+    for (const [k, l] of locked)
+        grid.set(
+            k,
+            cands.find(c => c.id === l.id && c.turn === l.turn && c.mirror === !!l.mirror),
+        );
     const order = [];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!locked.has(`${x},${y}`)) order.push([x, y]);
     let steps = 0;
@@ -82,12 +92,15 @@ export function generate(set, st) {
             const c = grid.get(`${x},${y}`);
             slots.push({ x, y, id: c.id, turn: c.turn, mirror: c.mirror, level: 0 });
         }
-    return { layout: { set: set.name, size: set.size, seed: st.seed, settings: st, entrance: st.entrance, exit: st.exit, slots, links: [] } };
+    return {
+        layout: { set: set.name, size: set.size, seed: st.seed, settings: st, entrance: st.entrance, exit: st.exit, slots, links: [] },
+    };
 }
 
 /** Answers the geomorph routes in editor `ed`'s page from memory, when its engine has none. Returns whether it did. */
 export async function mockGeomorphs(ed) {
     const has = await ed.eval(async () => {
+        // biome-ignore lint/plugin: the check's own question to the engine, from the page
         const r = await fetch('/api/geomorphs', { headers: { 'X-Landscaper': '1' } });
         return r.ok && (r.headers.get('Content-Type') ?? '').includes('json');
     });
@@ -100,7 +113,9 @@ export async function mockGeomorphs(ed) {
             q = url.searchParams,
             path = url.pathname;
         if (path === '/api/geomorphs')
-            return json(route, { sets: [...sets.values()].map(s => ({ name: s.name, size: s.size, kind: s.kind, count: s.geomorphs.length })) });
+            return json(route, {
+                sets: [...sets.values()].map(s => ({ name: s.name, size: s.size, kind: s.kind, count: s.geomorphs.length })),
+            });
         const set = sets.get(q.get('set'));
         if (path === '/api/geomorph-set') return set ? json(route, set) : json(route, { error: 'no such set' }, 404);
         if (path === '/api/geomorph' && req.method() === 'GET') {
@@ -113,8 +128,17 @@ export async function mockGeomorphs(ed) {
             const b = JSON.parse(req.postData()),
                 name = q.get('set'),
                 id = q.get('id');
-            const s = sets.get(name) ?? { format: 1, name, size: b.size, kind: b.kind, roof: b.roof, clearance: b.clearance ?? null, geomorphs: [] };
-            if (s.size !== b.size || s.kind !== b.kind) return json(route, { error: `${name} holds ${s.size}-tile ${s.kind} geomorphs` }, 400);
+            const s = sets.get(name) ?? {
+                format: 1,
+                name,
+                size: b.size,
+                kind: b.kind,
+                roof: b.roof,
+                clearance: b.clearance ?? null,
+                geomorphs: [],
+            };
+            if (s.size !== b.size || s.kind !== b.kind)
+                return json(route, { error: `${name} holds ${s.size}-tile ${s.kind} geomorphs` }, 400);
             const sockets = await ed.page.evaluate(
                 async ({ ground, roof }) => {
                     const g = await import('/js/geomorph.js');
@@ -122,7 +146,18 @@ export async function mockGeomorphs(ed) {
                 },
                 { ground: b.ground, roof: b.roof },
             );
-            const g = { id, name: b.name, weight: b.weight ?? 1, no_mirror: !!b.no_mirror, base: 0, sockets, override: b.override ?? null, palette: b.palette, lists: b.lists, ground: b.ground };
+            const g = {
+                id,
+                name: b.name,
+                weight: b.weight ?? 1,
+                no_mirror: !!b.no_mirror,
+                base: 0,
+                sockets,
+                override: b.override ?? null,
+                palette: b.palette,
+                lists: b.lists,
+                ground: b.ground,
+            };
             s.geomorphs = [...s.geomorphs.filter(x => x.id !== id), g];
             sets.set(name, s);
             const { ground: _, ...geomorph } = g;

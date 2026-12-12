@@ -227,8 +227,7 @@ export function cutGeomorph(area, tx, ty, size) {
             if (v >= 256) g.blend[o] = blendValue(map(secondOf(v)), weightOf(v));
             if (g.chasm) g.chasm[o] = area.chasm[k];
         }
-    if (g.lights)
-        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) g.lights.push([...area.lightAt(tx + x, ty + y)]);
+    if (g.lights) for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) g.lights.push([...area.lightAt(tx + x, ty + y)]);
     const x0 = tx * TILE,
         y0 = ty * TILE,
         s = size * TILE,
@@ -308,7 +307,10 @@ export function effectiveSockets(gm) {
 /** Whether side `a` (read as its own side reads) meets side `b` of the neighbour across it: closed to closed, open to open at
  *  the same level and width. Both are read in the same direction along the shared line (n/s west to east, e/w south to north). */
 export function sidesMeet(a, b) {
-    return a.length === b.length && a.every((x, k) => (x === null) === (b[k] === null) && (!x || (x.level === b[k].level && x.width === b[k].width)));
+    return (
+        a.length === b.length &&
+        a.every((x, k) => (x === null) === (b[k] === null) && (!x || (x.level === b[k].level && x.width === b[k].width)))
+    );
 }
 
 // --- Stamping -------------------------------------------------------------------------------------------------------------------
@@ -318,7 +320,8 @@ export function checkStamp(area, gm, tx, ty) {
     const kind = kindOf(area);
     if (!kind) throw new Error('geomorphs stamp into a cave or an interior');
     const noun = k => (k === 'underground' ? 'cave' : k);
-    if (gm.kind && gm.kind !== kind) throw new Error(`a ${noun(gm.kind)}'s geomorph doesn't stamp into an ${noun(kind)}`.replace('an cave', 'a cave'));
+    if (gm.kind && gm.kind !== kind)
+        throw new Error(`a ${noun(gm.kind)}'s geomorph doesn't stamp into an ${noun(kind)}`.replace('an cave', 'a cave'));
     const size = sizeOf(gm);
     if (!Number.isInteger(size) || size < 1) throw new Error('the geomorph has no ground');
     if (!fits(area, tx, ty, size)) throw new Error(`a geomorph of ${size} tiles at tile ${tx}, ${ty} doesn't fit in the area`);
@@ -566,7 +569,14 @@ export function stampLayout(area, layout, geomorphs, which = null) {
                 level: Number.isInteger(s.level) ? s.level : null,
                 floor: layout.floor ?? 0,
             });
-        rect = rect ? { i0: Math.min(rect.i0, r.rect.i0), j0: Math.min(rect.j0, r.rect.j0), i1: Math.max(rect.i1, r.rect.i1), j1: Math.max(rect.j1, r.rect.j1) } : r.rect;
+        rect = rect
+            ? {
+                  i0: Math.min(rect.i0, r.rect.i0),
+                  j0: Math.min(rect.j0, r.rect.j0),
+                  i1: Math.max(rect.i1, r.rect.i1),
+                  j1: Math.max(rect.j1, r.rect.j1),
+              }
+            : r.rect;
         added.push(...r.added);
         removed.push(...r.removed);
     }

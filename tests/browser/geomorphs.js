@@ -49,11 +49,18 @@ try {
         const x0 = 50 * k,
             mid = [x0 + 20, 20];
         const points = [];
-        for (let r = 0; r <= 5; r += 1.5) for (let t = 0; t < 360; t += 20) points.push({ x: mid[0] + r * Math.cos((t * Math.PI) / 180), y: mid[1] + r * Math.sin((t * Math.PI) / 180), dt: 1 });
-        for (const s of sides) points.push(...line(mid, [x0 + SOCKET[s][0] + (s === 'e' ? 2 : s === 'w' && k ? -2 : 0), SOCKET[s][1] + (s === 'n' ? 2 : 0)]));
+        for (let r = 0; r <= 5; r += 1.5)
+            for (let t = 0; t < 360; t += 20)
+                points.push({ x: mid[0] + r * Math.cos((t * Math.PI) / 180), y: mid[1] + r * Math.sin((t * Math.PI) / 180), dt: 1 });
+        for (const s of sides)
+            points.push(...line(mid, [x0 + SOCKET[s][0] + (s === 'e' ? 2 : s === 'w' && k ? -2 : 0), SOCKET[s][1] + (s === 'n' ? 2 : 0)]));
         await ed.apply({ type: 'stroke', tool: 'dig', radius: 3.5, strength: 1, texture: floorTex, flattenTo: floor, points });
         if (id === 'tee')
-            await ed.apply({ type: 'add', list: 'things', values: [{ id: 1, kind: 'waypoint', x: x0 + 20, y: 20, bearing: 0.5, tag: 'WP_geodig_1' }] });
+            await ed.apply({
+                type: 'add',
+                list: 'things',
+                values: [{ id: 1, kind: 'waypoint', x: x0 + 20, y: 20, bearing: 0.5, tag: 'WP_geodig_1' }],
+            });
     }
     await ed.frameAll({ top: true });
     await ed.screenshot(join(out, 'geo-1-dug.png'), { view: true });
@@ -70,7 +77,10 @@ try {
         await said(ed, new RegExp(`Saved dug/${id}`), `dug/${id} to save`);
         if (id === 'tee') await ed.screenshot(join(out, 'geo-2-saved-sockets.png'), { view: true });
     }
-    const set = await ed.eval(async () => (await (await fetch('/api/geomorph-set?set=dug', { headers: { 'X-Landscaper': '1' } })).json()).geomorphs);
+    const set = await ed.eval(
+        // biome-ignore lint/plugin: the check's own question to the engine (or the mock), from the page
+        async () => (await (await fetch('/api/geomorph-set?set=dug', { headers: { 'X-Landscaper': '1' } })).json()).geomorphs,
+    );
     const open = g => Object.fromEntries(Object.entries(g.sockets).map(([s, l]) => [s, l.map(x => (x ? 1 : 0)).join('')]));
     console.log('sockets read:', JSON.stringify(Object.fromEntries(set.map(g => [g.id, open(g)]))));
     assert.deepEqual(open(set.find(g => g.id === 'cross')), { n: '0100', e: '0010', s: '0010', w: '0100' });
@@ -87,7 +97,8 @@ try {
         await ed.setInput('#geoStampId', id);
         await ed.setInput('#geoStampTurn', String(turn));
         await ed.setInput('#geoStampMirror', mirror);
-        if (!(await ed.eval(() => document.getElementById('geoStampPlace').classList.contains('active')))) await ed.clickElement('#geoStampPlace');
+        if (!(await ed.eval(() => document.getElementById('geoStampPlace').classList.contains('active'))))
+            await ed.clickElement('#geoStampPlace');
         await ed.clickGround(x, y);
         await said(ed, /Stamped/, `${id} to stamp`);
         await ed.eval(() => {

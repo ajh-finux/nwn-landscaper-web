@@ -240,20 +240,26 @@
             <h4>Generate</h4>
             <div class="underlay-fields">
                 <label>Set <select id="geoGenSet"></select></label>
-                <label>Slots <input type="number" id="geoGenW" min="1" max="32" value="3"> × <input type="number" id="geoGenH" min="1" max="32" value="3"></label>
+                <label>Slots across <input type="number" id="geoGenW" min="1" max="32" value="3"></label>
+                <label>up <input type="number" id="geoGenH" min="1" max="32" value="3"></label>
             </div>
             <div class="underlay-fields">
-                <label>Entrance <select id="geoGenEntrance"><option value="">none</option><option value="n">north</option><option value="e">east</option><option value="s">south</option><option value="w" selected>west</option></select>
-                    <input type="number" id="geoGenEntranceAt" min="0" max="31" value="1" title="The slot along that side (from the west or the south)"></label>
-                <label>Exit <select id="geoGenExit"><option value="">none</option><option value="n">north</option><option value="e" selected>east</option><option value="s">south</option><option value="w">west</option></select>
-                    <input type="number" id="geoGenExitAt" min="0" max="31" value="1" title="The slot along that side (from the west or the south)"></label>
+                <label>Entrance <select id="geoGenEntrance"><option value="">none</option><option value="n">north</option><option value="e">east</option><option value="s">south</option><option value="w" selected>west</option></select></label>
+                <label title="The slot along that side (from the west or the south)">at <input type="number" id="geoGenEntranceAt" min="0" max="31" value="1"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Exit <select id="geoGenExit"><option value="">none</option><option value="n">north</option><option value="e" selected>east</option><option value="s">south</option><option value="w">west</option></select></label>
+                <label title="The slot along that side (from the west or the south)">at <input type="number" id="geoGenExitAt" min="0" max="31" value="1"></label>
             </div>
             <div class="underlay-fields">
                 <label>Loops <select id="geoGenLoops"><option value="none">none</option><option value="few" selected>a few</option><option value="many">many</option></select></label>
                 <label>Dead ends <select id="geoGenDeadEnds"><option value="keep" selected>keep</option><option value="prune">prune</option></select></label>
             </div>
             <div class="underlay-fields">
-                <label>Levels <input type="number" id="geoGenLevelMin" min="-8" max="8" value="0"> to <input type="number" id="geoGenLevelMax" min="-8" max="8" value="0"> <small>5 m steps</small></label>
+                <label title="Floor levels in 5 m steps">Levels from <input type="number" id="geoGenLevelMin" min="-8" max="8" value="0"></label>
+                <label>to <input type="number" id="geoGenLevelMax" min="-8" max="8" value="0"></label>
+            </div>
+            <div class="underlay-fields">
                 <label>Seed <input type="number" id="geoGenSeed" min="0" step="1"></label>
                 <button type="button" id="geoGenSeedNew" title="Another seed at random">🎲</button>
             </div>

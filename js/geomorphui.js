@@ -9,7 +9,18 @@
 import { $, el, say } from './dom.js';
 import { ask } from './ask.js';
 import { TILE } from './area.js';
-import { cutGeomorph, kindOf, readGround, readSockets, effectiveSockets, slotEdited, sizeOf, keepLayout, lockOf, SIDES } from './geomorph.js';
+import {
+    cutGeomorph,
+    kindOf,
+    readGround,
+    readSockets,
+    effectiveSockets,
+    slotEdited,
+    sizeOf,
+    keepLayout,
+    lockOf,
+    SIDES,
+} from './geomorph.js';
 import * as gapi from './geomorphapi.js';
 import { setOverlay } from './underlay.js';
 
@@ -105,7 +116,9 @@ async function loadSets() {
     sets = await gapi.listSets();
     setInfo.clear();
     const opts = (withNew = false) => [
-        ...sets.filter(s => !s.damaged).map(s => el('option', { value: s.name, textContent: `${s.name} (${s.count}, ${s.size}×${s.size})` })),
+        ...sets
+            .filter(s => !s.damaged)
+            .map(s => el('option', { value: s.name, textContent: `${s.name} (${s.count}, ${s.size}×${s.size})` })),
         ...(withNew ? [el('option', { value: '', textContent: 'New set…' })] : []),
     ];
     const keep = id => $(id).value;
@@ -187,7 +200,7 @@ async function saveSquare() {
     say(`Saved ${set}/${id}. Its sockets are drawn on its edges: click one to override what was read.`);
 }
 
-/** Cycles the override of the socket nearest area point `p` of the geomorph just saved: read, then the other state, then read. */
+/** Cycles the override of the socket nearest area point `p` of the geomorph last saved: read, then the other state, then read. */
 function toggleSocket(p) {
     if (!saved || !square) return;
     const near = socketMarks().reduce((b, m) => {
@@ -214,7 +227,7 @@ async function saveOverride() {
     refresh();
 }
 
-/** The socket markers of the geomorph just saved, in area metres: { side, k, x, y, socket (effective), override }. */
+/** The socket markers of the geomorph last saved, in area metres: { side, k, x, y, socket (effective), override }. */
 function socketMarks() {
     if (!saved || !square) return [];
     const eff = effectiveSockets({ sockets: saved.record.sockets, override: saved.override }),
@@ -417,8 +430,8 @@ function draw() {
     if (l) {
         const size = l.size * TILE;
         l.slots.forEach((s, k) => {
-            const x0 = (l.origin[0] * TILE) + s.x * size,
-                y0 = (l.origin[1] * TILE) + s.y * size;
+            const x0 = l.origin[0] * TILE + s.x * size,
+                y0 = l.origin[1] * TILE + s.y * size;
             const edited = slotEdited(a, s);
             g.strokeStyle = k === chosenSlot ? '#ffd24a' : edited ? '#ff8a5c' : 'rgba(120,200,255,0.9)';
             g.lineWidth = k === chosenSlot ? 4 : 2;
@@ -469,7 +482,9 @@ export async function generateNew() {
     await run(async () => {
         await loadSets();
         const a = ctx.area(),
-            s = sets.find(x => !x.damaged && x.kind === a.kind && x.name === $('geoGenSet').value) ?? sets.find(x => !x.damaged && x.kind === a.kind);
+            s =
+                sets.find(x => !x.damaged && x.kind === a.kind && x.name === $('geoGenSet').value) ??
+                sets.find(x => !x.damaged && x.kind === a.kind);
         if (!s) throw new Error('No set of geomorphs for this kind of area yet: save one first (Save as geomorph).');
         $('geoGenSet').value = s.name;
         $('geoGenW').value = Math.max(1, Math.floor(a.tiles / s.size));

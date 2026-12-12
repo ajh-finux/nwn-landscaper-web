@@ -206,7 +206,10 @@ async function geomorphsFor(ctx, set, ids) {
     return { info, geomorphs: out };
 }
 
-const setName = z.string().regex(/^[a-z0-9_]{1,16}$/).describe('A set’s name: 1 to 16 of a-z, 0-9 and _');
+const setName = z
+    .string()
+    .regex(/^[a-z0-9_]{1,16}$/)
+    .describe('A set’s name: 1 to 16 of a-z, 0-9 and _');
 const tileAt = z.number().int().min(0).max(31);
 const side = z.object({ side: z.enum(['n', 'e', 's', 'w']), index: z.number().int().min(0).max(31) });
 
@@ -1848,7 +1851,14 @@ export const TOOLS = {
             'Saves a square of whole tiles of this cave or interior, `size` tiles a side from tile (tx, ty) (its south-west ' +
             'corner), as geomorph `id` of set `set`: every grid and everything standing in it. A new set takes its size and kind ' +
             'from this first save. Answers the sockets the engine read on its edges.',
-        input: { set: setName, id: setName, name: z.string().max(40).optional(), tx: tileAt, ty: tileAt, size: z.number().int().min(1).max(16) },
+        input: {
+            set: setName,
+            id: setName,
+            name: z.string().max(40).optional(),
+            tx: tileAt,
+            ty: tileAt,
+            size: z.number().int().min(1).max(16),
+        },
         async run(ctx, { set, id, name, tx, ty, size }) {
             const a = areaOf(ctx);
             const gm = cutGeomorph(a, tx, ty, size);
@@ -1865,7 +1875,14 @@ export const TOOLS = {
             'mirrored west to east first when `mirror`, then turned `turn` × 90° anticlockwise: its ground, paint (by texture name), ' +
             'lights, water and everything standing on it, with fresh ids and tags; what stood in the square is taken out. Where ' +
             'it meets open ground already there the seam is blended over half a tile. One undo takes it back.',
-        input: { set: setName, id: setName, tx: tileAt, ty: tileAt, turn: z.number().int().min(0).max(3).optional(), mirror: z.boolean().optional() },
+        input: {
+            set: setName,
+            id: setName,
+            tx: tileAt,
+            ty: tileAt,
+            turn: z.number().int().min(0).max(3).optional(),
+            mirror: z.boolean().optional(),
+        },
         async run(ctx, { set, id, tx, ty, turn = 0, mirror = false }) {
             areaOf(ctx);
             const { geomorphs } = await geomorphsFor(ctx, set, [id]);
@@ -1887,7 +1904,12 @@ export const TOOLS = {
             loops: z.enum(['none', 'few', 'many']).optional(),
             dead_ends: z.enum(['keep', 'prune']).optional(),
             levels: z.tuple([z.number().int().min(-8).max(8), z.number().int().min(-8).max(8)]).optional(),
-            seed: z.number().int().min(0).max(2 ** 53 - 1).optional(),
+            seed: z
+                .number()
+                .int()
+                .min(0)
+                .max(2 ** 53 - 1)
+                .optional(),
             reroll: z.boolean().optional(),
         },
         async run(ctx, args) {
@@ -1911,12 +1933,20 @@ export const TOOLS = {
                       locked: [],
                   };
             const { layout } = await geomorphCall(ctx, 'POST', `/api/geomorph-generate?${gq({ set })}`, st);
-            const { info, geomorphs } = await geomorphsFor(ctx, set, layout.slots.map(x => x.id));
+            const { info, geomorphs } = await geomorphsFor(
+                ctx,
+                set,
+                layout.slots.map(x => x.id),
+            );
             if (info.kind !== kindOf(a)) return answer({ error: `${set} is a set for ${info.kind} areas; this one is ${a.kind}` });
             const kept = keepLayout(a, layout, info.roof, locked);
             const which = kept.slots.map((x, k) => (x.locked ? -1 : k)).filter(k => k >= 0);
             const r = await editing(ctx, { type: 'geomorphLayout', layout: kept, geomorphs, slots: which });
-            return answer({ seed: layout.seed, slots: kept.slots.map(x => `${x.x},${x.y} ${x.id} turn ${x.turn ?? 0}${x.mirror ? ' mirrored' : ''}`), edit: r.content?.[0]?.text ?? null });
+            return answer({
+                seed: layout.seed,
+                slots: kept.slots.map(x => `${x.x},${x.y} ${x.id} turn ${x.turn ?? 0}${x.mirror ? ' mirrored' : ''}`),
+                edit: r.content?.[0]?.text ?? null,
+            });
         },
     },
     reroll_geomorph_slot: {
@@ -1932,7 +1962,8 @@ export const TOOLS = {
             if (k < 0) return answer({ error: `no slot ${x},${y} in this area’s layout` });
             const s = l.slots[k];
             if (s.locked) return answer({ error: 'that slot is locked' });
-            if (slotEdited(a, s) && !force) return answer({ error: 'that slot was edited since it was stamped: pass force to reroll it anyway' });
+            if (slotEdited(a, s) && !force)
+                return answer({ error: 'that slot was edited since it was stamped: pass force to reroll it anyway' });
             const others = l.slots.filter(o => o !== s).map(lockOf);
             const { layout } = await geomorphCall(ctx, 'POST', `/api/geomorph-generate?${gq({ set: l.set })}`, {
                 ...l.settings,
