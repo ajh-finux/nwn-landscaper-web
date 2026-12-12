@@ -237,3 +237,23 @@ test('the menu item shows only to those who may make an area, on an engine with 
     assert.equal(g.modelImportShown({ import_glb: true }, { guest: true }), false, 'a guest by invite');
     assert.equal(g.modelImportShown({ import_glb: true }, { web: true }), false, 'the engine in the page');
 });
+
+test('a drop under a metre is left as rapids, not poured as a waterfall', () => {
+    const river = {
+        bed: [
+            [10, 10],
+            [10, 40],
+        ],
+        width: 3,
+        steps: [],
+        falls: [
+            { at: [10, 20], drop: 0.6 },
+            { at: [10, 30], drop: 1.4 },
+        ],
+    };
+    const falls = g.featureSteps({ rivers: [river] }, { x: 80, y: 80 }, { textures }).filter(s => s.kind === 'waterfall');
+    assert.deepEqual(
+        falls.map(s => s.cmd.height),
+        [1.4],
+    );
+});

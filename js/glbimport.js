@@ -41,6 +41,8 @@ const BED_FADE = 1;
 /** A dry stretch between a river's steps, and how near a fall may be to a step's own drop and still be left to it (m). */
 const DRY_DEPTH = 0.5;
 const FALL_NEAR = 3;
+/** A drop under this is rapids, not a waterfall (draw_stream's own rule), metres. */
+const FALL_MIN = 1;
 const ROAD_FADE = 0.5;
 const ROAD_WIDTH = [2, 30];
 const STREAM_WIDTH = [1.25, 30];
@@ -251,7 +253,8 @@ function riverSteps(river, name, size, tex, steps) {
     const runs = runsOf(river, size);
     const drops = [];
     if (runs.length) {
-        runs.forEach(run => {
+        // (lowest run first: a higher one drawn after steps down into it at its mouth)
+        [...runs].reverse().forEach(run => {
             const label = `${name}, water from ${round(run[0].s.level)} m${run.length > 1 ? ` down ${run.length} steps` : ''}`;
             const anchors = runAnchors(run);
             if (anchors.length < 2 || length(anchors) < SHORTEST) {
@@ -319,7 +322,8 @@ function riverSteps(river, name, size, tex, steps) {
             skip('waterfall', label, 'it has no place');
             return;
         }
-        // (a step's own drop of a metre or more falls by itself: draw_stream's sections)
+        // (a drop under a metre is rapids; a step's own drop of a metre or more falls by itself: draw_stream's sections)
+        if (finite(fall.drop) && fall.drop < FALL_MIN) return;
         if (drops.some(p => Math.hypot(p.x - at.x, p.y - at.y) < FALL_NEAR)) return;
         const lip = onto(lipAcross(line.length >= 2 ? line : [at, { x: at.x + 1, y: at.y }], at, width + 2), size);
         if (lip.length < 2) {
