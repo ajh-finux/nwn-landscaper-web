@@ -33,7 +33,7 @@ const REVIEW_LOOKS = 4;
 const HELD_MARGIN = 4;
 import { importOf, planPurge, purgeRefusal } from '../js/legacy-purge.js';
 import { toBase64 } from '../js/area.js';
-import { cutGeomorph, keepLayout, lockOf, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
+import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -1921,7 +1921,7 @@ export const TOOLS = {
             const locked = (old?.slots ?? []).filter(x => x.locked);
             const seed = args.seed ?? Math.floor(Math.random() * 2 ** 31);
             const st = old
-                ? { ...old.settings, seed, locked: locked.map(lockOf) }
+                ? rerollAllBody(old, seed)
                 : {
                       slots: args.slots ?? [3, 3],
                       entrance: args.entrance ?? null,

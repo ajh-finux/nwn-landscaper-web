@@ -611,10 +611,31 @@ export function keepLayout(area, layout, roof, locked = []) {
     return out;
 }
 
-/** What the engine's generate takes to reroll slot `slot` of `layout`: its own seed (so the same plan, which the other slots,
- *  all locked, fit), the fill from `fillSeed`. */
+/** Where layout `layout`'s entrance or exit (`which`) opens, as the engine's generate takes one ({ side, index }), or null. */
+export function edgeOf(layout, which) {
+    const e = layout[which] ?? layout.settings?.[which];
+    if (!e?.side) return null;
+    return { side: e.side, index: Number.isInteger(e.index) ? e.index : e.side === 'n' || e.side === 's' ? e.x : e.y };
+}
+
+/** What the engine's generate takes to reroll slot `slot` of `layout`: its own seed (so the same plan), the fill from
+ *  `fillSeed`, every other slot locked, and its entrance and exit, so the slot keeps an opening off the edge. */
 export function rerollBody(layout, slot, fillSeed) {
-    return { ...layout.settings, seed: layout.seed, fill_seed: fillSeed, locked: layout.slots.filter(x => x !== slot).map(lockOf) };
+    return {
+        ...layout.settings,
+        seed: layout.seed,
+        fill_seed: fillSeed,
+        entrance: edgeOf(layout, 'entrance'),
+        exit: edgeOf(layout, 'exit'),
+        locked: layout.slots.filter(x => x !== slot).map(lockOf),
+    };
+}
+
+/** What the engine's generate takes to reroll all of `layout` but its locked slots: a new `seed` (plan and fill), the
+ *  builder's settings, the locks. */
+export function rerollAllBody(layout, seed) {
+    const { fill_seed: _, ...settings } = layout.settings ?? {};
+    return { ...settings, seed, locked: layout.slots.filter(x => x.locked).map(lockOf) };
 }
 
 /** Slot `s` as the engine's generate takes a locked one. */

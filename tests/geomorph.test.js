@@ -228,3 +228,28 @@ test('paint across a seam is softened over half a tile each side, and not past i
     assert.equal(w(56), 0);
     assert.equal(w(72), 0);
 });
+
+test('a reroll asks for the same plan with another fill, its entrance and exit kept; a reroll of all a new seed and the locks', () => {
+    const layout = {
+        set: 'caves',
+        size: 4,
+        seed: 9,
+        settings: { slots: [2, 1], entrance: null, exit: { side: 'e', index: 0 }, seed: 9, fill_seed: 3, locked: [] },
+        entrance: { x: 0, y: 0, side: 'w' },
+        exit: { x: 1, y: 0, side: 'e' },
+        slots: [
+            { x: 0, y: 0, id: 'bend', turn: 1, mirror: true, level: 0, locked: true },
+            { x: 1, y: 0, id: 'tee', turn: 0, mirror: false, level: 0 },
+        ],
+    };
+    const one = g.rerollBody(layout, layout.slots[1], 77);
+    assert.equal(one.seed, 9);
+    assert.equal(one.fill_seed, 77);
+    assert.deepEqual(one.entrance, { side: 'w', index: 0 });
+    assert.deepEqual(one.exit, { side: 'e', index: 0 });
+    assert.deepEqual(one.locked, [{ x: 0, y: 0, id: 'bend', turn: 1, mirror: true, level: 0 }]);
+    const all = g.rerollAllBody(layout, 123);
+    assert.equal(all.seed, 123);
+    assert.equal('fill_seed' in all, false);
+    assert.deepEqual(all.locked, [{ x: 0, y: 0, id: 'bend', turn: 1, mirror: true, level: 0 }]);
+});

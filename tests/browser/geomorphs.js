@@ -7,7 +7,7 @@
 // failure. Look at the screenshots: a passing run only says the data is right.
 
 import { strict as assert } from 'node:assert';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openEditor, until } from './driver.js';
@@ -155,6 +155,8 @@ try {
         });
     }
     console.log('slot 1,1 rerolled:', rerolled ? `${rerolled.id} t${rerolled.turn}${rerolled.mirror ? 'm' : ''}` : 'the same each time');
+    // (the engine's set has two geomorphs of each shape: another one fits; the mock's set has one)
+    if (!mocked) assert.ok(rerolled, 'a reroll of slot 1,1 changes it');
     await ed.screenshot(join(out, 'geo-5-rerolled.png'), { view: true });
     const after = await ed.eval(() => window.landscaper.area().layout.slots.map(s => s.id));
     assert.deepEqual(
@@ -162,16 +164,29 @@ try {
         before.map(s => s.id).filter((_, k) => k !== 4),
         'the other slots stay',
     );
-    // Reroll all: a new seed, every slot again.
+    // Reroll all with slot 0,0 locked: a new seed, every other slot again.
+    await ed.clickGround(20, 20);
+    await ed.waitFor(() => !document.getElementById('geoLock').disabled, { what: 'slot 0,0 chosen' });
+    await ed.clickElement('#geoLock');
+    await ed.waitFor(() => window.landscaper.area().layout.slots[0].locked === true, { what: 'slot 0,0 locked' });
+    const kept = await ed.eval(() => structuredClone(window.landscaper.area().layout.slots[0]));
     const seedWas = await ed.eval(() => window.landscaper.area().layout.seed);
     await ed.clickElement('#geoRerollAll');
     await ed.waitFor(s => window.landscaper.area().layout.seed !== s, { arg: seedWas, what: 'the reroll of all', timeout: 60000 });
     await ed.settle();
     await ed.screenshot(join(out, 'geo-5b-rerolled-all.png'), { view: true });
+    const lockedNow = await ed.eval(() => window.landscaper.area().layout.slots[0]);
+    assert.deepEqual(
+        [lockedNow.id, lockedNow.turn, lockedNow.mirror, lockedNow.locked],
+        [kept.id, kept.turn, kept.mirror, true],
+        'the locked slot stays through Reroll all',
+    );
     console.log(
         'rerolled all:',
         (await ed.eval(() => window.landscaper.area().layout.slots)).map(s => `${s.id} t${s.turn}${s.mirror ? 'm' : ''}`).join(' | '),
     );
+    // (the area file, for `landscaper check`)
+    writeFileSync(join(out, 'geogen.json'), await ed.eval(() => JSON.stringify(window.landscaper.area())));
     // (the panel's own view, with the slot names)
     await ed.screenshot(join(out, 'geo-6-panel.png'));
     // (the cave as it is, without the slot grid or the brush's ring)

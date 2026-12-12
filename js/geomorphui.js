@@ -18,8 +18,8 @@ import {
     slotEdited,
     sizeOf,
     keepLayout,
-    lockOf,
     rerollBody,
+    rerollAllBody,
     SIDES,
 } from './geomorph.js';
 import * as gapi from './geomorphapi.js';
@@ -315,7 +315,7 @@ async function generateAll(seed, again = false) {
         });
         if (ok !== true) return;
     }
-    const st = again ? { ...old.settings, seed, locked: locked.map(lockOf) } : settings(seed);
+    const st = again ? rerollAllBody(old, seed) : settings(seed);
     const [w, h] = st.slots;
     if (w * s.size > a.tiles || h * s.size > a.tilesY)
         throw new Error(`${w}×${h} slots of ${s.size} tiles need ${w * s.size}×${h * s.size} tiles: this area is ${a.tiles}×${a.tilesY}.`);
