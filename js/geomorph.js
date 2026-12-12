@@ -329,8 +329,8 @@ export function checkStamp(area, gm, tx, ty) {
  * turned `turn` × 90° anticlockwise: every grid copied (paint mapped to the area's palette by texture id), the area's records
  * standing in the square taken out and the geomorph's put in with fresh ids and tags, then the seam blended where the square
  * meets ground already there (`seam`). Its rock stays rock at the area's roof; its floor is lifted by the difference of the two
- * roofs, or for a slot of a layout (`level`, in 5 m steps) to that level over `floor`, the height of level 0 (its heights less
- * its base, plus the level's). Returns { rect (samples), added, removed, entrances }.
+ * roofs, or for a slot of a layout by `level` 5 m steps over `floor` (the layout's lift at level 0: geomorph.js keepLayout's).
+ * Returns { rect (samples), added, removed, entrances }.
  */
 export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam = true, level = null, floor = 0 }) {
     checkStamp(area, gm, tx, ty);
@@ -341,7 +341,7 @@ export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam
         j0 = ty * PER_TILE,
         roof = gm.roof ?? area.roof,
         rockTop = roof - VOID_BELOW,
-        lift = Number.isInteger(level) ? level * LEVEL_STEP - (gm.base ?? 0) + floor : area.roof - roof;
+        lift = Number.isInteger(level) ? level * LEVEL_STEP + floor : area.roof - roof;
     const map = (gm.palette ?? []).map(id => area.materialIndex(id));
     const mat = m => map[m] ?? 0;
     // The rows where the square meets ground already there, as they were.

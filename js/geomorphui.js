@@ -23,6 +23,8 @@ let mode = null;
 let square = null;
 let saved = null;
 let chosenSlot = null;
+/** The area the panel last showed. */
+let shownFor = null;
 /** The sets as the engine listed them, and set name -> its set.json (with previews), fetched once a panel opening. */
 let sets = [];
 const setInfo = new Map();
@@ -310,8 +312,9 @@ async function generateAll(seed, again = false) {
     refresh();
 }
 
-/** Layout `layout` (the engine's) as the area keeps it: at its south-west corner, level 0 at the height that puts the highest
- *  level's floor where the set has its own (the rock at the area's roof), the slots in `locked` kept locked. */
+/** Layout `layout` (the engine's) as the area keeps it: at its south-west corner, its `floor` the lift that puts the highest
+ *  level's geomorphs under the area's roof as they were under the set's (so the top level keeps the set's headroom, a lower
+ *  one 5 m more a level), the slots in `locked` kept locked. */
 function keepLayout(a, layout, s, locked) {
     const top = Math.max(0, ...layout.slots.map(x => x.level ?? 0));
     const out = { ...structuredClone(layout), origin: [0, 0], floor: a.roof - s.roof - top * 5 };
@@ -382,6 +385,12 @@ function lockSlot() {
 /** After any edit, or a change of the panel: its buttons and the slot grid over the area. */
 export function refresh() {
     if (!ctx) return;
+    // (another area opened: the square picked and the slot chosen were the last one's)
+    if (ctx.area() !== shownFor) {
+        shownFor = ctx.area();
+        square = saved = chosenSlot = null;
+        if (mode === 'save' || mode === 'socket') setMode(null);
+    }
     const a = ctx.area(),
         l = a?.layout,
         s = l?.slots[chosenSlot] ?? null;
