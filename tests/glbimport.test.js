@@ -1,0 +1,203 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// An area from a 3D model (glbimport.js): the route's requests, and a features file shaped as the engine's import contract
+// writes it (tests/fixtures/glb-features.json) drawn with the editor's own commands, one undo step each, in the order that
+// lets roads cross streams and pools join their bed.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import './browser.js';
+
+const { Area } = await import('../js/area.js');
+const { edit, editsFor } = await import('../js/edits.js');
+const g = await import('../js/glbimport.js');
+
+const features = JSON.parse(readFileSync(new URL('./fixtures/glb-features.json', import.meta.url), 'utf8'));
+const tree = { models: [{ model: 'plc_oak', appearance: 3, base: null, share: 1 }], min: 0.8, max: 1.25 };
+const textures = { road: 'gravelPebbles', bed: 'gravelPebbles', lake: 'gravelPebbles' };
+/** A flat area at 5 m, 8 tiles a side (80 m), as a save opens it. */
+const flat = () => Area.fromJSON(JSON.parse(JSON.stringify(Area.create('glb', 8, 'flat', 5).toJSON())));
+const sizeOf = a => ({ x: a.sizeX, y: a.sizeY, band: a.band?.offset ?? 0 });
+
+test('the upload and confirm requests say what the dialog chose, within the route’s limits', () => {
+    assert.equal(g.uploadPath({}), '/api/import/glb?tiles=16&exaggerate=1&smooth=light');
+    assert.equal(
+        g.uploadPath({ tiles: '99', exaggerate: '1.5', smooth: 'medium' }),
+        '/api/import/glb?tiles=32&exaggerate=1.5&smooth=medium',
+    );
+    assert.equal(g.uploadPath({ tiles: 2, smooth: 'lots' }), '/api/import/glb?tiles=4&exaggerate=1&smooth=light');
+    assert.equal(g.confirmPath('a b', true), '/api/import/glb/confirm?job=a%20b&replace=1');
+    assert.deepEqual(
+        g.confirmBody(
+            'horse',
+            { 0: { texture: 'grassMedium', role: 'grass' }, 3: { texture: null, role: 'road' }, 5: { role: 'lava' } },
+            { trees: false },
+        ),
+        {
+            name: 'horse',
+            textures: { 0: 'grassMedium' },
+            roles: { 0: 'grass', 3: 'road' },
+            features: { roads: true, water: true, trees: false, buildings: true },
+        },
+    );
+});
+
+test('a road is painted with the texture of the largest road group the library has, else a bed texture', () => {
+    const groups = [
+        { id: 1, share: 0.05, role: 'road', suggested: 'dirt' },
+        { id: 2, share: 0.1, role: 'road', suggested: 'cobble' },
+        { id: 3, share: 0.5, role: 'grass', suggested: 'grassMedium' },
+    ];
+    const has = id => ['dirt', 'cobble', 'gravelGrey', 'mud'].includes(id);
+    assert.equal(g.textureFor('road', groups, {}, has), 'cobble');
+    // (the builder's texture for a group wins, and their role: group 3 made a road)
+    assert.equal(g.textureFor('road', groups, { 3: { role: 'road', texture: 'mud' } }, has), 'mud');
+    assert.equal(g.textureFor('water', groups, {}, has), 'gravelGrey');
+    assert.equal(
+        g.textureFor('water', groups, {}, () => false),
+        null,
+    );
+});
+
+test('a long line keeps to 64 anchors and close to its course', () => {
+    const line = Array.from({ length: 500 }, (_, k) => ({ x: k * 0.3, y: 20 + 8 * Math.sin(k / 40) }));
+    const s = g.simplify(line);
+    assert.ok(s.length <= g.ANCHORS_MAX && s.length >= 8, `${s.length} anchors`);
+    assert.deepEqual([s[0], s.at(-1)], [line[0], line.at(-1)]);
+    // (every point of the line within half a metre of the simplified one)
+    const off = p =>
+        Math.min(
+            ...s
+                .slice(1)
+                .map(
+                    (q, k) =>
+                        Math.hypot(p.x - q.x, p.y - q.y) + Math.hypot(p.x - s[k].x, p.y - s[k].y) - Math.hypot(q.x - s[k].x, q.y - s[k].y),
+                ),
+        );
+    assert.ok(Math.max(...line.map(off)) < 0.5);
+});
+
+test('the features become edits in drawing order, each kind left out when unticked', () => {
+    const a = flat();
+    const steps = g.featureSteps(features, sizeOf(a), { textures, plants: tree, seed: 7 });
+    assert.deepEqual(
+        steps.map(s => s.label),
+        [
+            'lake 1',
+            'river 1',
+            'pool 1 of river 1',
+            'pool 2 of river 1',
+            'waterfall 1 of river 1',
+            'road 1',
+            'road 2',
+            'tree patch 1',
+            'building 1',
+        ],
+    );
+    const by = label => steps.find(s => s.label === label);
+    // (pools lowest first: the one at 4.6 m before the one at 4.9 m)
+    assert.deepEqual([by('pool 1 of river 1').cmd.level, by('pool 2 of river 1').cmd.level], [4.6, 4.9]);
+    assert.equal(by('lake 1').cmd.shape, 'lake');
+    assert.equal(by('lake 1').cmd.level, 5);
+    assert.equal(by('river 1').cmd.level, undefined, 'a river bed is dry: its pools hold the water');
+    // (a road may run into the band past the edge: its first point, 3 m west of it, stays)
+    assert.deepEqual(by('road 1').cmd.anchors[0], { x: -3, y: 40 });
+    assert.equal(by('road 1').cmd.texture, 'gravelPebbles');
+    assert.match(by('road 2').skip, /shorter than 2 m/);
+    const lip = by('waterfall 1 of river 1').cmd;
+    assert.equal(lip.height, 1.5);
+    assert.ok(
+        Math.abs(Math.hypot(lip.anchors[1].x - lip.anchors[0].x, lip.anchors[1].y - lip.anchors[0].y) - 5) < 0.05,
+        'across the 3 m bed and a metre each side',
+    );
+    assert.equal(by('tree patch 1').cmd.closed, true);
+    assert.equal(by('building 1').cmd.values[0].fields.MapNote, 'Building 1: 8 by 6 m, 5 m high');
+    const none = g.featureSteps(features, sizeOf(a), {
+        textures,
+        plants: tree,
+        roads: false,
+        water: false,
+        trees: false,
+        buildings: false,
+    });
+    assert.deepEqual(none, []);
+    // (no trees picked: the patch is reported, not drawn)
+    assert.match(
+        g.featureSteps(features, sizeOf(a), { textures, plants: null, water: false, roads: false }).find(s => s.kind === 'trees').skip,
+        /no trees/,
+    );
+});
+
+test('drawn with the editor’s commands, each feature is a curve or a waypoint of its own and one undo step', async () => {
+    const a = flat();
+    editsFor(a);
+    const steps = g.featureSteps(features, sizeOf(a), { textures, plants: tree, seed: 7 });
+    const said = [];
+    const result = await g.drawSteps(
+        steps,
+        cmd => {
+            edit(a, cmd);
+            return { ok: true };
+        },
+        () => a,
+        (k, n, s) => said.push(`${k + 1}/${n} ${s.label}`),
+    );
+    assert.equal(said.length, steps.length);
+    const kinds = a.curves.map(c => c.shape ?? c.featureKind);
+    const drawn = Object.values(result.drawn).reduce((x, y) => x + y, 0);
+    assert.equal(kinds.length + a.things.length, drawn, JSON.stringify(result.refused));
+    assert.ok(result.drawn.road >= 1 && result.drawn.lake === 1 && result.drawn.river === 1, JSON.stringify(result));
+    assert.ok(result.refused.some(r => r.label === 'road 2'));
+    const pin = a.things.find(t => t.kind === 'waypoint');
+    assert.ok(pin && pin.fields.HasMapNote && pin.fields.MapNoteEnabled && /^WP_glb_house\d+$/.test(pin.tag));
+    assert.ok(a.objects.length > 0, 'the tree patch planted trees');
+    const text = g.reportText(result);
+    assert.match(text, /^Drew .*1 lake.*1 river bed/);
+    assert.match(text, /road 2: it is shorter than 2 m/);
+    // Every drawn feature is its own undo step: undoing them all leaves the flat ground as it was.
+    for (let k = 0; k < drawn; k++) assert.ok(edit(a, { type: 'undo' }).done);
+    assert.deepEqual([a.curves.length, a.things.length, a.objects.length], [0, 0, 0]);
+    assert.ok(a.heights.every(h => Math.abs(h - 5) < 1e-4));
+});
+
+test('a refusal is reported in plain words and the rest still drawn', async () => {
+    const result = await g.drawSteps(
+        [
+            { kind: 'lake', label: 'lake 1', cmd: { type: 'x' } },
+            { kind: 'road', label: 'road 1', cmd: { type: 'y' } },
+        ],
+        cmd => {
+            if (cmd.type === 'x') throw new Error('the water would spill over its shore');
+            return { ok: true };
+        },
+        () => ({ name: 'a', nextThingId: 1 }),
+    );
+    assert.deepEqual(result, {
+        drawn: { road: 1 },
+        refused: [{ kind: 'lake', label: 'lake 1', why: 'the water would spill over its shore' }],
+    });
+    assert.equal(
+        g.reportText(result),
+        'Drew 1 road. Not drawn: 1 lake (lake 1: the water would spill over its shore). Each is one undo step (Ctrl+Z).',
+    );
+});
+
+test('a reference picture comes from the route’s data URL and lies over the whole area', () => {
+    const p = g.dataUrlBytes('data:image/png;base64,iVBORw0K');
+    assert.equal(p.mime, 'image/png');
+    assert.deepEqual([...p.bytes.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    assert.equal(g.dataUrlBytes('https://example.com/x.png'), null);
+    assert.deepEqual(g.referenceValue({ x: 160, y: 160 }, 'Model from above', false), {
+        x: 80,
+        y: 80,
+        w: 160,
+        h: 160,
+        angle: 0,
+        opacity: 0.6,
+        shown: true,
+        name: 'Model from above',
+    });
+    assert.equal(g.referenceValue({ x: 160, y: 160 }, 'Low view', true, 2).look, true);
+});

@@ -26,6 +26,24 @@ import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } fro
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
+import { request } from './engine.js';
+import {
+    BED_TEXTURES,
+    confirmBody,
+    confirmPath,
+    dataUrlBytes,
+    drawSteps,
+    FEATURE_KINDS,
+    featureSteps,
+    referenceValue,
+    reportText,
+    ROLES,
+    SMOOTHING,
+    textureFor,
+    TILES_MAX,
+    TILES_MIN,
+    uploadPath,
+} from '../js/glbimport.js';
 
 /** Metres round a kept piece over which a rebuild's smoothing eases in. */
 /** The most looks to match review_area shows beside its own pictures. */
@@ -1964,6 +1982,164 @@ export const TOOLS = {
             const r = await editing(ctx, { type: 'picture', action: 'put', id, value });
             const done = JSON.parse(r.content[0].text);
             return answer({ ...done, picture: { id, kind: look ? 'look to match' : 'map on the ground', pixels: [img.w, img.h] } });
+        },
+    },
+    import_model: {
+        title: 'Make an area from a 3D model',
+        description:
+            'Makes a new area from a diorama GLB (a block of land an AI model maker made), as File > New area from a 3D model ' +
+            'does, in two calls. With `path` (a .glb file on this machine; `tiles` across, default 16, `exaggerate` its heights, ' +
+            'default 1, `smooth` off, light or medium): the engine reads it and answers a `job`, the model from above and its ' +
+            'heights as pictures, and its colour groups (id, colour, share of the ground, role, suggested texture); nothing is made ' +
+            'yet. Look at them. Then with `job` and `name`: the engine makes the area (its ground and paint, each group painted ' +
+            'with its texture in `textures` or its suggestion), you join it, the model\u2019s pictures are added as references, and ' +
+            'its features are drawn with the editor\u2019s own commands, one undo step each: lakes, river beds with their pools and ' +
+            'waterfalls, roads, tree patches as closed forest edges planting `trees` (list_placeables; default: the first trees it ' +
+            'finds), and buildings as waypoints with a map note (nothing placed: choose placeables for them yourself). `roles` ' +
+            'overrides what a group is (a road group\u2019s texture paints the roads); `draw` leaves kinds out. The answer says ' +
+            'how many of each were drawn and why any were refused. view_map and look_around after.',
+        input: {
+            path: z.string().min(1).max(1024).optional().describe('The .glb file, an absolute path on this machine: read it'),
+            tiles: z.number().int().min(TILES_MIN).max(TILES_MAX).optional().describe('Tiles across (default 16)'),
+            exaggerate: z.number().min(0.25).max(4).optional().describe('Its heights times this (default 1: its own proportions)'),
+            smooth: z.enum(SMOOTHING).optional().describe('Smoothing of its small lumps (default light)'),
+            job: z.string().min(1).max(128).optional().describe('The job a read answered: make the area'),
+            name: z.string().regex(AREA_NAME).optional().describe('The new area\u2019s name (1 to 9 lower case letters, digits or _)'),
+            textures: z.record(z.string(), texture).optional().describe('A texture id for a group id, over its suggestion'),
+            roles: z.record(z.string(), z.enum(ROLES)).optional().describe('What a group is, by its id, over the engine\u2019s guess'),
+            draw: z
+                .object(Object.fromEntries(FEATURE_KINDS.map(k => [k, z.boolean().optional()])))
+                .strict()
+                .optional()
+                .describe('Which features to draw: roads, water, trees, buildings (each true unless false)'),
+            trees: z.array(z.string().min(1).max(32)).min(1).max(12).optional().describe('Models tree patches plant'),
+            replace: z.boolean().optional().describe('Replace an area of that name (default false: refused)'),
+        },
+        async run(ctx, args) {
+            if (!args.path === !args.job) return answer({ error: 'give `path` to read a model, or `job` and `name` to make the area' });
+            ctx.glbJobs ??= new Map();
+            if (args.path) {
+                let bytes;
+                try {
+                    bytes = await readFile(args.path);
+                } catch (err) {
+                    return answer({ error: `can't read ${args.path}: ${err.code ?? err.message}` });
+                }
+                const res = await request(ctx.engine.base, uploadPath(args), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'model/gltf-binary' },
+                    body: bytes,
+                });
+                const r = await res.json().catch(() => ({}));
+                if (!res.ok) return answer({ error: r.error ?? `the engine answered ${res.status}` });
+                ctx.glbJobs.set(r.job, r.groups ?? []);
+                const images = [r.preview?.top_png, r.preview?.height_png]
+                    .map(dataUrlBytes)
+                    .filter(Boolean)
+                    .map(p => ({ data: Buffer.from(p.bytes).toString('base64'), mimeType: p.mime }));
+                return answer(
+                    {
+                        job: r.job,
+                        relief_m: r.preview?.relief_m,
+                        footprint_m: r.preview?.footprint_m,
+                        groups: (r.groups ?? []).map(g => ({
+                            id: g.id,
+                            srgb: g.srgb,
+                            share: round(g.share ?? 0),
+                            steep: !!g.steep,
+                            role: g.role,
+                            suggested: g.suggested,
+                        })),
+                        note: 'The pictures: the model from above, then its heights (light is high). Next: import_model with this job and a name.',
+                    },
+                    images,
+                );
+            }
+            if (!args.name) return answer({ error: 'give the new area a `name`' });
+            const groups = ctx.glbJobs.get(args.job) ?? [];
+            const choices = Object.fromEntries(
+                groups.map(g => [g.id, { role: args.roles?.[g.id] ?? g.role, texture: args.textures?.[g.id] ?? g.suggested }]),
+            );
+            for (const [id, t] of Object.entries(args.textures ?? {})) choices[id] = { ...(choices[id] ?? {}), texture: t };
+            for (const [id, role] of Object.entries(args.roles ?? {})) choices[id] = { ...(choices[id] ?? {}), role };
+            const res = await request(ctx.engine.base, confirmPath(args.job, args.replace), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(confirmBody(args.name, choices, args.draw)),
+            });
+            const r = await res.json().catch(() => ({}));
+            if (!res.ok) return answer({ error: r.error ?? `the engine answered ${res.status}` });
+            const name = r.area ?? args.name;
+            // (an engine that answers with the area alone has not kept it: kept here as a new area's first save)
+            if (r.area_json) {
+                const saved = await request(ctx.engine.base, `/api/save?name=${encodeURIComponent(name)}&new=1&replace=1`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(r.area_json),
+                });
+                if (!saved.ok)
+                    return answer({
+                        error: `the engine made ${name} but didn't keep it: ${(await saved.json().catch(() => ({}))).error ?? saved.status}`,
+                    });
+            }
+            const joined = await ctx.p.join(name);
+            if (joined.error) return answer({ error: `made ${name}, but couldn't join it: ${joined.error}` });
+            const a = areaOf(ctx);
+            let refs = 0;
+            for (const ref of r.references ?? []) {
+                const pic = dataUrlBytes(ref.png);
+                if (!pic || (a.underlays ?? []).length >= PICTURES_MAX) continue;
+                const id = newPictureId();
+                const put = await ctx.engine.putPicture(picturePath(name, id), Buffer.from(pic.bytes));
+                if (put.status >= 300) continue;
+                const img = imageOf(Buffer.from(pic.bytes));
+                const value = referenceValue({ x: a.sizeX, y: a.sizeY }, ref.name, !!ref.look, img?.w && img?.h ? img.w / img.h : 1);
+                if ((await ctx.p.edit({ type: 'picture', action: 'put', id, value })).changed) refs++;
+            }
+            const catalog = new Set((await ctx.lib.textures()).map(t => t.id));
+            const has = id => catalog.has(id);
+            const water = textureFor('water', groups, choices, has, BED_TEXTURES);
+            let plants = null;
+            if (args.draw?.trees !== false) {
+                const wanted =
+                    args.trees ??
+                    (await ctx.lib.placeableList())
+                        .filter(p => /\btrees?\b/i.test(`${p.name} ${p.label}`))
+                        .slice(0, 3)
+                        .map(p => p.model);
+                const list = [];
+                for (const m of wanted) {
+                    const row = await ctx.lib.placeable(m);
+                    if (row) list.push({ model: m, appearance: row.row, base: await ctx.lib.base(m), share: 1 });
+                }
+                if (list.length) plants = { models: list, min: 0.8, max: 1.25 };
+            }
+            const steps = featureSteps(
+                r.features,
+                { x: a.sizeX, y: a.sizeY, band: a.band?.offset ?? 0 },
+                {
+                    ...(args.draw ?? {}),
+                    textures: { road: textureFor('road', groups, choices, has), bed: water, lake: water },
+                    plants,
+                    seed: Math.floor(Math.random() * 2 ** 31),
+                },
+            );
+            const done = await drawSteps(
+                steps,
+                async cmd => {
+                    const e = await ctx.p.edit(cmd);
+                    return { ok: e.changed, error: e.error };
+                },
+                () => areaOf(ctx),
+            );
+            return answer({
+                area: name,
+                references: refs,
+                drawn: done.drawn,
+                refused: done.refused.map(x => `${x.label}: ${x.why}`),
+                ...(plants && { trees: plants.models.map(m => m.model) }),
+                report: reportText(done),
+            });
         },
     },
     review_area: {
