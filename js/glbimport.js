@@ -52,6 +52,14 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round = v => Math.round(v * 100) / 100;
 
+/** Whether File > New area from a 3D model shows: the engine is up (`engineUp`) and not the page's own (`web`), the person
+ *  isn't viewing another's workspace (`readOnly`) or a guest by invite, and the engine, when it says (`me.import_glb`), has
+ *  the route and lets them make areas. */
+export function modelImportShown(me, { engineUp = true, readOnly = false, guest = false, web = false } = {}) {
+    if (!engineUp || web || readOnly || guest) return false;
+    return me?.import_glb !== false;
+}
+
 /** The upload's path: the model's size in tiles, its heights' exaggeration and smoothing. */
 export function uploadPath({ tiles = TILES_DEFAULT, exaggerate = EXAGGERATE_DEFAULT, smooth = 'light' } = {}) {
     const t = clamp(Math.round(+tiles || TILES_DEFAULT), TILES_MIN, TILES_MAX);

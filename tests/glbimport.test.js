@@ -227,3 +227,13 @@ test('a tree patch plants green trees by default, not snowy, dead or palm ones',
     assert.deepEqual(g.defaultTrees(found), ['t1', 't4', 't5']);
     assert.deepEqual(g.defaultTrees(found.slice(2, 4)), ['t2', 't3']);
 });
+
+test('the menu item shows only to those who may make an area, on an engine with the route', () => {
+    assert.equal(g.modelImportShown({ import_glb: true }), true);
+    assert.equal(g.modelImportShown({}), true, 'an engine that doesn’t say: shown while it is up');
+    assert.equal(g.modelImportShown({ import_glb: false }), false);
+    assert.equal(g.modelImportShown({ import_glb: true }, { engineUp: false }), false);
+    assert.equal(g.modelImportShown({ import_glb: true }, { readOnly: true }), false, 'viewing another’s workspace');
+    assert.equal(g.modelImportShown({ import_glb: true }, { guest: true }), false, 'a guest by invite');
+    assert.equal(g.modelImportShown({ import_glb: true }, { web: true }), false, 'the engine in the page');
+});

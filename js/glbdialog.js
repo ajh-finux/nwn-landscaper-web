@@ -7,7 +7,7 @@
 // rivers, tree patches and building pins it found with its own edits (glbimport.js), one undo step each.
 
 import { $, el, say } from './dom.js';
-import { api, engine } from './api.js';
+import { api } from './api.js';
 import { ask } from './ask.js';
 import { Area } from './area.js';
 import { browserCopy, flushSave, loadArea, saveNew } from './save.js';
@@ -57,13 +57,6 @@ const ROLE_NAMES = {
 const status = text => {
     $('modelStatus').textContent = text;
 };
-
-/** Whether the person may make an area here: the engine is up and not the page's own, and they aren't viewing another's
- *  workspace or a guest; an engine that says whether it has the route (`import_glb`) decides. */
-export function modelImportShown(me, { readOnly = false, guest = false, web = false } = {}) {
-    if (!engine.up || web || readOnly || guest) return false;
-    return me?.import_glb !== false;
-}
 
 /** Sets the dialog busy (a request on its way): its buttons and fields off. */
 function setBusy(on) {
