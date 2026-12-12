@@ -41,6 +41,8 @@ const BED_FADE = 1;
 /** A dry stretch between a river's steps, and how near a fall may be to a step's own drop and still be left to it (m). */
 const DRY_DEPTH = 0.5;
 const FALL_NEAR = 3;
+/** How far past both banks a dry bed stops short of another river's water or a lake (m): its cut there lets that water spill. */
+const DRY_CLEAR = 2;
 /** A drop under this is rapids, not a waterfall (draw_stream's own rule), metres. */
 const FALL_MIN = 1;
 const ROAD_FADE = 0.5;
@@ -175,6 +177,43 @@ function outline(pts, size, max = ANCHORS_MAX) {
 
 const length = pts => pts.reduce((s, p, k) => (k ? s + Math.hypot(p.x - pts[k - 1].x, p.y - pts[k - 1].y) : 0), 0);
 
+/** Whether `p` is inside ring `ring`. */
+function inside(p, ring) {
+    let yes = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i],
+            b = ring[j];
+        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) yes = !yes;
+    }
+    return yes;
+}
+
+/** Line `pts` (`width` m) as the pieces of it that clear `wet` water ({ line, width, ring }) by DRY_CLEAR past both banks,
+ *  sampled every half metre where it comes near: water backs up into a dry bed that touches it, and spills there. */
+function clearOf(pts, width, wet) {
+    const near = p =>
+        wet.some(w => {
+            if (w.ring && inside(p, w.line)) return true;
+            const line = w.ring ? [...w.line, w.line[0]] : w.line;
+            const reach = width / 2 + w.width / 2 + DRY_CLEAR;
+            for (let k = 0; k + 1 < line.length; k++) if (toSegment(p, line[k], line[k + 1]) < reach) return true;
+            return false;
+        });
+    const dense = [pts[0]];
+    for (let k = 1; k < pts.length; k++) {
+        const a = pts[k - 1],
+            b = pts[k],
+            n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.5));
+        for (let i = 1; i <= n; i++) dense.push({ x: round(a.x + ((b.x - a.x) * i) / n), y: round(a.y + ((b.y - a.y) * i) / n) });
+    }
+    const pieces = [[]];
+    for (const p of dense)
+        if (!near(p)) pieces.at(-1).push(p);
+        else if (pieces.at(-1).length) pieces.push([]);
+    const kept = pieces.filter(q => q.length >= 2 && length(q) >= SHORTEST);
+    return kept.length === 1 && kept[0].length === dense.length ? [pts] : kept;
+}
+
 /** A waterfall's lip: a line across bed `bed` at the point of it nearest `at`, `width` metres long. */
 function lipAcross(bed, at, width) {
     let best = 0,
@@ -242,17 +281,17 @@ function runAnchors(run) {
 /**
  * Pushes onto `steps` the edits that draw `river`, as the engine's features file asks (FEATURES, tested on a real model against
  * these tools): each run of its steps one stepped stream holding water (`kind` river), then each stretch with no step a dry
- * bed (`dry`), then a waterfall at each fall away from a step's own drop. A river whose steps have no beds (an older features
+ * bed (`dry`), then a waterfall at each fall away from a step's own drop. A river with neither (an older features
  * file) is a dry bed with its steps as pools.
  */
-function riverSteps(river, name, size, tex, steps) {
+function riverSteps(river, name, size, tex, steps, wet = []) {
     const skip = (kind, label, why) => steps.push({ kind, label, skip: why });
     const width = clamp(finite(river.width) ? river.width : 3, ...STREAM_WIDTH);
     const paint = fade => (tex.bed ? { texture: tex.bed, fade: Math.min(fade, width / 2) } : {});
     const stream = (anchors, more) => ({ type: 'curve', featureKind: 'stream', anchors, width: round(width), ...more });
     const runs = runsOf(river, size);
     const drops = [];
-    if (runs.length) {
+    if (runs.length || Array.isArray(river.dry)) {
         // (lowest run first: a higher one drawn after steps down into it at its mouth)
         [...runs].reverse().forEach(run => {
             const label = `${name}, water from ${round(run[0].s.level)} m${run.length > 1 ? ` down ${run.length} steps` : ''}`;
@@ -273,12 +312,19 @@ function riverSteps(river, name, size, tex, steps) {
         });
         (river.dry ?? []).forEach((d, k) => {
             const label = `${name}, dry bed ${k + 1}`;
-            const anchors = simplify(onto(d, size));
-            if (anchors.length < 2 || length(anchors) < SHORTEST) {
+            const line = onto(d, size);
+            if (line.length < 2 || length(line) < SHORTEST) {
                 skip('dry', label, 'it is shorter than 2 m');
                 return;
             }
-            steps.push({ kind: 'dry', label, cmd: stream(anchors, { depth: DRY_DEPTH, ...paint(0.5) }) });
+            const pieces = clearOf(line, width, wet);
+            if (!pieces.length) skip('dry', label, 'it runs into the water of another river or a lake');
+            for (const [i, q] of pieces.entries())
+                steps.push({
+                    kind: 'dry',
+                    label: pieces.length > 1 ? `${label}, part ${i + 1}` : label,
+                    cmd: stream(simplify(q), { depth: DRY_DEPTH, ...paint(0.5) }),
+                });
         });
     } else {
         const bed = simplify(onto(river.bed, size));
@@ -382,7 +428,16 @@ export function featureSteps(features, size, opts = {}) {
                 },
             });
         });
-        for (const [n, river] of (f.rivers ?? []).entries()) riverSteps(river, `river ${n + 1}`, size, tex, steps);
+        // (each river's dry beds stop short of the other rivers' water and the lakes)
+        const wetOf = river =>
+            runsOf(river, size).flatMap(run =>
+                run.map(x => ({ line: x.bed, width: clamp(finite(river.width) ? river.width : 3, ...STREAM_WIDTH) })),
+            );
+        const lakes = (f.lakes ?? []).map(l => ({ line: outline(l.outline, size), width: 0, ring: true })).filter(l => l.line.length >= 3);
+        const rivers = f.rivers ?? [];
+        const wets = rivers.map(wetOf);
+        for (const [n, river] of rivers.entries())
+            riverSteps(river, `river ${n + 1}`, size, tex, steps, [...lakes, ...wets.filter((_, k) => k !== n).flat()]);
     }
     if (on('roads'))
         (f.roads ?? []).forEach((road, n) => {

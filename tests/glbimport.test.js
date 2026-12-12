@@ -257,3 +257,50 @@ test('a drop under a metre is left as rapids, not poured as a waterfall', () => 
         [1.4],
     );
 });
+
+test('a dry river bed is drawn from its dry stretches and stops short of other water, which would back up into it', () => {
+    const wet = {
+        width: 2,
+        steps: [
+            {
+                level: 3,
+                depth: 0.6,
+                outline: [],
+                bed: [
+                    [10, 40],
+                    [70, 40],
+                ],
+            },
+        ],
+        dry: [],
+    };
+    // (crosses the wet river halfway, and a second stretch lies along it, inside its banks)
+    const dry = {
+        bed: [
+            [40, 70],
+            [40, 10],
+        ],
+        width: 2,
+        steps: [],
+        dry: [
+            [
+                [40, 70],
+                [40, 10],
+            ],
+            [
+                [20, 42],
+                [60, 42],
+            ],
+        ],
+    };
+    const steps = g.featureSteps({ rivers: [wet, dry] }, { x: 80, y: 80 }, { textures });
+    const beds = steps.filter(s => s.kind === 'dry');
+    assert.deepEqual(
+        beds.map(s => s.skip ?? s.label),
+        ['river 2, dry bed 1, part 1', 'river 2, dry bed 1, part 2', 'it runs into the water of another river or a lake'],
+    );
+    // (each part ends where it clears the water's bank by 2 m: 1 + 1 + 2 m from its middle line)
+    const [a, b] = beds.slice(0, 2).map(s => s.cmd.anchors);
+    assert.deepEqual([a[0].y, a.at(-1).y, b[0].y, b.at(-1).y], [70, 44, 36, 10]);
+    assert.equal(a[0].level, undefined);
+});
