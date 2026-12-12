@@ -48,7 +48,7 @@ async function mockRoute(engine, template) {
               ? [150, 120, 90]
               : [70 + 60 * x, 130, 60],
     );
-    const height = grad(128, 128, (x, y) => [180 * y, 180 * y, 180 * y]);
+    const height = grad(128, 128, (_x, y) => [180 * y, 180 * y, 180 * y]);
     const engineUrl = new URL(engine);
     const server = createServer((req, res) => {
         const send = (status, body) => {
@@ -109,9 +109,9 @@ async function mockRoute(engine, template) {
 }
 
 const engine = await startEngine();
-let proxy = null;
 let template = null;
-const ed = await openEditor(mock ? { engine: (proxy = await mockRoute(engine.url, () => template)).url } : { engine: engine.url });
+const proxy = mock ? await mockRoute(engine.url, () => template) : null;
+const ed = await openEditor({ engine: proxy?.url ?? engine.url });
 const shot = (file, opts) => ed.screenshot(join(out, file), opts);
 /** A picture of the dialog alone (its box on the page). */
 const dialogShot = async file => {
@@ -180,7 +180,10 @@ try {
             const failed = await ed.eval(() => /wasn't made|couldn't/.test(document.getElementById('modelStatus').textContent));
             if (failed) throw new Error(await ed.eval(() => document.getElementById('modelStatus').textContent));
             const now = await ed.eval(() => document.getElementById('modelStatus').textContent);
-            if (now !== said) console.log(`${Math.round((Date.now() - t1) / 1000)} s: ${(said = now)}`);
+            if (now !== said) {
+                said = now;
+                console.log(`${Math.round((Date.now() - t1) / 1000)} s: ${now}`);
+            }
             return (await ed.eval(() => !document.getElementById('modelDialog').open)) && {};
         },
         { what: 'the area to be made and drawn', timeout: 20 * 60000, every: 500 },
