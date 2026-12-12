@@ -5,6 +5,14 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.17.0
+
+- **Stones and cobbles with relief in the view.** A texture whose library entry has a normal map (the engine's `normal`, needs
+  an engine with normal maps) now lights its stones as the game will: a lit side and a shaded side, from three sides on slopes,
+  at the same mean brightness as flat. Where textures meet it follows the export's choice: baked tiles draw flat, blended tiles
+  give relief to the paints the export gives normal maps (all of up to four, the two covering most of five or six). The Show
+  menu's **Ground relief (normal maps)** turns it off, for a slow machine.
+
 ## 0.16.0
 
 - **Murmuration in the Ambience panel.** The engine's new flock kind shows as a dark swirl of points 22 m up, and the brush keeps
