@@ -190,7 +190,10 @@ export function featureSteps(features, size, opts = {}) {
         (f.lakes ?? []).forEach((lake, n) => {
             const label = `lake ${n + 1}`;
             const anchors = outline(lake.outline, size);
-            if (anchors.length < 3 || !finite(lake.level)) return skip('lake', label, 'its outline is under 3 points or has no level');
+            if (anchors.length < 3 || !finite(lake.level)) {
+                skip('lake', label, 'its outline is under 3 points or has no level');
+                return;
+            }
             steps.push({
                 kind: 'lake',
                 label,
@@ -210,7 +213,10 @@ export function featureSteps(features, size, opts = {}) {
         (f.rivers ?? []).forEach((river, n) => {
             const name = `river ${n + 1}`;
             const bed = simplify(onto(river.bed, size));
-            if (bed.length < 2 || length(bed) < SHORTEST) return skip('river', name, 'its bed is shorter than 2 m');
+            if (bed.length < 2 || length(bed) < SHORTEST) {
+                skip('river', name, 'its bed is shorter than 2 m');
+                return;
+            }
             const width = clamp(finite(river.width) ? river.width : 3, ...STREAM_WIDTH);
             steps.push({
                 kind: 'river',
@@ -230,7 +236,10 @@ export function featureSteps(features, size, opts = {}) {
                 .forEach((pool, k) => {
                     const label = `pool ${k + 1} of ${name}`;
                     const anchors = outline(pool.outline, size);
-                    if (anchors.length < 3) return skip('pool', label, 'its outline is under 3 points');
+                    if (anchors.length < 3) {
+                        skip('pool', label, 'its outline is under 3 points');
+                        return;
+                    }
                     steps.push({
                         kind: 'pool',
                         label,
@@ -250,9 +259,15 @@ export function featureSteps(features, size, opts = {}) {
             (river.falls ?? []).forEach((fall, k) => {
                 const at = pointOf(fall.at);
                 const label = `waterfall ${k + 1} of ${name}`;
-                if (!at) return skip('waterfall', label, 'it has no place');
+                if (!at) {
+                    skip('waterfall', label, 'it has no place');
+                    return;
+                }
                 const lip = onto(lipAcross(bed, at, width + 2), size);
-                if (lip.length < 2) return skip('waterfall', label, 'its lip is off the area');
+                if (lip.length < 2) {
+                    skip('waterfall', label, 'its lip is off the area');
+                    return;
+                }
                 steps.push({
                     kind: 'waterfall',
                     label,
@@ -270,8 +285,14 @@ export function featureSteps(features, size, opts = {}) {
         (f.roads ?? []).forEach((road, n) => {
             const label = `road ${n + 1}`;
             const anchors = simplify(onto(road.points, size, band));
-            if (anchors.length < 2 || length(anchors) < SHORTEST) return skip('road', label, 'it is shorter than 2 m');
-            if (!tex.road) return skip('road', label, 'no texture to paint it with');
+            if (anchors.length < 2 || length(anchors) < SHORTEST) {
+                skip('road', label, 'it is shorter than 2 m');
+                return;
+            }
+            if (!tex.road) {
+                skip('road', label, 'no texture to paint it with');
+                return;
+            }
             const width = clamp(finite(road.width) ? road.width : 3, ...ROAD_WIDTH);
             steps.push({
                 kind: 'road',
@@ -290,8 +311,14 @@ export function featureSteps(features, size, opts = {}) {
         (f.trees ?? []).forEach((patch, n) => {
             const label = `tree patch ${n + 1}`;
             const anchors = outline(patch.outline, size);
-            if (anchors.length < 3) return skip('trees', label, 'its outline is under 3 points');
-            if (!opts.plants?.models?.length) return skip('trees', label, 'no trees were picked to plant');
+            if (anchors.length < 3) {
+                skip('trees', label, 'its outline is under 3 points');
+                return;
+            }
+            if (!opts.plants?.models?.length) {
+                skip('trees', label, 'no trees were picked to plant');
+                return;
+            }
             steps.push({
                 kind: 'trees',
                 label,
@@ -315,7 +342,10 @@ export function featureSteps(features, size, opts = {}) {
         (f.buildings ?? []).forEach((b, n) => {
             const at = pointOf(b.at);
             const label = `building ${n + 1}`;
-            if (!at) return skip('building', label, 'it has no place');
+            if (!at) {
+                skip('building', label, 'it has no place');
+                return;
+            }
             const [w, d] = Array.isArray(b.size) ? b.size : [0, 0];
             const note = `Building ${n + 1}: ${Math.round(w)} by ${Math.round(d)} m${finite(b.height) ? `, ${Math.round(b.height)} m high` : ''}`;
             const p = onto([at], size)[0];

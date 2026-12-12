@@ -151,7 +151,7 @@ test('drawn with the editor’s commands, each feature is a curve or a waypoint 
     assert.ok(result.drawn.road >= 1 && result.drawn.lake === 1 && result.drawn.river === 1, JSON.stringify(result));
     assert.ok(result.refused.some(r => r.label === 'road 2'));
     const pin = a.things.find(t => t.kind === 'waypoint');
-    assert.ok(pin && pin.fields.HasMapNote && pin.fields.MapNoteEnabled && /^WP_glb_house\d+$/.test(pin.tag));
+    assert.ok(pin?.fields.HasMapNote && pin.fields.MapNoteEnabled && /^WP_glb_house\d+$/.test(pin.tag));
     assert.ok(a.objects.length > 0, 'the tree patch planted trees');
     const text = g.reportText(result);
     assert.match(text, /^Drew .*1 lake.*1 river bed/);
