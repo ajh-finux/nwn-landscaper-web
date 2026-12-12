@@ -13,7 +13,7 @@
 // metres from the geomorph's south-west corner, water seeds its samples, lights a pair a tile. Nothing here reads the page:
 // commands.js applies it.
 
-import { SPACING, TILE, VOID_BELOW, CAVE_ROCK, toBase64, fromBase64 } from './area.js';
+import { TILE, VOID_BELOW, CAVE_ROCK, toBase64, fromBase64 } from './area.js';
 import { blendValue, secondOf, weightOf } from './blend.js';
 
 // (16 samples a tile, area.js TILE / SPACING: written out, as area.js imports this file for validLayout)

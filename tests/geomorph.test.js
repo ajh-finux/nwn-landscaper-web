@@ -210,3 +210,21 @@ test('a slot is stamped at its level over the layout floor, its rock at the area
     assert.equal(b.heights[5], 16);
     assert.ok(gm.roof - VOID_BELOW > 0);
 });
+
+test('paint across a seam is softened over half a tile each side, and not past it', () => {
+    const src = Area.create('src', 4, 'cave', 0);
+    src.heights.fill(0);
+    src.materials.fill(src.materialIndex('stoneFloor'));
+    const b = Area.create('soft', 8, 'cave', 0);
+    b.heights.fill(0);
+    applyCommand(b, { type: 'geomorphStamp', geomorph: g.cutGeomorph(src, 0, 0, 4), tx: 4, ty: 0 });
+    const w = i => b.blend[20 * b.nx + i] >> 8,
+        second = i => b.palette[b.blend[20 * b.nx + i] & 255];
+    // (the shared column is 64: the stamp's west edge)
+    assert.equal(w(64), 127);
+    assert.equal(second(64), 'rock');
+    assert.ok(w(60) > 0 && w(60) < 127 && second(60) === 'stoneFloor');
+    assert.ok(w(68) > 0 && w(68) < 127 && second(68) === 'rock');
+    assert.equal(w(56), 0);
+    assert.equal(w(72), 0);
+});
