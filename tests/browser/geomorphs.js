@@ -92,7 +92,7 @@ try {
     await ed.waitFor(() => !document.getElementById('geoPanel').hidden, { what: 'the Geomorphs panel' });
     await ed.waitFor(() => [...document.getElementById('geoStampSet').options].some(o => o.value === 'dug'), { what: 'the sets listed' });
     await ed.setInput('#geoStampSet', 'dug');
-    await ed.waitFor(() => document.getElementById('geoStampId').options.length === 5, { what: 'the set geomorphs' });
+    await ed.waitFor(() => document.getElementById('geoStampId').dataset.set === 'dug', { what: 'the set’s geomorphs' });
     const place = async (id, turn, mirror, x, y) => {
         await ed.setInput('#geoStampId', id);
         await ed.setInput('#geoStampTurn', String(turn));
@@ -116,10 +116,26 @@ try {
         return { things: a.things.map(t => t.tag), roof: a.roof, nan: a.heights.some(h => !Number.isFinite(h)) };
     });
     console.log('stamped things:', stamped.things);
+    // (the bend opens north at its second tile, x 15; the T, mirrored then turned 90°, opens south at x 15, west at y 25 and
+    // north at x 25 of its square)
+    const opened = await ed.eval(() => {
+        const a = window.landscaper.area(),
+            at = (x, y) => a.heights[Math.round(y / 0.625) * a.nx + Math.round(x / 0.625)] < a.roof - 1;
+        return { bendNorth: at(15, 38), teeSouth: at(55, 2), teeWest: at(42, 25), teeNorth: at(65, 38), teeEast: at(78, 15) || at(78, 25) };
+    });
+    assert.deepEqual(opened, { bendNorth: true, teeSouth: true, teeWest: true, teeNorth: true, teeEast: false });
     assert.equal(stamped.nan, false);
     assert.equal(stamped.things.length, 1);
 
     // 3. A 3 by 3 cave generated from New area, then one slot rerolled.
+    // (the engine's starter set when it has one: Generate before any authoring)
+    await ed.eval(() => {
+        const sel = document.getElementById('geoGenSet');
+        if ([...sel.options].some(o => o.value === 'caves')) {
+            sel.value = 'caves';
+            sel.dispatchEvent(new Event('change'));
+        }
+    });
     await ed.newArea('geogen', { tiles: 12, tilesY: 12, start: 'geomorphs' });
     await ed.waitFor(() => window.landscaper.area().layout?.slots.length === 9, { what: 'the layout', timeout: 60000 });
     await ed.frameAll({ top: true });
@@ -131,7 +147,7 @@ try {
         await ed.clickGround(60, 60);
         await ed.waitFor(() => !document.getElementById('geoReroll').disabled, { what: 'a slot chosen' });
         await ed.clickElement('#geoReroll');
-        await said(ed, /Slot 1,1 is now/, 'the reroll');
+        await said(ed, /Slot 1,1 is now|No other geomorph/, 'the reroll');
         const now = await ed.eval(() => window.landscaper.area().layout.slots[4]);
         if (now.id !== before[4].id || now.turn !== before[4].turn || now.mirror !== before[4].mirror) rerolled = now;
         await ed.eval(() => {
@@ -146,8 +162,23 @@ try {
         before.map(s => s.id).filter((_, k) => k !== 4),
         'the other slots stay',
     );
+    // Reroll all: a new seed, every slot again.
+    const seedWas = await ed.eval(() => window.landscaper.area().layout.seed);
+    await ed.clickElement('#geoRerollAll');
+    await ed.waitFor(s => window.landscaper.area().layout.seed !== s, { arg: seedWas, what: 'the reroll of all', timeout: 60000 });
+    await ed.settle();
+    await ed.screenshot(join(out, 'geo-5b-rerolled-all.png'), { view: true });
+    console.log(
+        'rerolled all:',
+        (await ed.eval(() => window.landscaper.area().layout.slots)).map(s => `${s.id} t${s.turn}${s.mirror ? 'm' : ''}`).join(' | '),
+    );
     // (the panel's own view, with the slot names)
     await ed.screenshot(join(out, 'geo-6-panel.png'));
+    // (the cave as it is, without the slot grid or the brush's ring)
+    await ed.clickElement('#geoClose');
+    await ed.page.mouse.move(5, 300);
+    await ed.settle();
+    await ed.screenshot(join(out, 'geo-7-cave.png'), { view: true });
     console.log(`screenshots in ${out}`);
 } catch (err) {
     await ed.screenshot(join(out, 'failed.png')).catch(() => {});

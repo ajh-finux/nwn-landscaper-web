@@ -19,10 +19,14 @@ import {
     sizeOf,
     keepLayout,
     lockOf,
+    rerollBody,
     SIDES,
 } from './geomorph.js';
 import * as gapi from './geomorphapi.js';
 import { setOverlay } from './underlay.js';
+
+/** Whether two slots hold the same geomorph the same way round. */
+const same = (a, b) => a.id === b.id && (a.turn ?? 0) === (b.turn ?? 0) && !!a.mirror === !!b.mirror && (a.level ?? 0) === (b.level ?? 0);
 
 /** What app.js gives this file (initGeomorphs): `area()`, `readOnly()`, `view`, `apply(cmd)` (an edit, all redrawn) and
  *  `opened(open)` (the panel shown or hidden). */
@@ -146,8 +150,14 @@ async function info(set) {
 }
 
 async function fillGeomorphs(set) {
-    const s = set ? await info(set) : null;
-    $('geoStampId').replaceChildren(...(s?.geomorphs ?? []).map(g => el('option', { value: g.id, textContent: g.name || g.id })));
+    const s = set ? await info(set) : null,
+        list = $('geoStampId'),
+        was = list.value;
+    // (another set chosen meanwhile: that one's fill shows)
+    if ($('geoStampSet').value !== set) return;
+    list.replaceChildren(...(s?.geomorphs ?? []).map(g => el('option', { value: g.id, textContent: g.name || g.id })));
+    if ((s?.geomorphs ?? []).some(g => g.id === was)) list.value = was;
+    list.dataset.set = set ?? '';
 }
 
 // --- Picking on the ground --------------------------------------------------------------------------------------------------
@@ -357,12 +367,19 @@ async function rerollSlot() {
         });
         if (ok !== true) return;
     }
-    const others = l.slots.filter(x => x !== s).map(lockOf);
-    const got = await gapi.generate(l.set, { ...l.settings, seed: randomSeed(), locked: others }).catch(err => {
-        throw unmet(err);
-    });
-    const fresh = got.slots.find(x => x.x === s.x && x.y === s.y);
-    if (!fresh) throw new Error('The engine gave no geomorph for that slot.');
+    // (a few fills, for one that differs: the slot's neighbours may leave it one choice)
+    let fresh = null;
+    for (let k = 0; k < 8 && (!fresh || same(fresh, s)); k++) {
+        const got = await gapi.generate(l.set, rerollBody(l, s, randomSeed())).catch(err => {
+            throw unmet(err);
+        });
+        fresh = got.slots.find(x => x.x === s.x && x.y === s.y);
+        if (!fresh) throw new Error('The engine gave no geomorph for that slot.');
+    }
+    if (same(fresh, s)) {
+        say(`No other geomorph of ${l.set} fits slot ${s.x},${s.y} between its neighbours.`);
+        return;
+    }
     const next = structuredClone(l);
     Object.assign(next.slots[chosenSlot], { id: fresh.id, turn: fresh.turn, mirror: fresh.mirror, level: fresh.level ?? 0 });
     const geomorphs = await gapi.geomorphsOf({ set: l.set, slots: [fresh] });

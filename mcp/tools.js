@@ -33,7 +33,7 @@ const REVIEW_LOOKS = 4;
 const HELD_MARGIN = 4;
 import { importOf, planPurge, purgeRefusal } from '../js/legacy-purge.js';
 import { toBase64 } from '../js/area.js';
-import { cutGeomorph, keepLayout, lockOf, slotEdited, kindOf } from '../js/geomorph.js';
+import { cutGeomorph, keepLayout, lockOf, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -1964,12 +1964,12 @@ export const TOOLS = {
             if (s.locked) return answer({ error: 'that slot is locked' });
             if (slotEdited(a, s) && !force)
                 return answer({ error: 'that slot was edited since it was stamped: pass force to reroll it anyway' });
-            const others = l.slots.filter(o => o !== s).map(lockOf);
-            const { layout } = await geomorphCall(ctx, 'POST', `/api/geomorph-generate?${gq({ set: l.set })}`, {
-                ...l.settings,
-                seed: Math.floor(Math.random() * 2 ** 31),
-                locked: others,
-            });
+            const { layout } = await geomorphCall(
+                ctx,
+                'POST',
+                `/api/geomorph-generate?${gq({ set: l.set })}`,
+                rerollBody(l, s, Math.floor(Math.random() * 2 ** 31)),
+            );
             const fresh = layout.slots.find(o => o.x === x && o.y === y);
             const next = structuredClone(l);
             Object.assign(next.slots[k], { id: fresh.id, turn: fresh.turn, mirror: fresh.mirror, level: fresh.level ?? 0 });

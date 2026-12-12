@@ -611,5 +611,11 @@ export function keepLayout(area, layout, roof, locked = []) {
     return out;
 }
 
+/** What the engine's generate takes to reroll slot `slot` of `layout`: its own seed (so the same plan, which the other slots,
+ *  all locked, fit), the fill from `fillSeed`. */
+export function rerollBody(layout, slot, fillSeed) {
+    return { ...layout.settings, seed: layout.seed, fill_seed: fillSeed, locked: layout.slots.filter(x => x !== slot).map(lockOf) };
+}
+
 /** Slot `s` as the engine's generate takes a locked one. */
 export const lockOf = s => ({ x: s.x, y: s.y, id: s.id, turn: s.turn ?? 0, mirror: !!s.mirror, level: s.level ?? 0 });
