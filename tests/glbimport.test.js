@@ -86,10 +86,14 @@ test('the features become edits in drawing order, each kind left out when untick
         steps.map(s => s.label),
         [
             'lake 1',
-            'river 1',
+            'river 1, dry bed',
             'pool 1 of river 1',
             'pool 2 of river 1',
             'waterfall 1 of river 1',
+            'river 2, water from 4.2 m down 2 steps',
+            'river 2, dry bed 1',
+            'river 2, dry bed 2',
+            'waterfall 2 of river 2',
             'road 1',
             'road 2',
             'tree patch 1',
@@ -101,7 +105,20 @@ test('the features become edits in drawing order, each kind left out when untick
     assert.deepEqual([by('pool 1 of river 1').cmd.level, by('pool 2 of river 1').cmd.level], [4.6, 4.9]);
     assert.equal(by('lake 1').cmd.shape, 'lake');
     assert.equal(by('lake 1').cmd.level, 5);
-    assert.equal(by('river 1').cmd.level, undefined, 'a river bed is dry: its pools hold the water');
+    assert.equal(by('river 1, dry bed').cmd.level, undefined, 'a river without step beds is a dry bed, its pools holding the water');
+    // A river with step beds: the steps meeting end to end one stream from the highest down, a section with its own level
+    // where the lower starts, then its dry stretches; its first fall, at that step, is left to the stream's own drop.
+    const run = by('river 2, water from 4.2 m down 2 steps').cmd;
+    assert.deepEqual([run.featureKind, run.level, run.depth, run.width], ['stream', 4.2, 0.6, 2.5]);
+    assert.deepEqual(run.anchors, [
+        { x: 16, y: 26 },
+        { x: 22, y: 20 },
+        { x: 28, y: 16, section: { level: 3.4 } },
+        { x: 34, y: 12 },
+    ]);
+    assert.equal(by('river 2, dry bed 2').cmd.level, undefined);
+    assert.equal(by('river 2, dry bed 2').cmd.depth, 0.5);
+    assert.equal(steps.filter(s => s.label.startsWith('waterfall') && s.label.endsWith('river 2')).length, 1);
     // (a road may run into the band past the edge: its first point, 3 m west of it, stays)
     assert.deepEqual(by('road 1').cmd.anchors[0], { x: -3, y: 40 });
     assert.equal(by('road 1').cmd.texture, 'gravelPebbles');
@@ -148,13 +165,13 @@ test('drawn with the editor’s commands, each feature is a curve or a waypoint 
     const kinds = a.curves.map(c => c.shape ?? c.featureKind);
     const drawn = Object.values(result.drawn).reduce((x, y) => x + y, 0);
     assert.equal(kinds.length + a.things.length, drawn, JSON.stringify(result.refused));
-    assert.ok(result.drawn.road >= 1 && result.drawn.lake === 1 && result.drawn.river === 1, JSON.stringify(result));
+    assert.ok(result.drawn.road >= 1 && result.drawn.lake === 1 && result.drawn.dry >= 1, JSON.stringify(result));
     assert.ok(result.refused.some(r => r.label === 'road 2'));
     const pin = a.things.find(t => t.kind === 'waypoint');
     assert.ok(pin?.fields.HasMapNote && pin.fields.MapNoteEnabled && /^WP_glb_house\d+$/.test(pin.tag));
     assert.ok(a.objects.length > 0, 'the tree patch planted trees');
     const text = g.reportText(result);
-    assert.match(text, /^Drew .*1 lake.*1 river bed/);
+    assert.match(text, /^Drew .*1 lake.*dry river beds?/);
     assert.match(text, /road 2: it is shorter than 2 m/);
     // Every drawn feature is its own undo step: undoing them all leaves the flat ground as it was.
     for (let k = 0; k < drawn; k++) assert.ok(edit(a, { type: 'undo' }).done);

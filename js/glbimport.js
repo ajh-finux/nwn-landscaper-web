@@ -27,6 +27,9 @@ const LAKE_DEPTH = 1.5;
 const POOL_DEPTH = 0.8;
 const BED_DEPTH = 1;
 const BED_FADE = 1;
+/** A dry stretch between a river's steps, and how near a fall may be to a step's own drop and still be left to it (m). */
+const DRY_DEPTH = 0.5;
+const FALL_NEAR = 3;
 const ROAD_FADE = 0.5;
 const ROAD_WIDTH = [2, 30];
 const STREAM_WIDTH = [1.25, 30];
@@ -171,9 +174,155 @@ function lipAcross(bed, at, width) {
     ];
 }
 
+/** The same point, to a centimetre. */
+const same = (p, q) => Math.abs(p.x - q.x) < 0.01 && Math.abs(p.y - q.y) < 0.01;
+
+/**
+ * A river's steps as runs: steps whose beds meet end to end (each bed from its high end down), from the highest down, each
+ * run one stepped stream. `{ steps, beds }`, the beds as points on the area.
+ */
+function runsOf(river, size) {
+    const list = (river.steps ?? [])
+        .filter(s => finite(s.level) && (s.bed?.length ?? 0) >= 2)
+        .map(s => ({ s, bed: onto(s.bed, size) }))
+        .filter(x => x.bed.length >= 2)
+        .sort((a, b) => b.s.level - a.s.level);
+    const runs = [];
+    for (const x of list) {
+        const run = runs.at(-1);
+        if (run && same(run.at(-1).bed.at(-1), x.bed[0])) run.push(x);
+        else runs.push([x]);
+    }
+    return runs;
+}
+
+/** Run `run`'s anchors: each step's bed simplified to its share of ANCHORS_MAX by length, the next step's level and depth as
+ *  a section on the anchor where it starts. */
+function runAnchors(run) {
+    const total = run.reduce((t, x) => t + length(x.bed), 0) || 1;
+    const room = ANCHORS_MAX - run.length + 1;
+    const anchors = [];
+    run.forEach((x, k) => {
+        const share = Math.max(2, Math.floor((room * length(x.bed)) / total));
+        const pts = simplify(x.bed, share).map(p => ({ ...p }));
+        if (k > 0) {
+            const at = anchors.at(-1);
+            at.section = {
+                level: round(x.s.level),
+                ...(finite(x.s.depth) && x.s.depth !== run[0].s.depth && { depth: round(clamp(x.s.depth, 0.25, 10)) }),
+            };
+            pts.shift();
+        }
+        anchors.push(...pts);
+    });
+    return anchors.slice(0, ANCHORS_MAX);
+}
+
+/**
+ * Pushes onto `steps` the edits that draw `river`, as the engine's features file asks (FEATURES, tested on a real model against
+ * these tools): each run of its steps one stepped stream holding water (`kind` river), then each stretch with no step a dry
+ * bed (`dry`), then a waterfall at each fall away from a step's own drop. A river whose steps have no beds (an older features
+ * file) is a dry bed with its steps as pools.
+ */
+function riverSteps(river, name, size, tex, steps) {
+    const skip = (kind, label, why) => steps.push({ kind, label, skip: why });
+    const width = clamp(finite(river.width) ? river.width : 3, ...STREAM_WIDTH);
+    const paint = fade => (tex.bed ? { texture: tex.bed, fade: Math.min(fade, width / 2) } : {});
+    const stream = (anchors, more) => ({ type: 'curve', featureKind: 'stream', anchors, width: round(width), ...more });
+    const runs = runsOf(river, size);
+    const drops = [];
+    if (runs.length) {
+        runs.forEach(run => {
+            const label = `${name}, water from ${round(run[0].s.level)} m${run.length > 1 ? ` down ${run.length} steps` : ''}`;
+            const anchors = runAnchors(run);
+            if (anchors.length < 2 || length(anchors) < SHORTEST) {
+                skip('river', label, 'it is shorter than 2 m');
+                return;
+            }
+            for (const p of anchors) if (p.section) drops.push(p);
+            drops.push(anchors[0], anchors.at(-1));
+            const depth = round(clamp(finite(run[0].s.depth) ? run[0].s.depth : POOL_DEPTH, 0.25, 10));
+            steps.push({
+                kind: 'river',
+                label,
+                n: run.length,
+                cmd: stream(anchors, { depth, level: round(run[0].s.level), ...paint(0.5) }),
+            });
+        });
+        (river.dry ?? []).forEach((d, k) => {
+            const label = `${name}, dry bed ${k + 1}`;
+            const anchors = simplify(onto(d, size));
+            if (anchors.length < 2 || length(anchors) < SHORTEST) {
+                skip('dry', label, 'it is shorter than 2 m');
+                return;
+            }
+            steps.push({ kind: 'dry', label, cmd: stream(anchors, { depth: DRY_DEPTH, ...paint(0.5) }) });
+        });
+    } else {
+        const bed = simplify(onto(river.bed, size));
+        if (bed.length < 2 || length(bed) < SHORTEST) {
+            skip('dry', name, 'its bed is shorter than 2 m');
+            return;
+        }
+        steps.push({ kind: 'dry', label: `${name}, dry bed`, cmd: stream(bed, { depth: BED_DEPTH, ...paint(BED_FADE) }) });
+        [...(river.steps ?? [])]
+            .filter(s => finite(s.level))
+            .sort((a, b) => a.level - b.level)
+            .forEach((pool, k) => {
+                const label = `pool ${k + 1} of ${name}`;
+                const anchors = outline(pool.outline, size);
+                if (anchors.length < 3) {
+                    skip('pool', label, 'its outline is under 3 points');
+                    return;
+                }
+                steps.push({
+                    kind: 'pool',
+                    label,
+                    cmd: {
+                        type: 'curve',
+                        featureKind: 'stream',
+                        shape: 'lake',
+                        anchors,
+                        depth: POOL_DEPTH,
+                        bank: 2,
+                        profile: 'bell',
+                        level: round(pool.level),
+                        ...(tex.bed && { texture: tex.bed, fade: 0.5 }),
+                    },
+                });
+            });
+    }
+    const line = runs.length ? runs.flatMap(r => r.flatMap(x => x.bed)) : onto(river.bed, size);
+    (river.falls ?? []).forEach((fall, k) => {
+        const at = pointOf(fall.at);
+        const label = `waterfall ${k + 1} of ${name}`;
+        if (!at) {
+            skip('waterfall', label, 'it has no place');
+            return;
+        }
+        // (a step's own drop of a metre or more falls by itself: draw_stream's sections)
+        if (drops.some(p => Math.hypot(p.x - at.x, p.y - at.y) < FALL_NEAR)) return;
+        const lip = onto(lipAcross(line.length >= 2 ? line : [at, { x: at.x + 1, y: at.y }], at, width + 2), size);
+        if (lip.length < 2) {
+            skip('waterfall', label, 'its lip is off the area');
+            return;
+        }
+        steps.push({
+            kind: 'waterfall',
+            label,
+            cmd: {
+                type: 'curve',
+                featureKind: 'waterfall',
+                anchors: lip,
+                ...(finite(fall.drop) && fall.drop > 0 && { height: round(fall.drop) }),
+            },
+        });
+    });
+}
+
 /**
  * The edits that draw `features` (a features file) on an area `size` ({ x, y } metres; `band` metres of scenery past its edge
- * that a road may run into), in order: lakes, then each river's dry bed, its pools lowest first and its falls, then roads
+ * that a road may run into), in order: lakes, then each river's stepped water and dry stretches and its falls, then roads
  * (over the streams, so they cross them), tree patches and buildings. `opts`: which kinds (`roads`, `water`, `trees`,
  * `buildings`, each on unless false), `textures` ({ road, bed, lake }: texture ids, or null for none where that may be), the
  * trees' `plants` ({ models, min, max } as the Draw tool's forest takes them, or null: tree patches are then left out), and
@@ -210,76 +359,7 @@ export function featureSteps(features, size, opts = {}) {
                 },
             });
         });
-        (f.rivers ?? []).forEach((river, n) => {
-            const name = `river ${n + 1}`;
-            const bed = simplify(onto(river.bed, size));
-            if (bed.length < 2 || length(bed) < SHORTEST) {
-                skip('river', name, 'its bed is shorter than 2 m');
-                return;
-            }
-            const width = clamp(finite(river.width) ? river.width : 3, ...STREAM_WIDTH);
-            steps.push({
-                kind: 'river',
-                label: name,
-                cmd: {
-                    type: 'curve',
-                    featureKind: 'stream',
-                    anchors: bed,
-                    width: round(width),
-                    depth: BED_DEPTH,
-                    ...(tex.bed && { texture: tex.bed, fade: Math.min(BED_FADE, width / 2) }),
-                },
-            });
-            [...(river.steps ?? [])]
-                .filter(s => finite(s.level))
-                .sort((a, b) => a.level - b.level)
-                .forEach((pool, k) => {
-                    const label = `pool ${k + 1} of ${name}`;
-                    const anchors = outline(pool.outline, size);
-                    if (anchors.length < 3) {
-                        skip('pool', label, 'its outline is under 3 points');
-                        return;
-                    }
-                    steps.push({
-                        kind: 'pool',
-                        label,
-                        cmd: {
-                            type: 'curve',
-                            featureKind: 'stream',
-                            shape: 'lake',
-                            anchors,
-                            depth: POOL_DEPTH,
-                            bank: 2,
-                            profile: 'bell',
-                            level: round(pool.level),
-                            ...(tex.bed && { texture: tex.bed, fade: 0.5 }),
-                        },
-                    });
-                });
-            (river.falls ?? []).forEach((fall, k) => {
-                const at = pointOf(fall.at);
-                const label = `waterfall ${k + 1} of ${name}`;
-                if (!at) {
-                    skip('waterfall', label, 'it has no place');
-                    return;
-                }
-                const lip = onto(lipAcross(bed, at, width + 2), size);
-                if (lip.length < 2) {
-                    skip('waterfall', label, 'its lip is off the area');
-                    return;
-                }
-                steps.push({
-                    kind: 'waterfall',
-                    label,
-                    cmd: {
-                        type: 'curve',
-                        featureKind: 'waterfall',
-                        anchors: lip,
-                        ...(finite(fall.drop) && fall.drop > 0 && { height: round(fall.drop) }),
-                    },
-                });
-            });
-        });
+        for (const [n, river] of (f.rivers ?? []).entries()) riverSteps(river, `river ${n + 1}`, size, tex, steps);
     }
     if (on('roads'))
         (f.roads ?? []).forEach((road, n) => {
@@ -377,7 +457,8 @@ export function featureSteps(features, size, opts = {}) {
 /** What the kinds are called, one and several. */
 const NOUNS = {
     lake: ['lake', 'lakes'],
-    river: ['river bed', 'river beds'],
+    river: ['river stretch with water', 'river stretches with water'],
+    dry: ['dry river bed', 'dry river beds'],
     pool: ['pool', 'pools'],
     waterfall: ['waterfall', 'waterfalls'],
     road: ['road', 'roads'],
