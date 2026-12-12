@@ -51,6 +51,7 @@
             <div class="menu-list" hidden>
                 <p class="menu-note" data-stay>Every change saves itself a moment after you make it (Ctrl+S or ⌘S saves at once).</p>
                 <button type="button" class="menu-item" id="btnNew" title="New area (N)"><span class="icon" data-icon="newArea"></span><span>New area</span><kbd>N</kbd></button>
+                <button type="button" class="menu-item" id="btnNewModel" hidden title="An area from a diorama of land as a GLB file (an AI model maker’s): its ground, paint, roads, water and woods"><span>New area from a 3D model…</span></button>
                 <button type="button" class="menu-item" id="btnOpen" title="Open another area (O)"><span class="icon" data-icon="open"></span><span>Open…</span><kbd>O</kbd></button>
                 <button type="button" class="menu-item" id="btnShowcase" title="A copy of one of the showcase's finished areas, to look round and change"><span>Open a showcase…</span></button>
                 <button type="button" class="menu-item" id="btnNewCanvas" title="A landscape larger than one area, to cut into areas later"><span>New canvas…</span></button>
@@ -783,6 +784,45 @@
             <div class="dialog-buttons">
                 <button type="submit" value="cancel" formnovalidate>Cancel</button>
                 <button type="submit" value="ok" class="primary" id="newCreate">Create</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="modelDialog" aria-labelledby="modelTitle">
+        <form method="dialog">
+            <h2 id="modelTitle">New area from a 3D model</h2>
+            <p class="note">A diorama of land as a GLB file: the engine makes its ground and paint, and the editor draws the roads, water, woods and buildings it finds as its own roads, lakes, streams, forests and map pins, each one undo step.</p>
+            <label>Model <small>a .glb file</small> <input type="file" id="modelFile" accept=".glb,model/gltf-binary"></label>
+            <div class="size-free">
+                <label>Tiles across <input id="modelTiles" type="number" min="3" max="32" step="1" value="16"></label>
+                <label>Heights × <input id="modelExaggerate" type="number" min="0.25" max="4" step="0.25" value="1"></label>
+                <label>Smoothing <select id="modelSmooth"><option value="off">Off</option><option value="light" selected>Light</option><option value="medium">Medium</option></select></label>
+                <button type="button" id="modelRead">Read the model</button>
+            </div>
+            <div id="modelStep2" hidden>
+                <div class="model-preview">
+                    <figure><img id="modelTop" alt="The model from above" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><figcaption>From above</figcaption></figure>
+                    <figure><img id="modelHeight" alt="The model's heights, light high" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><figcaption>Heights</figcaption></figure>
+                </div>
+                <p class="note" id="modelSize"></p>
+                <h3>Colour groups <small>each a texture, and what it is</small></h3>
+                <div id="modelGroups" class="model-groups"></div>
+                <h3>Draw</h3>
+                <div class="model-draw">
+                    <label><input type="checkbox" id="modelDraw_roads" checked> Roads</label>
+                    <label><input type="checkbox" id="modelDraw_water" checked> Lakes and rivers</label>
+                    <label><input type="checkbox" id="modelDraw_trees" checked> Tree patches</label>
+                    <label><input type="checkbox" id="modelDraw_buildings" checked> Building pins</label>
+                </div>
+                <p class="note" id="modelTreesNote"></p>
+                <div id="modelTrees" class="swatches model-trees"></div>
+                <label>Name <small>1–9 letters, digits or _ (prefixes every resref)</small>
+                    <input type="text" id="modelName" required pattern="[a-z0-9_]{1,9}" maxlength="9" placeholder="a new name"></label>
+            </div>
+            <p class="note" id="modelStatus" role="status"></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" formnovalidate id="modelCancel">Cancel</button>
+                <button type="button" class="primary" id="modelGo" disabled>Create</button>
             </div>
         </form>
     </dialog>

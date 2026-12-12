@@ -711,3 +711,76 @@ dialog div:where(.dialog-buttons) button.primary {
     padding-left: 1.2em;
     font-size: 0.9em;
 }
+
+/* New area from a 3D model (glbdialog.js): the model's pictures side by side, a row a colour group. */
+#modelDialog {
+    width: 620px;
+}
+#modelDialog .size-free {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px;
+}
+#modelDialog .size-free label {
+    margin: 6px 0 0;
+}
+.model-preview {
+    display: flex;
+    gap: 10px;
+    margin-top: 12px;
+}
+.model-preview figure {
+    flex: 1;
+    margin: 0;
+}
+.model-preview img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    background: var(--bg);
+    border-radius: 8px;
+}
+.model-preview figcaption {
+    color: var(--muted);
+    font-size: 0.85em;
+    text-align: center;
+}
+.model-groups {
+    display: grid;
+    gap: 6px;
+    max-height: 260px;
+    overflow-y: auto;
+}
+.model-group {
+    display: grid;
+    grid-template-columns: 26px 70px 110px 26px 1fr;
+    align-items: center;
+    gap: 8px;
+}
+.model-colour,
+.model-swatch {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid #000;
+}
+.model-share {
+    color: var(--muted);
+    font-size: 0.9em;
+}
+.model-group select {
+    min-width: 0;
+}
+.model-draw {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+}
+.model-draw label {
+    margin: 4px 0;
+}
+.model-trees {
+    max-height: 120px;
+    overflow-y: auto;
+}

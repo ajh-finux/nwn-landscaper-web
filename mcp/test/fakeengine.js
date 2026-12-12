@@ -25,6 +25,10 @@ export async function fakeEngine(area) {
         looks: [],
         lookCache: new Map(),
         noGame: false,
+        uploads: [],
+        pictures: [],
+        confirmed: null,
+        features: null,
     };
     const presence = () => ({ participants: [...e.people.values()].map(p => ({ pid: p.pid, by: p.by, kind: p.kind, base: 0 })), floor: 0 });
     const event = (res, name, data, id) => res.write(`${id ? `id: ${id}\n` : ''}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -96,6 +100,37 @@ export async function fakeEngine(area) {
                     },
                 ],
             });
+        // (an area from a 3D model: the engine's import contract, answered from tests/fixtures/glb-features.json)
+        if (p('POST /api/import/glb')) {
+            e.uploads.push({ query: u.search, bytes: body.length });
+            const pic = `data:image/png;base64,${encodePng(2, 2, new Uint8Array(12)).toString('base64')}`;
+            return send(200, {
+                job: 'j1',
+                preview: { top_png: pic, height_png: pic, relief_m: 23.4, footprint_m: [80, 80] },
+                groups: [
+                    { id: 0, srgb: [80, 140, 60], share: 0.6, steep: false, role: 'grass', suggested: 'grassMedium' },
+                    { id: 1, srgb: [150, 120, 90], share: 0.1, steep: false, role: 'road', suggested: 'dirt' },
+                    { id: 2, srgb: [60, 90, 140], share: 0.05, steep: false, role: 'water', suggested: 'dirt' },
+                ],
+            });
+        }
+        if (p('POST /api/import/glb/confirm')) {
+            if (u.searchParams.get('job') !== 'j1') return send(404, { error: 'no such import: read the model again' });
+            e.confirmed = JSON.parse(body);
+            const pic = `data:image/png;base64,${encodePng(2, 2, new Uint8Array(12)).toString('base64')}`;
+            return send(200, {
+                area: e.name,
+                features: e.features,
+                references: [
+                    { name: 'Model from above', png: pic, look: false },
+                    { name: 'Model from the south', png: pic, look: true },
+                ],
+            });
+        }
+        if (p('PUT /api/underlay')) {
+            e.pictures.push(u.searchParams.get('picture'));
+            return send(200, {});
+        }
         if (p('GET /api/links'))
             return send(200, { links: [{ tag: 'bay_from_town', area: 'bay', kind: 'waypoint', module: 'm', created: null }] });
         if (p('GET /api/placeables'))

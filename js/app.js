@@ -59,6 +59,8 @@ import { initScripts } from './scripts.js';
 import { initReport, showError } from './report.js';
 import { initNewArea } from './newarea.js';
 import { initShowcase } from './showcase.js';
+import { initModelImport } from './glbdialog.js';
+import { modelImportShown } from './glbimport.js';
 import { unlistedOf, unlistedRows } from './unlisted.js';
 import { initHeightmap } from './heightmap.js';
 import { initLegacyPurge } from './legacy-purge-ui.js';
@@ -948,6 +950,8 @@ function showButtons() {
     for (const id of ['btnExport', 'btnCheck', 'btnImport', 'btnDelete', 'btnShowcase', 'btnOpenAreaFile', 'btnSaveFile'])
         if ($(id)) $(id).disabled = away;
     if (guest.owner) for (const id of ['btnNew', 'btnNewCanvas', 'btnOpenCanvas', 'btnCanvasFromArea']) $(id).disabled = true;
+    // (a new area from a model: only for those who may make areas here, on an engine that has the route)
+    $('btnNewModel').hidden = !modelImportShown(me, { engineUp: engine.up, readOnly, guest: !!guest.owner, web: web.on });
     showInviteButton();
     $('btnActivity').hidden = !(me.team && me.admin);
     $('sepFile').hidden = $('btnActivity').hidden;
@@ -1124,6 +1128,7 @@ $('btnRedo').onclick = () => {
 // The New area dialog (newarea.js).
 initNewArea({ setArea, thingsTool, library });
 initShowcase({ setArea });
+initModelImport({ setArea, library, readOnly: locked, refreshAll, view });
 
 // The engine in this browser (webdemo.js): Download area, Open area from a file, Help's source link.
 initWebDemo({ area: () => area, setArea });
