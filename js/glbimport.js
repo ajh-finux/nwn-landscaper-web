@@ -9,7 +9,7 @@
 
 /** The dialog's choices and their defaults (the design's decisions 4 and the smoothing it lists). */
 export const TILES_DEFAULT = 16;
-export const TILES_MIN = 4;
+export const TILES_MIN = 3;
 export const TILES_MAX = 32;
 export const EXAGGERATE_DEFAULT = 1;
 export const SMOOTHING = ['off', 'light', 'medium'];

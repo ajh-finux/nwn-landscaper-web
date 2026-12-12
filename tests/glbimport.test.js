@@ -27,7 +27,7 @@ test('the upload and confirm requests say what the dialog chose, within the rout
         g.uploadPath({ tiles: '99', exaggerate: '1.5', smooth: 'medium' }),
         '/api/import/glb?tiles=32&exaggerate=1.5&smooth=medium',
     );
-    assert.equal(g.uploadPath({ tiles: 2, smooth: 'lots' }), '/api/import/glb?tiles=4&exaggerate=1&smooth=light');
+    assert.equal(g.uploadPath({ tiles: 2, smooth: 'lots' }), '/api/import/glb?tiles=3&exaggerate=1&smooth=light');
     assert.equal(g.confirmPath('a b', true), '/api/import/glb/confirm?job=a%20b&replace=1');
     assert.deepEqual(
         g.confirmBody(
