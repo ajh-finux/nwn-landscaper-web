@@ -200,6 +200,19 @@ test('fill_shape paints the inside of its outline for everyone', async () => {
     assert.notEqual(human.share.area.textureAt(14, 5), 'sand');
 });
 
+test('edit_by_rule replace repaints one texture with another for everyone, and nothing else', async () => {
+    // (the sand fill_shape laid at 2..10, 2..8)
+    assert.equal(ctx.p.area.textureAt(6, 5), 'sand');
+    const other = ctx.p.area.textureAt(20, 20);
+    const r = await call('edit_by_rule', { action: 'replace', from: 'sand', texture: 'grassMedium', fade: 0 });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.equal(human.share.area.textureAt(6, 5), 'grassMedium');
+    assert.equal(human.share.area.textureAt(20, 20), other);
+    assert.match((await call('edit_by_rule', { action: 'replace', texture: 'sand' })).error, /from and texture/);
+});
+
 test('draw_road paints a road for everyone, and remove_road gives the ground back', async () => {
     const before = ctx.p.area.textureAt(20, 12);
     const r = await call('draw_road', {
