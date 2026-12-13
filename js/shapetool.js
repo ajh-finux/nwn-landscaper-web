@@ -24,6 +24,12 @@ let on = false;
 /** The outline being drawn: its area, its corners, and the rectangle a Shift-drag is laying ({ from, to }), or null. */
 let shape = null;
 
+/** Who takes a closed outline instead of it being filled (Replace…): (points) => whether it took it. */
+let taker = null;
+export const setShapeTaker = fn => {
+    taker = fn;
+};
+
 /** Whether Paint is in Fill a shape. */
 export const shapeOn = () => on;
 /** Whether an outline is being drawn. */
@@ -157,6 +163,10 @@ export function shapeKey(e) {
 /** Paints the inside of outline `points` with what the brush paints, as one edit. The outline stays when it can't be painted
  *  (the mix empty, the palette full), so it can be filled once that is fixed. */
 function fill(points) {
+    if (taker?.(points)) {
+        shape = null;
+        return;
+    }
     const a = ctx.area(),
         src = source();
     if (src.error) {

@@ -757,7 +757,8 @@ const HANDLERS = {
             return { rect: { i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 }, wet: reflood(area, true) };
         },
     },
-    /** `{ action, where?, noise?, region?, ... }`: an edit by rule (rules.js): `paint` (`texture`, `strength?`), `raise` or `lower`
+    /** `{ action, where?, noise?, region?, shape?, ... }`: an edit by rule (rules.js): `paint` (`texture`, `strength?`), `replace`
+     *  (`from`, `texture` or `mix`, `fade?`; the band past the edge too when it has no conditions), `raise` or `lower`
      *  (`amount` metres) or `scatter` (`models` as Scatter's, `density`, `min?`, `max?`, `seed`, `solid?`, `steep?`) wherever the
      *  ground meets the conditions `where`, by how far it meets them, broken up by `noise`; within `region` (metres) if given. */
     rule: {
@@ -771,7 +772,13 @@ const HANDLERS = {
                     z: (a, o, b) => Math.min(...pointsOnBase(o, b).map(([u, v]) => a.groundAt(u, v))),
                 },
             });
-            return { rect: r.rect ?? null, added: r.added ?? [], skipped: r.skipped, wet: r.heights ? reflood(area) : null };
+            return {
+                rect: r.rect ?? null,
+                band: !!r.band,
+                added: r.added ?? [],
+                skipped: r.skipped,
+                wet: r.heights ? reflood(area) : null,
+            };
         },
     },
     /** `{ pair }`: every tile's two lights. */

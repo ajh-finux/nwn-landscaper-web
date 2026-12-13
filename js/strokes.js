@@ -20,6 +20,7 @@ import { saveSoon, unsaved } from './save.js';
 import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
 import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
+import { initReplaceTool, replaceDown, replacing } from './replacetool.js';
 import { initDrawTool, drawDown, drawMove, drawUp, roadWidth } from './drawtool.js';
 import { turnedId } from './turn.js';
 
@@ -271,6 +272,7 @@ export function initStrokes(c) {
 
     canvas = ctx.view.renderer.domElement;
     initShapeTool(ctx, paintSource);
+    initReplaceTool(ctx, paintSource);
     initDrawTool(ctx, paintSource);
 
     // The Chasm tool's "Along the whole edge": a chasm the brush size wide round the area.
@@ -325,7 +327,7 @@ export function initStrokes(c) {
             ctx.tool() !== 'things' &&
             ctx.tool() !== 'place' &&
             !ctx.readOnly() &&
-            !(ctx.tool() === 'paint' && (ctx.picking() || e.altKey))
+            !(ctx.tool() === 'paint' && (ctx.picking() || replacing() || e.altKey))
         ) {
             const hit = ctx.view.pickThing(e.clientX, e.clientY, true);
             if (hit != null) {
@@ -445,6 +447,11 @@ export function initStrokes(c) {
                 live: editLive(ctx.area(), { type: 'stroke', tool: 'chasm', radius, fill: e.shiftKey, points: [] }),
             };
             capture(e.pointerId);
+            return;
+        }
+        // Replace…: the click picks the texture to replace (or, in Fill a shape, lays the outline's corners first).
+        if (ctx.tool() === 'paint' && replacing() && replaceDown(e, p)) {
+            e.preventDefault();
             return;
         }
         // The eyedropper (its button, the I key, or Alt-click): one click picks the texture, no paint goes down. With Shift it goes
