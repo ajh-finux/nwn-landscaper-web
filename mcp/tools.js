@@ -2362,10 +2362,13 @@ export const TOOLS = {
                     );
                 const list = [];
                 for (const m of wanted) {
-                    const [row, size] = [await ctx.lib.placeable(m), rockSize(await ctx.lib.model(m))];
-                    if (row && size) list.push({ model: m, appearance: row.row, ...size });
+                    const flat = await ctx.lib.model(m);
+                    const [row, size] = [await ctx.lib.placeable(m), rockSize(flat)];
+                    if (row && size) list.push({ model: m, appearance: row.row, texture: flat.groups?.[0]?.[0], ...size });
                 }
-                if (list.length) rocks = { models: args.rocks ? list : fitRocks(list) };
+                const kept = args.rocks ? list : fitRocks(list);
+                for (const r of kept) r.colour = r.texture ? await ctx.lib.textureColour(r.texture) : null;
+                if (kept.length) rocks = { models: kept };
             }
             const steps = featureSteps(
                 r.features,

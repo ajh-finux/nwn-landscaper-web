@@ -345,6 +345,20 @@ test('boulders are placed as the rocks of the pick nearest their shape in one un
     assert.equal(a.objects.length, 0);
 });
 
+test('a boulder is placed as a rock of its colour: a grey one never as a red desert rock of its shape', () => {
+    const a = flat();
+    const f = { boulders: [0, 1, 2, 3, 4, 5].map(i => ({ at: [10 + 8 * i, 20], size: 3, height: 1, colour: [130, 127, 120] })) };
+    const rocks = {
+        models: [
+            { model: 'red', appearance: 1, width: 2, height: 0.66, colour: [150, 100, 75] },
+            { model: 'grey', appearance: 2, width: 2, height: 0.8, colour: [100, 98, 95] },
+        ],
+    };
+    const step = g.featureSteps(f, sizeOf(a), { rocks, seed: 5 }).find(s => s.kind === 'boulders');
+    assert.deepEqual([...new Set(step.cmd.values.map(v => v.model))], ['grey']);
+    assert.ok(g.stoneApart([130, 127, 120], [100, 98, 95]) < g.stoneApart([130, 127, 120], [150, 100, 75]));
+});
+
 test('the rocks looked at for boulders are the loose ones the searches find, each once', () => {
     const list = [
         { model: 'pwc_scrt_001', name: 'Secret door boulder, green' },

@@ -59,6 +59,16 @@ export class Library {
         return id => this.colours.get(id) ?? guess(id);
     }
 
+    /** The mean colour (sRGB) of game texture `name` (a model's), or null when the engine can't give it. */
+    async textureColour(name) {
+        try {
+            const res = await this.engine.raw(`/api/texture/${encodeURIComponent(name)}`);
+            return res.ok ? mean(decodePng(new Uint8Array(await res.arrayBuffer()))).map(Math.round) : null;
+        } catch {
+            return null;
+        }
+    }
+
     /** placeables.2da's rows with a model: [{ row, label, name, model, source }]. */
     async placeableList() {
         if (!this.placeables) {

@@ -46,10 +46,22 @@ export function rockSize(flat) {
  *  first; all of them when none is. A tall standing stone scaled to a boulder's width stood as a slab over a person. */
 const ROCK_SHAPE = [0.2, 0.9];
 const ROCK_LEAST = 0.8;
-const ROCKS_KEPT = 8;
+const ROCKS_KEPT = 12;
 export function fitRocks(rocks) {
     const fit = rocks.filter(r => r.width >= ROCK_LEAST && r.height / r.width >= ROCK_SHAPE[0] && r.height / r.width <= ROCK_SHAPE[1]);
     return (fit.length ? fit : rocks).toSorted((a, b) => b.width - a.width).slice(0, ROCKS_KEPT);
+}
+
+/** How unlike a rock and a boulder may be in shape (height over width) and in colour (stoneApart) for one step of either. */
+const ROCK_SHAPE_STEP = 0.15;
+const ROCK_COLOUR_STEP = 25;
+
+/** How unlike colours `a` and `b` (sRGB, 0 to 255) are as stone: their tint counts fully, their lightness half, as a model's
+ *  colours have its light baked in and a texture's don't. */
+export function stoneApart(a, b) {
+    const la = (a[0] + a[1] + a[2]) / 3,
+        lb = (b[0] + b[1] + b[2]) / 3;
+    return Math.hypot(a[0] - la - (b[0] - lb), a[1] - la - (b[1] - lb), a[2] - la - (b[2] - lb), 0.5 * (la - lb));
 }
 
 /** How far a boulder is sunk into the ground, as a share of its height: set on the ground it sat on, it looked dropped there. */
@@ -544,18 +556,22 @@ export function featureSteps(features, size, opts = {}) {
                 at: pointOf(b.at),
                 size: finite(b.size) ? b.size : 0,
                 shape: finite(b.height) && b.size > 0 ? b.height / b.size : BOULDER_SHAPE,
+                colour: Array.isArray(b.colour) && b.colour.length === 3 && b.colour.every(finite) ? b.colour : null,
             }))
             .filter(b => b.at && b.size > 0);
         const label = counted(list.length, 'boulder');
         if (!rocks.length) skip('boulders', label, 'no rocks were picked to place');
         else if (list.length) {
-            // (each one of the two rocks of the pick nearest its shape, scaled to its width, turned at random)
+            // (each one of the rocks of the pick within a step of the nearest in shape and colour, scaled to its width, turned at random)
             let seed = ((opts.seed ?? 1) * 7919 + 17) % 2 ** 31;
             const rand = () => {
                 seed = (seed * 1103515245 + 12345) % 2 ** 31;
                 return seed / 2 ** 31;
             };
             const shapeOf = r => (r.height ?? r.width * BOULDER_SHAPE) / (r.width || 2);
+            const apart = (r, b) =>
+                ((shapeOf(r) - b.shape) / ROCK_SHAPE_STEP) ** 2 +
+                (r.colour && b.colour ? (stoneApart(r.colour, b.colour) / ROCK_COLOUR_STEP) ** 2 : 0);
             steps.push({
                 kind: 'boulders',
                 label,
@@ -563,7 +579,9 @@ export function featureSteps(features, size, opts = {}) {
                     type: 'add',
                     list: 'objects',
                     values: list.map(b => {
-                        const near = rocks.toSorted((p, q) => Math.abs(shapeOf(p) - b.shape) - Math.abs(shapeOf(q) - b.shape)).slice(0, 2);
+                        const sorted = rocks.toSorted((p, q) => apart(p, b) - apart(q, b));
+                        const best = apart(sorted[0], b);
+                        const near = sorted.filter(r => apart(r, b) <= best + 1).slice(0, 3);
                         const r = near[Math.floor(rand() * near.length) % near.length];
                         const p = onto([b.at], size)[0];
                         const scale = round(clamp(b.size / (r.width || 2), ...ROCK_SCALE));
