@@ -799,6 +799,12 @@
                 <label>Smoothing <select id="modelSmooth"><option value="off">Off</option><option value="light" selected>Light</option><option value="medium">Medium</option></select></label>
                 <button type="button" id="modelRead">Read the model</button>
             </div>
+            <h3>Trees <small>what the tree patches plant</small></h3>
+            <p class="note" id="modelTreesNote"></p>
+            <div id="modelTreesPicked" class="model-picked"></div>
+            <input id="modelTreeSearch" type="search" placeholder="Search placeables… (trees when empty)" autocomplete="off">
+            <p class="note count" id="modelTreeCount"></p>
+            <div id="modelTrees" class="swatches model-trees"></div>
             <div id="modelStep2" hidden>
                 <div class="model-preview">
                     <figure><img id="modelTop" alt="The model from above" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><figcaption>From above</figcaption></figure>
@@ -815,8 +821,6 @@
                     <label><input type="checkbox" id="modelDraw_buildings" checked> Building pins</label>
                     <label><input type="checkbox" id="modelDraw_boulders" checked> Boulders</label>
                 </div>
-                <p class="note" id="modelTreesNote"></p>
-                <div id="modelTrees" class="swatches model-trees"></div>
                 <label>Name <small>1–9 letters, digits or _ (prefixes every resref)</small>
                     <input type="text" id="modelName" required pattern="[a-z0-9_]{1,9}" maxlength="9" placeholder="a new name"></label>
             </div>

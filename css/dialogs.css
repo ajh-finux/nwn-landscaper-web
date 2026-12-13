@@ -780,7 +780,28 @@ dialog div:where(.dialog-buttons) button.primary {
 .model-draw label {
     margin: 4px 0;
 }
-.model-trees {
-    max-height: 120px;
+.swatches.model-trees {
+    grid-template-columns: repeat(auto-fill, 76px);
+    max-height: 250px;
     overflow-y: auto;
+}
+/* The trees picked, each with its picture: click one to take it out. */
+.model-picked {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 4px 0 8px;
+}
+.model-picked button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px 2px 2px;
+    border-radius: 8px;
+    font-size: 12px;
+}
+.model-picked img {
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
 }
