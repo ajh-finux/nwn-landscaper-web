@@ -4,11 +4,11 @@
 // Moving, turning and sizing the selected placeable, the way Blender does it. The Place tool has one for its objects; the Things
 // tool another for its doors and placeables, which have no size in the game (`sizes: false`: no S, no corner box).
 //
-// Keyboard (selected object, Place tool): G grab, R rotate, S scale, then move the mouse with no
+// Keyboard (selected object, Place tool): G grab, R rotate, S scale, H height, then move the mouse with no
 // button held; click or Enter confirms, Esc or right click cancels. X or Y locks a move to that
 // axis (again: free). Type a number for an exact value (G X 2, R 45, S 1.5). Shift is fine
-// control, Ctrl snaps. Mouse: the same three, from handles drawn on the object (two arrows, a
-// square, a ring and a corner box): press on one and drag.
+// control, Ctrl snaps. Mouse: the same, from handles drawn on the object (two arrows, a
+// square, a ring, a corner box and an upward arrow): press on one and drag.
 //
 // Everything goes through one `begin(mode, axis)`; the handles call it with the button held.
 
@@ -18,10 +18,11 @@ import { editLive } from './edits.js';
 const SNAP_MOVE = 0.5; // m
 const SNAP_TURN = Math.PI / 36; // 5 degrees
 const SNAP_SCALE = 0.1;
+const SNAP_LIFT = 0.1; // m
 const FINE = 0.2; // Shift: a fifth of the movement
 const SCALE_RANGE = [0.1, 5];
 
-const LABEL = { move: 'Move', rotate: 'Turn', scale: 'Size' };
+const LABEL = { move: 'Move', rotate: 'Turn', scale: 'Size', lift: 'Height' };
 
 /** Moving, turning and sizing the selected object, from the keys and from its handles: see the top of this file. */
 export class Transformer {
@@ -39,6 +40,7 @@ export class Transformer {
      * @param {(o, copy) => void} [d.moved]  draws the object where it now is (`copy`: the transform's): the view's moveObject unless given
      * @param {boolean} [d.sizes]  false: it moves and turns, but has no size (no S, no corner box)
      * @param {(o, x: number, y: number) => number[]} [d.keep]  where it may stand when moved to (x, y): inside the area unless given
+     * @param {(o, lift: number) => void} [d.lift]  gives `o` a height above the ground (m): no H and no upward arrow without it
      */
     constructor(d) {
         this.selected = () => d.view.selected;
@@ -113,6 +115,23 @@ export class Transformer {
             null,
         );
         ringHit.rotation.x = -Math.PI / 2;
+        if (this.lift) {
+            // Upward (three +Y, the cylinder's own axis), beside the ring's middle so it doesn't hide the object.
+            const up = new THREE.Group();
+            const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.8, 8), mat(0xc070ff));
+            shaft.position.y = 0.5;
+            const tip = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.25, 12), mat(0xc070ff));
+            tip.position.y = 1.02;
+            const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.2, 6), new THREE.MeshBasicMaterial({ visible: false }));
+            hit.position.y = 0.65;
+            for (const m of [shaft, tip, hit]) {
+                m.renderOrder = 999;
+                m.userData.handle = { kind: 'lift', axis: null };
+                up.add(m);
+            }
+            up.position.set(-0.3, 0, 0.3);
+            g.add(up);
+        }
         if (this.sizes) {
             const box = add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), mat(0xe8e8e8)), 'scale', null);
             box.position.set(0.95, 0, -0.95); // outside the ring, which would take the clicks
@@ -145,7 +164,7 @@ export class Transformer {
     /** Starts a transform of the selected object. `held`: from a handle, so releasing confirms. */
     begin(mode, axis = null, held = false, at = null) {
         const o = this.selected();
-        if (!o || this.mode || (mode === 'scale' && !this.sizes)) return false;
+        if (!o || this.mode || (mode === 'scale' && !this.sizes) || (mode === 'lift' && !this.lift)) return false;
         this.mode = mode;
         this.axis = axis;
         this.typed = '';
@@ -153,7 +172,9 @@ export class Transformer {
         // The transform works on a copy, and its edit gives the object the copy's numbers as they change.
         this.target = o;
         this.o = { ...o };
-        this.orig = { x: o.x, y: o.y, bearing: o.bearing, scale: o.scale };
+        this.orig = { x: o.x, y: o.y, bearing: o.bearing, scale: o.scale, z: o.z, lift: o.lift };
+        // (a height follows the pointer up and down the screen, not over the ground)
+        this.startY = this.last?.clientY ?? null;
         // One undo step for the whole transform, kept when it is confirmed: a cancelled one leaves the undo and redo
         // history as it was.
         this.live = editLive(this.area(), this.command(this.o), { defer: true });
@@ -176,6 +197,11 @@ export class Transformer {
         this.last = { clientX: e.clientX, clientY: e.clientY };
         this.mods = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
         if (!this.mode) return;
+        if (this.mode === 'lift') {
+            if (this.startY === null) this.startY = e.clientY;
+            else if (this.typed === '') this.followHeight(e.clientY);
+            return;
+        }
         if (!this.start) {
             this.start = this.ground(e);
             if (this.start) this.rebase();
@@ -208,6 +234,25 @@ export class Transformer {
             o.scale = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], s));
         }
         this.refresh();
+    }
+
+    /** The pointer at screen height `y`: a pixel is as many metres as it covers at the object, so the object keeps under it. */
+    followHeight(y) {
+        const view = this.view,
+            px = view.renderer?.domElement.clientHeight || 1000,
+            d = view.camera.position.distanceTo(new THREE.Vector3(this.o.x, this.o.z, (view.area?.sizeY ?? 0) - this.o.y)),
+            per = (2 * d * Math.tan(((view.camera.fov ?? 50) * Math.PI) / 360)) / px;
+        let v = (this.orig.lift ?? 0) + (this.startY - y) * per * (this.mods.shift ? FINE : 1);
+        if (this.mods.ctrl) v = Math.round(v / SNAP_LIFT) * SNAP_LIFT;
+        this.setHeight(v);
+        this.refresh();
+    }
+
+    /** Height `v` above the ground (m), from the object's height when the transform began. */
+    setHeight(v) {
+        Object.assign(this.o, { z: this.orig.z, lift: this.orig.lift });
+        if (this.o.lift === undefined) delete this.o.lift;
+        this.lift(this.o, v);
     }
 
     rebase() {
@@ -274,6 +319,8 @@ export class Transformer {
                 else this.setPosition(this.orig.x + v, this.orig.y);
             } else if (this.mode === 'rotate') {
                 o.bearing = this.orig.bearing + (v * Math.PI) / 180;
+            } else if (this.mode === 'lift') {
+                this.setHeight(v);
             } else {
                 o.scale = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], v));
             }
@@ -281,6 +328,7 @@ export class Transformer {
             // Back to where the mouse says.
             if (this.typed === '') {
                 Object.assign(o, { x: this.orig.x, y: this.orig.y, bearing: this.orig.bearing, scale: this.orig.scale });
+                if (this.mode === 'lift') this.setHeight(this.orig.lift ?? 0);
                 if (this.last) this.move({ ...this.last, shiftKey: this.mods.shift, ctrlKey: this.mods.ctrl });
             }
         }
@@ -294,6 +342,7 @@ export class Transformer {
         if (this.mode === 'move')
             now = `${(o.x - this.orig.x).toFixed(2)} m east, ${(o.y - this.orig.y).toFixed(2)} m north${this.axis ? `, locked to ${this.axis.toUpperCase()}` : ''}`;
         else if (this.mode === 'rotate') now = `${(((((o.bearing - this.orig.bearing) * 180) / Math.PI + 540) % 360) - 180).toFixed(1)}°`;
+        else if (this.mode === 'lift') now = `${(o.lift ?? 0).toFixed(2)} m above the ground`;
         else now = `${o.scale.toFixed(2)}×`;
         const hints = this.mode === 'move' ? 'X/Y lock an axis · ' : '';
         return `${LABEL[this.mode]}: ${now}${typed} — ${hints}type a number · Shift fine · Ctrl snap · click or Enter to keep · Esc to cancel`;

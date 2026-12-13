@@ -123,10 +123,21 @@ const showScale = () => {
 
 /** Where object `o` sits: on the ground under it; an imported thing (a
  *  tree, a rock) on the ground at its middle, as the import stood it; an
- *  imported tile's cliffs and blocked ground (heights built in) where it is. */
+ *  imported tile's cliffs and blocked ground (heights built in) where it is.
+ *  Raised or sunk by its own height above the ground, `o.lift` (m). */
 function settle(o, flat) {
     if (flat.fixed) return o.z;
-    return o.model.startsWith('@import:') ? ctx.area().groundAt(o.x, o.y) : groundUnder(o, flat);
+    const ground = o.model.startsWith('@import:') ? ctx.area().groundAt(o.x, o.y) : groundUnder(o, flat);
+    return o.lift ? Math.round((ground + o.lift) * 1000) / 1000 : ground;
+}
+
+/** Gives object `o` height `lift` above the ground (m, to the millimetre), left out at 0 so a save without one is as before. An
+ *  imported tile, which keeps its own height (settle), moves by the change. */
+export function setLift(o, lift) {
+    const v = Math.round((Number.isFinite(lift) ? lift : 0) * 1000) / 1000;
+    o.z += v - (o.lift ?? 0);
+    if (v) o.lift = v;
+    else delete o.lift;
 }
 
 /** The height object `o` (a copy where it is to go) stands at there, as Place settles one: for the Select tool's moves. */
@@ -187,7 +198,7 @@ export function selectObject(o) {
         $('placeSolid').checked = o.solid !== false;
         showWalkTop(!!o.walkTop, o.walkSurface, o.baked !== false);
         say(
-            `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn · ${keymap.label('selected.scale')} size (or the handles) · ${keymap.label('selected.left')}/${keymap.label('selected.right')} turn 15° · ${keymap.label('selected.delete')} removes · Esc deselects`,
+            `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn · ${keymap.label('selected.scale')} size · ${keymap.label('selected.lift')} height (or the handles) · ${keymap.label('selected.left')}/${keymap.label('selected.right')} turn 15° · ${keymap.label('selected.delete')} removes · Esc deselects`,
         );
     } else {
         say('');
@@ -282,8 +293,13 @@ export function placeDrag(e, s) {
     ctx.view.moveObject(s.object);
 }
 
-/** The edit that gives placed object `o`'s record (of the same id) `o`'s `fields`. */
-export const placing = (o, fields) => ({ type: 'set', changes: fields.map(f => ({ path: ['objects', { id: o.id }, f], value: o[f] })) });
+/** The edit that gives placed object `o`'s record (of the same id) `o`'s `fields`; one `o` hasn't (a `lift` of 0) is taken off. */
+export const placing = (o, fields) => ({
+    type: 'set',
+    changes: fields.map(f =>
+        o[f] === undefined ? { path: ['objects', { id: o.id }, f] } : { path: ['objects', { id: o.id }, f], value: o[f] },
+    ),
+});
 
 /** The size slider's edit while it is dragged: one undo step for the drag. */
 let sizing = null;
@@ -311,7 +327,7 @@ export async function changeSelected(change, drag = false) {
     return true;
 }
 
-// --- Moving, turning and sizing the selected placeable (G / R / S, handles, numbers) ---------------------------------
+// --- Moving, turning, sizing and raising the selected placeable (G / R / S / H, handles, numbers) --------------------
 
 /** The selected object's numbers in the Place panel (or hides them). */
 function showObjectPanel(o) {
@@ -321,6 +337,7 @@ function showObjectPanel(o) {
     $('objY').value = o.y.toFixed(2);
     $('objAngle').value = (((((o.bearing * 180) / Math.PI) % 360) + 360) % 360).toFixed(1);
     $('objScale').value = o.scale.toFixed(2);
+    $('objLift').value = (o.lift ?? 0).toFixed(2);
 }
 
 /** Sets up the Place panel. */
@@ -333,7 +350,8 @@ export function initPlace(c) {
         flat: o => models.shape(o.model),
         settle: (o, flat) => settle(o, flat),
         keep: keepIn,
-        command: o => placing(o, ['x', 'y', 'z', 'bearing', 'scale']),
+        command: o => placing(o, ['x', 'y', 'z', 'bearing', 'scale', 'lift']),
+        lift: setLift,
         say,
         changed: (o, final) => {
             showObjectPanel(o);
@@ -410,6 +428,7 @@ export function initPlace(c) {
         changeSelected(o => {
             o.bearing = (+$('objAngle').value * Math.PI) / 180;
         }).then(() => showObjectPanel(ctx.view.selected));
+    $('objLift').onchange = () => changeSelected(o => setLift(o, +$('objLift').value)).then(() => showObjectPanel(ctx.view.selected));
     $('objScale').onchange = () =>
         changeSelected(o => {
             o.scale = Math.min(5, Math.max(0.1, +$('objScale').value || 1));

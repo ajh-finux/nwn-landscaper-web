@@ -1253,7 +1253,7 @@ window.addEventListener('keydown', e => {
     // The selected placeable (Place tool): its keys win over the tools'.
     if (tool === 'place' && view.selected) {
         const a = keymap.match(e, 'selected');
-        const start = { 'selected.move': 'move', 'selected.rotate': 'rotate', 'selected.scale': 'scale' }[a?.id];
+        const start = { 'selected.move': 'move', 'selected.rotate': 'rotate', 'selected.scale': 'scale', 'selected.lift': 'lift' }[a?.id];
         const turn = { 'selected.left': Math.PI / 12, 'selected.right': -Math.PI / 12 }[a?.id];
         if (start) {
             e.preventDefault();
