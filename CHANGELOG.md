@@ -5,6 +5,35 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.18.0
+
+- **New area from a 3D model.** File > New area from a 3D model takes a diorama of land as a GLB file (an AI model maker's):
+  pick its size in tiles, how tall its heights are and how much to smooth them, and the engine answers with the model from
+  above, its heights and its colour groups. Give each group a texture (the library's, as the Paint panel lists them, its
+  suggestion first) and say what it is, tick roads, water, tree patches and buildings, and Create makes the area with the
+  model laid over it as a map. The roads, lakes, river beds with their pools and waterfalls are then drawn with Draw's own
+  tools, the tree patches planted as closed forest edges with the trees you pick (Scatter's mix by default), and each
+  building marked by a waypoint with a map note: every one is one undo step, and the status line says what was drawn and why
+  anything was not. It needs an engine with the GLB import route, and shows only to those who may make areas there. The MCP
+  server's `import_model` does the same for an AI in a shared session.
+- **Imported boulders are placed as rocks.** New area from a 3D model places the boulders the engine finds as the library's
+  loose rocks and boulders wider than tall, each the one nearest its shape and colour, scaled to its width and sunk a little;
+  the dialog's Boulders box leaves them out. The MCP server's `import_model` does the same, with `rocks` to name the models.
+- **The MCP server's paint fades at its edges by default.** `stroke` paint, `fill_shape`, roads, stream beds, lakes and coasts
+  now blend into the ground round them over a metre or more instead of ending along a line, `list_textures` gives each
+  texture's colour, and the instructions ask an AI to keep one surface in textures of nearly one colour.
+- **Geomorphs: save, stamp and generate caves from squares of whole tiles.** Area > Geomorphs saves a square of a cave or an
+  interior into a set (with the engine's geomorphs, needs an engine with them), shows the sockets the engine read on its edges
+  and lets you click one to override it. Stamp places a set's geomorph at a tile corner, turned by 90° steps and mirrored, with
+  its paint matched to the area's textures by name, its lights, water, objects, things and cave entrances copied with fresh ids
+  and tags, and the seam blended where it meets open ground (the shared row the mean, half a tile each side eased, the paint
+  softened across; rock stays rock). New area's **Generated cave** fills a cave from a set by a seed: the slot grid and each
+  slot's geomorph are drawn over the area, a slot can be rerolled or locked, and the layout stays with the area, a slot
+  edited since marked, so a reroll asks first. One undo takes back a stamp or a whole layout.
+- **MCP: geomorph tools.** `list_geomorphs`, `save_geomorph`, `stamp_geomorph`, `generate_geomorphs`,
+  `reroll_geomorph_slot` and `lock_geomorph_slot` let an AI in a live session do the same.
+- **Alt+wheel sizes the brush** over the view, as `[` and `]` do, by a tenth of its size a notch. The wheel alone still zooms.
+
 ## 0.17.0
 
 - **Stones and cobbles with relief in the view.** A texture whose library entry has a normal map (the engine's `normal`, needs
