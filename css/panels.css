@@ -369,7 +369,8 @@ input[type="color"] {
     color: var(--muted);
 }
 
-.side-panel input[type="search"] {
+.side-panel input[type="search"],
+#modelTreeSearch {
     width: 100%;
     padding: 8px 10px;
     margin: 4px 0 6px;

@@ -14,7 +14,7 @@ import { browserCopy, flushSave, loadArea, saveNew } from './save.js';
 import { edit } from './edits.js';
 import { categoriesOf } from './palette.js';
 import { scatterMix, DEFAULT_SHARE, newSeed } from './scatter.js';
-import { models, appearanceOf } from './place.js';
+import { models, appearanceOf, modelResults, searchSoon } from './place.js';
 import { baseOf } from './footing.js';
 import { newPictureId, PICTURES_MAX } from './pictures.js';
 import {
@@ -123,17 +123,17 @@ function showGroups() {
     $('modelGroups').replaceChildren(...rows);
 }
 
-/** The trees offered for the tree patches: Scatter's mix when it has one, else the first the tree search finds. */
+/** The trees the tree patches plant, chosen as Scatter's are: Scatter's mix when it has one, else the first green trees a search
+ *  finds; searched and picked with each one's picture, the picked ones listed over the results to take out. */
 async function showPlants() {
-    const box = $('modelTrees');
     try {
         await models.load();
     } catch {
         /* none: the note says so */
     }
-    const list = models?.list ?? [];
-    if (!list.length) {
-        box.replaceChildren();
+    if (!(models?.list ?? []).length) {
+        $('modelTrees').replaceChildren();
+        $('modelTreesPicked').replaceChildren();
         $('modelTreesNote').textContent = 'No placeables from the engine: tree patches are left out.';
         return;
     }
@@ -141,30 +141,41 @@ async function showPlants() {
         const start = scatterMix.size ? [...scatterMix.keys()] : defaultTrees(models.search('tree', { limit: 200 }).results);
         for (const m of start) plants.add(m);
     }
-    const found = models.search('tree', { limit: 24, first: plants }).results;
-    box.replaceChildren(
-        ...found.map(p => {
+    await showTreeResults();
+}
+async function showTreeResults() {
+    const query = $('modelTreeSearch').value.trim() || 'tree';
+    await modelResults($('modelTrees'), query, togglePlant, { count: $('modelTreeCount'), first: plants, shown: markPlants });
+    markPlants();
+}
+function togglePlant(model) {
+    if (!plants.delete(model)) plants.add(model);
+    markPlants();
+}
+function markPlants() {
+    for (const b of $('modelTrees').children) b.classList.toggle('active', plants.has(b.dataset.model));
+    $('modelTreesPicked').replaceChildren(
+        ...[...plants].map(m => {
+            const p = models.list.find(x => x.model === m);
             const b = el(
                 'button',
-                { type: 'button', className: 'swatch', title: `${p.name} (${p.model})` },
-                el('span', { textContent: p.name }),
+                { type: 'button', title: `Take ${p?.name ?? m} out` },
+                el('img', { alt: '' }),
+                el('span', { textContent: `${p?.name ?? m} ×` }),
             );
-            b.classList.toggle('active', plants.has(p.model));
-            b.onclick = () => {
-                if (!plants.delete(p.model)) plants.add(p.model);
-                b.classList.toggle('active', plants.has(p.model));
-                notePlants();
-            };
+            b.onclick = () => togglePlant(m);
+            models
+                .thumbnail(m, () => b.isConnected)
+                .then(url => {
+                    if (url) b.querySelector('img').src = url;
+                });
             return b;
         }),
     );
-    notePlants();
-}
-const notePlants = () => {
     $('modelTreesNote').textContent = plants.size
-        ? `Tree patches plant ${plants.size} kind${plants.size === 1 ? '' : 's'} of tree (click to change). Scatter's mix, when you have one, is the default.`
-        : 'No trees picked: tree patches are left out.';
-};
+        ? `Tree patches plant ${plants.size === 1 ? 'this tree' : `these ${plants.size} trees`}. Search and click a picture to add or take one out; Scatter's mix, when you have one, is where they start.`
+        : 'No trees picked: tree patches are left out. Search and click a picture to add one.';
+}
 
 /** Sends the chosen file to the engine and shows its answer. */
 async function readModel() {
@@ -204,7 +215,6 @@ async function readModel() {
                     .replace(/[^a-z0-9_]/g, '')
                     .slice(0, 9) || 'model';
         showGroups();
-        await showPlants();
         $('modelStep2').hidden = false;
         status('Give each colour group a texture and a role, tick what to draw, then Create.');
     } catch (err) {
@@ -404,7 +414,9 @@ export function initModelImport(c) {
         setBusy(false);
         $('modelDialog').returnValue = '';
         $('modelDialog').showModal();
+        showPlants();
     };
+    $('modelTreeSearch').oninput = () => searchSoon(showTreeResults);
     $('modelRead').onclick = readModel;
     $('modelFile').onchange = () => {
         upload = null;
