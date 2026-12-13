@@ -336,8 +336,9 @@
                     <label>North <small>m</small><input type="number" id="objY" step="0.1"></label>
                     <label>Turn <small>°</small><input type="number" id="objAngle" step="5"></label>
                     <label>Size <small>×</small><input type="number" id="objScale" step="0.05" min="0.1" max="5"></label>
+                    <label title="Metres above the ground under it; below it when negative. 0 stands it on the ground.">Height <small>m</small><input type="number" id="objLift" step="0.1"></label>
                 </div>
-                <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes.</p>
+                <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size · <b>H</b> height above the ground, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes, the upward arrow raises or sinks it. The height stays when it is moved or the ground under it changes.</p>
             </div>
             <input id="placeSearch" type="search" placeholder="Search placeables…" autocomplete="off">
             <select id="placeFrom" class="from" aria-label="Where the placeables come from" hidden></select>
