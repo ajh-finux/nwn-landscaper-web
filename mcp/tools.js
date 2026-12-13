@@ -32,10 +32,13 @@ import {
     confirmBody,
     confirmPath,
     dataUrlBytes,
+    defaultBoulders,
     defaultTrees,
     drawSteps,
     FEATURE_KINDS,
     featureSteps,
+    fitRocks,
+    rockSize,
     referenceValue,
     reportText,
     ROLES,
@@ -69,6 +72,13 @@ const ease = z
     );
 /** Metres from a cliff within which an import's stone ground is its rock, not paving (edit_by_rule). */
 const CLIFF_FOOT = 3;
+/** Paint's soft edges by default: natural ground changes over metres, and the agents' hard edges read as shapes laid on top
+ *  (stroke softness 0 to 1; a shape's, a road's, a bed's and a shore's fade in metres). */
+const SOFTNESS = 0.6;
+const SHAPE_FADE = 3;
+const ROAD_FADE = 1;
+const BED_FADE = 1;
+const SHORE_FADE = 2;
 
 /** A rule's range of a measure of the ground (js/rules.js). */
 const range = z
@@ -419,18 +429,25 @@ export const TOOLS = {
     },
     list_textures: {
         title: 'List textures',
-        description: 'The texture library: ids to paint with, their names and categories. `in_area` marks those the area paints already.',
+        description:
+            'The texture library: ids to paint with, their names, categories and mean colours (`colour`, hex). `in_area` marks those the ' +
+            'area paints already. Textures of one name from different tilesets differ in colour: to vary one surface, pick one within a ' +
+            'shade or two of its colour.',
         input: { query: z.string().max(64).optional(), limit: z.number().int().min(1).max(LIMITS.list).optional() },
         async run(ctx, { query = '', limit = 100 }) {
             const q = query.toLowerCase(),
                 a = ctx.p.area;
             const all = (await ctx.lib.textures()).filter(t => `${t.id} ${t.name} ${t.category}`.toLowerCase().includes(q));
+            const shown = all.slice(0, limit);
+            const colour = await ctx.lib.coloursOf(shown.map(t => t.id));
+            const hex = c => `#${c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
             return answer({
                 total: all.length,
-                textures: all.slice(0, limit).map(t => ({
+                textures: shown.map(t => ({
                     id: t.id,
                     name: t.name,
                     category: t.category,
+                    colour: hex(colour(t.id)),
                     in_area: !!a?.palette.some(p => turnOf(p).id === t.id),
                 })),
             });
@@ -482,7 +499,7 @@ export const TOOLS = {
             'A brush stroke: one dab of the brush at each of `points`, as the editor’s brushes make one (for a line, put the points no more than `radius` apart; far-apart points are separate dabs). raise and lower move the ground under the brush’s ' +
             'middle by 0.4 × strength m a point, less towards its rim (so a 6 m hill is 15 points on one spot at strength 1, or ' +
             '`repeat`); smooth evens it out; flatten pulls it to `flatten_to` m; paint lays `texture` (`softness` 0 hard to 1 soft ' +
-            'edge; `turn` and `mirror` lay it turned); dig cuts a floor at `flatten_to` painted `texture`; chasm drops the ground away (`fill` true fills it in). ' +
+            'edge, default 0.6: natural ground changes over metres, and a hard edge reads as a shape laid on top; `turn` and `mirror` lay it turned); dig cuts a floor at `flatten_to` painted `texture`; chasm drops the ground away (`fill` true fills it in). ' +
             'Objects standing on the ground it moves move up or down with it. On an imported area the cliffs are its ground, steep ' +
             'and painted with the tile’s cliff texture, with the tile’s fixed rocks and rims along them at fixed heights: a stroke ' +
             'that would move that ground is refused (it stretches the cliff and strands the rocks) unless `over_cliffs` is true.',
@@ -529,7 +546,7 @@ export const TOOLS = {
             const cmd = { type: 'stroke', tool: args.tool, radius: args.radius, strength: args.strength ?? 0.5, points };
             if (args.flatten_to !== undefined) cmd.flattenTo = args.flatten_to;
             if (args.texture) cmd.texture = args.tool === 'paint' ? laid(args.texture, args.turn, args.mirror) : args.texture;
-            if (args.tool === 'paint') cmd.softness = args.softness ?? 0;
+            if (args.tool === 'paint') cmd.softness = args.softness ?? SOFTNESS;
             if (args.tool === 'chasm') cmd.fill = !!args.fill;
             return editing(ctx, cmd);
         },
@@ -538,17 +555,17 @@ export const TOOLS = {
         title: 'Fill a shape with paint',
         description:
             'Paints the ground inside the outline `points` (at least 3 corners, closed back to the first), as the Paint tool’s ' +
-            'Fill a shape does: `texture` (laid turned by `turn` and `mirror`), fading in over `fade` metres inside the outline (0, ' +
-            'the default, is a hard edge). ' +
+            'Fill a shape does: `texture` (laid turned by `turn` and `mirror`), fading in over `fade` metres inside the outline (default 3; 0 is a hard edge, for ' +
+            'built ground: floors, yards). ' +
             'Past the area’s edge it paints the scenery band too.',
         input: {
             points: z.array(point).min(3).max(LIMITS.points),
             texture,
             turn,
             mirror,
-            fade: z.number().min(0).max(50).optional().describe('Metres the paint fades in from the outline (default 0)'),
+            fade: z.number().min(0).max(50).optional().describe('Metres the paint fades in from the outline (default 3)'),
         },
-        async run(ctx, { points, texture: t, turn: d, mirror: m, fade = 0 }) {
+        async run(ctx, { points, texture: t, turn: d, mirror: m, fade = SHAPE_FADE }) {
             const a = areaOf(ctx);
             onArea(a, points, a.band?.offset ?? 0);
             return editing(ctx, { type: 'shapePaint', points, texture: laid(t, d, m), fade });
@@ -594,11 +611,19 @@ export const TOOLS = {
             turn,
             mirror,
             id: z.number().int().min(1).optional().describe('A road to redraw'),
-            fade: z.number().min(0).max(15).optional().describe('Metres its edge fades in over (default 0: hard; at most half its width)'),
+            fade: z
+                .number()
+                .min(0)
+                .max(15)
+                .optional()
+                .describe('Metres its edge fades in over (default a quarter of its width, at most 1; 0: hard; at most half its width)'),
             level: z.boolean().optional().describe('Level the ground under it (default false)'),
             ford: z.boolean().optional().describe('With level: dip through the streams it crosses, under their water (default false)'),
         },
-        async run(ctx, { anchors, width, texture: t, turn: d, mirror: m, id, fade = 0, level = false, ford = false }) {
+        async run(
+            ctx,
+            { anchors, width, texture: t, turn: d, mirror: m, id, fade = Math.min(ROAD_FADE, width / 4), level = false, ford = false },
+        ) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
             return editing(ctx, {
@@ -685,10 +710,10 @@ export const TOOLS = {
                 .min(0)
                 .max(15)
                 .optional()
-                .describe('Metres over which the bed’s paint fades at its banks (at most half its width)'),
+                .describe('Metres over which the bed’s paint fades at its banks (default 1; at most half its width)'),
             id: z.number().int().min(1).optional().describe('A stream to cut anew'),
         },
-        async run(ctx, { anchors, width, depth, level, texture: t, turn: d, mirror: m, fade, id }) {
+        async run(ctx, { anchors, width, depth, level, texture: t, turn: d, mirror: m, fade = Math.min(BED_FADE, width / 2), id }) {
             onArea(areaOf(ctx), anchors);
             return editing(ctx, {
                 type: 'curve',
@@ -725,10 +750,13 @@ export const TOOLS = {
             texture: texture.optional().describe('A texture id from list_textures to paint the bed with; none: no paint'),
             turn,
             mirror,
-            fade: z.number().min(0).max(10).optional().describe('Metres over which the bed’s paint fades in from the shore'),
+            fade: z.number().min(0).max(10).optional().describe('Metres over which the bed’s paint fades in from the shore (default 2)'),
             id: z.number().int().min(1).optional().describe('A lake to cut anew'),
         },
-        async run(ctx, { anchors, depth, bank = 4, profile = 'bell', floor, level, texture: t, turn: d, mirror: m, fade, id }) {
+        async run(
+            ctx,
+            { anchors, depth, bank = 4, profile = 'bell', floor, level, texture: t, turn: d, mirror: m, fade = SHORE_FADE, id },
+        ) {
             onArea(areaOf(ctx), anchors);
             return editing(ctx, {
                 type: 'curve',
@@ -791,10 +819,26 @@ export const TOOLS = {
                 .min(0)
                 .max(50)
                 .optional()
-                .describe('Metres over which the bed’s paint fades at its edges (at most half its width)'),
+                .describe('Metres over which the bed’s paint fades at its edges (default 2; at most half its width)'),
             id: z.number().int().min(1).optional().describe('A coast to cut anew'),
         },
-        async run(ctx, { anchors, sea, width, shelf, depth, floor_below_level: below, level, texture: t, turn: d, mirror: m, fade, id }) {
+        async run(
+            ctx,
+            {
+                anchors,
+                sea,
+                width,
+                shelf,
+                depth,
+                floor_below_level: below,
+                level,
+                texture: t,
+                turn: d,
+                mirror: m,
+                fade = Math.min(SHORE_FADE, width / 2),
+                id,
+            },
+        ) {
             const a = areaOf(ctx);
             onArea(a, anchors);
             if (below !== undefined) {
@@ -2191,7 +2235,8 @@ export const TOOLS = {
             'with its texture in `textures` or its suggestion), you join it, the model\u2019s pictures are added as references, and ' +
             'its features are drawn with the editor\u2019s own commands, one undo step each: lakes, river beds with their pools and ' +
             'waterfalls, roads, tree patches as closed forest edges planting `trees` (list_placeables; default: the first trees it ' +
-            'finds), and buildings as waypoints with a map note (nothing placed: choose placeables for them yourself). `roles` ' +
+            'finds), boulders as rocks shaped as they are (`rocks`; default: the library\u2019s loose rocks and boulders wider than ' +
+            'tall), and buildings as waypoints with a map note (nothing placed: choose placeables for them yourself). `roles` ' +
             'overrides what a group is (a road group\u2019s texture paints the roads); `draw` leaves kinds out. The answer says ' +
             'how many of each were drawn and why any were refused. view_map and look_around after.',
         input: {
@@ -2207,8 +2252,9 @@ export const TOOLS = {
                 .object(Object.fromEntries(FEATURE_KINDS.map(k => [k, z.boolean().optional()])))
                 .strict()
                 .optional()
-                .describe('Which features to draw: roads, water, trees, buildings (each true unless false)'),
+                .describe('Which features to draw: roads, water, trees, buildings, boulders (each true unless false)'),
             trees: z.array(z.string().min(1).max(32)).min(1).max(12).optional().describe('Models tree patches plant'),
+            rocks: z.array(z.string().min(1).max(32)).min(1).max(12).optional().describe('Models boulders are placed as'),
             replace: z.boolean().optional().describe('Replace an area of that name (default false: refused)'),
         },
         async run(ctx, args) {
@@ -2306,6 +2352,24 @@ export const TOOLS = {
                 }
                 if (list.length) plants = { models: list, min: 0.8, max: 1.25 };
             }
+            let rocks = null;
+            if (args.draw?.boulders !== false && (r.features?.boulders ?? []).length) {
+                const all = await ctx.lib.placeableList();
+                const wanted =
+                    args.rocks ??
+                    defaultBoulders(
+                        ['boulder', 'rock', 'stone'].flatMap(q => all.filter(p => `${p.name} ${p.label}`.toLowerCase().includes(q))),
+                    );
+                const list = [];
+                for (const m of wanted) {
+                    const flat = await ctx.lib.model(m);
+                    const [row, size] = [await ctx.lib.placeable(m), rockSize(flat)];
+                    if (row && size) list.push({ model: m, appearance: row.row, texture: flat.groups?.[0]?.[0], ...size });
+                }
+                const kept = args.rocks ? list : fitRocks(list);
+                for (const r of kept) r.colour = r.texture ? await ctx.lib.textureColour(r.texture) : null;
+                if (kept.length) rocks = { models: kept };
+            }
             const steps = featureSteps(
                 r.features,
                 { x: a.sizeX, y: a.sizeY, band: a.band?.offset ?? 0 },
@@ -2313,6 +2377,7 @@ export const TOOLS = {
                     ...(args.draw ?? {}),
                     textures: { road: textureFor('road', groups, choices, has), bed: water, lake: water },
                     plants,
+                    rocks,
                     seed: Math.floor(Math.random() * 2 ** 31),
                 },
             );
@@ -2330,6 +2395,7 @@ export const TOOLS = {
                 drawn: done.drawn,
                 refused: done.refused.map(x => `${x.label}: ${x.why}`),
                 ...(plants && { trees: plants.models.map(m => m.model) }),
+                ...(rocks && { rocks: rocks.models.map(m => m.model) }),
                 report: reportText(done),
             });
         },

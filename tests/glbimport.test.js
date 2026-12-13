@@ -39,7 +39,7 @@ test('the upload and confirm requests say what the dialog chose, within the rout
             name: 'horse',
             textures: { 0: 'grassMedium' },
             roles: { 0: 'grass', 3: 'road' },
-            features: { roads: true, water: true, trees: false, buildings: true },
+            features: { roads: true, water: true, trees: false, buildings: true, boulders: true },
         },
     );
 });
@@ -303,4 +303,87 @@ test('a dry river bed is drawn from its dry stretches and stops short of other w
     const [a, b] = beds.slice(0, 2).map(s => s.cmd.anchors);
     assert.deepEqual([a[0].y, a.at(-1).y, b[0].y, b.at(-1).y], [70, 44, 36, 10]);
     assert.equal(a[0].level, undefined);
+});
+
+test('boulders are placed as the rocks of the pick nearest their shape in one undo step, sized to each, sunk a little', async () => {
+    const a = flat();
+    editsFor(a);
+    const f = {
+        boulders: [
+            { at: [20, 20], size: 3, height: 1.5 },
+            { at: [40, 30], size: 1.2, height: 0.3 },
+        ],
+    };
+    const rocks = {
+        models: [
+            { model: 'round', appearance: 1, width: 2, height: 1 },
+            { model: 'flat', appearance: 2, width: 2, height: 0.5 },
+        ],
+    };
+    assert.equal(g.featureSteps(f, sizeOf(a), {}).find(s => s.kind === 'boulders').skip, 'no rocks were picked to place');
+    const steps = g.featureSteps(f, sizeOf(a), { rocks, seed: 3 });
+    const result = await g.drawSteps(
+        steps,
+        cmd => {
+            edit(a, cmd);
+            return { ok: true };
+        },
+        () => a,
+    );
+    assert.deepEqual(result.drawn, { boulders: 1 });
+    assert.equal(a.objects.length, 2);
+    const [big, small] = a.objects;
+    // (of two rocks, each boulder gets one of the nearest two: both here; scaled to width, sunk a fifth of its height)
+    assert.ok(['round', 'flat'].includes(big.model));
+    assert.equal(big.scale, 1.5);
+    assert.equal(small.scale, 0.6);
+    const h = big.model === 'round' ? 1 : 0.5;
+    assert.ok(Math.abs(big.z - (5 - 0.2 * h * 1.5)) < 1e-6, String(big.z));
+    assert.ok(!('sink' in big));
+    assert.notEqual(big.id, small.id);
+    assert.ok(edit(a, { type: 'undo' }).done);
+    assert.equal(a.objects.length, 0);
+});
+
+test('a boulder is placed as a rock of its colour: a grey one never as a red desert rock of its shape', () => {
+    const a = flat();
+    const f = { boulders: [0, 1, 2, 3, 4, 5].map(i => ({ at: [10 + 8 * i, 20], size: 3, height: 1, colour: [130, 127, 120] })) };
+    const rocks = {
+        models: [
+            { model: 'red', appearance: 1, width: 2, height: 0.66, colour: [150, 100, 75] },
+            { model: 'grey', appearance: 2, width: 2, height: 0.8, colour: [100, 98, 95] },
+        ],
+    };
+    const step = g.featureSteps(f, sizeOf(a), { rocks, seed: 5 }).find(s => s.kind === 'boulders');
+    assert.deepEqual([...new Set(step.cmd.values.map(v => v.model))], ['grey']);
+    assert.ok(g.stoneApart([130, 127, 120], [100, 98, 95]) < g.stoneApart([130, 127, 120], [150, 100, 75]));
+});
+
+test('the rocks looked at for boulders are the loose ones the searches find, each once', () => {
+    const list = [
+        { model: 'pwc_scrt_001', name: 'Secret door boulder, green' },
+        { model: 'plc_c05', name: 'Boulder' },
+        { model: 'statue_20', name: 'Statue, man carrying a boulder' },
+        { model: 'tnp_gr0', name: 'Boulder 1, Green standing' },
+        { model: 'plc_rock01', name: 'Rock 1' },
+        { model: 'tnoi_b03', name: 'Fence - Stone Rough' },
+        { model: 'plc_m03', name: 'Stones' },
+        { model: 'plc_rock01', name: 'Rock 1' },
+    ];
+    assert.deepEqual(g.defaultBoulders(list), ['plc_c05', 'plc_rock01', 'plc_m03']);
+});
+
+test('the rocks kept for boulders are lumps wider than tall, not standing stones or pebbles', () => {
+    const rocks = [
+        { model: 'plc_c05', width: 2, height: 2.65 },
+        { model: 'plc_rock01', width: 1.48, height: 0.54 },
+        { model: 'plc_x0_bl2', width: 2.6, height: 0.8 },
+        { model: 'pebble', width: 0.4, height: 0.2 },
+    ];
+    assert.deepEqual(
+        g.fitRocks(rocks).map(r => r.model),
+        ['plc_x0_bl2', 'plc_rock01'],
+    );
+    // (none shaped so: all of them, rather than none)
+    assert.equal(g.fitRocks([rocks[0]]).length, 1);
 });
