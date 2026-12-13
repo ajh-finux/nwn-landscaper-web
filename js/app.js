@@ -35,7 +35,7 @@ import { ThingsTool } from './things.js';
 import './thingprops.js'; // (adds the properties panel to ThingsTool)
 import './newbp.js'; // (adds the builder's own blueprints to ThingsTool)
 import { ask } from './ask.js';
-import { initBrushSettings } from './brush-settings.js';
+import { initBrushSettings, wheelSize } from './brush-settings.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
 import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
@@ -287,6 +287,23 @@ showSliders();
 brushSettings = initBrushSettings({ tools: TOOLS, tool: () => tool, size: sizeIn, strength: strengthIn, show: showSliders, store, ask });
 // (kept when the slider is let go, so a reload keeps them without waiting for a tool change)
 sizeIn.onchange = strengthIn.onchange = () => brushSettings.remember(tool);
+// Alt+wheel over the view sizes the brush, as [ and ] do; the wheel alone still zooms. (Taken before the camera's own listener.)
+let wheelRest = 0;
+window.addEventListener(
+    'wheel',
+    e => {
+        if (!e.altKey || e.ctrlKey || e.target !== view.renderer.domElement) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const r = wheelSize(+sizeIn.value, e.deltaY, e.deltaMode, wheelRest);
+        wheelRest = r.rest;
+        if (r.size === +sizeIn.value) return;
+        sizeIn.value = r.size;
+        showSliders();
+        brushSettings.remember(tool);
+    },
+    { capture: true, passive: false },
+);
 
 $('btnWalk').onclick = () => {
     const on = !$('btnWalk').classList.contains('active');
