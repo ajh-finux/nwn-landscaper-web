@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Water connects in a real browser, drawn with Draw > Stream: a stream run off the west edge (its bed and water on into the
-// band), a stream into a lake at the lake's level (one surface), one 2.5 m higher into it (a sill, then a fall), and a side
+// band), a stream into a lake at the lake's level (one surface), one higher into it (a sill, then a fall), and a side
 // stream into the first at its level; each checked in the area's data and screenshotted, then undone (the area exactly as
 // before it, band included) and redone. Run: node tests/browser/water-connects.js [OUT]. Exit 1 on a failure. Prints the saved
 // area's file, kept for an export, as `area: PATH`.
@@ -39,17 +39,18 @@ const water = (x, y) =>
     );
 const streams = () => ed.eval(() => window.landscaper.area().curves.filter(c => c.featureKind === 'stream').length);
 
-/** Draws a wet stream through `points` at `level` with Draw > Stream, then checks undo gives back exactly what was and redo
- *  the stream. Returns the stream's record. */
-async function stream(points, level, what) {
+/** Draws a wet stream through `points` with Draw > Stream, its bed `depth` below the lowest ground along it and its water
+ *  `water` deep in it (on the 5 m ground, 1 and 0.5: water at 4.5 m), then checks undo gives back exactly what was and redo the
+ *  stream. Returns the stream's record. */
+async function stream(points, what, { depth = 1, water = 0.5 } = {}) {
     const before = await state(),
         n = await streams();
     await ed.frameAll({ top: true });
     await ed.clickElement('#drawStream');
     await ed.setInput('#drawWidth', 3);
-    await ed.setInput('#drawDepth', 1);
+    await ed.setInput('#drawDepth', depth);
     await ed.setInput('#drawWet', true);
-    await ed.setInput('#drawWaterLevel', level);
+    await ed.setInput('#drawWaterDepth', water);
     for (const [x, y] of points) await ed.clickGround(x, y);
     await ed.press('Enter');
     await ed.waitFor(m => window.landscaper.area().curves.filter(c => c.featureKind === 'stream').length === m, {
@@ -102,7 +103,6 @@ try {
             [20, 52],
             [0.3, 52],
         ],
-        4.5,
         'the stream off the edge',
     );
     assert.ok(edge.bandHeights, 'its bed runs on into the band');
@@ -117,7 +117,6 @@ try {
             [8, 32],
             [40, 32],
         ],
-        4.5,
         'the stream into the lake',
     );
     assert.ok(!into.mouths, 'no step');
@@ -131,7 +130,6 @@ try {
             [20, 10],
             [20, 32],
         ],
-        4.5,
         'the side stream',
     );
     assert.ok(!side.mouths);
@@ -139,7 +137,7 @@ try {
     await ed.frameOn(20, 24, 30);
     await ed.screenshot(join(out, 'joins-3-tributary.png'), { view: true });
 
-    // 4. Into the lake from the south 2.5 m higher, cut into a hill: it steps down at its mouth, over a sill, as a fall.
+    // 4. Into the lake from the south, higher, cut into a hill (its water from the lowest of the hill's ground beside the lake): it steps down at its mouth, over a sill, as a fall.
     for (let n = 0; n < 3; n++)
         await ed.apply({
             type: 'stroke',
@@ -153,8 +151,8 @@ try {
             [46, 56],
             [46, 40],
         ],
-        7,
         'the stream stepping down into the lake',
+        { depth: 1, water: 1 },
     );
     assert.ok(high.mouths?.length, `a mouth: ${JSON.stringify(high.mouths)}`);
     const falls = await ed.eval(async () => {

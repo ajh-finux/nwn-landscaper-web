@@ -85,6 +85,51 @@ export function bedDepth(d, width, depth) {
     return depth * Math.max(0, 1 - dm.sq(d / r));
 }
 
+/** The dry ground at area points `points` (m; null where there is none): other water's bed and banks are its own, not ground
+ *  to hold a stream's; under its own bed (`own`, the stream's record when it is cut again) the ground it cut from. */
+export function dryGround(area, points, own = null) {
+    const was = new Map((own?.bed ?? []).map(e => [e[0], e[1]])),
+        under = new Set();
+    for (const c of area.curves)
+        if (c !== own && c.featureKind === 'stream' && c.level != null) for (const e of c.bed ?? []) under.add(e[0]);
+    return points.map(p => {
+        const { i, j } = area.sampleAt(p.x, p.y),
+            k = j * area.nx + i;
+        if (under.has(k)) return null;
+        if (was.has(k)) return was.get(k);
+        // (the sample's own height: between samples, a cut beside it would count)
+        return !Number.isNaN(area.waterLevel[k]) ? null : area.beyond(p.x, p.y) ? area.groundAt(p.x, p.y) : area.heights[k];
+    });
+}
+
+/** The lowest dry ground (dryGround's; m, down to the tenth) along stream path `path` `width` wide and round its ends, where
+ *  its water could run out, or null. */
+export function lowestDryGround(area, path, width, own = null) {
+    const reach = width / 2 + 1,
+        points = [...path];
+    for (const p of [path[0], path.at(-1)])
+        for (let k = 0; k < 16; k++)
+            for (const r of [reach / 2, reach]) {
+                const q = { x: p.x + r * dm.cos((k * Math.PI) / 8), y: p.y + r * dm.sin((k * Math.PI) / 8) };
+                if (q.x >= 0 && q.y >= 0 && q.x <= area.sizeX && q.y <= area.sizeY) points.push(q);
+            }
+    const low = dryGround(area, points, own).reduce((m, g) => (g === null ? m : Math.min(m, g)), Infinity);
+    return Number.isFinite(low) ? Math.floor(low * 10) / 10 : null;
+}
+
+/** Draw's wet stream as it keeps it: a bed `depth` below the lowest ground along its line (`lowest`), as a dry one's, holding
+ *  water `water` deep (at most `depth`). A wet stream is cut its own depth below its level, so that is its water's depth. */
+export function wetStream(lowest, depth, water) {
+    const w = Math.min(depth, Math.max(STREAM_DEPTH_MIN, water));
+    return { level: Math.round((lowest - depth + w) * 1000) / 1000, depth: w };
+}
+
+/** Back from wet stream `s` (its `level` and `depth`) and the lowest ground along its line: Draw's `{ depth, water }`. */
+export function streamDepths(lowest, s) {
+    const depth = Math.round((lowest - s.level + s.depth) * 100) / 100;
+    return { depth: Math.min(STREAM_DEPTH_MAX, Math.max(s.depth, depth)), water: s.depth };
+}
+
 /** A little under the walk limit, so a bank eased to it stays walkable once its heights are rounded. (A function: area.js
  *  imports this file.) */
 const walkRise = () => MAX_RISE - 0.01;
