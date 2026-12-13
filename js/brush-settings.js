@@ -199,3 +199,24 @@ export function initBrushSettings({ tools, tool, size, strength, show, store, as
         },
     };
 }
+
+/** One notch of a mouse wheel (pixels of deltaY); a trackpad's many small deltas add up to notches. */
+const WHEEL_NOTCH = 100;
+/** A wheel's `deltaMode` in pixels: 0 pixels, 1 lines, 2 pages. */
+const WHEEL_UNIT = [1, 40, 800];
+
+/**
+ * A brush of `size` m after a wheel turn of `deltaY` (`deltaMode`) with Alt held, and what of the turn is left over: up the wheel
+ * grows it, a tenth of its size a notch (0.5 m at least, in steps of the slider's 0.5), within `limits`. The same notches feel
+ * alike on a 1 m brush and a 40 m one.
+ */
+export function wheelSize(size, deltaY, deltaMode = 0, rest = 0, limits = [0.5, 50]) {
+    let left = rest - deltaY * (WHEEL_UNIT[deltaMode] ?? 1);
+    let s = size;
+    while (Math.abs(left) >= WHEEL_NOTCH) {
+        const step = Math.max(0.5, Math.round(s / 10 / 0.5) * 0.5);
+        s = Math.min(limits[1], Math.max(limits[0], s + Math.sign(left) * step));
+        left -= Math.sign(left) * WHEEL_NOTCH;
+    }
+    return { size: s, rest: left };
+}

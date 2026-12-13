@@ -137,7 +137,7 @@ google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshade
 - **Tools** (big buttons; the key is under each): Raise `1`, Lower `2`, Smooth `3`, Flatten `4`, Paint `5`, Water `6`, Chasm `c`,
   Entrance `7`, Light `b`,
   Place `8`, Scatter `9`, Ambience `a`, Things `t`, and for caves and interiors Dig `0`, Ramp `p`, Descent `d` and Room `r` (shown on every
-  area). Brush size `[` `]`, strength slider. Left-drag sculpts; right-drag turns the view, middle-drag moves it, the wheel
+  area). Brush size `[` `]` or Alt+wheel, strength slider. Left-drag sculpts; right-drag turns the view, middle-drag moves it, the wheel
   zooms; `F` reframes. Undo/redo with Ctrl+Z / Ctrl+Y.
 - **Other keys**: `N` new area, `O` open, `L` sky & fog, `M` shows or hides the markers. The camera: the arrow keys move along
   the ground, Shift+arrows turn the view, `+` and `-` zoom, `Home` looks straight down.

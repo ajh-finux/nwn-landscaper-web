@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import './browser.js';
 
-const { BrushSettings, initBrushSettings, brushStorageKey, presetNameError } = await import('../js/brush-settings.js');
+const { BrushSettings, initBrushSettings, brushStorageKey, presetNameError, wheelSize } = await import('../js/brush-settings.js');
 const $ = id => document.getElementById(id);
 const tools = { raise: { label: 'Raise' }, smooth: { label: 'Smooth' }, paint: { label: 'Paint' } };
 
@@ -187,4 +187,16 @@ test('the brush goes to 50 metres and no further', () => {
     assert.equal(settings.get('raise').size, 50);
     settings.save('raise', 'Wide', { size: 51, strength: 1 });
     assert.equal(settings.preset('raise', 'Wide').size, 50);
+});
+
+test('Alt+wheel sizes the brush a tenth a notch, a trackpad by its deltas added up, within the slider', () => {
+    // (up the wheel is a negative deltaY: larger)
+    assert.deepEqual(wheelSize(6, -100), { size: 6.5, rest: 0 });
+    assert.deepEqual(wheelSize(20, 100), { size: 18, rest: 0 });
+    assert.deepEqual(wheelSize(6, -3, 1), { size: 6.5, rest: 20 });
+    const a = wheelSize(6, -60);
+    assert.deepEqual(a, { size: 6, rest: 60 });
+    assert.deepEqual(wheelSize(a.size, -60, 0, a.rest), { size: 6.5, rest: 20 });
+    assert.equal(wheelSize(49.5, -300).size, 50);
+    assert.equal(wheelSize(0.5, 300).size, 0.5);
 });

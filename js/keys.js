@@ -104,6 +104,7 @@ export const FIXED_KEYS = [
     ['Alt+click', 'Pick up a ground texture', 'Paint'],
     ['Shift+drag', 'Erase or take back what the tool adds', 'Water, Chasm, Entrance, Light, Scatter, Ambience'],
     ['Right drag, middle drag, wheel', 'Turn, move and zoom the view', 'Over the map'],
+    ['Alt+wheel', 'Larger or smaller brush', 'Over the map'],
     ['Ctrl+C, V, X, A, Tab, Ctrl+W, T, N, L', "The browser's own", 'Never shortcuts'],
 ];
 
