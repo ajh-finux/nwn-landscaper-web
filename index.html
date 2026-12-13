@@ -557,6 +557,7 @@
                         <label id="drawHeightRow" hidden title="How far its side is raised; below zero, lowered"><span>Height <small>m</small></span><input id="drawHeight" type="number" min="-50" max="50" step="0.25" value="4"></label>
                         <label id="drawFallHeightRow" hidden title="How far it drops; 0 or empty: down to the ground"><span>Drop <small>m</small></span><input id="drawFallHeight" type="number" min="0" max="200" step="0.5" placeholder="to ground"></label>
                         <label id="drawSpacingRow" hidden title="Metres between the cells a tree may stand in"><span>Spacing <small>m</small></span><input id="drawSpacing" type="number" min="0.625" max="20" step="0.125" value="4"></label>
+                        <label id="drawWaterDepthRow" hidden title="How deep the water stands in the bed, with Water ticked: up to the bed's depth. Empty: full"><span>Water depth <small>m</small></span><input id="drawWaterDepth" type="number" min="0.25" max="10" step="0.25" placeholder="full" disabled></label>
                         <label id="drawWaterLevelRow" hidden title="The water's height, with Water ticked"><span>Water level <small>m</small></span><input id="drawWaterLevel" type="number" min="-1000" max="1000" step="0.1" disabled></label>
                         <label id="drawFalloffRow" hidden title="How far the ground behind its top eases back down. Empty: three times its height (a plateau: sheer)"><span>Falloff <small>m</small></span><input id="drawFalloff" type="number" min="0" max="100" step="0.5" value="" placeholder="auto"></label>
                         <label id="drawRoughRow" hidden title="How much its top edge wanders and dips: 0 is a smooth wall"><span>Rough <small>0 to 1</small></span><input id="drawRough" type="number" min="0" max="1" step="0.1" value="1"></label>
@@ -565,20 +566,21 @@
                         <label id="drawFadeRow" title="How far the paint fades into the ground at its edge: 0 is a hard edge"><span>Soft edge <small>m</small></span><input id="drawFade" type="number" min="0" max="15" step="0.25" value="0"></label>
                     </div>
                     <label class="check" id="drawClosedRow" hidden title="The points go round an outline: a plateau, or trees all over its inside"><input type="checkbox" id="drawClosed"> Closed outline</label>
-                    <label class="check" id="drawWetRow" hidden title="The bed is cut below the water level and holds water to it"><input type="checkbox" id="drawWet"> Water</label>
+                    <label class="check" id="drawWetRow" hidden title="The bed holds water: a stream's to its water depth, a lake's or coast's to its water level"><input type="checkbox" id="drawWet"> Water</label>
                     <label class="check" id="drawLevelRow" title="Flat across the road, smooth along it"><input type="checkbox" id="drawLevelGround"> Level the ground under it</label>
                     <label class="check" id="drawFordRow" title="With level ground: the road dips through the streams it crosses, and their water runs over it"><input type="checkbox" id="drawFord"> Ford the streams it crosses</label>
                     <label class="check" id="drawBedRow" hidden title="Paint the bed, bank to bank, with the texture or mix chosen below"><input type="checkbox" id="drawBed"> Paint its bed</label>
                     <label class="check" id="drawFallSoundRow" hidden title="The game's waterfall sound at its foot"><input type="checkbox" id="drawFallSound" checked> Sound</label>
                     <label class="check" id="drawFaceRow" hidden title="Paint its steep face with the texture or mix chosen below"><input type="checkbox" id="drawFace"> Paint its face</label>
                     <p class="note" id="drawTrees" hidden></p>
+                    <p class="note" id="drawStreamFit" hidden></p>
                     <figure id="drawProfileView" hidden><svg id="drawProfileSvg" viewBox="0 0 240 64" preserveAspectRatio="none" aria-hidden="true"><polygon class="bed" id="drawProfileBed" points=""/></svg><figcaption class="note" id="drawProfileText"></figcaption></figure>
                 </div>
                 <div id="drawSectionRow" hidden>
                     <label class="check" title="From this point to the next section, the curve has its own width (a stream its own depth and banks)"><input type="checkbox" id="drawSection"> Section from this point</label>
                     <div class="numgrid" id="drawSectionFields">
                         <label title="The section's width"><span>Width <small>m</small></span><input id="drawSecWidth" type="number" min="1" max="30" step="0.5"></label>
-                        <label id="drawSecDepthRow" title="How deep the section's bed is at its line"><span>Depth <small>m</small></span><input id="drawSecDepth" type="number" min="0.25" max="10" step="0.25"></label>
+                        <label id="drawSecDepthRow" title="How deep the section's bed is at its line: with Water, below its water"><span>Depth <small>m</small></span><input id="drawSecDepth" type="number" min="0.25" max="10" step="0.25"></label>
                         <label id="drawSecBankRow" title="How steep its banks rise from the water: metres up a metre out (1 is 45°)"><span>Banks <small>m per m</small></span><input id="drawSecBank" type="number" min="0.25" max="4" step="0.25"></label>
                         <label id="drawSecLevelRow" title="The section's own water level: lower than the water before it, the stream falls here (a waterfall). Empty: the stream's level"><span>Water <small>m</small></span><input id="drawSecLevel" type="number" min="-1000" max="1000" step="0.1" placeholder="same"></label>
                         <label title="Metres it eases in over from the part before, centred on this point: 0 is a step; empty, as far as the width changes"><span>Ease <small>m</small></span><input id="drawSecEase" type="number" min="0" max="60" step="0.5" placeholder="auto"></label>

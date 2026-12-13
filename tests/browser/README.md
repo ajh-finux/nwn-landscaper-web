@@ -117,6 +117,14 @@ node tests/browser/draw-fords.js              # fords-*.png in tests/browser/out
 lies at wading depth under its own section's water with the water running on over it, and screenshots them from the side.
 
 ```sh
+node tests/browser/stream-depth.js            # depth-*.png in tests/browser/out/
+```
+
+`stream-depth.js` draws a full stream 1.25 m wide and 1 m deep on high ground with Draw > Stream, checking its trench is its bed
+alone with its water at the ground, then a half-full one down a slope, checking its water stands at its low end and the panel's
+note says its banks rise up the slope; each is opened again and its depths read back.
+
+```sh
 node tests/browser/draw-road-water.js         # roadwater-*.png in tests/browser/out/
 ```
 
