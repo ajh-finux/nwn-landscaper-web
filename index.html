@@ -599,7 +599,12 @@
                     <input type="file" id="layerFile" accept=".json,application/json" hidden>
                 </section>
             </div>
-            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
+            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first">Replace…</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
+            <div id="replaceRow" hidden>
+                <p id="replaceNote" class="note" role="status"></p>
+                <div class="slider"><label for="replaceFade" title="How far the new paint fades out over the ground beside it, so it meets other textures softly: 0 keeps their edges as they are">Soft edge</label> <output id="replaceFadeOut" for="replaceFade"></output>
+                    <input type="range" id="replaceFade" min="0" max="10" step="0.25" value="2"></div>
+            </div>
             <div id="paintModes" class="chips" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag">Brush</button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes">Fill a shape</button></div>
             <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
             <div id="mixPanelWrap" class="mix">

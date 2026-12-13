@@ -147,6 +147,12 @@ google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshade
 - **Pick a texture up**: in the Paint tool press `I` (or the **Pick from the ground** button, or Alt-click) and click the ground. On painted
   ground it picks that texture; on an imported area it picks the tileset's own texture under the click and adds it to the library
   (under **Tileset**) the first time.
+- **Replace a texture**: in the Paint tool choose what to paint (one texture or a mix), press **Replace…** and click the ground:
+  every bit of ground with the texture under the click is repainted with it, over the whole area and the scenery past its edge,
+  in one step (Ctrl+Z takes it back). In **Fill a shape**, outline where first, then click: only the ground inside is replaced.
+  Where ground was half that texture (a soft brush's edge) only its half changes. **Soft edge** fades the new paint out over that
+  many metres of the ground beside it, and in from an outline, so it meets other textures as a soft brush would; 0 keeps their
+  edges as they were. A mix replaces with all its patches (Cover is not used).
 - **Texture categories**: click a category's heading in the Paint panel to fold its textures away, or use **Collapse all** and
   **Expand all**. A folded category still shows the texture you paint with, and picking a texture up opens its category. This
   browser remembers which are folded.

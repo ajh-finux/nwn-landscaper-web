@@ -27,6 +27,7 @@ import {
 } from './palette.js';
 import { stillThere } from './packs.js';
 import { cancelShape, shapeKey, shapeOn } from './shapetool.js';
+import { replacing, setReplacing } from './replacetool.js';
 import { cancelDraw, drawKey, refreshDraw, openCurve, openCurveId } from './drawtool.js';
 import { initSelectTool } from './selecttool.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
@@ -189,6 +190,7 @@ function showStrengthName() {
 function selectTool(id) {
     brushSettings?.remember(tool);
     cancelShape();
+    setReplacing(false);
     tool = id;
     cancelDraw();
     // (Sky & fog lies over the tool's panel.)
@@ -481,6 +483,7 @@ async function loadLibrary() {
 // The eyedropper: click the ground to paint with what is there. Ground you painted gives its library texture; the ground of an
 // imported area gives the tileset's own texture under the click, which the server puts in the library (as "Tileset") the first time.
 function setPicking(on) {
+    if (on && replacing()) setReplacing(false);
     picking = on;
     $('btnPick').classList.toggle('active', on);
     canvas.style.cursor = on ? 'crosshair' : '';
@@ -1278,6 +1281,11 @@ window.addEventListener('keydown', e => {
     }
     if (e.key === 'Escape' && picking) {
         setPicking(false);
+        return;
+    }
+    if (e.key === 'Escape' && replacing()) {
+        setReplacing(false);
+        say('');
         return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {

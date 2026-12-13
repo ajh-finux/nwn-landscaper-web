@@ -1252,7 +1252,7 @@ export const TOOLS = {
     edit_by_rule: {
         title: 'Edit by rule',
         description:
-            'Paints, raises, lowers or scatters wherever the ground meets conditions, instead of along a stroke: the ground decides ' +
+            'Paints, raises, lowers, scatters or replaces one texture with another wherever the ground meets conditions, instead of along a stroke: the ground decides ' +
             'where, as it does in nature. Each condition in `where` is a range `{ min?, max?, soft? }` of something the ground has: ' +
             '`slope` (degrees), `height` (m), `water` (m from water 0.1 m deep or more; 0 in it, so min 0.5 keeps out of it), ' +
             '`cliff` (m from ground steeper than 45°, above it as well as below: add a `height` range for its foot alone), `objects` (m from an object, or only `models`), `texture` (m from ground ' +
@@ -1266,9 +1266,12 @@ export const TOOLS = {
             'rule keeps off what was built (ground of wood, metal, carpet or paving stone: docks, decks, squares; the stone at ' +
             'its cliffs’ feet is rock, not kept off) unless `over_built`; paint keeps off its cliff faces and raise and lower 3 m ' +
             'from its cliffs unless `over_cliffs`. The answer says how much ground it covered and kept off, and a scatter how many ' +
-            'it placed, where, and why it skipped the rest: look_around after.',
+            'it placed, where, and why it skipped the rest: look_around after. `replace` repaints the ground painted `from` with `texture`, ' +
+            'its share of a blended sample only, fading over `fade` m of the ground beside it; with no conditions the band past the edge too.',
         input: {
-            action: z.enum(['paint', 'raise', 'lower', 'scatter']),
+            action: z.enum(['paint', 'raise', 'lower', 'scatter', 'replace']),
+            from: z.string().min(1).max(64).optional().describe('replace: the texture id it repaints (as inspect_region names it)'),
+            fade: z.number().min(0).max(20).optional().describe('replace: metres its paint fades over the ground beside it (default 2)'),
             where: z
                 .object({
                     slope: range.optional(),
@@ -1375,6 +1378,11 @@ export const TOOLS = {
                 if (!args.texture) return answer({ error: 'paint needs a texture' });
                 cmd.texture = laid(args.texture, args.turn, args.mirror);
                 cmd.strength = args.strength ?? 1;
+            } else if (args.action === 'replace') {
+                if (!args.from || !args.texture) return answer({ error: 'replace needs from and texture' });
+                cmd.from = args.from;
+                cmd.texture = laid(args.texture, args.turn, args.mirror);
+                cmd.fade = args.fade ?? 2;
             } else if (args.turn !== undefined || args.mirror !== undefined)
                 return answer({ error: `turn and mirror are for paint, not ${args.action}` });
             if (moves) {
