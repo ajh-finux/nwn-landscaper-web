@@ -735,7 +735,11 @@ export class Area {
     step(from, to) {
         if (!from.length) return false;
         this.settle(from.at(-1));
-        to.push(this.apply(from.pop()));
+        const s = from.pop();
+        const back = this.apply(s);
+        // (a tile swap's undo and redo ask the engine for the tile first: tileswap.js)
+        if (s.tileSwap) back.tileSwap = s.tileSwap;
+        to.push(back);
         return true;
     }
 

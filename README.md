@@ -185,6 +185,12 @@ google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshade
   and white stand for, stretched over the area or cropped to its shape. A 16-bit PNG is read at its full 65,536 levels; an
   8-bit image (JPEG, WebP, an 8-bit PNG) has 256, so *Smooth out steps* rounds off its terraces. Paint, water and things stay;
   Undo puts the old ground back. Not for caves and interiors.
+- **Area > Swap tiles** (an imported area): click a tile, then **Next** and **Back** (`]` and `[`) step through the tiles of
+  its tileset that fit there (the same ground and heights at each corner, the same road, stream or wall across each edge). The
+  engine imports the new tile with its neighbours, so its ground, trees and rocks are the tileset's, and the export keeps it as
+  the tileset's own tile. Each step is one undo; undo and redo ask the engine for the earlier tile again. Tiles of a piece of
+  several tiles (a big building, a 2 by 2 rock) can't be swapped, and in a live session the others see the new tile's ground
+  after they reload. It needs an engine with tile swaps (nwn-landscaper's `/api/import-tiles`).
 - **Area > Underlay** lays a picture under the ground to trace over: a virtual tabletop battlemat, or a map from a book (as
   an image: PNG, JPEG, WebP, GIF or BMP, up to 16 MB). Set how see-through it is, drag it with **Move**, turn it, and size it
   with **Scale by 2 points**: click two points of the picture a known distance apart (two corners of a square) and say how far,

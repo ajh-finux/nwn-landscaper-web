@@ -30,6 +30,8 @@ import { cancelShape, shapeKey, shapeOn } from './shapetool.js';
 import { replacing, setReplacing } from './replacetool.js';
 import { cancelDraw, drawKey, refreshDraw, openCurve, openCurveId } from './drawtool.js';
 import { initSelectTool } from './selecttool.js';
+import { initTileSwap } from './tileswap.js';
+import { importName } from './tilefits.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
 import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
@@ -209,6 +211,7 @@ function selectTool(id) {
 let skyOpen = false;
 /** The Select tool, once set up (initSelectTool). */
 let selecting = null;
+let tileSwap = null;
 // The underlay's panel lies there too, in place of the sky's.
 let underlayOpen = false;
 function updatePanels() {
@@ -804,6 +807,9 @@ initLightTool({ ...editor, night: skyShowsNight, saveSoon: () => saveSoon(), say
 // The Select tool (selecttool.js): several objects moved, turned or deleted together, or a Draw curve or water picked.
 selecting = initSelectTool({ ...editor, thingsTool, apply: applyAll, selectTool, store, footing, openCurve });
 if (window.landscaper) window.landscaper.selecting = selecting; // (?debug: for tests/browser/select-tool.js)
+// Swap tiles (tileswap.js): an imported tile stepped through its tileset's tiles that fit.
+tileSwap = initTileSwap({ area: () => area, view, readOnly: locked, apply: applyAll, flushSave, models: () => models });
+if (window.landscaper) window.landscaper.tileSwap = tileSwap; // (?debug: for tests/browser/tile-swap.js)
 updatePanels();
 
 // The Show menu: which kinds of thing are on the map out of the Things tool.
@@ -900,6 +906,7 @@ function setArea(a, blank = false, keep = false) {
     editsFor(a, { keepStart: new URLSearchParams(location.search).has('debug') });
     view.setArea(a);
     thingsTool.selectedId = null;
+    tileSwap?.areaChanged();
     if (!blank) thingsTool.loadOriginals();
     thingsTool.refresh();
     canvasShown(a);
@@ -1118,6 +1125,7 @@ $('menuArea')
         $('btnCeiling').hidden = !area?.enclosed();
         $('btnHeightmap').hidden = !area || area.enclosed();
         $('btnPurge').hidden = !!purgeRefusal(area);
+        $('btnTileSwap').hidden = !importName(area);
     });
 $('btnCeiling').onclick = async () => {
     if (!area?.enclosed() || locked()) return;
@@ -1135,15 +1143,30 @@ $('btnCeiling').onclick = async () => {
     saveSoon();
     say(area.clearance ? `The ceiling stays ${area.clearance} m over the floor.` : 'One flat roof.');
 };
-$('btnUndo').onclick = () => {
-    if (!area || !edit(area, { type: 'undo' }).done) return;
-    refreshAll();
+$('btnTileSwap').onclick = () => {
+    if (area && !locked()) tileSwap.setOpen(true);
+};
+/** Undo or redo (`kind`), a tile swap's after the engine has made its tile the one it goes back to (tileswap.js). */
+async function undoRedo(kind) {
+    if (!area) return false;
+    let swap = null;
+    try {
+        swap = await tileSwap.beforeStep(kind);
+    } catch (e) {
+        say(`Can't ${kind} the tile swap: ${e.message}`);
+        return false;
+    }
+    const done = edit(area, { type: kind }).done;
+    if (done) refreshAll();
+    await tileSwap.afterStep(swap);
+    return done;
+}
+$('btnUndo').onclick = async () => {
+    if (!(await undoRedo('undo'))) return;
     // (a message offering Ctrl+Z, such as Fill a shape's, is stale once it is used)
     if ($('statusMsg').textContent.includes('Ctrl+Z takes it back')) say('');
 };
-$('btnRedo').onclick = () => {
-    if (area && edit(area, { type: 'redo' }).done) refreshAll();
-};
+$('btnRedo').onclick = () => undoRedo('redo');
 
 // The New area dialog (newarea.js).
 initNewArea({ setArea, thingsTool, library });
@@ -1216,6 +1239,11 @@ window.addEventListener('keydown', e => {
     if (camera && !moving()) {
         e.preventDefault();
         cameraKey(camera);
+        return;
+    }
+    // Swap tiles' keys while its panel is open: [ and ] step, Escape closes it.
+    if (tileSwap?.key(e)) {
+        e.preventDefault();
         return;
     }
     // Escape stops the underlay's move or measure, then closes its panel.

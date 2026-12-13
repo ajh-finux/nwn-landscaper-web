@@ -309,6 +309,20 @@ export class ModelLibrary {
         return this.textures.get(url);
     }
 
+    /** Forgets tile `key`'s pieces of import `name` (`@import:<name>:<key>` and `..._<k>`) and their ground patches: a tile swap
+     *  replaced their files under the same names. */
+    forgetPieces(name, key) {
+        const m = `@import:${name}:${key}`.toLowerCase();
+        const mine = s => s.toLowerCase() === m || s.toLowerCase().startsWith(`${m}_`);
+        for (const map of [this.flats, this.groups]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
+        const patch = `/api/import-file/${encodeURIComponent(name)}/decal_${key}`;
+        for (const [k, t] of [...this.textures]) {
+            if (!k.includes(patch)) continue;
+            t.dispose();
+            this.textures.delete(k);
+        }
+    }
+
     /** The model as a group to clone (shared geometry and materials). */
     group(model) {
         if (!this.groups.has(model)) {
