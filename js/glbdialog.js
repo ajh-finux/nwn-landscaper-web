@@ -23,6 +23,9 @@ import {
     confirmBody,
     confirmPath,
     dataUrlBytes,
+    defaultBoulders,
+    fitRocks,
+    rockSize,
     defaultTrees,
     drawSteps,
     featureSteps,
@@ -249,6 +252,24 @@ async function plantsCommand() {
     };
 }
 
+/** The rocks boulders are placed as: the library's loose boulders, rocks and stones (defaultBoulders), each measured from its
+ *  model, those shaped as boulders kept (fitRocks); or null. */
+async function rocksCommand() {
+    const found = ['boulder', 'rock', 'stone'].flatMap(q => models.search(q, { limit: 200 }).results);
+    const flats = (
+        await Promise.all(
+            defaultBoulders(found).map(m =>
+                models.flat(m).then(
+                    f => [m, f],
+                    () => null,
+                ),
+            ),
+        )
+    ).filter(Boolean);
+    const rocks = flats.map(([model, f]) => ({ model, appearance: appearanceOf(model), ...rockSize(f) })).filter(r => r.width);
+    return rocks.length ? { models: fitRocks(rocks) } : null;
+}
+
 /** Keeps the route's reference pictures with area `a`: each sent to the engine, then laid as one edit. Answers how many. */
 async function addReferences(a, refs) {
     let n = 0;
@@ -293,7 +314,7 @@ async function create() {
         if (yes !== true) return $('modelName').focus();
         replace = true;
     }
-    const kinds = Object.fromEntries(['roads', 'water', 'trees', 'buildings'].map(k => [k, $(`modelDraw_${k}`).checked]));
+    const kinds = Object.fromEntries(['roads', 'water', 'trees', 'buildings', 'boulders'].map(k => [k, $(`modelDraw_${k}`).checked]));
     setBusy(true);
     status('The engine makes the area: its ground, paint and features…');
     let r;
@@ -339,7 +360,13 @@ async function create() {
     const steps = featureSteps(
         r.features,
         { x: a.sizeX, y: a.sizeY, band: a.band?.offset ?? 0 },
-        { ...kinds, textures, plants: kinds.trees ? await plantsCommand() : null, seed: newSeed() },
+        {
+            ...kinds,
+            textures,
+            plants: kinds.trees ? await plantsCommand() : null,
+            rocks: kinds.boulders ? await rocksCommand() : null,
+            seed: newSeed(),
+        },
     );
     const result = await drawSteps(
         steps,

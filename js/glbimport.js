@@ -18,6 +18,47 @@ export function defaultTrees(list) {
     return (green.length ? green : list).slice(0, PLANTS_DEFAULT).map(p => p.model);
 }
 
+/** The rocks boulders may be placed as: of `list` (placeables `{ model, name }` searches for boulders, rocks and stones found),
+ *  the loose ones (not a secret door's, a statue's, a wall's...), at most ROCKS_LOOKED_AT; fitRocks then keeps those shaped as
+ *  boulders are. */
+const ROCKS_LOOKED_AT = 40;
+const LOOSE_ROCK = /\b(boulders?|rocks?|stones?)\b/i;
+const ODD_ROCKS =
+    /secret|statue|door|man |carrying|fence|balcony|block|grate|sign|golem|rune|patch|ledge|throne|altar|bench|table|grave|head|marker|monument|circle|pillar|wall|coffin|well|chair|bridge|stair|path|floor|tile|standing/i;
+export function defaultBoulders(list) {
+    const seen = new Set();
+    return list
+        .filter(p => LOOSE_ROCK.test(p.name ?? '') && !ODD_ROCKS.test(p.name ?? '') && !seen.has(p.model) && seen.add(p.model))
+        .slice(0, ROCKS_LOOKED_AT)
+        .map(p => p.model);
+}
+
+/** A rock's size from its model `flat` (the engine's `/api/model`): `{ width, height }`, width the square root of its box's two
+ *  sides across; null when it has no size. */
+export function rockSize(flat) {
+    const d = [0, 1, 2].map(i => (flat?.max?.[i] ?? 0) - (flat?.min?.[i] ?? 0));
+    const width = Math.sqrt(Math.max(0, d[0] * d[1]));
+    return width > 0 && d[2] > 0 ? { width, height: d[2] } : null;
+}
+
+/** Of `rocks` (`{ model, width, height }`, rockSize's), the ones shaped as a model's boulders
+ *  are, a lump wider than tall (ROCK_SHAPE, height over width) and not a pebble (ROCK_LEAST m), at most ROCKS_KEPT, the widest
+ *  first; all of them when none is. A tall standing stone scaled to a boulder's width stood as a slab over a person. */
+const ROCK_SHAPE = [0.2, 0.9];
+const ROCK_LEAST = 0.8;
+const ROCKS_KEPT = 8;
+export function fitRocks(rocks) {
+    const fit = rocks.filter(r => r.width >= ROCK_LEAST && r.height / r.width >= ROCK_SHAPE[0] && r.height / r.width <= ROCK_SHAPE[1]);
+    return (fit.length ? fit : rocks).toSorted((a, b) => b.width - a.width).slice(0, ROCKS_KEPT);
+}
+
+/** How far a boulder is sunk into the ground, as a share of its height: set on the ground it sat on, it looked dropped there. */
+const BOULDER_SINK = 0.2;
+/** A boulder's height over its width when the features don't say. */
+const BOULDER_SHAPE = 0.45;
+/** The most a rock is scaled up to a boulder: a model's boulders are up to 13 m across, the library's rocks 1 to 3. */
+const ROCK_SCALE = [0.3, 8];
+
 /** The dialog's choices and their defaults (the design's decisions 4 and the smoothing it lists). */
 export const TILES_DEFAULT = 16;
 export const TILES_MIN = 3;
@@ -27,7 +68,7 @@ export const SMOOTHING = ['off', 'light', 'medium'];
 /** What a colour group can be (the engine's GroupRoles). */
 export const ROLES = ['grass', 'earth', 'rock', 'road', 'water', 'white_water', 'tree', 'roof', 'other'];
 /** The features the person can leave out. */
-export const FEATURE_KINDS = ['roads', 'water', 'trees', 'buildings'];
+export const FEATURE_KINDS = ['roads', 'water', 'trees', 'buildings', 'boulders'];
 /** A curve's anchors, at most (roads.js ANCHORS_MAX). */
 export const ANCHORS_MAX = 64;
 /** Textures a road or a stream bed falls back to when no colour group is a road or water: the starter library's. */
@@ -496,6 +537,54 @@ export function featureSteps(features, size, opts = {}) {
                 },
             });
         });
+    if (on('boulders') && (f.boulders ?? []).length) {
+        const rocks = opts.rocks?.models ?? [];
+        const list = f.boulders
+            .map(b => ({
+                at: pointOf(b.at),
+                size: finite(b.size) ? b.size : 0,
+                shape: finite(b.height) && b.size > 0 ? b.height / b.size : BOULDER_SHAPE,
+            }))
+            .filter(b => b.at && b.size > 0);
+        const label = counted(list.length, 'boulder');
+        if (!rocks.length) skip('boulders', label, 'no rocks were picked to place');
+        else if (list.length) {
+            // (each one of the two rocks of the pick nearest its shape, scaled to its width, turned at random)
+            let seed = ((opts.seed ?? 1) * 7919 + 17) % 2 ** 31;
+            const rand = () => {
+                seed = (seed * 1103515245 + 12345) % 2 ** 31;
+                return seed / 2 ** 31;
+            };
+            const shapeOf = r => (r.height ?? r.width * BOULDER_SHAPE) / (r.width || 2);
+            steps.push({
+                kind: 'boulders',
+                label,
+                cmd: {
+                    type: 'add',
+                    list: 'objects',
+                    values: list.map(b => {
+                        const near = rocks.toSorted((p, q) => Math.abs(shapeOf(p) - b.shape) - Math.abs(shapeOf(q) - b.shape)).slice(0, 2);
+                        const r = near[Math.floor(rand() * near.length) % near.length];
+                        const p = onto([b.at], size)[0];
+                        const scale = round(clamp(b.size / (r.width || 2), ...ROCK_SCALE));
+                        return {
+                            id: null,
+                            model: r.model,
+                            appearance: r.appearance,
+                            x: p.x,
+                            y: p.y,
+                            z: 0,
+                            bearing: round(rand() * 2 * Math.PI),
+                            scale,
+                            solid: true,
+                            baked: true,
+                            sink: BOULDER_SINK * (r.height ?? (r.width || 2) * BOULDER_SHAPE) * scale,
+                        };
+                    }),
+                },
+            });
+        }
+    }
     if (on('buildings'))
         (f.buildings ?? []).forEach((b, n) => {
             const at = pointOf(b.at);
@@ -542,6 +631,8 @@ const NOUNS = {
     road: ['road', 'roads'],
     trees: ['tree patch', 'tree patches'],
     building: ['building pin', 'building pins'],
+    boulders: ['set of boulders', 'sets of boulders'],
+    boulder: ['boulder', 'boulders'],
 };
 const counted = (n, kind) => `${n} ${NOUNS[kind]?.[n === 1 ? 0 : 1] ?? kind}`;
 
@@ -560,6 +651,18 @@ export async function drawSteps(steps, run, area, progress = () => {}) {
             continue;
         }
         let cmd = s.cmd;
+        if (cmd.type === 'add' && cmd.list === 'objects') {
+            // (ids from the area's next, each set on the ground where it stands, sunk a little)
+            const a = area();
+            cmd = {
+                ...cmd,
+                values: cmd.values.map(({ sink, ...v }, i) => ({
+                    ...v,
+                    id: a.nextObjectId + i,
+                    z: round(a.groundAt(v.x, v.y) - (sink ?? 0)),
+                })),
+            };
+        }
         if (cmd.type === 'add' && cmd.list === 'things') {
             const a = area();
             const tag = `WP_${a.name}_house${a.nextThingId}`.slice(0, 32);

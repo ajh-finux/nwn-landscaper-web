@@ -70,7 +70,7 @@ test('import_model makes the area and draws its features as edits, saying what i
         name: 'glb',
         textures: { 0: 'grassMedium', 1: 'dirt', 2: 'dirt' },
         roles: { 0: 'grass', 1: 'road', 2: 'water' },
-        features: { roads: true, water: true, trees: true, buildings: true },
+        features: { roads: true, water: true, trees: true, buildings: true, boulders: true },
     });
     assert.equal(r.area, 'glb');
     assert.equal(r.references, 2);
