@@ -5,6 +5,11 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.1
+
+- **A kit bridge isn't fetched again when the ground under its middle changes.** Its pieces stand on its banks alone, so the
+  engine is sent its two end heights, and sculpting or painting under it no longer downloads its whole model again.
+
 ## 0.19.0
 
 - **Draw > Bridge.** Drag from one bank to the other to lay a bridge: its **Width** (4 m at least), **Deck** height (level with
