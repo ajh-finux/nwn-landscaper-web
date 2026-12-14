@@ -3,7 +3,7 @@
 
 // Draw > Bridge on a new area with a stream and a dry gully: one bridge dragged across each, the engine's models of both shown
 // in the 3D view; one opened with a click and turned to a stone arch from the panel, dragged to move it, taken away with
-// Delete, and each step undone with Ctrl+Z; then the stream's built of a stand-in kit from the server's bridge_kits.json. The area
+// Delete, and each step undone with Ctrl+Z; the gully's turned to rope (Deck greyed out); then the stream's built of a stand-in kit from the server's bridge_kits.json. The area
 // file is left in OUT (bridges.json) for an export. Run: node tests/browser/draw-bridge.js [OUT] (README.md here). Exit 1 on a failure.
 
 import { strict as assert } from 'node:assert';
@@ -122,11 +122,26 @@ try {
     await ed.press('Control+z');
     assert.equal((await bridges())[1].style, 'planks');
     await shown(2);
-    // The server's kit is in Style after the two styles; the stream's bridge built of it, as wide as its pieces.
+    // Rope: Deck greyed out, as it hangs from bank to bank; back to planks, Deck again.
+    await ed.press('Escape');
+    await ed.clickGround(24, 42);
+    await ed.setInput('#drawBridgeStyle', 'rope');
+    await ed.waitFor(() => window.landscaper.area().bridges[1].style === 'rope', { what: 'the bridge turned to rope' });
+    assert.equal(await L(() => document.getElementById('drawBridgeDeck').disabled), true, 'a rope bridge has no deck height');
+    await shown(2);
+    await ed.settle(20);
+    await ed.screenshot(join(out, 'bridge-rope-panel.png'));
+    await look('bridge-rope-gully', [38, 36, ground + 1], [24, 42, ground - 2]);
+    await ed.frameOn(30, 30, 50);
+    await ed.clickGround(24, 42);
+    await ed.setInput('#drawBridgeStyle', 'planks');
+    await ed.waitFor(() => window.landscaper.area().bridges[1].style === 'planks', { what: 'the bridge back to planks' });
+    assert.equal(await L(() => document.getElementById('drawBridgeDeck').disabled), false);
+    // The server's kit is in Style after the three styles; the stream's bridge built of it, as wide as its pieces.
     await ed.press('Escape');
     await ed.clickGround(30, 18);
     const styles = await L(() => [...document.getElementById('drawBridgeStyle').options].map(o => o.value));
-    assert.deepEqual(styles, ['planks', 'arch', 'kit:stand-in']);
+    assert.deepEqual(styles, ['planks', 'arch', 'rope', 'kit:stand-in']);
     await ed.setInput('#drawBridgeStyle', 'kit:stand-in');
     await ed.waitFor(() => window.landscaper.area().bridges[0].style === 'kit:stand-in', { what: 'the bridge built of the kit' });
     assert.equal(await L(() => document.getElementById('drawBridgeWidth').disabled), true, "a kit's width is its own");
@@ -137,7 +152,7 @@ try {
     assert.equal(JSON.parse(saved).bridges.length, 2);
     // (the area file, for `landscaper export` and a look at what it bakes)
     writeFileSync(join(out, 'bridges.json'), saved);
-    console.log('ok: two bridges laid, shown, changed, moved, taken away and put back, and one built of a kit');
+    console.log('ok: two bridges laid, shown, changed, moved, taken away and put back, one turned to rope, and one built of a kit');
 } catch (err) {
     await ed.screenshot(join(out, 'failed.png')).catch(() => {});
     console.error(err);

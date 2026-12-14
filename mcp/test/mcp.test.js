@@ -309,6 +309,12 @@ test('draw_bridge builds a bridge for everyone, changes it by id, and remove_bri
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.match((await call('draw_bridge', { from: { x: 5, y: 10 }, to: { x: 5.5, y: 10 } })).error, /at least 2 m long/);
     assert.ok((await call('draw_bridge', { from: { x: 5, y: 10 }, to: { x: 25, y: 10 }, width: 2 })).isError, 'under 4 m wide: refused');
+    const rope = await call('draw_bridge', { from: { x: 5, y: 20 }, to: { x: 25, y: 20 }, style: 'rope' });
+    assert.equal(rope.changed, true, JSON.stringify(rope));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(human.share.area.bridges.at(-1).style, 'rope');
+    assert.ok((await call('draw_bridge', { from: { x: 5, y: 20 }, to: { x: 25, y: 20 }, style: 'vine' })).isError, 'no such style');
+    assert.equal((await call('remove_bridge', { id: human.share.area.bridges.at(-1).id })).changed, true);
     assert.match((await call('remove_bridge', { id: 999 })).error, /no bridge 999/);
     assert.equal((await call('remove_bridge', { id: b.id })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);

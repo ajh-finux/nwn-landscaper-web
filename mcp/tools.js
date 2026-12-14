@@ -887,10 +887,11 @@ export const TOOLS = {
             'Builds a bridge from `from` to `to` (the middles of its ends, on the ground of each bank), as the Draw tool’s Bridge ' +
             'does: a deck `width` metres across (4 to 10), at `deck` metres high (default: level with the higher bank), its ends ' +
             'ramping to it from the ground at each end (at most 0.35 m up a metre). `style` is `planks` (a wood deck on beams, on ' +
-            'posts where the ground is far below), `arch` (a stone deck on a masonry arch from the banks), or `kit:<id>`, a kit of ' +
+            'posts where the ground is far below), `arch` (a stone deck on a masonry arch from the banks), `rope` (slats on ropes ' +
+            'hung from posts at the banks, sagging about a twelfth of its length; it ignores `deck`), or `kit:<id>`, a kit of ' +
             'placeables the server lists (the editor’s Style list; one it lacks is built as planks), as wide as its pieces: level ' +
             'at `deck`, or with `deck` left out sloping straight from bank to bank; `rails` (default ' +
-            'true) adds rails or parapets along its sides. The ground stays as it is: the export bakes the bridge into the tiles ' +
+            'true) adds rails, parapets or rope handrails along its sides. The ground stays as it is: the export bakes the bridge into the tiles ' +
             'it crosses and creatures walk over its deck, and under it where there is walkable ground below (NWNX WalkLayers). ' +
             'Run check_paths after: its `bridges` say whether each one is crossed. With `id` (session_info’s bridges), that ' +
             'bridge is changed or moved. remove_bridge takes it away.',
@@ -900,8 +901,14 @@ export const TOOLS = {
             width: z.number().min(BRIDGE_WIDTH_MIN).max(BRIDGE_WIDTH_MAX).optional().describe('Metres (4 to 10, default 4)'),
             deck: metres
                 .optional()
-                .describe('The deck’s height in metres (default: level with the higher bank; a kit’s slopes from bank to bank)'),
-            style: z.string().refine(bridgeStyle, 'planks, arch or kit:<id>').optional().describe('planks (default), arch, or kit:<id>'),
+                .describe(
+                    'The deck’s height in metres (default: level with the higher bank; a kit’s slopes from bank to bank; a rope bridge ignores it)',
+                ),
+            style: z
+                .string()
+                .refine(bridgeStyle, 'planks, arch, rope or kit:<id>')
+                .optional()
+                .describe('planks (default), arch, rope, or kit:<id>'),
             rails: z.boolean().optional().describe('Rails or parapets along its sides (default true)'),
             id: z.number().int().min(1).optional().describe('A bridge to change or move'),
         },
