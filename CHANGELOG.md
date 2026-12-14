@@ -5,6 +5,25 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.2
+
+- **Draw > Bridge takes a bridge by its model.** A click on a high deck seen at an angle opened the bridge whose footprint
+  covered the ground behind it, or started a new one; now it opens the bridge under the pointer, and dragging it keeps the
+  deck under the pointer. An open bridge's ends are taken where they are drawn, at the deck's height, as well as where its
+  ramps meet the ground. Until a bridge's model has come from the engine, the ground under its deck still takes it.
+- **Draw > Bridge draws its outline on the deck the engine builds.** The outline of a bridge and its end handles sat at the
+  Deck value (or the ground where that was higher), so a deck whose ramps fall short of it, or a kit below its rims, showed
+  its outline metres off the model. Now the outlines follow the deck along the bridge, ramps and all, and the ends sit where
+  the deck meets the banks.
+- **A bridge kit with Deck empty slopes from bank to bank.** Its empty Deck used to be filled in with the higher bank's height,
+  so on banks of different heights the deck stood off the lower one. A kit now keeps no deck height when Deck is empty
+  (`"deck": null` in the area file), and the engine runs it straight from one bank to the other; a number still keeps it level
+  there. Kit bridges laid before keep the height they were saved with: open one, clear Deck and it slopes. Planks and
+  arches are as before. Needs an engine that slopes kits.
+- **Rope bridges.** **Style** has **Rope**: slats on ropes hung from posts at each bank, sagging in the middle, with rope
+  handrails. It hangs from bank to bank, so **Deck** is greyed out for it, and the engine is told where water lies under it so
+  it hangs clear. The MCP's `draw_bridge` takes `style: "rope"`. Needs an engine with rope bridges.
+
 ## 0.19.1
 
 - **A kit bridge isn't fetched again when the ground under its middle changes.** Its pieces stand on its banks alone, so the
