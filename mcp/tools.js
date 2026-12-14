@@ -24,7 +24,7 @@ import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
-import { BRIDGE_WIDTH_MAX, BRIDGE_WIDTH_MIN, bridgeRecord, bridgeStyle, defaultDeck } from '../js/bridges.js';
+import { BRIDGE_WIDTH_MAX, BRIDGE_WIDTH_MIN, bridgeRecord, bridgeStyle, defaultDeck, isKit } from '../js/bridges.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { request } from './engine.js';
@@ -888,8 +888,8 @@ export const TOOLS = {
             'does: a deck `width` metres across (4 to 10), at `deck` metres high (default: level with the higher bank), its ends ' +
             'ramping to it from the ground at each end (at most 0.35 m up a metre). `style` is `planks` (a wood deck on beams, on ' +
             'posts where the ground is far below), `arch` (a stone deck on a masonry arch from the banks), or `kit:<id>`, a kit of ' +
-            'placeables the server lists (the editor’s Style list; one it lacks is built as planks), laid level and as wide as ' +
-            'its pieces; `rails` (default ' +
+            'placeables the server lists (the editor’s Style list; one it lacks is built as planks), as wide as its pieces: level ' +
+            'at `deck`, or with `deck` left out sloping straight from bank to bank; `rails` (default ' +
             'true) adds rails or parapets along its sides. The ground stays as it is: the export bakes the bridge into the tiles ' +
             'it crosses and creatures walk over its deck, and under it where there is walkable ground below (NWNX WalkLayers). ' +
             'Run check_paths after: its `bridges` say whether each one is crossed. With `id` (session_info’s bridges), that ' +
@@ -898,7 +898,9 @@ export const TOOLS = {
             from: point,
             to: point,
             width: z.number().min(BRIDGE_WIDTH_MIN).max(BRIDGE_WIDTH_MAX).optional().describe('Metres (4 to 10, default 4)'),
-            deck: metres.optional().describe('The deck’s height in metres (default: level with the higher bank)'),
+            deck: metres
+                .optional()
+                .describe('The deck’s height in metres (default: level with the higher bank; a kit’s slopes from bank to bank)'),
             style: z.string().refine(bridgeStyle, 'planks, arch or kit:<id>').optional().describe('planks (default), arch, or kit:<id>'),
             rails: z.boolean().optional().describe('Rails or parapets along its sides (default true)'),
             id: z.number().int().min(1).optional().describe('A bridge to change or move'),
@@ -916,7 +918,7 @@ export const TOOLS = {
                 from: ends[0],
                 to: ends[1],
                 width,
-                deck: deck ?? defaultDeck(a, ...ends),
+                deck: deck ?? (isKit(style) ? null : defaultDeck(a, ...ends)),
                 style,
                 rails,
             });

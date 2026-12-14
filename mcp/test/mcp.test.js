@@ -299,6 +299,14 @@ test('draw_bridge builds a bridge for everyone, changes it by id, and remove_bri
         human.share.area.bridges.map(x => [x.id, x.from[1], x.deck, x.rails, x.style]),
         [[b.id, 10, 9, false, 'planks']],
     );
+    // A kit with no deck height: none saved, so the engine slopes it from bank to bank; everyone gets the same.
+    assert.equal((await call('draw_bridge', { id: b.id, from: { x: 5, y: 10 }, to: { x: 25, y: 10 }, style: 'kit:oak' })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.deepEqual(
+        human.share.area.bridges.map(x => [x.id, x.deck, x.style]),
+        [[b.id, null, 'kit:oak']],
+    );
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.match((await call('draw_bridge', { from: { x: 5, y: 10 }, to: { x: 5.5, y: 10 } })).error, /at least 2 m long/);
     assert.ok((await call('draw_bridge', { from: { x: 5, y: 10 }, to: { x: 25, y: 10 }, width: 2 })).isError, 'under 4 m wide: refused');
     assert.match((await call('remove_bridge', { id: 999 })).error, /no bridge 999/);

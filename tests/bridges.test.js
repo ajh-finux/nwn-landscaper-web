@@ -151,7 +151,7 @@ test("the deck's height along a bridge is the engine's (heightmap.rs Bridge::hei
         'planks between, too steep to ramp': ['planks', [0, 12], 6, [0, 1.2857, 3.2143, 6, 8.5714, 11.1429, 12]],
         'planks with no deck': ['planks', [8, 4], null, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
         'a kit with a deck': ['kit:k', [12, 11], 8, [8, 8, 8, 8, 8, 8, 8]],
-        'a kit with no deck': ['kit:k', [7, 8], null, [8, 8, 8, 8, 8, 8, 8]],
+        'a kit with no deck': ['kit:k', [7, 8], null, [7, 7.1071, 7.2679, 7.5, 7.7143, 7.9286, 8]],
         'a style the editor does not know': ['rope', [8, 4], 2, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
     };
     for (const [name, [style, banks, deck, want]] of Object.entries(engine)) {
@@ -173,4 +173,35 @@ test("a bridge's outline follows its deck, ramps and all", () => {
     assert.equal(ring[20].z, 5);
     assert.ok(Math.abs(ring[10].z - 8.5) < 1e-9, 'ramps 3.5 m in 10 m, never up to 13 m');
     for (const p of ring) assert.ok(Math.abs(p.z - deckAlong(b, p.x - 5, banks)) < 1e-9);
+});
+
+test('a kit with no deck height saves none, round trips and slopes from bank to bank; planks and arches still need one', () => {
+    const a = gully();
+    a.heights[Math.round(15 / 0.625) * a.nx + Math.round(25 / 0.625)] = 7;
+    const kit = { ...plank, deck: null, style: 'kit:oak' };
+    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...kit, style: 'planks' } }), /deck height is in metres/);
+    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...kit, style: 'arch' } }), /deck height is in metres/);
+    assert.throws(() => checkBridge({ ...kit, deck: undefined }), /deck height is in metres/);
+    applyCommand(a, { type: 'bridge', bridge: kit });
+    const saved = JSON.parse(json(a));
+    // (null, which the engine's bridges_of reads as no deck)
+    assert.deepEqual(saved.bridges, [{ id: 1, from: [5, 15], to: [25, 15], width: 4, deck: null, style: 'kit:oak', rails: true }]);
+    const back = Area.fromJSON(saved);
+    assert.deepEqual(back.bridges, a.bridges);
+    assert.equal(JSON.parse(decodeURIComponent(bridgeQuery(a, a.bridges[0]).split('b=')[1])).deck, null);
+    // A saved kit with a height, cleared: one edit, undone and redone.
+    applyCommand(a, { type: 'bridge', bridge: { ...kit, id: 1, deck: 6 } });
+    applyCommand(a, { type: 'bridge', bridge: { ...kit, id: 1 } });
+    assert.equal(a.bridges[0].deck, null);
+    a.undo();
+    assert.equal(a.bridges[0].deck, 6);
+    a.redo();
+    assert.equal(a.bridges[0].deck, null);
+    // Its outline runs straight from one bank to the other.
+    const banks = bankHeights(a, a.bridges[0]);
+    assert.deepEqual(banks, [5, 7]);
+    const ring = deckOutline(a.bridges[0], banks);
+    assert.equal(ring[0].z, 5);
+    assert.equal(ring[20].z, 7);
+    for (const p of ring) assert.ok(Math.abs(p.z - (5 + (p.x - 5) / 10)) < 1e-9);
 });
