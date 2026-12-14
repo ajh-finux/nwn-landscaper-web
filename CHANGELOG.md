@@ -5,6 +5,37 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.0
+
+- **Draw > Bridge.** Drag from one bank to the other to lay a bridge: its **Width** (4 m at least), **Deck** height (level with
+  the higher bank when left empty), **Style** (wood planks or a stone arch, in the game's own textures) and **Rails**. The 3D
+  view shows it as the engine builds it. Click a bridge to change it, drag it or an end to move it, Delete to take it away;
+  each change is one Ctrl+Z and is shared in a live session. A server's bridge kits (three placeables fitted to the span)
+  follow the two styles in **Style**. MCP: `draw_bridge` and `remove_bridge`, and `check_paths` says whether each bridge is
+  crossed. Needs the engine's bridge models (plenarius/nwn-landscaper, Bridges).
+- **Area > Swap tiles** on an imported area: pick a tile, then step through the tiles of its tileset that fit there with Next
+  and Back (`]` and `[`), each step one undo. Tiles of a piece of several tiles can't be swapped; in a live session the others
+  see the new tile's ground after they reload. Needs nwn-landscaper's tile swap routes.
+- **Replace… in the Paint panel**: click the ground and every bit of ground with that texture is repainted with one texture or
+  a mix, over the area or inside an outline drawn in Fill a shape, with a soft edge in metres where it meets other textures. One
+  undo step. Edits by rule have a `replace` action and a `shape` outline for it, and the MCP tool `edit_by_rule` takes
+  `replace` (`from`, `texture`, `fade`).
+- **Place: set a selected object's height.** The Selected box has a **Height** field, in metres above the ground under the
+  object (below it when negative), and `H` raises or sinks it with the mouse or a typed number, like `G`, `R` and `S`; an
+  upward arrow handle does the same. The height stays when the object is moved, turned or sized, or the ground under it
+  changes, so a tree that sat too deep can be lifted out. 0 stands it on the ground as before.
+- **A stream's water is a depth in its bed**, not a height: Draw > Stream's Water level is now Water depth, up to the bed's
+  depth (empty: full). Its level comes from the lowest dry ground along the line, so the bed is cut as a dry bed is there
+  and a narrow stream on high ground no longer cuts a trench many metres wide down to a low level. One level still holds a
+  stream's water, so on sloping ground its banks rise to the ground up the slope: the panel says how far and how wide, and a
+  section's own water level (still a height) steps it down. Opened again, a stream shows its depths worked back from its
+  level. Saved areas and the MCP's `draw_stream` keep the level as before. A stream's Width no longer offers less than its
+  1.25 m least.
+- **Live check skips a check that would ask the same again.** Autosave asks for a path check after every edit, edits the
+  check doesn't read too (moving an underlay picture). When the area would be sent byte for byte as last time, within two
+  minutes and with no export since, Live shows the last answer instead of asking the engine, whose check of a 20 by 20 area
+  takes its cores for 10 to 14 seconds.
+
 ## 0.18.0
 
 - **New area from a 3D model.** File > New area from a 3D model takes a diorama of land as a GLB file (an AI model maker's):
