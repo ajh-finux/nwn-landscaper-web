@@ -11,7 +11,7 @@ import './browser.js';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand, counters, setCounters } = await import('../js/commands.js');
-const { bankHeights, bridgeAt, bridgeQuery, checkBridge, deckAlong, deckOutline, defaultDeck, groundProfile } = await import(
+const { bankHeights, bridgeAt, bridgeQuery, checkBridge, deckAlong, deckOutline, defaultDeck, groundProfile, ropeHang } = await import(
     '../js/bridges.js'
 );
 
@@ -228,4 +228,15 @@ test('a rope bridge sags from bank to bank, as the engine starts it', () => {
     assert.equal(deckAlong(b, 0, [10, 10]), 10);
     assert.ok(Math.abs(deckAlong(b, 12, [10, 10]) - 8) < 1e-9);
     assert.equal(deckAlong(b, 24, [10, 10]), 10);
+});
+
+test("a rope bridge lies on its banks and hangs from their edges, as the engine's (bridge.rs's set-back gully)", () => {
+    const b = { from: [16, 25], to: [44, 25], width: 4, deck: null, style: 'rope', rails: true };
+    const profile = Array.from({ length: 57 }, (_, k) => (k >= 4 && k <= 51 ? -2 : 8));
+    const { sag, hang } = ropeHang(b, [8, 8], profile);
+    assert.deepEqual(hang, [3 / 56, 52 / 56]);
+    assert.ok(Math.abs(sag - 24.5 / 12) < 1e-9);
+    const banks = Object.assign([8, 8], { rope: { sag, hang } });
+    for (const s of [0, 1, 1.5, 26, 28]) assert.equal(deckAlong(b, s, banks), 8);
+    assert.ok(Math.abs(deckAlong(b, 13.75, banks) - (8 - 24.5 / 12)) < 1e-9);
 });
