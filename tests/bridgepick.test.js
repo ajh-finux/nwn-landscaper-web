@@ -15,7 +15,9 @@ const { View } = await import('../js/view.js');
 const { editsFor } = await import('../js/edits.js');
 const { initSave } = await import('../js/save.js');
 const { applyCommand } = await import('../js/commands.js');
-const { initBridgeTool, bridgeDown, bridgeMove, bridgeUp, closeBridge, openBridgeId } = await import('../js/bridgetool.js');
+const { initBridgeTool, bridgeDown, bridgeMove, bridgeUp, closeBridge, openBridgeId, applyBridge, loadBridgeKits } = await import(
+    '../js/bridgetool.js'
+);
 
 /** A 3 by 3 tile area, flat at 5 m, with a kit-like bridge whose deck is 8 m over the ground, running east from (5, 15). */
 function area(style = 'planks') {
@@ -188,4 +190,32 @@ test('with no model yet, the ground under a deck still opens it', () => {
     bridgeMove(v.pick(to.clientX, to.clientY), to);
     bridgeUp();
     assert.ok(Math.abs(a.bridges[0].from[0] - 7) < 0.01, JSON.stringify(a.bridges[0]));
+});
+
+test("a kit bridge's Deck cleared saves no deck, so the engine slopes it; undone, it is level again", async () => {
+    engine.routes.set('GET /api/bridge-kits', () => [{ kits: [{ id: 'kit:pick', name: 'Pick', width: 4 }] }]);
+    const a = area('kit:pick'),
+        v = view(a);
+    tool(a, v);
+    document.getElementById('drawBridgeStyle').options.push({ value: 'kit:pick' });
+    await loadBridgeKits();
+    // (a kit saved before: its deck a number, shown in Deck)
+    const under = page(v, 12, 15, 5);
+    bridgeDown(under, v.pick(under.clientX, under.clientY));
+    bridgeUp();
+    const deck = document.getElementById('drawBridgeDeck');
+    assert.equal(deck.value, 13);
+    assert.equal(deck.placeholder, 'slopes');
+    deck.value = '';
+    applyBridge();
+    assert.equal(a.bridges[0].deck, null);
+    assert.equal(JSON.parse(JSON.stringify(a.toJSON())).bridges[0].deck, null);
+    assert.equal(deck.value, '');
+    a.undo();
+    assert.equal(a.bridges[0].deck, 13);
+    // Planks keep filling an empty Deck with the higher bank.
+    document.getElementById('drawBridgeStyle').value = 'planks';
+    applyBridge();
+    assert.equal(a.bridges[0].deck, 5);
+    assert.equal(deck.placeholder, 'higher bank');
 });

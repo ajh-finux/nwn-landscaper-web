@@ -5,7 +5,7 @@
 // in area metres. The engine models them (its bridge.rs: planks on posts or a stone arch, with rails or parapets), bakes them
 // into the tiles they cross and has creatures walk the deck (NWNX WalkLayers where there is ground to walk under it); this
 // file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
-// ground at each end (the engine's Bridge::height_along).
+// ground at each end (the engine's Bridge::height_along). A kit's may be null: it slopes straight from bank to bank.
 
 /** A deck's width (m): 4 at least, as walkable tops should be (scatter.md, Walkable tops), and at most the engine's 10. */
 export const BRIDGE_WIDTH_MIN = 4;
@@ -20,6 +20,8 @@ export const BRIDGE_STYLES = ['planks', 'arch'];
 const KIT = /^kit:[A-Za-z0-9_.-]{1,64}$/;
 /** Whether `style` is a style a bridge can have: one of BRIDGE_STYLES, or a kit's (one this server lacks builds as planks). */
 export const bridgeStyle = style => BRIDGE_STYLES.includes(style) || (typeof style === 'string' && KIT.test(style));
+/** Whether `style` is a kit's. */
+export const isKit = style => String(style).startsWith('kit:');
 /** What the engine's ramps rise a metre (heightmap.rs BRIDGE_RAMP). */
 export const BRIDGE_RAMP = 0.35;
 /** The steps (m) along a bridge at which the editor gives the engine the ground under it. */
@@ -45,7 +47,8 @@ export function checkBridge(b) {
         throw new Error(`a bridge is at least ${BRIDGE_LENGTH_MIN} m long: drag from one bank to the other`);
     if (!finite(b.width) || b.width < BRIDGE_WIDTH_MIN || b.width > BRIDGE_WIDTH_MAX)
         throw new Error(`a bridge is ${BRIDGE_WIDTH_MIN} to ${BRIDGE_WIDTH_MAX} m wide`);
-    if (!finite(b.deck) || Math.abs(b.deck) > 1000) throw new Error("a bridge's deck height is in metres");
+    if (!(b.deck === null && isKit(b.style)) && (!finite(b.deck) || Math.abs(b.deck) > 1000))
+        throw new Error("a bridge's deck height is in metres");
     if (!bridgeStyle(b.style)) throw new Error(`a bridge's style is ${BRIDGE_STYLES.join(' or ')}, or kit:<id> of a kit`);
     if (typeof b.rails !== 'boolean') throw new Error('a bridge has rails or not');
 }
@@ -57,7 +60,7 @@ export function bridgeRecord(b) {
         from: b.from.map(metres),
         to: b.to.map(metres),
         width: metres(b.width),
-        deck: metres(b.deck),
+        deck: b.deck === null ? null : metres(b.deck),
         style: b.style,
         rails: b.rails,
     };
@@ -94,7 +97,7 @@ export function groundProfile(area, b) {
 export function bridgeQuery(area, b) {
     const { id: _, ...fields } = bridgeRecord(b);
     const all = groundProfile(area, b),
-        ground = String(b.style).startsWith('kit:') ? [all[0], all.at(-1)] : all;
+        ground = isKit(b.style) ? [all[0], all.at(-1)] : all;
     return `/api/bridge?b=${encodeURIComponent(JSON.stringify({ ...fields, ground }))}`;
 }
 
@@ -125,8 +128,8 @@ export function bankHeights(area, b) {
 
 /** The deck's height `s` metres along bridge `b` from `from`, its banks at heights `banks`, as the engine builds it
  *  (heightmap.rs Bridge::height_along): planks and arches ramp from each bank at BRIDGE_RAMP to `deck` and are level between,
- *  or slope straight from bank to bank when the ramps can't reach it or there is no deck; a kit is level at its deck. A style
- *  this editor doesn't know slopes straight. */
+ *  or slope straight from bank to bank when the ramps can't reach it or there is no deck; a kit is level at its deck, else
+ *  straight. A style this editor doesn't know slopes straight. */
 export function deckAlong(b, s, banks) {
     const len = bridgeLength(b),
         [a, z] = banks,
@@ -134,7 +137,7 @@ export function deckAlong(b, s, banks) {
         k = BRIDGE_RAMP;
     s = Math.min(Math.max(s, 0), len);
     const straight = a + ((z - a) * s) / Math.max(len, 1e-6);
-    if (String(b.style).startsWith('kit:')) return d ?? Math.max(a, z);
+    if (isKit(b.style)) return d ?? straight;
     if (d === null || !BRIDGE_STYLES.includes(b.style)) return straight;
     if (d >= a && d >= z) return Math.min(d, a + k * s, z + k * (len - s));
     if (d <= a && d <= z) return Math.max(d, a - k * s, z - k * (len - s));

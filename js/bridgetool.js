@@ -22,6 +22,7 @@ import {
     deckOutline,
     defaultDeck,
     checkBridge,
+    isKit,
 } from './bridges.js';
 
 /** Pixels from a bridge's end within which a press takes hold of that end. */
@@ -39,7 +40,7 @@ const metres = v => Math.round(v * 1000) / 1000;
 
 /** The width the panel sets (m), within the limits. */
 const width = () => Math.min(BRIDGE_WIDTH_MAX, Math.max(BRIDGE_WIDTH_MIN, +$('drawBridgeWidth').value || BRIDGE_WIDTH_MIN));
-/** The deck height the panel sets, or null (empty: level with the higher bank). */
+/** The deck height the panel sets, or null (empty: level with the higher bank; a kit's slopes from bank to bank). */
 const deckField = () => ($('drawBridgeDeck').value === '' ? null : +$('drawBridgeDeck').value);
 const style = () => (bridgeStyle($('drawBridgeStyle').value) ? $('drawBridgeStyle').value : 'planks');
 /** The server's bridge kits (`GET /api/bridge-kits`): `{ id: 'kit:<id>', name, width }`. */
@@ -47,7 +48,7 @@ let kits = [];
 /** The kit of style `s`, if it is one this server has. */
 const kitOf = s => kits.find(k => k.id === s);
 
-/** The bridge the panel and `open` make: its deck the panel's height, or level with the higher bank. */
+/** The bridge the panel and `open` make: its deck the panel's height, else level with the higher bank (a kit's: none). */
 function made(a) {
     const deck = deckField();
     return {
@@ -56,7 +57,7 @@ function made(a) {
         to: open.to.map(metres),
         // (A kit is walked as wide as its pieces: its own width.)
         width: kitOf(style())?.width ?? width(),
-        deck: Number.isFinite(deck) && deck !== null ? deck : defaultDeck(a, open.from, open.to),
+        deck: Number.isFinite(deck) && deck !== null ? deck : isKit(style()) ? null : defaultDeck(a, open.from, open.to),
         style: style(),
         rails: $('drawBridgeRails').checked,
     };
@@ -97,12 +98,18 @@ export async function loadBridgeKits() {
     }
 }
 
-/** A kit sets its own width (Width shows it, greyed out) and has no rails of ours. */
+/** A kit sets its own width (Width shows it, greyed out) and has no rails of ours; its Deck left empty slopes. */
 function kitWidth() {
     const kit = kitOf($('drawBridgeStyle').value);
     $('drawBridgeWidth').disabled = !!kit;
     $('drawBridgeRails').disabled = !!kit;
     if (kit) $('drawBridgeWidth').value = kit.width;
+    const deck = $('drawBridgeDeck');
+    deck.placeholder = kit ? 'slopes' : 'higher bank';
+    if (deck.parentElement)
+        deck.parentElement.title = kit
+            ? 'A number: the deck is level at that height. Empty: it slopes from bank to bank'
+            : "The deck's height; its ends ramp to it from each bank. Empty: level with the higher bank";
 }
 
 /** Whether a bridge is open. */
@@ -140,7 +147,7 @@ export function bridgeOutlines(a) {
 /** Shows bridge `b`'s fields in the panel. */
 function showFields(b) {
     $('drawBridgeWidth').value = b.width;
-    $('drawBridgeDeck').value = b.deck;
+    $('drawBridgeDeck').value = b.deck ?? '';
     $('drawBridgeStyle').value = b.style;
     // (A kit this server hasn't got: shown as planks, which is what it builds here.)
     if ($('drawBridgeStyle').value !== b.style) $('drawBridgeStyle').value = 'planks';
@@ -191,7 +198,7 @@ export function bridgeDown(e, p) {
         ctx.refresh();
         return true;
     }
-    // A new one: from here to where the drag ends. (Its deck is level with the higher bank unless the panel says otherwise.)
+    // A new one: from here to where the drag ends. (Its deck is level with the higher bank, a kit's sloping, unless the panel says otherwise.)
     if (open?.id != null) $('drawBridgeDeck').value = '';
     open = { id: null, from: [p.x, p.y], to: [p.x, p.y] };
     drag = { kind: 'to', at: p, was: null };
@@ -256,7 +263,7 @@ export function applyBridge() {
     ctx.view.updateBridges();
     saveSoon();
     say(
-        `Bridge ${r.bridge.id}, ${Math.round(bridgeLength(r.bridge) * 10) / 10} m, its deck at ${r.bridge.deck} m. Drag it to move it, an end to move that end; Delete takes it away; Ctrl+Z undoes.`,
+        `Bridge ${r.bridge.id}, ${Math.round(bridgeLength(r.bridge) * 10) / 10} m, ${r.bridge.deck === null ? 'its deck sloping from bank to bank' : `its deck at ${r.bridge.deck} m`}. Drag it to move it, an end to move that end; Delete takes it away; Ctrl+Z undoes.`,
     );
 }
 
