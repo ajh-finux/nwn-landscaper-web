@@ -112,6 +112,10 @@ try {
         console.log(`rope at y ${y}: model ${model.toFixed(2)} m, outline ${line.z.toFixed(2)} m`);
         assert.ok(Math.abs(line.z - model) < 0.15, `the rope's outline ${line.z} m on its deck ${model} m, ${y} m north`);
     }
+    // It lies on the banks and hangs over the gully, its middle well down, not kept up near the banks' height all along.
+    const [bank, middle] = [await deckAt(16), await deckAt(30)];
+    assert.ok(Math.abs(bank - ground) < 0.1, `on the bank ${bank} m, the ground ${ground} m`);
+    assert.ok(bank - middle > 0.5, `sags ${bank - middle} m over the gully`);
     await ed.settle(10);
     await ed.screenshot(join(out, 'bridge-overlay-rope.png'), { view: true });
     console.log('ok: the outline follows the deck the engine built');

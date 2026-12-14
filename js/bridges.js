@@ -27,6 +27,8 @@ export const bridgeStyle = style => BRIDGE_STYLES.includes(style) || (typeof sty
 export const isKit = style => String(style).startsWith('kit:');
 /** What the engine's ramps rise a metre (heightmap.rs BRIDGE_RAMP). */
 export const BRIDGE_RAMP = 0.35;
+/** How near (m) a rope bridge comes to the ground under it where it hangs (heightmap.rs ROPE_CLEAR). */
+const ROPE_CLEAR = 0.5;
 /** The steps (m) along a bridge at which the editor gives the engine the ground under it. */
 const PROFILE_STEP = 0.5;
 
@@ -137,28 +139,53 @@ export function bridgeAt(list, p) {
 /** The ground at bridge `b`'s two ends: the banks its ramps start from (the engine's Bridge::z). */
 export function bankHeights(area, b) {
     const banks = [area.groundAt(b.from[0], b.from[1]), area.groundAt(b.to[0], b.to[1])];
-    if (hangs(b.style)) banks.sag = ropeSag(b, banks, groundProfile(area, b));
+    if (hangs(b.style)) banks.rope = ropeHang(b, banks, groundProfile(area, b));
     return banks;
 }
 
-/** How far rope bridge `b` sags at its middle over `profile` (groundProfile's), as the engine fits it (heightmap.rs fit_rope):
- *  a twelfth of its length at most, less where its ends would be steeper than a ramp or the ground below comes near. */
-export function ropeSag(b, [a, z], profile) {
+/** How rope bridge `b` hangs over `profile` (groundProfile's), as the engine fits it (heightmap.rs fit_rope): `hang`, the
+ *  banks' edges as fractions of its length (the last steps from each end whose ground is within ROPE_CLEAR of the straight
+ *  line, its ends when none is farther below), and `sag` at the middle between them, a twelfth of that span at most, less where
+ *  its ends would be steeper than a ramp or the ground below comes near. */
+export function ropeHang(b, [a, z], profile) {
     const len = bridgeLength(b),
         n = Math.max(1, Math.ceil(len / 0.5)),
         last = profile.length - 1;
-    let sag = Math.min(len / 12, Math.max(((BRIDGE_RAMP - Math.abs(z - a) / Math.max(len, 1e-6)) * len) / 4, 0));
-    for (let k = 1; k < n; k++) {
+    // What is under step k, against the straight line: chord - ground, null for nothing (as the engine's preview reads the
+    // profile: a chasm half a step either side is nothing).
+    const below = k => {
         const u = k / n,
             at = Math.min(u * last, last),
             i = Math.floor(at),
             t = at - i,
             [g0, g1] = [profile[i], profile[Math.min(i + 1, last)]];
-        // As the engine's preview reads the profile: a chasm (null) half a step either side is nothing below.
         const g = g0 != null && g1 != null ? g0 + (g1 - g0) * t : g0 != null && t < 0.5 ? g0 : g1 != null && t >= 0.5 ? g1 : null;
-        if (g != null) sag = Math.min(sag, Math.max(a + (z - a) * u - g - 0.5, 0.25) / (4 * u * (1 - u)));
+        return g == null ? null : a + (z - a) * u - g;
+    };
+    const drops = k => {
+        const d = below(k);
+        return d == null || d > ROPE_CLEAR;
+    };
+    let k0 = 0,
+        k1 = n;
+    for (let k = 1; k < n; k++)
+        if (drops(k)) {
+            k0 = k - 1;
+            break;
+        }
+    for (let k = n - 1; k > 0; k--)
+        if (drops(k)) {
+            k1 = k + 1;
+            break;
+        }
+    const span = (len * (k1 - k0)) / n;
+    let sag = Math.min(span / 12, Math.max(((BRIDGE_RAMP - Math.abs(z - a) / Math.max(len, 1e-6)) * span) / 4, 0));
+    for (let k = k0 + 1; k < k1; k++) {
+        const v = (k - k0) / (k1 - k0),
+            d = below(k);
+        if (d != null) sag = Math.min(sag, Math.max(d - ROPE_CLEAR, 0.25) / (4 * v * (1 - v)));
     }
-    return sag;
+    return { sag, hang: [k0 / n, k1 / n] };
 }
 
 /** The deck's height `s` metres along bridge `b` from `from`, its banks at heights `banks`, as the engine builds it
@@ -174,10 +201,13 @@ export function deckAlong(b, s, banks) {
     const straight = a + ((z - a) * s) / Math.max(len, 1e-6);
     if (isKit(b.style)) return d ?? straight;
     if (hangs(b.style)) {
-        // Without the ground below (bankHeights fits it), the most it can be.
-        const sag = banks.sag ?? Math.min(len / 12, Math.max(((k - Math.abs(z - a) / Math.max(len, 1e-6)) * len) / 4, 0)),
-            u = s / Math.max(len, 1e-6);
-        return straight - sag * 4 * u * (1 - u);
+        // Without the ground below (bankHeights fits it), the most it can be, from end to end.
+        const { sag, hang } = banks.rope ?? {
+                sag: Math.min(len / 12, Math.max(((k - Math.abs(z - a) / Math.max(len, 1e-6)) * len) / 4, 0)),
+                hang: [0, 1],
+            },
+            v = (s / Math.max(len, 1e-6) - hang[0]) / Math.max(hang[1] - hang[0], 1e-6);
+        return v >= 0 && v <= 1 ? straight - sag * 4 * v * (1 - v) : straight;
     }
     if (d === null || !BRIDGE_STYLES.includes(b.style)) return straight;
     if (d >= a && d >= z) return Math.min(d, a + k * s, z + k * (len - s));
