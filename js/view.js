@@ -29,6 +29,8 @@ import { normalOf } from './textures.js';
 import { Coarse, QUARTER, windowAt, wholeWindow } from './canvasview.js';
 import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
+import { api } from './api.js';
+import { bridgeQuery } from './bridges.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -612,6 +614,7 @@ export class View {
         this.updateWater();
         this.updateEntrances();
         this.updateObjects();
+        this.updateBridges();
         this.updateAmbience();
         this.updateLights();
         this.frame();
@@ -1474,6 +1477,72 @@ export class View {
             this.entranceGroup.add(door);
         }
         this.scene.add(this.entranceGroup);
+    }
+
+    /** The area's bridges as the engine models them (its bridge.rs, `GET /api/bridge`): deck, rails and posts or arch, casting
+     *  shadows as baked objects do. Each model is asked for once for a bridge and the ground under it, and kept while wanted. */
+    async updateBridges() {
+        const area = this.area;
+        if (!area) return;
+        this.bridgeModels ??= new Map();
+        if (!this.bridgeGroup) {
+            this.bridgeGroup = new THREE.Group();
+            this.scene.add(this.bridgeGroup);
+        }
+        this.bridgeAsk = (this.bridgeAsk ?? 0) + 1;
+        const ask = this.bridgeAsk;
+        const queries = area.bridges.map(b => bridgeQuery(area, b));
+        for (const q of queries)
+            if (!this.bridgeModels.has(q))
+                this.bridgeModels.set(
+                    q,
+                    api(q)
+                        .then(r => (r.ok ? r.json() : null))
+                        .then(f => (f ? this.bridgeMesh(f) : null))
+                        .catch(() => null),
+                );
+        const groups = await Promise.all(queries.map(q => this.bridgeModels.get(q)));
+        if (ask !== this.bridgeAsk || area !== this.area) return;
+        this.bridgeGroup.clear();
+        for (const g of groups) if (g) this.bridgeGroup.add(g);
+        // (models no bridge has any more are freed)
+        for (const [q, p] of this.bridgeModels)
+            if (!queries.includes(q)) {
+                this.bridgeModels.delete(q);
+                p.then(g =>
+                    g?.traverse(m => {
+                        if (!m.isMesh) return;
+                        m.geometry.dispose();
+                        m.material.dispose();
+                    }),
+                );
+            }
+        this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    /** A bridge's model (the engine's, in area metres, as /api/model gives a model) as a group in the view, its textures the
+     *  game's through the model library. */
+    bridgeMesh(f) {
+        const g = new THREE.Group(),
+            size = this.area.sizeY;
+        for (const [texture, first, count] of f.groups) {
+            const pos = new Float32Array(count * 9),
+                uv = new Float32Array(count * 6);
+            for (let k = 0; k < count * 3; k++) {
+                const [x, y, z] = f.positions[first * 3 + k];
+                pos.set([x, z, size - y], k * 3);
+                uv.set(f.uvs[first * 3 + k], k * 2);
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+            geo.computeVertexNormals();
+            const map = this.models?.texture(texture);
+            const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : 0x8a6a4a }));
+            m.castShadow = m.receiveShadow = true;
+            g.add(m);
+        }
+        return g;
     }
 
     /** Placed objects, from the model library (set by the app). The models' geometry and materials are the library's,

@@ -24,6 +24,7 @@ import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
+import { BRIDGE_WIDTH_MAX, BRIDGE_WIDTH_MIN, bridgeRecord, bridgeStyle, defaultDeck } from '../js/bridges.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { request } from './engine.js';
@@ -177,6 +178,7 @@ function edited(a, r) {
     if (out.plan?.eased) v.note = 'eased to stay walkable';
     if (out.plan?.error) v.error ??= out.plan.error;
     if (out.kept) v.kept = `${out.kept} part(s) others changed since stay as they left them`;
+    if (out.bridge) v.bridge = out.bridge;
     return v;
 }
 
@@ -330,6 +332,7 @@ export const TOOLS = {
                         fade: c.fade ?? 0,
                         anchors: c.anchors,
                     })),
+                bridges: a.bridges.map(b => ({ ...b })),
                 streams: a.curves
                     .filter(c => c.featureKind === 'stream' && !c.shape)
                     .map(c => ({
@@ -876,6 +879,57 @@ export const TOOLS = {
         async run(ctx, { id }) {
             if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'stream') throw new Error(`no stream, lake or coast ${id}`);
             return editing(ctx, { type: 'curveRemove', id });
+        },
+    },
+    draw_bridge: {
+        title: 'Build a bridge',
+        description:
+            'Builds a bridge from `from` to `to` (the middles of its ends, on the ground of each bank), as the Draw tool’s Bridge ' +
+            'does: a deck `width` metres across (4 to 10), at `deck` metres high (default: level with the higher bank), its ends ' +
+            'ramping to it from the ground at each end (at most 0.35 m up a metre). `style` is `planks` (a wood deck on beams, on ' +
+            'posts where the ground is far below), `arch` (a stone deck on a masonry arch from the banks), or `kit:<id>`, a kit of ' +
+            'placeables the server lists (the editor’s Style list; one it lacks is built as planks), laid level and as wide as ' +
+            'its pieces; `rails` (default ' +
+            'true) adds rails or parapets along its sides. The ground stays as it is: the export bakes the bridge into the tiles ' +
+            'it crosses and creatures walk over its deck, and under it where there is walkable ground below (NWNX WalkLayers). ' +
+            'Run check_paths after: its `bridges` say whether each one is crossed. With `id` (session_info’s bridges), that ' +
+            'bridge is changed or moved. remove_bridge takes it away.',
+        input: {
+            from: point,
+            to: point,
+            width: z.number().min(BRIDGE_WIDTH_MIN).max(BRIDGE_WIDTH_MAX).optional().describe('Metres (4 to 10, default 4)'),
+            deck: metres.optional().describe('The deck’s height in metres (default: level with the higher bank)'),
+            style: z.string().refine(bridgeStyle, 'planks, arch or kit:<id>').optional().describe('planks (default), arch, or kit:<id>'),
+            rails: z.boolean().optional().describe('Rails or parapets along its sides (default true)'),
+            id: z.number().int().min(1).optional().describe('A bridge to change or move'),
+        },
+        async run(ctx, { from, to, width = BRIDGE_WIDTH_MIN, deck, style = 'planks', rails = true, id }) {
+            const a = areaOf(ctx);
+            onArea(a, [from, to]);
+            if (id !== undefined && !a.bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
+            const ends = [
+                [from.x, from.y],
+                [to.x, to.y],
+            ];
+            const bridge = bridgeRecord({
+                ...(id !== undefined && { id }),
+                from: ends[0],
+                to: ends[1],
+                width,
+                deck: deck ?? defaultDeck(a, ...ends),
+                style,
+                rails,
+            });
+            return editing(ctx, { type: 'bridge', bridge });
+        },
+    },
+    remove_bridge: {
+        title: 'Remove a bridge',
+        description: 'Takes bridge `id` (session_info’s bridges) away; the ground under it is as it was.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            if (!areaOf(ctx).bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
+            return editing(ctx, { type: 'bridgeRemove', id });
         },
     },
     draw_cliff: {
@@ -1700,7 +1754,7 @@ export const TOOLS = {
             'it, and whether every transition and door can be walked to from the others: `all_joined`, and for each its group ' +
             '(one group: all joined; a door counts as reached from ground within 4 m of it), the Landscaper’s own waypoints, ' +
             'transition triggers and entrances among them. `apart_from_most` names those cut off from the rest. `waypoints_apart` ' +
-            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `failed_routes` says where routes stopped. Takes a few ' +
+            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `failed_routes` says where routes stopped; `bridges`, whether each bridge is crossed end to end. Takes a few ' +
             'seconds; saves nothing.',
         input: {},
         async run(ctx) {
@@ -1769,6 +1823,8 @@ export const TOOLS = {
                     .filter(p => p.kind === 'waypoint' && String(p.group) !== main)
                     .map(p => ({ name: p.name, at: p.at, on_walkmesh: p.on_walkmesh })),
                 failed_routes: failed.slice(0, 8),
+                // (each bridge walked end to end, 3 m past each end: crossed or not)
+                ...(rep.bridges?.length && { bridges: rep.bridges.map((b, k) => ({ id: a.bridges[k]?.id, crossed: b.crossed })) }),
                 other_warnings: (rep.warnings ?? []).length - failed.length,
                 took_s: round((Date.now() - t0) / 1000, 1),
             });

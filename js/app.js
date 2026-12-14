@@ -1061,6 +1061,7 @@ function refreshAll() {
     for (const e of change.entrances) view.markEntrance(e);
     view.updateEntrances();
     view.syncObjects();
+    view.updateBridges();
     view.updateShade(change.shadow);
     view.updateWater();
     view.syncPalette();

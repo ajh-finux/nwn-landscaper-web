@@ -64,6 +64,22 @@ import { FOREST_SPACING_MIN, FOREST_SPACING_MAX } from './forests.js';
 import { FALL_HEIGHT_MAX } from './waterfalls.js';
 import { scatterMix, scatterCommand, newSeed } from './scatter.js';
 import { models } from './place.js';
+import {
+    initBridgeTool,
+    bridgeDown,
+    bridgeMove,
+    bridgeUp,
+    bridgeKey,
+    bridgeOverlay,
+    bridgeOutlines,
+    applyBridge,
+    removeBridge,
+    closeBridge,
+    followBridge,
+    bridgeOpen,
+    openBridgeId,
+    loadBridgeKits,
+} from './bridgetool.js';
 
 /** Pixels from an anchor or handle within which a press takes hold of it. */
 const GRAB_PX = 10;
@@ -88,6 +104,7 @@ const NOUNS = {
     'forest-edge': 'forest edge',
     waterfall: 'waterfall',
     megalith: 'stone circle',
+    bridge: 'bridge',
 };
 const noun = () => NOUNS[kind];
 /** Whether the kind being drawn has a side and may close round an outline. */
@@ -168,6 +185,14 @@ export function refreshDraw() {
     }
     // (a hidden layer's curves aren't drawn: layers.js)
     const saved = a.curves.filter(c => c.id !== draft?.id && itemShown(a, `curve:${c.id}`)).map(c => onTop(a, c, curveLine(c)));
+    if (kind === 'bridge') {
+        // (Draw > Bridge: bridgetool.js draws the bridge open, the others faint)
+        followBridge(a);
+        ctx.view.setDrawOverlay({ saved: [...saved, ...bridgeOutlines(a)], draft: bridgeOverlay(a) });
+        showButtons();
+        refreshLayers();
+        return;
+    }
     let d = null;
     if (draft?.anchors.length) {
         const stone = kind === 'megalith',
@@ -398,10 +423,25 @@ function readSection() {
 
 function showButtons() {
     showSection();
+    if (kind === 'bridge') {
+        $('drawApply').disabled = !bridgeOpen();
+        $('drawApply').title = 'Build the bridge (Enter)';
+        $('drawCancel').disabled = !bridgeOpen();
+        $('drawDelete').hidden = openBridgeId() == null;
+        $('drawDelete').textContent = 'Delete bridge';
+        $('drawOwnRow').hidden = true;
+        $('palette').classList.toggle('draw-stream', ctx?.tool() === 'draw');
+    }
     const n = draft?.anchors.length ?? 0,
         _stream = kind === 'stream',
         forest = kind === 'forest-edge';
     const stone = kind === 'megalith';
+    if (kind === 'bridge') {
+        showFields(kind);
+        steadyFields();
+        showKinds();
+        return;
+    }
     const placement = stone ? stonePlan(ctx?.area()) : null;
     $('drawApply').disabled = stone ? !placement.points || !$('drawStoneBlueprint').value : n < (closed() ? OUTLINE_MIN : 2);
     if (stone) $('drawStoneFit').textContent = placement.error ?? (placement.points ? `${placement.points.length} stone positions` : '');
@@ -437,6 +477,11 @@ function showButtons() {
     $('drawWaterDepth').max = String(depth());
     $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
     steadyFields();
+    showKinds();
+}
+
+/** The kind buttons, the one being drawn pressed. */
+function showKinds() {
     for (const [id, k] of [
         ['drawRoad', 'road'],
         ['drawStream', 'stream'],
@@ -446,6 +491,7 @@ function showButtons() {
         ['drawForest', 'forest-edge'],
         ['drawFall', 'waterfall'],
         ['drawMegalith', 'megalith'],
+        ['drawBridge', 'bridge'],
     ]) {
         $(id).classList.toggle('active', kind === k);
         $(id).setAttribute('aria-pressed', String(kind === k));
@@ -503,6 +549,7 @@ const FIELDS = {
     'forest-edge': ['drawWidthRow', 'drawSpacingRow', 'drawDensityRow', 'drawSideRow', 'drawClosedRow', 'drawTrees', 'drawForestNote'],
     waterfall: ['drawFallHeightRow', 'drawFallSoundRow', 'drawFallNote'],
     megalith: ['drawStoneFields'],
+    bridge: ['drawBridgeFields', 'drawBridgeNote'],
 };
 const ALL_FIELDS = [...new Set(Object.values(FIELDS).flat())];
 
@@ -543,6 +590,7 @@ function showTrees() {
 function setKind(k) {
     if (k === kind) return;
     if (draft) cancelDraw();
+    closeBridge();
     kind = k;
     refreshDraw();
     showButtons();
@@ -571,6 +619,7 @@ const ownStream = a => (draft?.id != null && a.curves.find(c => c.id === draft.i
 
 /** Drops the curve under way; a saved road being reshaped stays as it was. */
 export function cancelDraw() {
+    closeBridge();
     draft = null;
     drag = null;
     hover = null;
@@ -626,6 +675,11 @@ export function initDrawTool(c, paintSource) {
         setKind('megalith');
         if (!$('drawStoneBlueprint').options.length) findStoneBlueprints();
     };
+    $('drawBridge').onclick = () => {
+        setKind('bridge');
+        loadBridgeKits();
+    };
+    initBridgeTool({ area: () => ctx.area(), view: ctx.view, refresh: refreshDraw });
     $('drawStoneFind').onclick = findStoneBlueprints;
     $('drawStoneQuery').addEventListener('keydown', e => {
         if (e.key !== 'Enter') return;
@@ -722,6 +776,7 @@ function grab(e) {
 
 /** A press on the ground at `p` in the Draw tool. Whether the pointer should be kept until it comes up. */
 export function drawDown(e, p) {
+    if (kind === 'bridge') return bridgeDown(e, p);
     const a = ctx.area();
     if (draft && draft.area !== a) draft = null;
     if (kind === 'megalith') {
@@ -856,6 +911,10 @@ function hint() {
 
 /** The pointer moved to ground point `p` (null: off the ground). */
 export function drawMove(p) {
+    if (kind === 'bridge') {
+        bridgeMove(p);
+        return;
+    }
     if (!draft || !p) return;
     if (!drag) {
         hover = draft.anchors.length ? spot(p) : null;
@@ -880,6 +939,7 @@ export function drawMove(p) {
 
 /** The pointer came up. Whether the Draw tool held it. */
 export function drawUp() {
+    if (kind === 'bridge') return bridgeUp();
     if (!drag) return false;
     drag = null;
     refreshDraw();
@@ -888,6 +948,7 @@ export function drawUp() {
 
 /** Enter, Backspace, Delete and Escape while a curve is being drawn. Whether `e` was one of them. */
 export function drawKey(e) {
+    if (kind === 'bridge') return bridgeKey(e);
     if (!draft || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === 'Enter') apply();
     else if (e.key === 'Escape') {
@@ -913,6 +974,10 @@ export function drawKey(e) {
 
 /** Applies the draft as one edit: a new road or stream, or the open one redrawn. */
 function apply() {
+    if (kind === 'bridge') {
+        applyBridge();
+        return;
+    }
     if (!draft || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return;
     if (kind === 'megalith') {
         applyStoneCircle();
@@ -1094,6 +1159,10 @@ function applyStream() {
 }
 
 function remove() {
+    if (kind === 'bridge') {
+        removeBridge();
+        return;
+    }
     if (draft?.id == null) return;
     const a = ctx.area(),
         id = draft.id,

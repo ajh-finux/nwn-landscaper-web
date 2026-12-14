@@ -658,6 +658,9 @@ test('every command type is covered here', () => {
             'descent',
             'entranceAdd',
             'entranceRemove',
+            // (bridges.test.js)
+            'bridge',
+            'bridgeRemove',
             'waterAdd',
             'waterLevel',
             'waterDrain',

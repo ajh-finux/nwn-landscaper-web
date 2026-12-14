@@ -103,6 +103,8 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'draw_lake',
         'draw_coast',
         'remove_stream',
+        'draw_bridge',
+        'remove_bridge',
         'draw_cliff',
         'remove_cliff',
         'draw_forest_edge',
@@ -275,6 +277,34 @@ test('draw_stream cuts a stream for everyone, and remove_stream gives the ground
     assert.equal((await call('remove_stream', { id: s.id })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(human.share.area.textureAt(18, 20), grass);
+});
+
+test('draw_bridge builds a bridge for everyone, changes it by id, and remove_bridge takes it away', async () => {
+    const r = await call('draw_bridge', { from: { x: 5, y: 15 }, to: { x: 25, y: 15 }, width: 5, style: 'arch' });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    const [b] = human.share.area.bridges;
+    assert.deepEqual([b.from, b.to, b.width, b.style, b.rails], [[5, 15], [25, 15], 5, 'arch', true]);
+    // (its deck level with the higher bank: the flat ground's)
+    assert.equal(b.deck, Math.round(ctx.p.area.groundAt(25, 15) * 1000) / 1000);
+    const info = await call('session_info', {});
+    assert.equal(info.bridges[0].id, b.id);
+    assert.equal(
+        (await call('draw_bridge', { id: b.id, from: { x: 5, y: 10 }, to: { x: 25, y: 10 }, deck: 9, rails: false })).changed,
+        true,
+    );
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.deepEqual(
+        human.share.area.bridges.map(x => [x.id, x.from[1], x.deck, x.rails, x.style]),
+        [[b.id, 10, 9, false, 'planks']],
+    );
+    assert.match((await call('draw_bridge', { from: { x: 5, y: 10 }, to: { x: 5.5, y: 10 } })).error, /at least 2 m long/);
+    assert.ok((await call('draw_bridge', { from: { x: 5, y: 10 }, to: { x: 25, y: 10 }, width: 2 })).isError, 'under 4 m wide: refused');
+    assert.match((await call('remove_bridge', { id: 999 })).error, /no bridge 999/);
+    assert.equal((await call('remove_bridge', { id: b.id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(human.share.area.bridges.length, 0);
 });
 
 test('draw_lake and draw_coast cut for everyone; remove_stream gives the ground back', async () => {

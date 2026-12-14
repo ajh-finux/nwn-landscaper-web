@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: MIT
+
+// Bridges (Draw > Bridge): a deck from one bank to the other, `{ id, from: [x, y], to: [x, y], width, deck, style, rails }`
+// in area metres. The engine models them (its bridge.rs: planks on posts or a stone arch, with rails or parapets), bakes them
+// into the tiles they cross and has creatures walk the deck (NWNX WalkLayers where there is ground to walk under it); this
+// file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
+// ground at each end (the engine's Bridge::height_along).
+
+/** A deck's width (m): 4 at least, as walkable tops should be (scatter.md, Walkable tops), and at most the engine's 10. */
+export const BRIDGE_WIDTH_MIN = 4;
+export const BRIDGE_WIDTH_MAX = 10;
+/** A bridge's length (m) at least, end to end. */
+export const BRIDGE_LENGTH_MIN = 2;
+/** At most this many bridges an area. */
+export const BRIDGES_MAX = 64;
+/** The styles the engine always builds; a server's kits (`kit:<id>`, `GET /api/bridge-kits`) come after them. */
+export const BRIDGE_STYLES = ['planks', 'arch'];
+/** A kit's style: `kit:` and the kit's id. */
+const KIT = /^kit:[A-Za-z0-9_.-]{1,64}$/;
+/** Whether `style` is a style a bridge can have: one of BRIDGE_STYLES, or a kit's (one this server lacks builds as planks). */
+export const bridgeStyle = style => BRIDGE_STYLES.includes(style) || (typeof style === 'string' && KIT.test(style));
+/** What the engine's ramps rise a metre (heightmap.rs BRIDGE_RAMP). */
+export const BRIDGE_RAMP = 0.35;
+/** The steps (m) along a bridge at which the editor gives the engine the ground under it. */
+const PROFILE_STEP = 0.5;
+
+const metres = v => Math.round(v * 1000) / 1000;
+const finite = v => typeof v === 'number' && Number.isFinite(v);
+const point = p => Array.isArray(p) && p.length === 2 && p.every(finite);
+
+/** Bridge `b`'s length (m). */
+export function bridgeLength(b) {
+    // (sqrt, not hypot: an edit's maths must come out the same in every browser)
+    const dx = b.to[0] - b.from[0],
+        dy = b.to[1] - b.from[1];
+    return Math.sqrt(dx * dx + dy * dy);
+}
+
+/** Throws when `b` isn't a bridge an area can hold, saying why. */
+export function checkBridge(b) {
+    if (!b || typeof b !== 'object') throw new Error('a bridge is { from, to, width, deck, style, rails }');
+    if (!point(b.from) || !point(b.to)) throw new Error("a bridge's ends are [x, y] in metres");
+    if (bridgeLength(b) < BRIDGE_LENGTH_MIN)
+        throw new Error(`a bridge is at least ${BRIDGE_LENGTH_MIN} m long: drag from one bank to the other`);
+    if (!finite(b.width) || b.width < BRIDGE_WIDTH_MIN || b.width > BRIDGE_WIDTH_MAX)
+        throw new Error(`a bridge is ${BRIDGE_WIDTH_MIN} to ${BRIDGE_WIDTH_MAX} m wide`);
+    if (!finite(b.deck) || Math.abs(b.deck) > 1000) throw new Error("a bridge's deck height is in metres");
+    if (!bridgeStyle(b.style)) throw new Error(`a bridge's style is ${BRIDGE_STYLES.join(' or ')}, or kit:<id> of a kit`);
+    if (typeof b.rails !== 'boolean') throw new Error('a bridge has rails or not');
+}
+
+/** Bridge `b` as an area keeps it: its numbers to the millimetre, its fields alone (and its id, when it has one). */
+export function bridgeRecord(b) {
+    return {
+        ...(b.id != null && { id: b.id }),
+        from: b.from.map(metres),
+        to: b.to.map(metres),
+        width: metres(b.width),
+        deck: metres(b.deck),
+        style: b.style,
+        rails: b.rails,
+    };
+}
+
+/** The deck's default height for ends `from` and `to`: level with the higher bank. */
+export function defaultDeck(area, from, to) {
+    return metres(Math.max(area.groundAt(from[0], from[1]), area.groundAt(to[0], to[1])));
+}
+
+/** Whether area point (x, y) is in a chasm (nothing stands there). */
+function inChasm(area, x, y) {
+    if (!area.chasm || area.beyond(x, y)) return false;
+    const { i, j } = area.sampleAt(x, y);
+    return area.isChasm(i, j);
+}
+
+/** The ground's heights along bridge `b`'s middle, every PROFILE_STEP or so from end to end (null in a chasm): what the engine
+ *  stands its posts and arch on when it models it for the view. */
+export function groundProfile(area, b) {
+    const len = bridgeLength(b),
+        n = Math.max(1, Math.ceil(len / PROFILE_STEP));
+    const out = [];
+    for (let k = 0; k <= n; k++) {
+        const x = b.from[0] + ((b.to[0] - b.from[0]) * k) / n,
+            y = b.from[1] + ((b.to[1] - b.from[1]) * k) / n;
+        out.push(inChasm(area, x, y) ? null : Math.round(area.groundAt(x, y) * 100) / 100);
+    }
+    return out;
+}
+
+/** The engine's request for bridge `b`'s model over `area`'s ground as it is now (`GET /api/bridge`). */
+export function bridgeQuery(area, b) {
+    const { id: _, ...fields } = bridgeRecord(b);
+    return `/api/bridge?b=${encodeURIComponent(JSON.stringify({ ...fields, ground: groundProfile(area, b) }))}`;
+}
+
+/** Area point (x, y) in bridge `b`'s frame: metres along it from `from`, and across it (left positive). */
+export function bridgeFrame(b, x, y) {
+    const len = bridgeLength(b) || 1e-6,
+        dx = (b.to[0] - b.from[0]) / len,
+        dy = (b.to[1] - b.from[1]) / len,
+        px = x - b.from[0],
+        py = y - b.from[1];
+    return { along: px * dx + py * dy, across: py * dx - px * dy, len };
+}
+
+/** The bridge of `list` whose deck covers area point `p` (a metre round it), the last drawn first; null when none. */
+export function bridgeAt(list, p) {
+    for (let k = list.length - 1; k >= 0; k--) {
+        const b = list[k],
+            f = bridgeFrame(b, p.x, p.y);
+        if (f.along >= -1 && f.along <= f.len + 1 && Math.abs(f.across) <= b.width / 2 + 1) return b;
+    }
+    return null;
+}
+
+/** Bridge `b`'s deck outline, for the view: its four corners (x, y) anticlockwise from `from`'s right. */
+export function bridgeOutline(b) {
+    const len = bridgeLength(b) || 1e-6,
+        nx = (-(b.to[1] - b.from[1]) / len) * (b.width / 2),
+        ny = ((b.to[0] - b.from[0]) / len) * (b.width / 2);
+    return [
+        { x: b.from[0] - nx, y: b.from[1] - ny },
+        { x: b.to[0] - nx, y: b.to[1] - ny },
+        { x: b.to[0] + nx, y: b.to[1] + ny },
+        { x: b.from[0] + nx, y: b.from[1] + ny },
+    ];
+}

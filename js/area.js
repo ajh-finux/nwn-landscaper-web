@@ -11,6 +11,7 @@ import { blendForSave, blendFromSave } from './blend.js';
 import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
 import { validCurves, CURVES_MAX } from './roads.js';
+import { checkBridge, BRIDGES_MAX } from './bridges.js';
 import { readGroups, tidy as tidyGroups } from './groups.js';
 import { readLayers, tidy as tidyLayers } from './layers.js';
 import { readPictures, picturesForSave } from './pictures.js';
@@ -96,6 +97,7 @@ export const UNDO_FIELDS = [
     'ambience',
     'lights',
     'curves',
+    'bridges',
     'groups',
     'layers',
     'underlays',
@@ -167,6 +169,9 @@ export class Area {
         // (streams.js) { id, featureKind, anchors, width, depth, level?, bed, water }. Ids as things' are given.
         this.curves = [];
         this.nextCurveId = 1;
+        // Bridges (Draw > Bridge, bridges.js): { id, from, to, width, deck, style, rails }. Ids as curves' are given.
+        this.bridges = [];
+        this.nextBridgeId = 1;
         // What opening it left out, to say once it shows (app.js setArea); never saved.
         this.openNotes = [];
         this.settings = null;
@@ -995,6 +1000,9 @@ export class Area {
             // (no keys at all for an area that never had a curve, so its file is as before)
             ...(this.curves.length && { curves: this.curves }),
             ...(this.nextCurveId > 1 && { nextCurveId: this.nextCurveId }),
+            // (no keys for an area that never had a bridge, so its file is as before)
+            ...(this.bridges.length && { bridges: this.bridges }),
+            ...(this.nextBridgeId > 1 && { nextBridgeId: this.nextBridgeId }),
             // (no key for an area without groups, so its file is as before)
             ...(this.groups.length && { groups: this.groups }),
             // (no key for an area without layers, so its file is as before)
@@ -1054,6 +1062,20 @@ export class Area {
                 );
         }
         area.nextCurveId = Math.max(Number.isInteger(o.nextCurveId) ? o.nextCurveId : 1, ...area.curves.map(c => c.id + 1));
+        if (Array.isArray(o.bridges)) {
+            const kept = o.bridges.filter(b => {
+                try {
+                    checkBridge(b);
+                    return Number.isInteger(b.id);
+                } catch {
+                    return false;
+                }
+            });
+            area.bridges = kept.slice(0, BRIDGES_MAX);
+            if (kept.length < o.bridges.length)
+                area.openNotes.push(`${o.bridges.length - kept.length} of its bridges couldn't be read and were left out.`);
+        }
+        area.nextBridgeId = Math.max(Number.isInteger(o.nextBridgeId) ? o.nextBridgeId : 1, ...area.bridges.map(b => b.id + 1));
         if (o.settings) area.settings = o.settings;
         area.underlays = readPictures(o);
         if (o.originals)

@@ -62,6 +62,11 @@ test('an export sends its lists in the body, and only its name and simple settin
     assert.equal(json.atmosphere.preset, 'golden');
     assert.equal('export' in json, false, 'never chosen: none sent, and the engine takes the defaults');
     for (const key of ['objects', 'things', 'settings']) assert.ok(key in json, key);
+    assert.equal('bridges' in json, false, 'none drawn: none sent');
+    // Bridges drawn go as saved, for the engine to build and stack.
+    a.bridges.push({ id: 1, from: [5, 15], to: [25, 15], width: 4, deck: 2, style: 'arch', rails: true });
+    const { body } = areaRequest();
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(body.slice(at))).bridges, a.bridges);
 });
 
 test("a cave's kind and roof go in the query string", async () => {

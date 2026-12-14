@@ -42,6 +42,7 @@ import { checkCliff, cliffRecord } from './cliffs.js';
 import { checkForest, drawForest, removeForest, forestsOwning, followTrees } from './forests.js';
 import { waterfallRecord } from './waterfalls.js';
 import { carve } from './entrance.js';
+import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
 import { pointsOnBase, firmUnder, groundOf, followGround, standing, followFrom } from './footing.js';
@@ -169,6 +170,7 @@ export const counters = area => ({
     things: area.nextThingId,
     entrances: area.entranceNextId,
     curves: area.nextCurveId,
+    bridges: area.nextBridgeId,
 });
 
 /** Puts the counters back to `c` (counters()). */
@@ -177,6 +179,7 @@ export function setCounters(area, c) {
     area.nextThingId = c.things;
     area.entranceNextId = c.entrances;
     if (c.curves !== undefined) area.nextCurveId = c.curves;
+    if (c.bridges !== undefined) area.nextBridgeId = c.bridges;
 }
 
 /** What run `run`, applied last, changed, as a live session's undo of it carries it (revert.js), or null when nothing it
@@ -648,6 +651,32 @@ const HANDLERS = {
             const e = area.entrances.find(x => x.id === cmd.id);
             area.entrances = area.entrances.filter(x => x !== e);
             return { entrance: e ?? null };
+        },
+    },
+    /** `{ bridge: { id?, from, to, width, deck, style, rails } }` (bridges.js): a new bridge (no id), or bridge `id` changed or
+     *  moved. Its ground stays as it is: the engine builds the bridge over it. */
+    bridge: {
+        check(area, cmd) {
+            checkBridge(cmd.bridge);
+            const id = cmd.bridge.id;
+            if (id != null && !area.bridges.some(b => b.id === id)) throw new Error(`there is no bridge ${id}: it was taken away`);
+            if (id == null && area.bridges.length >= BRIDGES_MAX) throw new Error(`an area holds ${BRIDGES_MAX} bridges at most`);
+        },
+        apply(area, cmd) {
+            const k = cmd.bridge.id == null ? -1 : area.bridges.findIndex(x => x.id === cmd.bridge.id);
+            // (two people in a live session who add one at once: the one applied later takes the next id, in every editor)
+            const b = bridgeRecord({ ...cmd.bridge, id: k >= 0 ? cmd.bridge.id : area.nextBridgeId++ });
+            if (k >= 0) area.bridges[k] = b;
+            else area.bridges.push(b);
+            return { bridge: b };
+        },
+    },
+    /** `{ id }`: takes bridge `id` away. */
+    bridgeRemove: {
+        apply(area, cmd) {
+            const b = area.bridges.find(x => x.id === cmd.id) ?? null;
+            area.bridges = area.bridges.filter(x => x !== b);
+            return { bridge: b };
         },
     },
     /** `{ i, j, level }`: a body of water filling the hollow round sample (i, j) up to `level`; a drag changes its level. */
