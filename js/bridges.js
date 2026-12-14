@@ -89,10 +89,13 @@ export function groundProfile(area, b) {
     return out;
 }
 
-/** The engine's request for bridge `b`'s model over `area`'s ground as it is now (`GET /api/bridge`). */
+/** The engine's request for bridge `b`'s model over `area`'s ground as it is now (`GET /api/bridge`). A kit's pieces stand on
+ *  nothing but its banks, so it is sent the ends alone: ground edited under its middle doesn't ask for the model again. */
 export function bridgeQuery(area, b) {
     const { id: _, ...fields } = bridgeRecord(b);
-    return `/api/bridge?b=${encodeURIComponent(JSON.stringify({ ...fields, ground: groundProfile(area, b) }))}`;
+    const all = groundProfile(area, b),
+        ground = String(b.style).startsWith('kit:') ? [all[0], all.at(-1)] : all;
+    return `/api/bridge?b=${encodeURIComponent(JSON.stringify({ ...fields, ground }))}`;
 }
 
 /** Area point (x, y) in bridge `b`'s frame: metres along it from `from`, and across it (left positive). */

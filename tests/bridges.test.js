@@ -119,6 +119,12 @@ test('the deck is level with the higher bank, and the engine gets the ground alo
     const sent = JSON.parse(decodeURIComponent(q.split('b=')[1]));
     assert.equal(sent.id, undefined, 'the engine gets its fields, not its id');
     assert.deepEqual([sent.from, sent.style, sent.ground.length], [plank.from, 'planks', 41]);
+    // A kit stands on its banks alone: the same request whatever the ground under its middle.
+    const kit = { id: 4, ...plank, style: 'kit:oak' };
+    const before = bridgeQuery(a, kit);
+    assert.deepEqual(JSON.parse(decodeURIComponent(before.split('b=')[1])).ground, [5, 6]);
+    a.heights[Math.round(15 / 0.625) * a.nx + Math.round(12 / 0.625)] = -3;
+    assert.equal(bridgeQuery(a, kit), before);
 });
 
 test('a click on or next to a deck picks its bridge, the last laid first', () => {
