@@ -18,9 +18,9 @@ const { applyCommand } = await import('../js/commands.js');
 const { initBridgeTool, bridgeDown, bridgeMove, bridgeUp, closeBridge, openBridgeId } = await import('../js/bridgetool.js');
 
 /** A 3 by 3 tile area, flat at 5 m, with a kit-like bridge whose deck is 8 m over the ground, running east from (5, 15). */
-function area() {
+function area(style = 'planks') {
     const a = Area.create('pick', 3, 'flat', 5);
-    applyCommand(a, { type: 'bridge', bridge: { from: [5, 15], to: [25, 15], width: 4, deck: 13, style: 'planks', rails: false } });
+    applyCommand(a, { type: 'bridge', bridge: { from: [5, 15], to: [25, 15], width: 4, deck: 13, style, rails: false } });
     return a;
 }
 
@@ -149,7 +149,8 @@ test('a press on the deck opens the bridge, and a drag moves it with the pointer
 });
 
 test("an open bridge's end is taken where it is drawn, at the deck's height, or on the ground", async () => {
-    const a = area(),
+    // (a kit: its deck is level at 13 m to its ends, where the overlay draws them)
+    const a = area('kit:pick'),
         v = view(a);
     await v.updateBridges();
     tool(a, v);

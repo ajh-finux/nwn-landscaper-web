@@ -16,7 +16,10 @@ import {
     bridgeAt,
     bridgeStyle,
     bridgeLength,
-    bridgeOutline,
+    bridgeFrame,
+    bankHeights,
+    deckAlong,
+    deckOutline,
     defaultDeck,
     checkBridge,
 } from './bridges.js';
@@ -118,21 +121,20 @@ export function closeBridge() {
 export function bridgeOverlay(a) {
     if (!open) return null;
     const b = { ...made(a), from: open.from, to: open.to },
-        ring = bridgeOutline(b);
-    const at = p => ({ ...p, z: endHeight(a, b, p) });
+        banks = bankHeights(a, b);
     const ends = [
-        { x: open.from[0], y: open.from[1] },
-        { x: open.to[0], y: open.to[1] },
-    ].map(at);
-    return { path: [...ring, ring[0]].map(at), edges: [], anchors: ends, handles: [], chosen: null };
+        { x: open.from[0], y: open.from[1], z: deckAlong(b, 0, banks) },
+        { x: open.to[0], y: open.to[1], z: deckAlong(b, Infinity, banks) },
+    ];
+    return { path: deckOutline(b, banks), edges: [], anchors: ends, handles: [], chosen: null };
 }
 
-/** The height the overlay draws bridge `b`'s point `p` at: its deck, or the ground where that is higher. */
-const endHeight = (a, b, p) => Math.max(a.groundAt(p.x, p.y), b.deck);
+/** The height the overlay draws bridge `b`'s end `p` at: the deck's there, as the engine builds it. */
+const endHeight = (a, b, p) => deckAlong(b, bridgeFrame(b, p.x, p.y).along, bankHeights(a, b));
 
 /** The other bridges, faint in the overlay: each one's outline. */
 export function bridgeOutlines(a) {
-    return a.bridges.filter(b => b.id !== open?.id).map(b => [...bridgeOutline(b), bridgeOutline(b)[0]].map(p => ({ ...p, z: b.deck })));
+    return a.bridges.filter(b => b.id !== open?.id).map(b => deckOutline(b, bankHeights(a, b)));
 }
 
 /** Shows bridge `b`'s fields in the panel. */
