@@ -136,7 +136,29 @@ export function bridgeAt(list, p) {
 
 /** The ground at bridge `b`'s two ends: the banks its ramps start from (the engine's Bridge::z). */
 export function bankHeights(area, b) {
-    return [area.groundAt(b.from[0], b.from[1]), area.groundAt(b.to[0], b.to[1])];
+    const banks = [area.groundAt(b.from[0], b.from[1]), area.groundAt(b.to[0], b.to[1])];
+    if (hangs(b.style)) banks.sag = ropeSag(b, banks, groundProfile(area, b));
+    return banks;
+}
+
+/** How far rope bridge `b` sags at its middle over `profile` (groundProfile's), as the engine fits it (heightmap.rs fit_rope):
+ *  a twelfth of its length at most, less where its ends would be steeper than a ramp or the ground below comes near. */
+export function ropeSag(b, [a, z], profile) {
+    const len = bridgeLength(b),
+        n = Math.max(1, Math.ceil(len / 0.5)),
+        last = profile.length - 1;
+    let sag = Math.min(len / 12, Math.max(((BRIDGE_RAMP - Math.abs(z - a) / Math.max(len, 1e-6)) * len) / 4, 0));
+    for (let k = 1; k < n; k++) {
+        const u = k / n,
+            at = Math.min(u * last, last),
+            i = Math.floor(at),
+            t = at - i,
+            [g0, g1] = [profile[i], profile[Math.min(i + 1, last)]];
+        // As the engine's preview reads the profile: a chasm (null) half a step either side is nothing below.
+        const g = g0 != null && g1 != null ? g0 + (g1 - g0) * t : g0 != null && t < 0.5 ? g0 : g1 != null && t >= 0.5 ? g1 : null;
+        if (g != null) sag = Math.min(sag, Math.max(a + (z - a) * u - g - 0.5, 0.25) / (4 * u * (1 - u)));
+    }
+    return sag;
 }
 
 /** The deck's height `s` metres along bridge `b` from `from`, its banks at heights `banks`, as the engine builds it
@@ -152,8 +174,8 @@ export function deckAlong(b, s, banks) {
     const straight = a + ((z - a) * s) / Math.max(len, 1e-6);
     if (isKit(b.style)) return d ?? straight;
     if (hangs(b.style)) {
-        // The engine's sag before it fits it to the ground below (heightmap.rs fit_rope): the most it can be.
-        const sag = Math.min(len / 12, Math.max(((k - Math.abs(z - a) / Math.max(len, 1e-6)) * len) / 4, 0)),
+        // Without the ground below (bankHeights fits it), the most it can be.
+        const sag = banks.sag ?? Math.min(len / 12, Math.max(((k - Math.abs(z - a) / Math.max(len, 1e-6)) * len) / 4, 0)),
             u = s / Math.max(len, 1e-6);
         return straight - sag * 4 * u * (1 - u);
     }
