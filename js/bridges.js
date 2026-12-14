@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // Bridges (Draw > Bridge): a deck from one bank to the other, `{ id, from: [x, y], to: [x, y], width, deck, style, rails }`
-// in area metres. The engine models them (its bridge.rs: planks on posts or a stone arch, with rails or parapets), bakes them
+// in area metres. The engine models them (its bridge.rs: planks on posts, a stone arch or a rope bridge, with rails, parapets
+// or handrails), bakes them
 // into the tiles they cross and has creatures walk the deck (NWNX WalkLayers where there is ground to walk under it); this
 // file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
 // ground at each end (the engine's Bridge::height_along). A kit's may be null: it slopes straight from bank to bank.
@@ -15,7 +16,9 @@ export const BRIDGE_LENGTH_MIN = 2;
 /** At most this many bridges an area. */
 export const BRIDGES_MAX = 64;
 /** The styles the engine always builds; a server's kits (`kit:<id>`, `GET /api/bridge-kits`) come after them. */
-export const BRIDGE_STYLES = ['planks', 'arch'];
+export const BRIDGE_STYLES = ['planks', 'arch', 'rope'];
+/** A rope bridge hangs from bank to bank: its deck height is not used. */
+export const hangs = style => style === 'rope';
 /** A kit's style: `kit:` and the kit's id. */
 const KIT = /^kit:[A-Za-z0-9_.-]{1,64}$/;
 /** Whether `style` is a style a bridge can have: one of BRIDGE_STYLES, or a kit's (one this server lacks builds as planks). */
@@ -49,7 +52,7 @@ export function checkBridge(b) {
         throw new Error(`a bridge is ${BRIDGE_WIDTH_MIN} to ${BRIDGE_WIDTH_MAX} m wide`);
     if (!(b.deck === null && isKit(b.style)) && (!finite(b.deck) || Math.abs(b.deck) > 1000))
         throw new Error("a bridge's deck height is in metres");
-    if (!bridgeStyle(b.style)) throw new Error(`a bridge's style is ${BRIDGE_STYLES.join(' or ')}, or kit:<id> of a kit`);
+    if (!bridgeStyle(b.style)) throw new Error(`a bridge's style is ${BRIDGE_STYLES.join(', ')} or kit:<id> of a kit`);
     if (typeof b.rails !== 'boolean') throw new Error('a bridge has rails or not');
 }
 
@@ -78,8 +81,18 @@ function inChasm(area, x, y) {
     return area.isChasm(i, j);
 }
 
+/** The ground's height at area point (x, y), or with `water` the water's surface there where that is higher. */
+function under(area, x, y, water) {
+    const g = area.groundAt(x, y);
+    if (!water || area.beyond(x, y)) return g;
+    const { i, j } = area.sampleAt(x, y),
+        l = area.surfaceLevel?.[j * area.nx + i];
+    return Number.isFinite(l) ? Math.max(g, l) : g;
+}
+
 /** The ground's heights along bridge `b`'s middle, every PROFILE_STEP or so from end to end (null in a chasm): what the engine
- *  stands its posts and arch on when it models it for the view. */
+ *  stands its posts and arch on when it models it for the view. A rope bridge's are the water's surface where that is higher
+ *  between its ends, as the engine keeps the rope clear of it. */
 export function groundProfile(area, b) {
     const len = bridgeLength(b),
         n = Math.max(1, Math.ceil(len / PROFILE_STEP));
@@ -87,7 +100,7 @@ export function groundProfile(area, b) {
     for (let k = 0; k <= n; k++) {
         const x = b.from[0] + ((b.to[0] - b.from[0]) * k) / n,
             y = b.from[1] + ((b.to[1] - b.from[1]) * k) / n;
-        out.push(inChasm(area, x, y) ? null : Math.round(area.groundAt(x, y) * 100) / 100);
+        out.push(inChasm(area, x, y) ? null : Math.round(under(area, x, y, hangs(b.style) && k > 0 && k < n) * 100) / 100);
     }
     return out;
 }
@@ -138,6 +151,12 @@ export function deckAlong(b, s, banks) {
     s = Math.min(Math.max(s, 0), len);
     const straight = a + ((z - a) * s) / Math.max(len, 1e-6);
     if (isKit(b.style)) return d ?? straight;
+    if (hangs(b.style)) {
+        // The engine's sag before it fits it to the ground below (heightmap.rs fit_rope): the most it can be.
+        const sag = Math.min(len / 12, Math.max(((k - Math.abs(z - a) / Math.max(len, 1e-6)) * len) / 4, 0)),
+            u = s / Math.max(len, 1e-6);
+        return straight - sag * 4 * u * (1 - u);
+    }
     if (d === null || !BRIDGE_STYLES.includes(b.style)) return straight;
     if (d >= a && d >= z) return Math.min(d, a + k * s, z + k * (len - s));
     if (d <= a && d <= z) return Math.max(d, a - k * s, z - k * (len - s));

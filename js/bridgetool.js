@@ -14,6 +14,7 @@ import {
     BRIDGE_WIDTH_MIN,
     BRIDGE_WIDTH_MAX,
     bridgeAt,
+    hangs,
     bridgeStyle,
     bridgeLength,
     bridgeFrame,
@@ -98,18 +99,28 @@ export async function loadBridgeKits() {
     }
 }
 
-/** A kit sets its own width (Width shows it, greyed out) and has no rails of ours; its Deck left empty slopes. */
+/** The deck field's hint, as index.html has it. */
+let deckTitle = null;
+
+/** A kit sets its own width (Width shows it, greyed out) and has no rails of ours; its Deck left empty slopes. A rope
+ *  bridge hangs from its banks (Deck greyed out, saying so). */
 function kitWidth() {
-    const kit = kitOf($('drawBridgeStyle').value);
+    const kit = kitOf($('drawBridgeStyle').value),
+        rope = hangs($('drawBridgeStyle').value),
+        deck = $('drawBridgeDeck');
     $('drawBridgeWidth').disabled = !!kit;
     $('drawBridgeRails').disabled = !!kit;
     if (kit) $('drawBridgeWidth').value = kit.width;
-    const deck = $('drawBridgeDeck');
+    deck.disabled = rope;
     deck.placeholder = kit ? 'slopes' : 'higher bank';
-    if (deck.parentElement)
-        deck.parentElement.title = kit
-            ? 'A number: the deck is level at that height. Empty: it slopes from bank to bank'
-            : "The deck's height; its ends ramp to it from each bank. Empty: level with the higher bank";
+    const label = deck.closest?.('label') ?? deck.parentElement;
+    if (!label) return;
+    deckTitle ??= label.title;
+    label.title = rope
+        ? 'A rope bridge hangs from one bank to the other: it has no deck height'
+        : kit
+          ? 'A number: the deck is level at that height. Empty: it slopes from bank to bank'
+          : deckTitle;
 }
 
 /** Whether a bridge is open. */
@@ -262,8 +273,13 @@ export function applyBridge() {
     showFields(r.bridge);
     ctx.view.updateBridges();
     saveSoon();
+    const deck = hangs(r.bridge.style)
+        ? 'hanging from bank to bank'
+        : r.bridge.deck === null
+          ? 'its deck sloping from bank to bank'
+          : `its deck at ${r.bridge.deck} m`;
     say(
-        `Bridge ${r.bridge.id}, ${Math.round(bridgeLength(r.bridge) * 10) / 10} m, ${r.bridge.deck === null ? 'its deck sloping from bank to bank' : `its deck at ${r.bridge.deck} m`}. Drag it to move it, an end to move that end; Delete takes it away; Ctrl+Z undoes.`,
+        `Bridge ${r.bridge.id}, ${Math.round(bridgeLength(r.bridge) * 10) / 10} m, ${deck}. Drag it to move it, an end to move that end; Delete takes it away; Ctrl+Z undoes.`,
     );
 }
 

@@ -61,12 +61,14 @@ test('a bridge is refused out of bounds, and when the one it changes is gone', (
     const a = gully();
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, width: 3 } }), /4 to 10 m wide/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, to: [6, 15] } }), /at least 2 m long/);
-    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'rope' } }), /planks or arch/);
+    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'vine' } }), /planks, arch, rope or kit/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'kit:a b' } }), /kit:<id>/);
     // A server's kit, by id: kept as given (a server without it builds planks).
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, id: 7 } }), /no bridge 7/);
     assert.equal(a.undoStack.length, 0, 'a refused one takes no undo step');
     assert.throws(() => checkBridge({ ...plank, rails: 'yes' }), /rails or not/);
+    applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'rope' } });
+    assert.equal(a.bridges.at(-1).style, 'rope');
     applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'kit:oak-trestle' } });
     assert.equal(a.bridges.at(-1).style, 'kit:oak-trestle');
 });
@@ -129,6 +131,20 @@ test('the deck is level with the higher bank, and the engine gets the ground alo
     assert.equal(bridgeQuery(a, kit), before);
 });
 
+test('a rope bridge is kept clear of the water under it: the engine gets its surface between the ends', () => {
+    const a = gully();
+    // A pool 2 m deep in the gully, at 3 m.
+    for (let k = 0; k < a.heights.length; k++) if (a.heights[k] === 1) a.surfaceLevel[k] = 3;
+    const rope = { ...plank, style: 'rope' };
+    const ground = groundProfile(a, rope);
+    assert.deepEqual([ground[0], ground[20], ground.at(-1)], [5, 3, 5], 'its banks, the water over the gully');
+    assert.equal(groundProfile(a, plank)[20], 1, 'planks stand their posts on the bed');
+    const sent = JSON.parse(decodeURIComponent(bridgeQuery(a, rope).split('b=')[1]));
+    assert.deepEqual([sent.style, sent.ground[20]], ['rope', 3]);
+    const saved = Area.fromJSON(JSON.parse(JSON.stringify(applyCommand(a, { type: 'bridge', bridge: rope }) && a.toJSON())));
+    assert.equal(saved.bridges[0].style, 'rope', 'saved and read back');
+});
+
 test('a click on or next to a deck picks its bridge, the last laid first', () => {
     const list = [
         { id: 1, ...plank },
@@ -152,7 +168,8 @@ test("the deck's height along a bridge is the engine's (heightmap.rs Bridge::hei
         'planks with no deck': ['planks', [8, 4], null, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
         'a kit with a deck': ['kit:k', [12, 11], 8, [8, 8, 8, 8, 8, 8, 8]],
         'a kit with no deck': ['kit:k', [7, 8], null, [7, 7.1071, 7.2679, 7.5, 7.7143, 7.9286, 8]],
-        'a style the editor does not know': ['rope', [8, 4], 2, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
+        'a rope bridge, before the ground below is fitted': ['rope', [8, 4], 2, [8, 7.0166, 5.7911, 4.55, 3.9592, 3.901, 4]],
+        'a style the editor does not know': ['zigzag', [8, 4], 2, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
     };
     for (const [name, [style, banks, deck, want]] of Object.entries(engine)) {
         const b = { from: [16, 25], to: [44, 25], width: 4, deck, style, rails: true };
@@ -204,4 +221,11 @@ test('a kit with no deck height saves none, round trips and slopes from bank to 
     assert.equal(ring[0].z, 5);
     assert.equal(ring[20].z, 7);
     for (const p of ring) assert.ok(Math.abs(p.z - (5 + (p.x - 5) / 10)) < 1e-9);
+});
+
+test('a rope bridge sags from bank to bank, as the engine starts it', () => {
+    const b = { from: [0, 0], to: [24, 0], width: 4, deck: 20, style: 'rope', rails: true };
+    assert.equal(deckAlong(b, 0, [10, 10]), 10);
+    assert.ok(Math.abs(deckAlong(b, 12, [10, 10]) - 8) < 1e-9);
+    assert.equal(deckAlong(b, 24, [10, 10]), 10);
 });
