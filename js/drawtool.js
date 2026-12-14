@@ -909,10 +909,10 @@ function hint() {
         );
 }
 
-/** The pointer moved to ground point `p` (null: off the ground). */
-export function drawMove(p) {
+/** The pointer moved to ground point `p` (null: off the ground), with event `e`. */
+export function drawMove(p, e) {
     if (kind === 'bridge') {
-        bridgeMove(p);
+        bridgeMove(p, e);
         return;
     }
     if (!draft || !p) return;

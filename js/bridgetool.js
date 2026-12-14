@@ -28,7 +28,8 @@ const GRAB_PX = 12;
 let ctx = null;
 /** The bridge open: `{ id (null: being laid), from, to }` as it is now, or null. */
 let open = null;
-/** What a press holds: `{ kind: 'from' | 'to' | 'move', at (where the press was), was (the ends then) }`, or null. */
+/** What a press holds: `{ kind: 'from' | 'to' | 'move', at (where the press was), was (the ends then), level (a press on the
+ *  bridge's model: the height it was pressed at, which the move follows) }`, or null. */
 let drag = null;
 
 const metres = v => Math.round(v * 1000) / 1000;
@@ -118,13 +119,16 @@ export function bridgeOverlay(a) {
     if (!open) return null;
     const b = { ...made(a), from: open.from, to: open.to },
         ring = bridgeOutline(b);
-    const at = p => ({ ...p, z: Math.max(a.groundAt(p.x, p.y), b.deck) });
+    const at = p => ({ ...p, z: endHeight(a, b, p) });
     const ends = [
         { x: open.from[0], y: open.from[1] },
         { x: open.to[0], y: open.to[1] },
     ].map(at);
     return { path: [...ring, ring[0]].map(at), edges: [], anchors: ends, handles: [], chosen: null };
 }
+
+/** The height the overlay draws bridge `b`'s point `p` at: its deck, or the ground where that is higher. */
+const endHeight = (a, b, p) => Math.max(a.groundAt(p.x, p.y), b.deck);
 
 /** The other bridges, faint in the overlay: each one's outline. */
 export function bridgeOutlines(a) {
@@ -152,25 +156,36 @@ export function openBridge(id) {
     return true;
 }
 
-/** A press on the ground at `p` (event `e`) with Draw > Bridge. Whether the pointer should be kept until it comes up. */
+/** A press on the ground at `p` (event `e`) with Draw > Bridge. Whether the pointer should be kept until it comes up. A press
+ *  on a bridge's model takes that bridge, its deck seen at an angle being far from the ground under the pointer; the ground under
+ *  a deck takes it too (its model may not have come yet). */
 export function bridgeDown(e, p) {
     const a = ctx.area();
-    const near = (x, y) => {
-        const s = ctx.view.screenAt(x, y);
-        return s && Math.hypot(s.x - e.clientX, s.y - e.clientY) <= GRAB_PX;
+    // (where the pointer meets a bridge's model, if it does)
+    const m = ctx.view.pickBridge?.(e.clientX, e.clientY) ?? null;
+    const hold = kind => {
+        drag = { kind, at: m && kind === 'move' ? m : p, was: { from: [...open.from], to: [...open.to] } };
+        if (m && kind === 'move') drag.level = m.z;
     };
     if (open?.id != null) {
-        const end = near(...open.from) ? 'from' : near(...open.to) ? 'to' : null;
-        const on = bridgeAt([{ ...made(a), from: open.from, to: open.to }], p);
+        const b = made(a);
+        // (its ends where the overlay draws them, at the deck's height, or where its model's ramps meet the ground)
+        const near = ([x, y]) =>
+            [endHeight(a, b, { x, y }), a.groundAt(x, y)].some(z => {
+                const s = ctx.view.screenAt(x, y, z);
+                return s && Math.hypot(s.x - e.clientX, s.y - e.clientY) <= GRAB_PX;
+            });
+        const end = near(open.from) ? 'from' : near(open.to) ? 'to' : null;
+        const on = m ? m.id === open.id : bridgeAt([{ ...b, from: open.from, to: open.to }], p);
         if (end || on) {
-            drag = { kind: end ?? 'move', at: p, was: { from: [...open.from], to: [...open.to] } };
+            hold(end ?? 'move');
             return true;
         }
     }
-    const hit = bridgeAt(a.bridges, p);
+    const hit = m ? a.bridges.find(b => b.id === m.id) : bridgeAt(a.bridges, p);
     if (hit) {
         openBridge(hit.id);
-        drag = { kind: 'move', at: p, was: { from: [...open.from], to: [...open.to] } };
+        hold('move');
         ctx.refresh();
         return true;
     }
@@ -183,9 +198,12 @@ export function bridgeDown(e, p) {
     return true;
 }
 
-/** The pointer moved to ground point `p` (null: off the ground). */
-export function bridgeMove(p) {
-    if (!drag || !p) return;
+/** The pointer moved to ground point `p` (null: off the ground), with event `e`. A bridge taken by its model moves as the
+ *  pointer does at the height it was taken at, so it stays under the pointer. */
+export function bridgeMove(p, e) {
+    if (!drag) return;
+    if (drag.level != null && e) p = ctx.view.pickLevel(e.clientX, e.clientY, drag.level);
+    if (!p) return;
     if (drag.kind === 'move') {
         const dx = p.x - drag.at.x,
             dy = p.y - drag.at.y;

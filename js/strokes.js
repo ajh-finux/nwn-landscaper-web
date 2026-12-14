@@ -561,7 +561,7 @@ export function initStrokes(c) {
             if (p) ctx.thingsTool.move(p);
         }
         if (ctx.tool() === 'paint' && drawingShape()) shapeMove(ctx.view.pick(e.clientX, e.clientY));
-        if (ctx.tool() === 'draw') drawMove(ctx.view.pick(e.clientX, e.clientY));
+        if (ctx.tool() === 'draw') drawMove(ctx.view.pick(e.clientX, e.clientY), e);
         if (stroke?.water) waterDrag(e, stroke.water);
         if (stroke?.place) placeDrag(e, stroke.place);
         if (stroke?.ramp) {

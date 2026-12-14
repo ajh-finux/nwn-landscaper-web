@@ -1504,7 +1504,12 @@ export class View {
         const groups = await Promise.all(queries.map(q => this.bridgeModels.get(q)));
         if (ask !== this.bridgeAsk || area !== this.area) return;
         this.bridgeGroup.clear();
-        for (const g of groups) if (g) this.bridgeGroup.add(g);
+        // (each model knows its bridge, for pickBridge)
+        groups.forEach((g, k) => {
+            if (!g) return;
+            g.userData.bridge = area.bridges[k].id;
+            this.bridgeGroup.add(g);
+        });
         // (models no bridge has any more are freed)
         for (const [q, p] of this.bridgeModels)
             if (!queries.includes(q)) {
@@ -2197,6 +2202,22 @@ export class View {
             .find(h => thing(h) != null);
         this.raycaster.params.Line.threshold = 1;
         return hit ? thing(hit) : null;
+    }
+
+    /** The bridge whose model is under the pointer: `{ id, x, y, z }`, its id and where the pointer meets it (area metres, `z` the
+     *  height there), or null. Ground in front of the model hides it. */
+    pickBridge(clientX, clientY) {
+        if (!this.bridgeGroup?.children.length || !this.area) return null;
+        this.aim(clientX, clientY);
+        const hit = this.raycaster.intersectObjects(this.bridgeGroup.children, true)[0];
+        if (!hit) return null;
+        const { origin, direction } = this.raycaster.ray,
+            ground = this.groundHit(origin, direction);
+        if (ground && ground.distanceTo(origin) < hit.distance - 0.05) return null;
+        let n = hit.object;
+        while (n && n.userData.bridge == null) n = n.parent;
+        if (!n) return null;
+        return { id: n.userData.bridge, x: hit.point.x, y: this.area.sizeY - hit.point.z, z: hit.point.y };
     }
 
     /** The corner of the selected outline under the pointer: { id, index }, or null. */
@@ -2957,10 +2978,10 @@ export class View {
         }
     }
 
-    /** Where area point (x, y) on the ground is on the page, in pixels as a pointer event gives them, or null when behind the
-     *  camera. */
-    screenAt(x, y) {
-        const p = new THREE.Vector3(x, this.area.groundAt(x, y), this.area.sizeY - y).project(this.camera);
+    /** Where area point (x, y) on the ground (or `z` metres up) is on the page, in pixels as a pointer event gives them, or null
+     *  when behind the camera. */
+    screenAt(x, y, z = this.area.groundAt(x, y)) {
+        const p = new THREE.Vector3(x, z, this.area.sizeY - y).project(this.camera);
         if (p.z > 1) return null;
         const r = this.renderer.domElement.getBoundingClientRect();
         return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
