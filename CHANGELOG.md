@@ -5,6 +5,13 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.3
+
+- **A rope bridge lies on its banks and hangs from their edges, and its outline sits on its deck.** Draw > Bridge drew a rope
+  bridge's outline at the most it could sag, metres under the deck where its ends stand back on the banks. It now fits the rope
+  as the engine does: on the straight line between its ends over the banks, sagging between their edges. Needs the 0.19.3
+  engine.
+
 ## 0.19.2
 
 - **Draw > Bridge takes a bridge by its model.** A click on a high deck seen at an angle opened the bridge whose footprint
