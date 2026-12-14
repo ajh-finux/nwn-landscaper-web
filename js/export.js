@@ -78,13 +78,37 @@ export function areaRequest() {
     return { query: query.toString(), body };
 }
 
-/** Sends the area to `what` (export or check); its report, or throws. */
-export async function sendArea(what) {
-    const { query, body } = areaRequest();
+/** Sends the area to `what` (export or check), as `req` (areaRequest's) asks; its report, or throws. */
+export async function sendArea(what, req = areaRequest()) {
+    const { query, body } = req;
     const res = await api(`/api/${what}?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
     if (res.status === 404 || res.status === 501) throw new Error('This page is not being served by landscaper. Run: landscaper serve');
     if (!res.ok) throw new Error(await failure(res));
     return await res.json();
+}
+
+/** The Live check's last request and its answer (liveCheckArea), until an export: autosave asks for a check after every edit,
+ *  edits the check doesn't read too (an underlay picture), and a large area's check takes the engine's cores for many seconds. */
+let lastCheck = null;
+/** How long an answer stands for the same request (ms): as long as the engine keeps a check's (serve/export.rs CHECK_KEPT). */
+const CHECK_KEPT_MS = 120_000;
+
+/** The path check of the area open, as the Live check asks for it: the last answer when it would send the same request again
+ *  within CHECK_KEPT_MS and no export has run since, else the engine's. */
+export async function liveCheckArea() {
+    const a = ctx.area();
+    const req = areaRequest();
+    const l = lastCheck;
+    if (l && l.area === a && l.query === req.query && Date.now() - l.at < CHECK_KEPT_MS && sameBytes(l.body, req.body)) return l.report;
+    const report = await sendArea('check', req);
+    lastCheck = { area: a, query: req.query, body: req.body, report, at: Date.now() };
+    return report;
+}
+
+function sameBytes(x, y) {
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    return true;
 }
 
 /** How often a running export's progress is asked for (ms). */
@@ -173,6 +197,8 @@ async function exportInPage(name) {
 
 /** Keeps what the export of `a` with settings `s`, started at `started` (ms), measured: shown in its next Export dialog. */
 function noteLast(a, report, s, started) {
+    // (A check compares the area with its last export: the next one asks the engine.)
+    lastCheck = null;
     a.lastExport = lastFrom(report, s, (performance.now() - started) / 1000);
     ctx.saveSoon?.();
 }

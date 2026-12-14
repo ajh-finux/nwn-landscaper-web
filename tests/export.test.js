@@ -10,7 +10,7 @@ import { engine, stub } from './browser.js';
 
 stub('exportdialog.js');
 const { Area } = await import('../js/area.js');
-const { areaRequest, initExport, sendArea } = await import('../js/export.js');
+const { areaRequest, initExport, liveCheckArea, sendArea } = await import('../js/export.js');
 const { dialog } = await import('./stubs/exportdialog.js');
 const { settingsOf } = await import('../js/exportsettings.js');
 
@@ -75,6 +75,27 @@ test("a cave's kind and roof go in the query string", async () => {
     assert.equal(sent.query.get('kind'), 'underground');
     assert.equal(sent.query.get('roof'), '6');
     assert.equal(sent.query.has('entrances'), false);
+});
+
+test('the Live check asks the engine again only when what it sends has changed', async () => {
+    const a = Area.create('lc', 3, 'flat');
+    open = a;
+    await liveCheckArea();
+    // An edit the check doesn't read (an underlay picture): the same request, answered from the last.
+    a.underlays.push({ id: 1, order: 0, x: 0, y: 0, w: 10, h: 10, angle: 0, opacity: 0.5, shown: true });
+    await liveCheckArea();
+    assert.equal(engine.exports.length, 1);
+    a.heights[0] += 1;
+    await liveCheckArea();
+    assert.equal(engine.exports.length, 2, 'a height changed: checked again');
+    // Another area of the same request is checked on its own.
+    const b = Area.fromJSON(JSON.parse(JSON.stringify(a)));
+    open = b;
+    await liveCheckArea();
+    assert.equal(engine.exports.length, 3);
+    // An explicit Check paths always asks.
+    await sendArea('check');
+    assert.equal(engine.exports.length, 4);
 });
 
 /** Clicks Export and waits for it to finish (the button is enabled again). */
@@ -210,6 +231,34 @@ test('the settings chosen are saved with the area and sent, and the export measu
     saves = 0;
     await clickExport();
     assert.equal(saves, 1, 'only the new measure');
+});
+
+test('after an export the Live check asks the engine again, the same request or not', async () => {
+    const s = {
+        ground: 'baked',
+        download: 'standard',
+        edge: 'built',
+        tiles: 'keep',
+        picture: 512,
+        trees: 'baked',
+        deep_water: 'blocked',
+        deep_water_surface: 17,
+        fall_sounds: true,
+    };
+    open = Area.create('lx', 3, 'flat');
+    open.export = { ...s };
+    await liveCheckArea();
+    dialog.answers.push({ ...s });
+    engine.routes.set('POST /api/export/job', () => [
+        { job: 4, running: false, progress: { step: 'done' }, result: { name: 'lx', routes: { ok: 1, total: 1 }, warnings: [] } },
+        202,
+    ]);
+    await clickExport();
+    assert.deepEqual(open.export, s, 'the request is the same');
+    const checks = () => engine.log.filter(l => l.startsWith('POST /api/check')).length;
+    assert.equal(checks(), 1);
+    await liveCheckArea();
+    assert.equal(checks(), 2);
 });
 
 test("an import's band goes only once someone shaped it or placed something on it, and stays unsent through a save", async () => {

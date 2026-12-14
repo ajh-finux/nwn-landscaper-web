@@ -7,7 +7,7 @@ import { api, engine, NEEDS_ENGINE } from './api.js';
 import { $, say, store } from './dom.js';
 import { rememberKept } from './exportsettings.js';
 import { showError } from './report.js';
-import { sendArea } from './export.js';
+import { liveCheckArea } from './export.js';
 import { liveButton, liveState } from './routes.js';
 import { guest } from './guest.js';
 
@@ -60,7 +60,7 @@ async function liveCheck() {
     let report = null,
         error = null;
     try {
-        report = await sendArea('check');
+        report = await liveCheckArea();
         rememberKept(checked, report);
     } catch (err) {
         error = err;
