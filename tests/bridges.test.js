@@ -168,7 +168,8 @@ test("the deck's height along a bridge is the engine's (heightmap.rs Bridge::hei
         'planks with no deck': ['planks', [8, 4], null, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
         'a kit with a deck': ['kit:k', [12, 11], 8, [8, 8, 8, 8, 8, 8, 8]],
         'a kit with no deck': ['kit:k', [7, 8], null, [7, 7.1071, 7.2679, 7.5, 7.7143, 7.9286, 8]],
-        'a style the editor does not know': ['rope', [8, 4], 2, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
+        'a rope bridge, before the ground below is fitted': ['rope', [8, 4], 2, [8, 7.0166, 5.7911, 4.55, 3.9592, 3.901, 4]],
+        'a style the editor does not know': ['zigzag', [8, 4], 2, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
     };
     for (const [name, [style, banks, deck, want]] of Object.entries(engine)) {
         const b = { from: [16, 25], to: [44, 25], width: 4, deck, style, rails: true };
