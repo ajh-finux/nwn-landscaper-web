@@ -842,7 +842,12 @@ export class View {
         if (at >= 0) {
             const name = this.area.palette[at].slice('@import:'.length);
             picture = await new Promise(resolve =>
-                new THREE.TextureLoader().load(scoped(`/api/import/${encodeURIComponent(name)}`), resolve, undefined, () => resolve(null)),
+                new THREE.TextureLoader().load(
+                    scoped(`/api/import/${encodeURIComponent(name)}${this.importVersion ? `?v=${this.importVersion}` : ''}`),
+                    resolve,
+                    undefined,
+                    () => resolve(null),
+                ),
             );
             if (picture) {
                 picture.colorSpace = THREE.SRGBColorSpace;
@@ -2717,6 +2722,47 @@ export class View {
         );
         this.roomLine.renderOrder = 2;
         this.scene.add(this.roomLine);
+    }
+
+    /** Swap tiles: the picked tile's square (`{ tx, ty }`) outlined on the ground; null hides it. */
+    setTileMark(t) {
+        if (this.tileMark) {
+            this.scene.remove(this.tileMark);
+            this.tileMark.geometry.dispose();
+            this.tileMark.material.dispose();
+            this.tileMark = null;
+        }
+        if (!t || !this.area) return;
+        const s = this.area.sizeY,
+            pts = [];
+        const x0 = t.tx * TILE,
+            y0 = t.ty * TILE;
+        // (along the ground, a point every sample, so the line follows its slopes)
+        const n = TILE / SPACING;
+        const side = fx => {
+            for (let k = 0; k < n; k++) {
+                const [x, y] = fx(k / n);
+                pts.push(new THREE.Vector3(x, this.area.groundAt(x, y) + 0.2, s - y));
+            }
+        };
+        side(f => [x0 + f * TILE, y0]);
+        side(f => [x0 + TILE, y0 + f * TILE]);
+        side(f => [x0 + TILE - f * TILE, y0 + TILE]);
+        side(f => [x0, y0 + TILE - f * TILE]);
+        pts.push(pts[0].clone());
+        this.tileMark = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color: 0xffe17c, depthTest: false }),
+        );
+        this.tileMark.renderOrder = 2;
+        this.scene.add(this.tileMark);
+    }
+
+    /** An import's picture of the whole area loaded again: a tile swap redrew part of it. */
+    reloadImportPicture() {
+        this.importVersion = (this.importVersion ?? 0) + 1;
+        this.paletteKey = null;
+        return this.syncPalette();
     }
 
     /** Paint's Fill a shape: the outline being drawn, laid on the ground (area metres), closed back to its first point when

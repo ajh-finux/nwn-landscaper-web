@@ -674,6 +674,8 @@ test('every command type is covered here', () => {
             'legacyPurge',
             'removeMany',
             'moveMany',
+            // (tilefits.test.js)
+            'tileSwap',
             'megalith',
             'group',
             'layer',

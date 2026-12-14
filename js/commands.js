@@ -54,6 +54,7 @@ import { Band } from './band.js';
 import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId } from './layers.js';
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
 import { stampGeomorph, stampLayout, checkStamp } from './geomorph.js';
+import { applyTileSwap, checkTileSwap } from './tilefits.js';
 import * as dm from './dmath.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
@@ -889,6 +890,16 @@ const HANDLERS = {
                 moved++;
             }
             return { moved };
+        },
+    },
+    /** `{ import, tx, ty, from, to, rect, heights, objects, water }`: tile (tx, ty) of an imported area swapped for another tile of
+     *  its tileset (`from` and `to`: `{ id, orientation, height }`), as the engine answered it (tilefits.js): the samples of `rect`
+     *  take `heights`, the tile's pieces are replaced by `objects` and its water by `water`. What stands on its ground follows it. */
+    tileSwap: {
+        check: (area, cmd) => checkTileSwap(area, cmd),
+        apply(area, cmd) {
+            const r = grounded(area, () => applyTileSwap(area, cmd));
+            return { ...r, wet: reflood(area, true) };
         },
     },
     /** `{ objects, things, originals }`: the objects and things of those ids taken out, and the imported originals of those keys

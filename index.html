@@ -84,6 +84,7 @@
                 <button type="button" class="menu-item" id="btnUnderlay" title="A see-through picture laid flat over the ground to trace over: a battlemat or a map"><span>Underlay…</span></button>
                 <button type="button" class="menu-item" id="btnGeomorphs" title="Save a square of a cave as a geomorph, stamp one, or generate the area from a set"><span>Geomorphs…</span></button>
                 <button type="button" class="menu-item" id="btnPurge" hidden title="An imported outdoor area: its tileset's ground painted over with grass, the objects cut from its tiles taken out"><span>Clear the original tiles…</span></button>
+                <button type="button" class="menu-item" id="btnTileSwap" hidden title="An imported area: pick a tile and step through its tileset's tiles that fit there ([ and ])"><span>Swap tiles…</span></button>
             </div>
         </div>
         <div class="mode-switch" id="modeSwitch" hidden role="group" aria-label="Canvas mode">
@@ -422,6 +423,18 @@
             <p class="note">Drag to open a bottomless chasm: the ground drops away into the dark, and nobody can walk into it or across it, as with a cliff or deep water. Shift-drag fills it in again, the ground as it was. In a cave or an interior it opens only in dug floor, so it stops at the walls.</p>
             <p class="note">A chasm on the area's edge carries on beyond it, so a plateau or an island seems to stand over nothing. To cross one, leave a strip of ground across it (Shift-drag one back): a land bridge at least 6 m wide, over the middle of a tile's edge, where NWN's pathfinding crosses from tile to tile.</p>
             <button type="button" id="chasmEdge" title="A chasm as wide as the brush size all round the area">Along the whole edge</button>
+        </section>
+        <section id="tilePanel" class="side-panel" hidden>
+            <button type="button" class="panel-close" id="tileClose" title="Close (Esc)">×</button>
+            <h3>Swap tiles</h3>
+            <p class="note">Click a tile on the map, then step through the tiles of its tileset that fit there: the same ground at each corner and the same road, stream or wall across each edge, so it meets its neighbours. Its ground, trees and rocks come from the new tile, as an import makes them. The export keeps it as the tileset's own tile.</p>
+            <p id="tileInfo"></p>
+            <div class="underlay-row">
+                <button type="button" id="tileBack" title="The tile before this one that fits here ([)">Back</button>
+                <button type="button" id="tileNext" title="The next tile that fits here (])">Next</button>
+            </div>
+            <p class="note" id="tileCount" role="status"></p>
+            <p class="note">Each step is one undo. Tiles of a piece of several tiles (a big building, a 2 by 2 rock) can't be swapped. In a live session, the others see the new tile's ground after they reload.</p>
         </section>
         <section id="lightPanel" class="side-panel" hidden>
             <h3>Light</h3>
