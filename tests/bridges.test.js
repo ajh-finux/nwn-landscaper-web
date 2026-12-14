@@ -11,7 +11,9 @@ import './browser.js';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand, counters, setCounters } = await import('../js/commands.js');
-const { bridgeAt, bridgeQuery, checkBridge, defaultDeck, groundProfile } = await import('../js/bridges.js');
+const { bankHeights, bridgeAt, bridgeQuery, checkBridge, deckAlong, deckOutline, defaultDeck, groundProfile } = await import(
+    '../js/bridges.js'
+);
 
 const json = a => JSON.stringify(a.toJSON());
 
@@ -136,4 +138,39 @@ test('a click on or next to a deck picks its bridge, the last laid first', () =>
     assert.equal(bridgeAt(list, { x: 15, y: 12.5 }).id, 1);
     assert.equal(bridgeAt(list, { x: 15, y: 10 }), null);
     assert.equal(bridgeAt(list, { x: 27, y: 15 }), null);
+});
+
+test("the deck's height along a bridge is the engine's (heightmap.rs Bridge::height_along)", () => {
+    // (the engine's own numbers for a 28 m bridge at these steps along it)
+    const at = [0, 3, 7.5, 14, 20, 26, 28];
+    const engine = {
+        'planks above both banks': ['planks', [8, 6], 10, [8, 9.05, 10, 10, 8.8, 6.7, 6]],
+        "planks whose ramps don't reach the deck": ['planks', [2, 1], 13, [2, 3.05, 4.625, 5.9, 3.8, 1.7, 1]],
+        'arch below both banks': ['arch', [8, 9], 5, [8, 6.95, 5.375, 5, 6.2, 8.3, 9]],
+        'planks between the banks': ['planks', [4, 10], 7, [4, 5.05, 6.625, 7, 7.2, 9.3, 10]],
+        'planks between, too steep to ramp': ['planks', [0, 12], 6, [0, 1.2857, 3.2143, 6, 8.5714, 11.1429, 12]],
+        'planks with no deck': ['planks', [8, 4], null, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
+        'a kit with a deck': ['kit:k', [12, 11], 8, [8, 8, 8, 8, 8, 8, 8]],
+        'a kit with no deck': ['kit:k', [7, 8], null, [8, 8, 8, 8, 8, 8, 8]],
+        'a style the editor does not know': ['rope', [8, 4], 2, [8, 7.5714, 6.9286, 6, 5.1429, 4.2857, 4]],
+    };
+    for (const [name, [style, banks, deck, want]] of Object.entries(engine)) {
+        const b = { from: [16, 25], to: [44, 25], width: 4, deck, style, rails: true };
+        for (const [i, s] of at.entries()) assert.ok(Math.abs(deckAlong(b, s, banks) - want[i]) < 1e-3, `${name}, ${s} m along`);
+    }
+});
+
+test("a bridge's outline follows its deck, ramps and all", () => {
+    const a = gully(),
+        b = { ...plank, deck: 13 };
+    const banks = bankHeights(a, b);
+    assert.deepEqual(banks, [5, 5]);
+    const ring = deckOutline(b, banks);
+    // (closed; each side every metre, from the banks up the ramps to the deck)
+    assert.deepEqual(ring.at(-1), ring[0]);
+    assert.equal(ring.length, 2 * 21 + 1);
+    assert.equal(ring[0].z, 5);
+    assert.equal(ring[20].z, 5);
+    assert.ok(Math.abs(ring[10].z - 8.5) < 1e-9, 'ramps 3.5 m in 10 m, never up to 13 m');
+    for (const p of ring) assert.ok(Math.abs(p.z - deckAlong(b, p.x - 5, banks)) < 1e-9);
 });

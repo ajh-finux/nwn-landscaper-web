@@ -118,6 +118,50 @@ export function bridgeAt(list, p) {
     return null;
 }
 
+/** The ground at bridge `b`'s two ends: the banks its ramps start from (the engine's Bridge::z). */
+export function bankHeights(area, b) {
+    return [area.groundAt(b.from[0], b.from[1]), area.groundAt(b.to[0], b.to[1])];
+}
+
+/** The deck's height `s` metres along bridge `b` from `from`, its banks at heights `banks`, as the engine builds it
+ *  (heightmap.rs Bridge::height_along): planks and arches ramp from each bank at BRIDGE_RAMP to `deck` and are level between,
+ *  or slope straight from bank to bank when the ramps can't reach it or there is no deck; a kit is level at its deck. A style
+ *  this editor doesn't know slopes straight. */
+export function deckAlong(b, s, banks) {
+    const len = bridgeLength(b),
+        [a, z] = banks,
+        d = finite(b.deck) ? b.deck : null,
+        k = BRIDGE_RAMP;
+    s = Math.min(Math.max(s, 0), len);
+    const straight = a + ((z - a) * s) / Math.max(len, 1e-6);
+    if (String(b.style).startsWith('kit:')) return d ?? Math.max(a, z);
+    if (d === null || !BRIDGE_STYLES.includes(b.style)) return straight;
+    if (d >= a && d >= z) return Math.min(d, a + k * s, z + k * (len - s));
+    if (d <= a && d <= z) return Math.max(d, a - k * s, z - k * (len - s));
+    if ((Math.abs(d - a) + Math.abs(d - z)) / k <= len) {
+        const ramp = (e, fromEnd) => Math.sign(e - d) * Math.max(Math.abs(e - d) - k * fromEnd, 0);
+        return d + ramp(a, s) + ramp(z, len - s);
+    }
+    return straight;
+}
+
+/** Bridge `b`'s deck outline in 3D, closed: along each side every `step` m or so at the deck's height there (deckAlong), so its
+ *  ramps show, and across each end. */
+export function deckOutline(b, banks, step = 1) {
+    const [r0, r1, l1, l0] = bridgeOutline(b),
+        len = bridgeLength(b),
+        n = Math.max(1, Math.ceil(len / step));
+    const side = (p, q) =>
+        Array.from({ length: n + 1 }, (_, i) => ({
+            x: p.x + ((q.x - p.x) * i) / n,
+            y: p.y + ((q.y - p.y) * i) / n,
+            z: deckAlong(b, (len * i) / n, banks),
+        }));
+    const right = side(r0, r1),
+        left = side(l0, l1).reverse();
+    return [...right, ...left, right[0]];
+}
+
 /** Bridge `b`'s deck outline, for the view: its four corners (x, y) anticlockwise from `from`'s right. */
 export function bridgeOutline(b) {
     const len = bridgeLength(b) || 1e-6,
