@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Bridges (Draw > Bridge): a deck from one bank to the other, `{ id, from: [x, y], to: [x, y], width, deck, style, rails,
-// textures? }` in area metres. The engine models them (its bridge.rs: planks on posts, a stone arch or a rope bridge, with rails, parapets
+// arches?, textures? }` in area metres. The engine models them (its bridge.rs: planks on posts, a stone arch or a rope bridge, with rails, parapets
 // or handrails), bakes them
 // into the tiles they cross and has creatures walk the deck (NWNX WalkLayers where there is ground to walk under it); this
 // file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
@@ -19,6 +19,9 @@ export const BRIDGE_LENGTH_MIN = 2;
 export const BRIDGES_MAX = 64;
 /** The styles the engine always builds; a server's kits (`kit:<id>`, `GET /api/bridge-kits`) come after them. */
 export const BRIDGE_STYLES = ['planks', 'arch', 'rope'];
+
+/** The most arches a stone bridge may have, side by side on piers (the engine's MAX_ARCHES). */
+export const BRIDGE_ARCHES_MAX = 8;
 /** A rope bridge hangs from bank to bank: its deck height is not used. */
 export const hangs = style => style === 'rope';
 /** A kit's style: `kit:` and the kit's id. */
@@ -82,6 +85,8 @@ export function checkBridge(b) {
         throw new Error("a bridge's deck height is in metres");
     if (!bridgeStyle(b.style)) throw new Error(`a bridge's style is ${BRIDGE_STYLES.join(', ')} or kit:<id> of a kit`);
     if (typeof b.rails !== 'boolean') throw new Error('a bridge has rails or not');
+    if (b.arches !== undefined && !(Number.isInteger(b.arches) && b.arches >= 1 && b.arches <= BRIDGE_ARCHES_MAX))
+        throw new Error(`a stone bridge has 1 to ${BRIDGE_ARCHES_MAX} arches`);
     if (b.textures !== undefined) {
         if (!b.textures || typeof b.textures !== 'object' || Array.isArray(b.textures))
             throw new Error("a bridge's textures are { deck, wood, stone, rope }");
@@ -104,6 +109,8 @@ export function bridgeRecord(b) {
         deck: b.deck === null ? null : metres(b.deck),
         style: b.style,
         rails: b.rails,
+        // (a stone bridge's, when more than one: a record without it is one arch, as before there were piers)
+        ...(b.style === 'arch' && b.arches > 1 && { arches: b.arches }),
         // (only those it has, in one order, so the same bridge is always the same record and the same model to ask for)
         ...(PARTS.some(p => b.textures?.[p]) && {
             textures: Object.fromEntries(PARTS.filter(p => b.textures[p]).map(p => [p, b.textures[p]])),

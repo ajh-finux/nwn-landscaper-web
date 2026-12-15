@@ -106,6 +106,24 @@ test('the save keeps bridges as the engine reads them, and an area without any a
     assert.match(bad.openNotes.join(' '), /1 of its bridges/);
 });
 
+test("a stone bridge's arches are kept, saved and sent to the engine; one arch or another style keeps none", () => {
+    const a = gully();
+    const stone = { ...plank, style: 'arch', arches: 3 };
+    applyCommand(a, { type: 'bridge', bridge: stone });
+    assert.equal(a.bridges[0].arches, 3);
+    const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+    assert.equal(back.bridges[0].arches, 3);
+    const sent = JSON.parse(decodeURIComponent(bridgeQuery(a, a.bridges[0]).split('b=')[1]));
+    assert.equal(sent.arches, 3);
+    // One arch is as a stone bridge was before piers: no field, the same model asked for.
+    applyCommand(a, { type: 'bridge', bridge: { ...stone, id: 1, arches: 1 } });
+    assert.equal('arches' in a.bridges[0], false);
+    assert.equal(bridgeQuery(a, a.bridges[0]), bridgeQuery(a, { ...plank, style: 'arch' }));
+    applyCommand(a, { type: 'bridge', bridge: { ...stone, id: 1, style: 'planks' } });
+    assert.equal('arches' in a.bridges[0], false, 'planks have no arches');
+    for (const n of [0, 9, 2.5, '3']) assert.throws(() => checkBridge({ ...stone, arches: n }), /1 to 8 arches/);
+});
+
 test("a bridge's own textures are kept, saved and sent to the engine; a bad one is refused", () => {
     const a = gully();
     // (given out of order, with an empty one: kept in one order, the empty left out)
