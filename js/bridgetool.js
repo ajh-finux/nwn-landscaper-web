@@ -29,6 +29,7 @@ import {
     deckOutline,
     defaultDeck,
     checkBridge,
+    BRIDGE_ARCHES_MAX,
     isKit,
     bridgeRecord,
     textureParts,
@@ -53,6 +54,8 @@ const width = () => Math.min(BRIDGE_WIDTH_MAX, Math.max(BRIDGE_WIDTH_MIN, +$('dr
 /** The deck height the panel sets, or null (empty: level with the higher bank; a kit's slopes from bank to bank). */
 const deckField = () => ($('drawBridgeDeck').value === '' ? null : +$('drawBridgeDeck').value);
 const style = () => (bridgeStyle($('drawBridgeStyle').value) ? $('drawBridgeStyle').value : 'planks');
+/** The panel's arches, a stone bridge's: a whole number, 1 to BRIDGE_ARCHES_MAX. */
+const arches = () => Math.min(BRIDGE_ARCHES_MAX, Math.max(1, Math.round(Number($('drawBridgeArches')?.value) || 1)));
 /** The server's bridge kits (`GET /api/bridge-kits`): `{ id: 'kit:<id>', name, width }`. */
 let kits = [];
 /** The kit of style `s`, if it is one this server has. */
@@ -79,6 +82,7 @@ function made(a) {
         deck: Number.isFinite(deck) && deck !== null ? deck : isKit(style()) ? null : defaultDeck(a, open.from, open.to),
         style: style(),
         rails: $('drawBridgeRails').checked,
+        arches: arches(),
         ...(Object.keys(textures).length && { textures }),
     };
 }
@@ -360,7 +364,7 @@ export function initBridgeTool(c) {
         if (open?.id != null) applyBridge();
         ctx.refresh();
     };
-    for (const id of ['drawBridgeWidth', 'drawBridgeDeck']) $(id).onchange = changed;
+    for (const id of ['drawBridgeWidth', 'drawBridgeDeck', 'drawBridgeArches']) $(id).onchange = changed;
     $('drawBridgeRails').onchange = changed;
     $('drawBridgeStyle').onchange = () => {
         kitWidth();
@@ -401,6 +405,8 @@ function kitWidth() {
         deck = $('drawBridgeDeck');
     $('drawBridgeWidth').disabled = !!kit;
     $('drawBridgeRails').disabled = !!kit;
+    const archesRow = $('drawBridgeArchesRow');
+    if (archesRow) archesRow.hidden = $('drawBridgeStyle').value !== 'arch';
     if (kit) $('drawBridgeWidth').value = kit.width;
     deck.disabled = rope;
     deck.placeholder = kit ? 'slopes' : 'higher bank';
@@ -495,6 +501,7 @@ function showFields(b) {
     // (A kit this server hasn't got: shown as planks, which is what it builds here.)
     if ($('drawBridgeStyle').value !== b.style) $('drawBridgeStyle').value = 'planks';
     $('drawBridgeRails').checked = b.rails;
+    if ($('drawBridgeArches')) $('drawBridgeArches').value = b.arches ?? 1;
     kitWidth();
     for (const [part] of textureParts(b.style)) {
         const input = $(`drawBridgeTex-${part}`);

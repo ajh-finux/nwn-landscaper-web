@@ -26,6 +26,7 @@ import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } fro
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
 import {
     BRIDGE_WIDTH_DEFAULT,
+    BRIDGE_ARCHES_MAX,
     BRIDGE_WIDTH_MAX,
     BRIDGE_WIDTH_MIN,
     bridgeRecord,
@@ -914,7 +915,9 @@ export const TOOLS = {
             'hung from posts at the banks, sagging about a twelfth of its length; it ignores `deck`), or `kit:<id>`, a kit of ' +
             'placeables the server lists (the editor’s Style list; one it lacks is built as planks), as wide as its pieces: level ' +
             'at `deck`, or with `deck` left out sloping straight from bank to bank; `rails` (default ' +
-            'true) adds rails, parapets or rope handrails along its sides. `textures` gives it textures of the game’s or a ' +
+            'true) adds rails, parapets or rope handrails along its sides; `arches` (an arch’s, 1 to 8, default 1) sets it on ' +
+            'that many arches side by side, with piers and cutwaters between them where there is ground to stand them on, for ' +
+            'a long bridge over a river. `textures` gives it textures of the game’s or a ' +
             'hak’s in place of its style’s: `deck` (the planks, a rope bridge’s slats or an arch’s paving), `wood` (beams, posts and ' +
             'rails), `stone` (an arch’s masonry) and `rope` (a rope bridge’s ropes), each a texture’s name; with `id` and no ' +
             '`textures`, the bridge keeps its own. The ground stays as it is: the export bakes the bridge into the tiles ' +
@@ -936,6 +939,13 @@ export const TOOLS = {
                 .optional()
                 .describe('planks (default), arch, rope, or kit:<id>'),
             rails: z.boolean().optional().describe('Rails or parapets along its sides (default true)'),
+            arches: z
+                .number()
+                .int()
+                .min(1)
+                .max(BRIDGE_ARCHES_MAX)
+                .optional()
+                .describe('An arch’s arches side by side, on piers between them (1 to 8, default 1; with `id`, its own)'),
             textures: z
                 .object(
                     Object.fromEntries(
@@ -949,7 +959,7 @@ export const TOOLS = {
                 ),
             id: z.number().int().min(1).optional().describe('A bridge to change or move'),
         },
-        async run(ctx, { from, to, width = BRIDGE_WIDTH_DEFAULT, deck, style = 'planks', rails = true, textures, id }) {
+        async run(ctx, { from, to, width = BRIDGE_WIDTH_DEFAULT, deck, style = 'planks', rails = true, arches, textures, id }) {
             const a = areaOf(ctx);
             onArea(a, [from, to]);
             if (id !== undefined && !a.bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
@@ -965,6 +975,7 @@ export const TOOLS = {
                 deck: deck ?? (isKit(style) ? null : defaultDeck(a, ...ends)),
                 style,
                 rails,
+                arches: arches ?? (id !== undefined ? a.bridges.find(b => b.id === id).arches : undefined),
                 textures: textures ?? (id !== undefined ? a.bridges.find(b => b.id === id).textures : undefined),
             });
             return editing(ctx, { type: 'bridge', bridge });
