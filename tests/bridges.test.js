@@ -58,7 +58,7 @@ test('a bridge is laid, changed, moved and taken away, one undo step each', () =
 
 test('a bridge is refused out of bounds, and when the one it changes is gone', () => {
     const a = gully();
-    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, width: 3 } }), /4 to 10 m wide/);
+    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, width: 1.5 } }), /2 to 10 m wide/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, to: [6, 15] } }), /at least 2 m long/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'vine' } }), /planks, arch, rope or kit/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'kit:a b' } }), /kit:<id>/);

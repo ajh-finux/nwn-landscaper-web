@@ -8,9 +8,11 @@
 // file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
 // ground at each end (the engine's Bridge::height_along). A kit's may be null: it slopes straight from bank to bank.
 
-/** A deck's width (m): 4 at least, as walkable tops should be (scatter.md, Walkable tops), and at most the engine's 10. */
-export const BRIDGE_WIDTH_MIN = 4;
+/** A deck's width (m): 2 at least, room for one medium creature between the rails, and at most the engine's 10. A new one is 4,
+ *  room for two to pass (scatter.md, Walkable tops). */
+export const BRIDGE_WIDTH_MIN = 2;
 export const BRIDGE_WIDTH_MAX = 10;
+export const BRIDGE_WIDTH_DEFAULT = 4;
 /** A bridge's length (m) at least, end to end. */
 export const BRIDGE_LENGTH_MIN = 2;
 /** At most this many bridges an area. */

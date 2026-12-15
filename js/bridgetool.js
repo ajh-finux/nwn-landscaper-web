@@ -16,6 +16,7 @@ import { keymap } from './keys.js';
 import { Transformer } from './transform.js';
 import { saveSoon } from './save.js';
 import {
+    BRIDGE_WIDTH_DEFAULT,
     BRIDGE_WIDTH_MIN,
     BRIDGE_WIDTH_MAX,
     bridgeAt,
@@ -48,7 +49,7 @@ let drag = null;
 const metres = v => Math.round(v * 1000) / 1000;
 
 /** The width the panel sets (m), within the limits. */
-const width = () => Math.min(BRIDGE_WIDTH_MAX, Math.max(BRIDGE_WIDTH_MIN, +$('drawBridgeWidth').value || BRIDGE_WIDTH_MIN));
+const width = () => Math.min(BRIDGE_WIDTH_MAX, Math.max(BRIDGE_WIDTH_MIN, +$('drawBridgeWidth').value || BRIDGE_WIDTH_DEFAULT));
 /** The deck height the panel sets, or null (empty: level with the higher bank; a kit's slopes from bank to bank). */
 const deckField = () => ($('drawBridgeDeck').value === '' ? null : +$('drawBridgeDeck').value);
 const style = () => (bridgeStyle($('drawBridgeStyle').value) ? $('drawBridgeStyle').value : 'planks');

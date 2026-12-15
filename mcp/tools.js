@@ -24,7 +24,16 @@ import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
-import { BRIDGE_WIDTH_MAX, BRIDGE_WIDTH_MIN, bridgeRecord, bridgeStyle, defaultDeck, isKit, TEXTURE_NAME } from '../js/bridges.js';
+import {
+    BRIDGE_WIDTH_DEFAULT,
+    BRIDGE_WIDTH_MAX,
+    BRIDGE_WIDTH_MIN,
+    bridgeRecord,
+    bridgeStyle,
+    defaultDeck,
+    isKit,
+    TEXTURE_NAME,
+} from '../js/bridges.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { request } from './engine.js';
@@ -899,7 +908,7 @@ export const TOOLS = {
         title: 'Build a bridge',
         description:
             'Builds a bridge from `from` to `to` (the middles of its ends, on the ground of each bank), as the Draw tool’s Bridge ' +
-            'does: a deck `width` metres across (4 to 10), at `deck` metres high (default: level with the higher bank), its ends ' +
+            'does: a deck `width` metres across (2 to 10; under 4, creatures can’t pass each other on it), at `deck` metres high (default: level with the higher bank), its ends ' +
             'ramping to it from the ground at each end (at most 0.35 m up a metre). `style` is `planks` (a wood deck on beams, on ' +
             'posts where the ground is far below), `arch` (a stone deck on a masonry arch from the banks), `rope` (slats on ropes ' +
             'hung from posts at the banks, sagging about a twelfth of its length; it ignores `deck`), or `kit:<id>`, a kit of ' +
@@ -915,7 +924,7 @@ export const TOOLS = {
         input: {
             from: point,
             to: point,
-            width: z.number().min(BRIDGE_WIDTH_MIN).max(BRIDGE_WIDTH_MAX).optional().describe('Metres (4 to 10, default 4)'),
+            width: z.number().min(BRIDGE_WIDTH_MIN).max(BRIDGE_WIDTH_MAX).optional().describe('Metres (2 to 10, default 4)'),
             deck: metres
                 .optional()
                 .describe(
@@ -940,7 +949,7 @@ export const TOOLS = {
                 ),
             id: z.number().int().min(1).optional().describe('A bridge to change or move'),
         },
-        async run(ctx, { from, to, width = BRIDGE_WIDTH_MIN, deck, style = 'planks', rails = true, textures, id }) {
+        async run(ctx, { from, to, width = BRIDGE_WIDTH_DEFAULT, deck, style = 'planks', rails = true, textures, id }) {
             const a = areaOf(ctx);
             onArea(a, [from, to]);
             if (id !== undefined && !a.bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);

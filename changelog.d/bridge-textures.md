@@ -4,3 +4,5 @@
   another from thumbnails of the game's and the haks' textures, those the part is likely made of first, or search them by name.
   **×** puts the style's own back; each change is one Ctrl+Z. The AI picks them too: `draw_bridge` takes `textures`, and
   `find_game_textures` finds them by name with each one's colour. Needs the engine's 0.19.5.
+- **A bridge can be as narrow as 2 m**, for a rope bridge that takes one creature at a time. A new one is still 4 m, room for
+  two to pass.
