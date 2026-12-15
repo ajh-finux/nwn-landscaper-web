@@ -5,10 +5,15 @@
 // and rails. A click on a bridge opens it: its fields show in the panel and change it as they change; dragging its middle moves
 // it, dragging an end moves that end; Delete takes it away. Each change is one edit (commands.js `bridge`, `bridgeRemove`), so
 // it is undone with Ctrl+Z and reaches the others in a live session like any edit.
+//
+// An open bridge has a placeable's handles and keys (transform.js): move and turn carry both ends, round its middle; size is
+// its width; height its deck (a rope's has none, a kit sets its own width).
 
 import { api } from './api.js';
 import { $, say } from './dom.js';
 import { edit } from './edits.js';
+import { keymap } from './keys.js';
+import { Transformer } from './transform.js';
 import { saveSoon } from './save.js';
 import {
     BRIDGE_WIDTH_MIN,
@@ -24,6 +29,7 @@ import {
     defaultDeck,
     checkBridge,
     isKit,
+    bridgeRecord,
 } from './bridges.js';
 
 /** Pixels from a bridge's end within which a press takes hold of that end. */
@@ -64,9 +70,106 @@ function made(a) {
     };
 }
 
+/** The open bridge's handles (transform.js), and what they move: `{ id, x, y (its middle), z (its deck there), bearing (from
+ *  its first end to its other), scale (its width), lift (its deck height), len, deck (its deck when taken), key }`, or null. */
+let handles = null;
+let held = null;
+
+/** The ends of the bridge the handles hold as `o`. */
+function endsOf(o) {
+    const dx = (Math.cos(o.bearing) * o.len) / 2,
+        dy = (Math.sin(o.bearing) * o.len) / 2;
+    return { from: [o.x - dx, o.y - dy], to: [o.x + dx, o.y + dy] };
+}
+
+/** Bridge `id` as the handles hold it as `o`. A sloping kit's deck stays sloping until its height is changed. */
+function heldBridge(o) {
+    const b = ctx.area().bridges.find(x => x.id === o.id);
+    const { from, to } = endsOf(o);
+    const deck = hangs(b.style) || (o.deck === null && o.lift === o.lift0) ? b.deck : o.lift;
+    return bridgeRecord({ ...b, from, to, width: kitOf(b.style)?.width ?? o.scale, deck });
+}
+
+/** What the handles hold for bridge `b`. */
+function holding(a, b) {
+    const len = bridgeLength(b),
+        banks = bankHeights(a, b),
+        mid = deckAlong(b, len / 2, banks);
+    const lift = b.deck ?? mid;
+    return {
+        id: b.id,
+        x: (b.from[0] + b.to[0]) / 2,
+        y: (b.from[1] + b.to[1]) / 2,
+        z: mid,
+        bearing: Math.atan2(b.to[1] - b.from[1], b.to[0] - b.from[0]),
+        scale: b.width,
+        lift,
+        lift0: lift,
+        deck: b.deck,
+        len,
+        key: `${b.id} ${b.style}`,
+    };
+}
+
+/** Bridge `id`'s model moved and turned with its ends, from `was` to `now` (`{ from, to }`), and raised `dz` (its deck's
+ *  middle), until it is built again. */
+function pose(id, was, now, dz = 0) {
+    const g = ctx.view.bridgeGroup?.children.find(c => c.userData.bridge === id);
+    if (!g) return;
+    const sy = ctx.area().sizeY,
+        turn =
+            (e => Math.atan2(e.to[1] - e.from[1], e.to[0] - e.from[0]))(now) - Math.atan2(was.to[1] - was.from[1], was.to[0] - was.from[0]);
+    // (three's x and z are the area's x and sizeY - y: a turn about its up axis by `turn` is the area's anticlockwise)
+    const mid = e => [(e.from[0] + e.to[0]) / 2, sy - (e.from[1] + e.to[1]) / 2],
+        [x0, z0] = mid(was),
+        [x1, z1] = mid(now),
+        c = Math.cos(turn),
+        s = Math.sin(turn);
+    g.rotation.y = turn;
+    g.position.set(x1 - (x0 * c + z0 * s), dz, z1 - (-x0 * s + z0 * c));
+}
+
 /** Wires the Bridge fields of the Draw panel. `c`: `{ area(), view, refresh() }`. */
 export function initBridgeTool(c) {
     ctx = c;
+    held = new Transformer({
+        view: ctx.view,
+        area: () => ctx.area(),
+        selected: () => handles,
+        flat: async () => null,
+        settle: o => {
+            const a = ctx.area(),
+                b = heldBridge(o);
+            return deckAlong(b, o.len / 2, bankHeights(a, b));
+        },
+        command: o => ({ type: 'set', changes: [{ path: ['bridges', { id: o.id }], value: heldBridge(o) }] }),
+        moved: (h, o) => {
+            const b = heldBridge(o);
+            pose(o.id, endsOf(h), b, o.z - h.z);
+            if (open?.id === o.id) {
+                open.from = [...b.from];
+                open.to = [...b.to];
+                $('drawBridgeWidth').value = b.width;
+                $('drawBridgeDeck').value = b.deck ?? '';
+            }
+            ctx.refresh();
+        },
+        say,
+        changed: (_h, final) => {
+            if (!final) return;
+            handles = null;
+            ctx.view.updateBridges();
+            saveSoon();
+            const b = ctx.area().bridges.find(x => x.id === open?.id);
+            if (b) said(b);
+            ctx.refresh();
+        },
+        // (a high deck seen at an angle is far from the ground under the pointer: moves and turns follow the pointer on the deck)
+        ground: e => (e && handles ? ctx.view.pickLevel(e.clientX, e.clientY, handles.z) : null),
+        scaleRange: [BRIDGE_WIDTH_MIN, BRIDGE_WIDTH_MAX],
+        describe: (mode, o, now) =>
+            mode === 'scale' ? `${o.scale.toFixed(2)} m wide` : mode === 'lift' ? `deck at ${o.lift.toFixed(2)} m` : now,
+    });
     const changed = () => {
         if (open?.id != null) applyBridge();
         ctx.refresh();
@@ -123,6 +226,42 @@ function kitWidth() {
           : deckTitle;
 }
 
+/** The open bridge's handles, while Draw > Bridge has one open: the Place tool's, moving its two ends. */
+export const bridgeHandles = () => held;
+
+/** Each frame (`on`: Draw > Bridge is the tool): the handles stand at the open bridge's middle, on its deck, one size on screen;
+ *  a rope's have no height, a kit's no size. */
+export function bridgeFrame3d(on) {
+    if (!held) return;
+    if (!on) {
+        if (!handles) return;
+        held.cancel();
+        handles = null;
+        held.show(null);
+        return;
+    }
+    if (held.active) {
+        // (on the transform's copy: `handles` stays the bridge as it was, which its model is posed from)
+        held.place(held.o);
+        return;
+    }
+    const a = ctx.area(),
+        b = open?.id != null && a && !ctx.readOnly?.() ? a.bridges.find(x => x.id === open.id) : null;
+    // (the bridge as it stands, its ends where a drag has them: worked out again only when it changes)
+    const at = b ? { ...b, from: open.from, to: open.to } : null,
+        seen = at && JSON.stringify(at);
+    if (seen !== handles?.seen) {
+        const now = at ? { ...holding(a, at), seen } : null;
+        if (now?.key !== handles?.key) {
+            held.sizes = !!now && !kitOf(b.style);
+            held.lift = now && !hangs(b.style) ? (o, v) => (o.lift = v) : undefined;
+            handles = now;
+            held.show(handles);
+        } else handles = now;
+    }
+    if (handles) held.place(handles);
+}
+
 /** Whether a bridge is open. */
 export const bridgeOpen = () => !!open;
 
@@ -131,6 +270,7 @@ export const openBridgeId = () => open?.id ?? null;
 
 /** Closes the bridge open; nothing changes. */
 export function closeBridge() {
+    held?.cancel();
     open = null;
     drag = null;
 }
@@ -172,7 +312,7 @@ export function openBridge(id) {
     if (!b) return false;
     open = { id: b.id, from: [...b.from], to: [...b.to] };
     showFields(b);
-    say(`Bridge ${b.id} is open: drag its middle to move it, an end to move that end; its fields change it. Delete takes it away.`);
+    say(`Bridge ${b.id}: ${keysText(b)}.`);
     return true;
 }
 
@@ -273,14 +413,33 @@ export function applyBridge() {
     showFields(r.bridge);
     ctx.view.updateBridges();
     saveSoon();
-    const deck = hangs(r.bridge.style)
+    said(r.bridge);
+}
+
+/** What the status line says of bridge `b` once built: its length and deck, and the keys that change it. */
+function said(b) {
+    const deck = hangs(b.style)
         ? 'hanging from bank to bank'
-        : r.bridge.deck === null
+        : b.deck === null
           ? 'its deck sloping from bank to bank'
-          : `its deck at ${r.bridge.deck} m`;
-    say(
-        `Bridge ${r.bridge.id}, ${Math.round(bridgeLength(r.bridge) * 10) / 10} m, ${deck}. Drag it to move it, an end to move that end; Delete takes it away; Ctrl+Z undoes.`,
-    );
+          : `its deck at ${b.deck} m`;
+    say(`Bridge ${b.id}, ${Math.round(bridgeLength(b) * 10) / 10} m, ${deck}. ${keysText(b)} · Ctrl+Z undoes.`);
+}
+
+/** The ways to change bridge `b` open, as the Place tool says them for a placeable. */
+function keysText(b) {
+    const k = id => keymap.label(id);
+    return [
+        'drag it to move it, an end to move that end',
+        `${k('selected.move')} move`,
+        `${k('selected.rotate')} turn`,
+        ...(kitOf(b.style) ? [] : [`${k('selected.scale')} width`]),
+        ...(hangs(b.style) ? [] : [`${k('selected.lift')} deck height`]),
+        '(or the handles)',
+        `${k('selected.left')}/${k('selected.right')} turn 15°`,
+        `${k('selected.delete')} removes`,
+        'Esc closes it',
+    ].join(' · ');
 }
 
 /** Takes the bridge open away, as one edit. */
@@ -296,15 +455,32 @@ export function removeBridge() {
 
 /** Enter, Delete and Escape with a bridge open. Whether `e` was one of them. */
 export function bridgeKey(e) {
+    // (moving with the handles' keys takes every key until it is kept or cancelled, as in the Place tool)
+    if (held?.active) {
+        held.key(e);
+        return true;
+    }
     if (!open || e.ctrlKey || e.metaKey || e.altKey) return false;
-    if (e.key === 'Enter') applyBridge();
-    else if (e.key === 'Delete') removeBridge();
+    const a = keymap.match(e, 'selected'),
+        start = { 'selected.move': 'move', 'selected.rotate': 'rotate', 'selected.scale': 'scale', 'selected.lift': 'lift' }[a?.id],
+        turn = { 'selected.left': Math.PI / 12, 'selected.right': -Math.PI / 12 }[a?.id];
+    if (open.id != null && handles && start) held.begin(start);
+    else if (open.id != null && handles && turn) turnBridge(turn);
+    else if (e.key === 'Enter') applyBridge();
+    else if (a?.id === 'selected.delete' || e.key === 'Delete') removeBridge();
     else if (e.key === 'Escape') {
         closeBridge();
         say('');
         ctx.refresh();
     } else return false;
     return true;
+}
+
+/** Turns the bridge open by `turn` (radians, anticlockwise) round its middle, as one edit. */
+function turnBridge(turn) {
+    const o = { ...handles, bearing: handles.bearing + turn };
+    Object.assign(open, endsOf(o));
+    applyBridge();
 }
 
 /** After undo, redo or another's edit: the bridge open closes if it was taken away, and follows it if it moved. */

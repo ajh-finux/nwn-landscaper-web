@@ -21,7 +21,7 @@ import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
 import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
 import { initReplaceTool, replaceDown, replacing } from './replacetool.js';
-import { initDrawTool, drawDown, drawMove, drawUp, roadWidth } from './drawtool.js';
+import { initDrawTool, drawDown, drawMove, drawUp, roadWidth, drawHandles, drawFrame } from './drawtool.js';
 import { turnedId } from './turn.js';
 
 /** What app.js gives this file (initStrokes): `area()`, `tool()`, `readOnly()`, `view`, the Things tool (`thingsTool`),
@@ -57,8 +57,8 @@ function capture(pointerId) {
 
 /** The stroke under way (null between strokes). */
 export const currentStroke = () => stroke;
-/** The handles' move or turn under way, the Place tool's or the Things tool's, or null. */
-export const moving = () => (transformer.active ? transformer : ctx?.thingsTool.transformer.active ? ctx.thingsTool.transformer : null);
+/** The handles' move or turn under way, the Place tool's, the Things tool's or a bridge's, or null. */
+export const moving = () => [transformer, ctx?.thingsTool.transformer, ctx && drawHandles()].find(t => t?.active) ?? null;
 
 function closeCtx() {
     const m = $('ctxMenu');
@@ -297,17 +297,20 @@ export function initStrokes(c) {
             else if (e.button === 2) busy.cancel();
             return;
         }
-        // Its handles: the Place tool's selected object, or the Things tool's door or placeable.
+        // Its handles: the Place tool's selected object, the Things tool's door or placeable, or Draw's open bridge.
         const handles =
             ctx.tool() === 'place' && ctx.view.selected
                 ? transformer
                 : ctx.tool() === 'things' && !ctx.readOnly()
                   ? ctx.thingsTool.transformer
-                  : null;
+                  : !ctx.readOnly()
+                    ? drawHandles()
+                    : null;
         if (e.button === 0 && ctx.area() && handles) {
             const h = handles.pickHandle(e.clientX, e.clientY);
             if (h) {
-                const p = ctx.view.pick(e.clientX, e.clientY);
+                // (where the handles' own moves are measured: a bridge's on its deck)
+                const p = handles.ground(e);
                 handles.last = { clientX: e.clientX, clientY: e.clientY };
                 if (handles.begin(h.kind, h.axis, true, p ? { x: p.x, y: p.y } : null)) {
                     capture(e.pointerId);
@@ -556,6 +559,7 @@ export function initStrokes(c) {
             canvas.style.cursor = ctx.view.pickThing(e.clientX, e.clientY, true) != null ? 'pointer' : '';
         transformer.move(e);
         ctx.thingsTool.transformer.move(e);
+        drawHandles()?.move(e);
         if (ctx.thingsTool.drag) {
             const p = ctx.view.pick(e.clientX, e.clientY);
             if (p) ctx.thingsTool.move(p);
@@ -628,6 +632,7 @@ export function initStrokes(c) {
     ctx.view.onFrame = () => {
         if (ctx.view.selected) transformer.place(ctx.view.selected);
         ctx.thingsTool.frame();
+        drawFrame();
         if (!ctx.area() || !mouse) return;
         // (The Light brush looks through rock tops to the floor behind: the hall the pointer is over, not the rock in front.)
         const p =

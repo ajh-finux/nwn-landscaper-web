@@ -41,11 +41,17 @@ export class Transformer {
      * @param {boolean} [d.sizes]  false: it moves and turns, but has no size (no S, no corner box)
      * @param {(o, x: number, y: number) => number[]} [d.keep]  where it may stand when moved to (x, y): inside the area unless given
      * @param {(o, lift: number) => void} [d.lift]  gives `o` a height above the ground (m): no H and no upward arrow without it
+     * @param {(e) => {x: number, y: number} | null} [d.ground]  where the pointer `e` is in the area, which the moves follow: on
+     *   the ground unless given
+     * @param {number[]} [d.scaleRange]  the least and most size: SCALE_RANGE unless given
+     * @param {(mode: string, o, now: string) => string} [d.describe]  what the status line says `o` is now, given what it says
+     *   for a placeable (`now`)
      */
     constructor(d) {
         this.selected = () => d.view.selected;
         this.moved = o => d.view.moveObject(o);
         this.sizes = true;
+        this.scaleRange = SCALE_RANGE;
         Object.assign(this, d);
         this.mode = null;
         this.axis = null;
@@ -231,7 +237,7 @@ export class Transformer {
             const f = 1 + (Math.hypot(p.x - o.x, p.y - o.y) / this.startDist - 1) * k;
             let s = this.orig.scale * f;
             if (this.mods.ctrl) s = Math.round(s / SNAP_SCALE) * SNAP_SCALE;
-            o.scale = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], s));
+            o.scale = Math.min(this.scaleRange[1], Math.max(this.scaleRange[0], s));
         }
         this.refresh();
     }
@@ -322,7 +328,7 @@ export class Transformer {
             } else if (this.mode === 'lift') {
                 this.setHeight(v);
             } else {
-                o.scale = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], v));
+                o.scale = Math.min(this.scaleRange[1], Math.max(this.scaleRange[0], v));
             }
         } else if (this.typed === '' || this.typed === '-') {
             // Back to where the mouse says.
@@ -344,6 +350,7 @@ export class Transformer {
         else if (this.mode === 'rotate') now = `${(((((o.bearing - this.orig.bearing) * 180) / Math.PI + 540) % 360) - 180).toFixed(1)}°`;
         else if (this.mode === 'lift') now = `${(o.lift ?? 0).toFixed(2)} m above the ground`;
         else now = `${o.scale.toFixed(2)}×`;
+        if (this.describe) now = this.describe(this.mode, o, now);
         const hints = this.mode === 'move' ? 'X/Y lock an axis · ' : '';
         return `${LABEL[this.mode]}: ${now}${typed} — ${hints}type a number · Shift fine · Ctrl snap · click or Enter to keep · Esc to cancel`;
     }
