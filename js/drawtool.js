@@ -79,6 +79,8 @@ import {
     bridgeOpen,
     openBridgeId,
     loadBridgeKits,
+    bridgeHandles,
+    bridgeFrame3d,
 } from './bridgetool.js';
 
 /** Pixels from an anchor or handle within which a press takes hold of it. */
@@ -679,7 +681,7 @@ export function initDrawTool(c, paintSource) {
         setKind('bridge');
         loadBridgeKits();
     };
-    initBridgeTool({ area: () => ctx.area(), view: ctx.view, refresh: refreshDraw });
+    initBridgeTool({ area: () => ctx.area(), view: ctx.view, refresh: refreshDraw, readOnly: () => ctx.readOnly?.() });
     $('drawStoneFind').onclick = findStoneBlueprints;
     $('drawStoneQuery').addEventListener('keydown', e => {
         if (e.key !== 'Enter') return;
@@ -935,6 +937,14 @@ export function drawMove(p, e) {
         at[other] = { x: -off.x, y: -off.y };
     }
     refreshDraw();
+}
+
+/** The open bridge's handles (Draw > Bridge), or null in another of Draw's kinds or out of Draw. */
+export const drawHandles = () => (ctx?.tool() === 'draw' && kind === 'bridge' ? bridgeHandles() : null);
+
+/** Each frame: the open bridge's handles follow it, with Draw > Bridge; out of it, they go. */
+export function drawFrame() {
+    if (ctx) bridgeFrame3d(ctx.tool() === 'draw' && kind === 'bridge');
 }
 
 /** The pointer came up. Whether the Draw tool held it. */
