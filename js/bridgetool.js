@@ -416,7 +416,7 @@ export function applyBridge() {
     said(r.bridge);
 }
 
-/** What the status line says of bridge `b`, just built: its length and deck, and the keys that change it. */
+/** What the status line says of bridge `b` once built: its length and deck, and the keys that change it. */
 function said(b) {
     const deck = hangs(b.style)
         ? 'hanging from bank to bank'
