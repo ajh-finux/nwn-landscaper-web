@@ -65,6 +65,16 @@ export async function fakeEngine(area) {
             res.writeHead(200, { 'Content-Type': 'image/png' });
             return res.end(swatch);
         }
+        // (the game's textures, for a bridge's own: each drawn as the swatch)
+        if (p('GET /api/game-textures')) {
+            const q = u.searchParams.get('q') ?? '';
+            const names = ['tcm02_wood01', 'tin01_plank', 'ttr01_wood02'].filter(n => n.includes(q));
+            return send(200, { textures: names.map(name => ({ name, source: 'game' })) });
+        }
+        if (u.pathname.startsWith('/api/texture/')) {
+            res.writeHead(200, { 'Content-Type': 'image/png' });
+            return res.end(swatch);
+        }
         // (an import's own objects: a transition to another area's waypoint, and a well)
         if (p('GET /api/originals'))
             return send(200, {

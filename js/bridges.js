@@ -1,16 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Bridges (Draw > Bridge): a deck from one bank to the other, `{ id, from: [x, y], to: [x, y], width, deck, style, rails }`
-// in area metres. The engine models them (its bridge.rs: planks on posts, a stone arch or a rope bridge, with rails, parapets
+// Bridges (Draw > Bridge): a deck from one bank to the other, `{ id, from: [x, y], to: [x, y], width, deck, style, rails,
+// textures? }` in area metres. The engine models them (its bridge.rs: planks on posts, a stone arch or a rope bridge, with rails, parapets
 // or handrails), bakes them
 // into the tiles they cross and has creatures walk the deck (NWNX WalkLayers where there is ground to walk under it); this
 // file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
 // ground at each end (the engine's Bridge::height_along). A kit's may be null: it slopes straight from bank to bank.
 
-/** A deck's width (m): 4 at least, as walkable tops should be (scatter.md, Walkable tops), and at most the engine's 10. */
-export const BRIDGE_WIDTH_MIN = 4;
+/** A deck's width (m): 2 at least, room for one medium creature between the rails, and at most the engine's 10. A new one is 4,
+ *  room for two to pass (scatter.md, Walkable tops). */
+export const BRIDGE_WIDTH_MIN = 2;
 export const BRIDGE_WIDTH_MAX = 10;
+export const BRIDGE_WIDTH_DEFAULT = 4;
 /** A bridge's length (m) at least, end to end. */
 export const BRIDGE_LENGTH_MIN = 2;
 /** At most this many bridges an area. */
@@ -25,6 +27,30 @@ const KIT = /^kit:[A-Za-z0-9_.-]{1,64}$/;
 export const bridgeStyle = style => BRIDGE_STYLES.includes(style) || (typeof style === 'string' && KIT.test(style));
 /** Whether `style` is a kit's. */
 export const isKit = style => String(style).startsWith('kit:');
+/** The parts of a bridge of each style that take a texture of their own (`textures: { deck, wood, stone, rope }`, each a game's
+ *  or hak's texture by name): `[part, label, the style's own, the words its picker first looks for]`, as the engine's bridge.rs
+ *  builds them. A kit's pieces keep theirs. */
+export const TEXTURE_PARTS = {
+    planks: [
+        ['deck', 'Deck', 'tin01_plank', ['plank', 'wood']],
+        ['wood', 'Wood', 'tcm02_wood01', ['wood', 'plank']],
+    ],
+    arch: [
+        ['deck', 'Paving', 'tcm02_cobble01', ['cobble', 'paving', 'floor', 'stone']],
+        ['stone', 'Stone', 'trm02_wall01', ['wall', 'stone', 'brick']],
+    ],
+    rope: [
+        ['deck', 'Slats', 'tin01_plank', ['plank', 'wood']],
+        ['rope', 'Rope', 'plc_rope01', ['rope']],
+        ['wood', 'Posts', 'tcm02_wood01', ['wood', 'log']],
+    ],
+};
+/** The parts of style `style` that take a texture: none for a kit. */
+export const textureParts = style => TEXTURE_PARTS[style] ?? [];
+/** A texture's name as the game's are: up to 16 letters, digits and _, lower case. */
+export const TEXTURE_NAME = /^[a-z0-9_]{1,16}$/;
+const PARTS = ['deck', 'wood', 'stone', 'rope'];
+
 /** What the engine's ramps rise a metre (heightmap.rs BRIDGE_RAMP). */
 export const BRIDGE_RAMP = 0.35;
 /** How near (m) a rope bridge comes to the ground under it where it hangs (heightmap.rs ROPE_CLEAR). */
@@ -56,6 +82,16 @@ export function checkBridge(b) {
         throw new Error("a bridge's deck height is in metres");
     if (!bridgeStyle(b.style)) throw new Error(`a bridge's style is ${BRIDGE_STYLES.join(', ')} or kit:<id> of a kit`);
     if (typeof b.rails !== 'boolean') throw new Error('a bridge has rails or not');
+    if (b.textures !== undefined) {
+        if (!b.textures || typeof b.textures !== 'object' || Array.isArray(b.textures))
+            throw new Error("a bridge's textures are { deck, wood, stone, rope }");
+        for (const [part, name] of Object.entries(b.textures)) {
+            if (!PARTS.includes(part)) throw new Error(`a bridge's textures are ${PARTS.join(', ')}, not ${part}`);
+            // (empty: the style's own, left out of its record)
+            if (typeof name !== 'string' || (name !== '' && !TEXTURE_NAME.test(name)))
+                throw new Error(`a bridge's ${part} texture is a texture's name: up to 16 letters, digits and _`);
+        }
+    }
 }
 
 /** Bridge `b` as an area keeps it: its numbers to the millimetre, its fields alone (and its id, when it has one). */
@@ -68,6 +104,10 @@ export function bridgeRecord(b) {
         deck: b.deck === null ? null : metres(b.deck),
         style: b.style,
         rails: b.rails,
+        // (only those it has, in one order, so the same bridge is always the same record and the same model to ask for)
+        ...(PARTS.some(p => b.textures?.[p]) && {
+            textures: Object.fromEntries(PARTS.filter(p => b.textures[p]).map(p => [p, b.textures[p]])),
+        }),
     };
 }
 

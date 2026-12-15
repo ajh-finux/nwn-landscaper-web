@@ -11,9 +11,8 @@ import './browser.js';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand, counters, setCounters } = await import('../js/commands.js');
-const { bankHeights, bridgeAt, bridgeQuery, checkBridge, deckAlong, deckOutline, defaultDeck, groundProfile, ropeHang } = await import(
-    '../js/bridges.js'
-);
+const { bankHeights, bridgeAt, bridgeQuery, checkBridge, deckAlong, deckOutline, defaultDeck, groundProfile, ropeHang, textureParts } =
+    await import('../js/bridges.js');
 
 const json = a => JSON.stringify(a.toJSON());
 
@@ -59,7 +58,7 @@ test('a bridge is laid, changed, moved and taken away, one undo step each', () =
 
 test('a bridge is refused out of bounds, and when the one it changes is gone', () => {
     const a = gully();
-    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, width: 3 } }), /4 to 10 m wide/);
+    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, width: 1.5 } }), /2 to 10 m wide/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, to: [6, 15] } }), /at least 2 m long/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'vine' } }), /planks, arch, rope or kit/);
     assert.throws(() => applyCommand(a, { type: 'bridge', bridge: { ...plank, style: 'kit:a b' } }), /kit:<id>/);
@@ -105,6 +104,45 @@ test('the save keeps bridges as the engine reads them, and an area without any a
     const bad = Area.fromJSON({ ...saved, bridges: [...saved.bridges, { id: 2, from: [0, 0] }] });
     assert.equal(bad.bridges.length, 1);
     assert.match(bad.openNotes.join(' '), /1 of its bridges/);
+});
+
+test("a bridge's own textures are kept, saved and sent to the engine; a bad one is refused", () => {
+    const a = gully();
+    // (given out of order, with an empty one: kept in one order, the empty left out)
+    const own = { ...plank, textures: { wood: 'tcm02_wood03', deck: 'tcm02_planks01', rope: '' } };
+    applyCommand(a, { type: 'bridge', bridge: own });
+    assert.deepEqual(a.bridges[0].textures, { deck: 'tcm02_planks01', wood: 'tcm02_wood03' });
+    assert.deepEqual(Object.keys(a.bridges[0].textures), ['deck', 'wood']);
+    const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+    assert.deepEqual(back.bridges[0].textures, a.bridges[0].textures);
+    const sent = JSON.parse(decodeURIComponent(bridgeQuery(a, a.bridges[0]).split('b=')[1]));
+    assert.deepEqual(sent.textures, { deck: 'tcm02_planks01', wood: 'tcm02_wood03' });
+    // None of its own: no field at all, as before, and the same model asked for.
+    applyCommand(a, { type: 'bridge', bridge: { ...plank, id: 1, textures: {} } });
+    assert.equal('textures' in a.bridges[0], false);
+    assert.equal(bridgeQuery(a, a.bridges[0]), bridgeQuery(a, { ...plank }));
+    a.undo();
+    assert.deepEqual(a.bridges[0].textures, { deck: 'tcm02_planks01', wood: 'tcm02_wood03' }, 'undone, its textures back');
+    for (const [textures, why] of [
+        [{ rail: 'x' }, /deck, wood, stone, rope/],
+        [{ deck: 'Far_too_long_a_name' }, /texture's name/],
+        [{ deck: '../x' }, /texture's name/],
+        [['deck'], /deck, wood, stone, rope/],
+    ])
+        assert.throws(() => checkBridge({ ...plank, textures }), why);
+    // Each style's parts, as the engine builds them; a kit's pieces keep their own.
+    assert.deepEqual(
+        textureParts('rope').map(p => p[0]),
+        ['deck', 'rope', 'wood'],
+    );
+    assert.deepEqual(
+        textureParts('arch').map(p => [p[0], p[2]]),
+        [
+            ['deck', 'tcm02_cobble01'],
+            ['stone', 'trm02_wall01'],
+        ],
+    );
+    assert.deepEqual(textureParts('kit:any'), []);
 });
 
 test('the deck is level with the higher bank, and the engine gets the ground along it', () => {

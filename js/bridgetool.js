@@ -10,12 +10,13 @@
 // its width; height its deck (a rope's has none, a kit sets its own width).
 
 import { api } from './api.js';
-import { $, say } from './dom.js';
+import { $, el, say } from './dom.js';
 import { edit } from './edits.js';
 import { keymap } from './keys.js';
 import { Transformer } from './transform.js';
 import { saveSoon } from './save.js';
 import {
+    BRIDGE_WIDTH_DEFAULT,
     BRIDGE_WIDTH_MIN,
     BRIDGE_WIDTH_MAX,
     bridgeAt,
@@ -30,6 +31,8 @@ import {
     checkBridge,
     isKit,
     bridgeRecord,
+    textureParts,
+    TEXTURE_NAME,
 } from './bridges.js';
 
 /** Pixels from a bridge's end within which a press takes hold of that end. */
@@ -46,7 +49,7 @@ let drag = null;
 const metres = v => Math.round(v * 1000) / 1000;
 
 /** The width the panel sets (m), within the limits. */
-const width = () => Math.min(BRIDGE_WIDTH_MAX, Math.max(BRIDGE_WIDTH_MIN, +$('drawBridgeWidth').value || BRIDGE_WIDTH_MIN));
+const width = () => Math.min(BRIDGE_WIDTH_MAX, Math.max(BRIDGE_WIDTH_MIN, +$('drawBridgeWidth').value || BRIDGE_WIDTH_DEFAULT));
 /** The deck height the panel sets, or null (empty: level with the higher bank; a kit's slopes from bank to bank). */
 const deckField = () => ($('drawBridgeDeck').value === '' ? null : +$('drawBridgeDeck').value);
 const style = () => (bridgeStyle($('drawBridgeStyle').value) ? $('drawBridgeStyle').value : 'planks');
@@ -58,6 +61,15 @@ const kitOf = s => kits.find(k => k.id === s);
 /** The bridge the panel and `open` make: its deck the panel's height, else level with the higher bank (a kit's: none). */
 function made(a) {
     const deck = deckField();
+    // (the open bridge's textures for parts its style hasn't got stay, for when it has them again)
+    const textures = { ...(a.bridges.find(b => b.id === open.id && open.id != null)?.textures ?? {}) };
+    for (const [part] of textureParts(style())) {
+        const v = String($(`drawBridgeTex-${part}`)?.value ?? '')
+            .trim()
+            .toLowerCase();
+        if (v) textures[part] = v;
+        else delete textures[part];
+    }
     return {
         ...(open.id != null && { id: open.id }),
         from: open.from.map(metres),
@@ -67,7 +79,181 @@ function made(a) {
         deck: Number.isFinite(deck) && deck !== null ? deck : isKit(style()) ? null : defaultDeck(a, open.from, open.to),
         style: style(),
         rails: $('drawBridgeRails').checked,
+        ...(Object.keys(textures).length && { textures }),
     };
+}
+
+/** The style the texture fields are for (they are made again when it changes). */
+let partsFor = null;
+
+/** The engine's texture `name` as a picture: `size` its longest side (a thumbnail), else as large as the editor takes. */
+const swatch = (name, size) => `/api/texture/${encodeURIComponent(name)}${size ? `?size=${size}` : ''}`;
+
+/** The game's and haks' surface textures whose names hold any of `words`, each once: `[{ name, source }]`. */
+async function findTextures(words) {
+    const found = await Promise.all(
+        words.map(async q => {
+            try {
+                const r = await api(`/api/game-textures?q=${encodeURIComponent(q)}&limit=200`);
+                return r.ok ? ((await r.json()).textures ?? []) : [];
+            } catch {
+                return [];
+            }
+        }),
+    );
+    const seen = new Set();
+    return found.flat().filter(t => !seen.has(t.name) && seen.add(t.name));
+}
+
+/** The picker open now: `{ part, close }`, or null. */
+let picking = null;
+
+/** Opens the picker of part `part` under its row: the style's own first, then thumbnails of the game's and haks' textures its
+ *  words find (bridges.js TEXTURE_PARTS), and a search over them all. A click takes one; Escape or a click elsewhere closes it. */
+function openPicker(row, input, [part, label, own, words]) {
+    const again = picking?.part === part;
+    picking?.close();
+    if (again) return;
+    const search = el('input', {
+        type: 'search',
+        className: 'bridge-picker-search',
+        placeholder: `Search: ${words.slice(0, 2).join(', ')}…`,
+        title: "Part of a name: the game's and haks' textures that hold it",
+        spellcheck: false,
+        autocomplete: 'off',
+    });
+    const grid = el('div', { className: 'bridge-picker-grid' });
+    const pop = el('div', { className: 'bridge-picker', role: 'dialog', ariaLabel: `${label} texture` }, search, grid);
+    const tile = (name, note, value) => {
+        const b = el(
+            'button',
+            { type: 'button', className: 'bridge-picker-tile', title: `${name} (${note})` },
+            el('img', { loading: 'lazy', alt: '', src: swatch(name, 64) }),
+            el('span', { textContent: value ? name : `${name} (style's)` }),
+        );
+        b.dataset.texture = value;
+        if (value === input.value) b.classList.add('chosen');
+        b.onclick = () => {
+            close();
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+            input.dispatchEvent(new Event('change'));
+        };
+        return b;
+    };
+    // (Only the answer for what is typed now fills the grid: a slow answer for earlier text would replace it.)
+    let asked = 0,
+        timer = null;
+    const fill = async () => {
+        const mine = ++asked,
+            q = search.value.trim().toLowerCase();
+        const list = await findTextures(q ? [q] : words);
+        if (mine !== asked) return;
+        grid.replaceChildren(
+            ...(q ? [] : [tile(own, 'the style’s own', '')]),
+            ...list.filter(t => t.name !== own || q).map(t => tile(t.name, t.source === 'game' ? 'game' : `hak ${t.source}`, t.name)),
+        );
+        if (!grid.children.length)
+            grid.append(el('p', { className: 'bridge-picker-none', textContent: `No texture's name holds "${q}".` }));
+    };
+    search.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(fill, 200);
+    });
+    // (Escape closes it wherever the focus is, before the Draw tool's own Escape sees it.)
+    const escaped = e => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        e.preventDefault();
+        close();
+    };
+    const away = e => {
+        if (!pop.contains(e.target) && !row.contains(e.target)) close();
+    };
+    function close() {
+        clearTimeout(timer);
+        pop.remove();
+        row.classList.remove('picking');
+        document.removeEventListener('pointerdown', away, true);
+        document.removeEventListener('keydown', escaped, true);
+        if (picking?.part === part) picking = null;
+    }
+    picking = { part, close };
+    row.classList.add('picking');
+    row.after(pop);
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', escaped, true);
+    search.focus();
+    fill();
+}
+
+/** A row for each part of the style that takes a texture (bridges.js TEXTURE_PARTS): its swatch and name, a click on it opening
+ *  a picker of the game's and haks' textures as thumbnails, and × back to the style's own. Each part's choice is kept in a hidden
+ *  input (`drawBridgeTex-<part>`, empty for the style's own), which `made` reads. */
+function textureFields() {
+    const s = $('drawBridgeStyle').value,
+        box = $('drawBridgeTextures');
+    if (!box || partsFor === s) return;
+    partsFor = s;
+    picking?.close();
+    const parts = textureParts(s);
+    box.replaceChildren();
+    box.hidden = !parts.length;
+    if (!parts.length) return;
+    box.append(el('div', { className: 'bridge-textures-head', textContent: 'Textures' }));
+    for (const spec of parts) {
+        const [part, label, own] = spec;
+        const input = el('input', { id: `drawBridgeTex-${part}`, type: 'hidden', placeholder: own });
+        const img = el('img', { className: 'bridge-swatch', alt: '', src: swatch(own, 64) });
+        img.onerror = () => img.classList.add('missing');
+        img.onload = () => img.classList.remove('missing');
+        const name = el('span', { className: 'bridge-texture-name' });
+        const pick = el(
+            'button',
+            {
+                type: 'button',
+                className: 'bridge-texture-pick',
+                title: `The ${label.toLowerCase()}'s texture: click to pick one of the game's or a hak's`,
+            },
+            img,
+            name,
+        );
+        const reset = el('button', {
+            type: 'button',
+            className: 'small bridge-texture-reset',
+            textContent: '×',
+            title: `Back to the style's own (${own})`,
+        });
+        const row = el('div', { className: 'bridge-texture' }, el('span', { textContent: label }), pick, reset, input);
+        const show = () => {
+            const v = input.value;
+            img.src = swatch(v || own, 64);
+            name.textContent = v || `${own} (style's)`;
+            name.classList.toggle('own', !v);
+            reset.hidden = !v;
+        };
+        show();
+        input.addEventListener('input', show);
+        input.addEventListener('change', () => {
+            const v = input.value.trim().toLowerCase();
+            if (v && !TEXTURE_NAME.test(v)) {
+                input.value = open?.id != null ? (ctx.area().bridges.find(x => x.id === open.id)?.textures?.[part] ?? '') : '';
+                show();
+                return;
+            }
+            show();
+            if (open?.id != null) applyBridge();
+            ctx.refresh();
+        });
+        pick.onclick = () => openPicker(row, input, spec);
+        reset.onclick = () => {
+            picking?.close();
+            input.value = '';
+            input.dispatchEvent(new Event('input'));
+            input.dispatchEvent(new Event('change'));
+        };
+        box.append(row);
+    }
 }
 
 /** The open bridge's handles (transform.js), and what they move: `{ id, x, y (its middle), z (its deck there), bearing (from
@@ -180,6 +366,7 @@ export function initBridgeTool(c) {
         kitWidth();
         changed();
     };
+    textureFields();
 }
 
 /** Adds the server's bridge kits to Style, after its own styles: each time Bridge is picked, so a kit added to the server
@@ -208,6 +395,7 @@ let deckTitle = null;
 /** A kit sets its own width (Width shows it, greyed out) and has no rails of ours; its Deck left empty slopes. A rope
  *  bridge hangs from its banks (Deck greyed out, saying so). */
 function kitWidth() {
+    textureFields();
     const kit = kitOf($('drawBridgeStyle').value),
         rope = hangs($('drawBridgeStyle').value),
         deck = $('drawBridgeDeck');
@@ -296,7 +484,11 @@ export function bridgeOutlines(a) {
 }
 
 /** Shows bridge `b`'s fields in the panel. */
+/** The bridge whose fields the panel shows, as it was then (JSON). */
+let shown = null;
+
 function showFields(b) {
+    shown = JSON.stringify(b);
     $('drawBridgeWidth').value = b.width;
     $('drawBridgeDeck').value = b.deck ?? '';
     $('drawBridgeStyle').value = b.style;
@@ -304,6 +496,13 @@ function showFields(b) {
     if ($('drawBridgeStyle').value !== b.style) $('drawBridgeStyle').value = 'planks';
     $('drawBridgeRails').checked = b.rails;
     kitWidth();
+    for (const [part] of textureParts(b.style)) {
+        const input = $(`drawBridgeTex-${part}`);
+        if (!input) continue;
+        input.value = b.textures?.[part] ?? '';
+        // (its swatch shows it)
+        input.dispatchEvent?.(new Event('input'));
+    }
 }
 
 /** Opens bridge `id` as a click on it does. False when the area has none. */
@@ -483,10 +682,14 @@ function turnBridge(turn) {
     applyBridge();
 }
 
-/** After undo, redo or another's edit: the bridge open closes if it was taken away, and follows it if it moved. */
+/** After undo, redo or another's edit: the bridge open closes if it was taken away, and follows it, its fields too, if it changed. */
 export function followBridge(a) {
     if (open?.id == null) return;
     const now = a.bridges.find(x => x.id === open.id);
     if (!now) open = null;
-    else if (!drag) open = { id: now.id, from: [...now.from], to: [...now.to] };
+    else if (!drag) {
+        open = { id: now.id, from: [...now.from], to: [...now.to] };
+        // (its fields too, or the next change would put back what was undone; only when it changed, so typing isn't undone)
+        if (!held?.active && JSON.stringify(now) !== shown) showFields(now);
+    }
 }
