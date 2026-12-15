@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Bridges (Draw > Bridge): a deck from one bank to the other, `{ id, from: [x, y], to: [x, y], width, deck, style, rails,
-// arches?, textures? }` in area metres. The engine models them (its bridge.rs: planks on posts, a stone arch or a rope bridge, with rails, parapets
+// Bridges (Draw > Bridge): a deck from one bank to the other, `{ id, from: [x, y], to: [x, y], via?: [[x, y], ...], width, deck,
+// style, rails, arches?, textures? }` in area metres; `via`, the points it bends through (bridgeline.js). The engine models them (its bridge.rs: planks on posts, a stone arch or a rope bridge, with rails, parapets
 // or handrails), bakes them
 // into the tiles they cross and has creatures walk the deck (NWNX WalkLayers where there is ground to walk under it); this
 // file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
 // ground at each end (the engine's Bridge::height_along). A kit's may be null: it slopes straight from bank to bank.
+
+import { bendMin, bridgeLine } from './bridgeline.js';
 
 /** A deck's width (m): 2 at least, room for one medium creature between the rails, and at most the engine's 10. A new one is 4,
  *  room for two to pass (scatter.md, Walkable tops). */
@@ -20,6 +22,8 @@ export const BRIDGES_MAX = 64;
 /** The styles the engine always builds; a server's kits (`kit:<id>`, `GET /api/bridge-kits`) come after them. */
 export const BRIDGE_STYLES = ['planks', 'arch', 'rope'];
 
+/** The most points a bridge may bend through (the engine's MAX_BENDS). */
+export const BRIDGE_BENDS_MAX = 16;
 /** The most arches a stone bridge may have, side by side on piers (the engine's MAX_ARCHES). */
 export const BRIDGE_ARCHES_MAX = 8;
 /** A rope bridge hangs from bank to bank: its deck height is not used. */
@@ -65,22 +69,25 @@ const metres = v => Math.round(v * 1000) / 1000;
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 const point = p => Array.isArray(p) && p.length === 2 && p.every(finite);
 
-/** Bridge `b`'s length (m). */
+/** Bridge `b`'s length (m), along its middle line round its bends. */
 export function bridgeLength(b) {
-    // (sqrt, not hypot: an edit's maths must come out the same in every browser)
-    const dx = b.to[0] - b.from[0],
-        dy = b.to[1] - b.from[1];
-    return Math.sqrt(dx * dx + dy * dy);
+    return bridgeLine(b).length;
 }
 
 /** Throws when `b` isn't a bridge an area can hold, saying why. */
 export function checkBridge(b) {
     if (!b || typeof b !== 'object') throw new Error('a bridge is { from, to, width, deck, style, rails }');
     if (!point(b.from) || !point(b.to)) throw new Error("a bridge's ends are [x, y] in metres");
+    if (b.via !== undefined && !(Array.isArray(b.via) && b.via.length <= BRIDGE_BENDS_MAX && b.via.every(point)))
+        throw new Error(`a bridge bends through up to ${BRIDGE_BENDS_MAX} points [x, y]`);
     if (bridgeLength(b) < BRIDGE_LENGTH_MIN)
         throw new Error(`a bridge is at least ${BRIDGE_LENGTH_MIN} m long: drag from one bank to the other`);
     if (!finite(b.width) || b.width < BRIDGE_WIDTH_MIN || b.width > BRIDGE_WIDTH_MAX)
         throw new Error(`a bridge is ${BRIDGE_WIDTH_MIN} to ${BRIDGE_WIDTH_MAX} m wide`);
+    if (b.via?.length && bridgeLine(b).tightest() < bendMin(b.width))
+        throw new Error(
+            `a bend is too tight for a bridge ${b.width} m wide (its middle at least ${bendMin(b.width).toFixed(1)} m from the inside of each bend): move its bend points apart`,
+        );
     if (!(b.deck === null && isKit(b.style)) && (!finite(b.deck) || Math.abs(b.deck) > 1000))
         throw new Error("a bridge's deck height is in metres");
     if (!bridgeStyle(b.style)) throw new Error(`a bridge's style is ${BRIDGE_STYLES.join(', ')} or kit:<id> of a kit`);
@@ -105,6 +112,8 @@ export function bridgeRecord(b) {
         ...(b.id != null && { id: b.id }),
         from: b.from.map(metres),
         to: b.to.map(metres),
+        // (only when it bends: a record without it is straight, as before there were bends)
+        ...(b.via?.length && { via: b.via.map(p => p.map(metres)) }),
         width: metres(b.width),
         deck: b.deck === null ? null : metres(b.deck),
         style: b.style,
@@ -146,9 +155,9 @@ export function groundProfile(area, b) {
     const len = bridgeLength(b),
         n = Math.max(1, Math.ceil(len / PROFILE_STEP));
     const out = [];
+    const line = bridgeLine(b);
     for (let k = 0; k <= n; k++) {
-        const x = b.from[0] + ((b.to[0] - b.from[0]) * k) / n,
-            y = b.from[1] + ((b.to[1] - b.from[1]) * k) / n;
+        const [x, y] = line.at((len * k) / n);
         out.push(inChasm(area, x, y) ? null : Math.round(under(area, x, y, hangs(b.style) && k > 0 && k < n) * 100) / 100);
     }
     return out;
@@ -163,14 +172,10 @@ export function bridgeQuery(area, b) {
     return `/api/bridge?b=${encodeURIComponent(JSON.stringify({ ...fields, ground }))}`;
 }
 
-/** Area point (x, y) in bridge `b`'s frame: metres along it from `from`, and across it (left positive). */
+/** Area point (x, y) in bridge `b`'s frame: metres along its middle line from `from`, and across it (left positive). */
 export function bridgeFrame(b, x, y) {
-    const len = bridgeLength(b) || 1e-6,
-        dx = (b.to[0] - b.from[0]) / len,
-        dy = (b.to[1] - b.from[1]) / len,
-        px = x - b.from[0],
-        py = y - b.from[1];
-    return { along: px * dx + py * dy, across: py * dx - px * dy, len };
+    const line = bridgeLine(b);
+    return { ...line.frame(x, y), len: line.length };
 }
 
 /** The bridge of `list` whose deck covers area point `p` (a metre round it), the last drawn first; null when none. */
@@ -269,29 +274,16 @@ export function deckAlong(b, s, banks) {
 /** Bridge `b`'s deck outline in 3D, closed: along each side every `step` m or so at the deck's height there (deckAlong), so its
  *  ramps show, and across each end. */
 export function deckOutline(b, banks, step = 1) {
-    const [r0, r1, l1, l0] = bridgeOutline(b),
-        len = bridgeLength(b),
+    const line = bridgeLine(b),
+        len = line.length,
         n = Math.max(1, Math.ceil(len / step));
-    const side = (p, q) =>
-        Array.from({ length: n + 1 }, (_, i) => ({
-            x: p.x + ((q.x - p.x) * i) / n,
-            y: p.y + ((q.y - p.y) * i) / n,
-            z: deckAlong(b, (len * i) / n, banks),
-        }));
-    const right = side(r0, r1),
-        left = side(l0, l1).reverse();
+    const side = t =>
+        Array.from({ length: n + 1 }, (_, i) => {
+            const s = (len * i) / n,
+                [x, y] = line.at(s, t);
+            return { x, y, z: deckAlong(b, s, banks) };
+        });
+    const right = side(-b.width / 2),
+        left = side(b.width / 2).reverse();
     return [...right, ...left, right[0]];
-}
-
-/** Bridge `b`'s deck outline, for the view: its four corners (x, y) anticlockwise from `from`'s right. */
-export function bridgeOutline(b) {
-    const len = bridgeLength(b) || 1e-6,
-        nx = (-(b.to[1] - b.from[1]) / len) * (b.width / 2),
-        ny = ((b.to[0] - b.from[0]) / len) * (b.width / 2);
-    return [
-        { x: b.from[0] - nx, y: b.from[1] - ny },
-        { x: b.to[0] - nx, y: b.to[1] - ny },
-        { x: b.to[0] + nx, y: b.to[1] + ny },
-        { x: b.from[0] + nx, y: b.from[1] + ny },
-    ];
 }
