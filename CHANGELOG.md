@@ -5,6 +5,13 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.4
+
+- **An open bridge has a placed model's handles and keys.** In Draw > Bridge, `G` or the arrows move it, `R` or the ring turn
+  it round its middle, `Q` and `E` turn it 15 degrees, `S` or the corner box set its width and `H` or the upward arrow its deck
+  height, with a number typed for an exact value, Ctrl to snap and Esc to cancel. A rope bridge has no deck height and a kit
+  sets its own width. Its model and outline follow the handles, and it is built where you let go, as one Ctrl+Z.
+
 ## 0.19.3
 
 - **A rope bridge lies on its banks and hangs from their edges, and its outline sits on its deck.** Draw > Bridge drew a rope
