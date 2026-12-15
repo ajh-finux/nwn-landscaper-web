@@ -5,6 +5,14 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.6
+
+- **A bridge the path check can't cross no longer breaks the export or Live check.** Its warning has no tile, and the map's
+  markers read one, so the export of such an area said "Export failed: Cannot read properties of undefined" after building
+  and installing it, and Live check stopped. Each kind of warning is now marked by its own label ("Bridge not crossed",
+  "Ambience left out", or the kind's name for one this editor doesn't know), and the report counts bridges creatures can't
+  walk across apart from winding tiles, with the engine's reason.
+
 ## 0.19.5
 
 - **A bridge's parts take the textures you pick.** In Draw > Bridge, **Textures** shows each part of the style (a plank
