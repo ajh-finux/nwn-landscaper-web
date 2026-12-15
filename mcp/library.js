@@ -59,14 +59,21 @@ export class Library {
         return id => this.colours.get(id) ?? guess(id);
     }
 
-    /** The mean colour (sRGB) of game texture `name` (a model's), or null when the engine can't give it. */
-    async textureColour(name) {
+    /** The mean colour (sRGB) of game texture `name` (a model's), or null when the engine can't give it. `size`: read from a copy
+     *  that small (its longest side), for many at once. */
+    async textureColour(name, size) {
         try {
-            const res = await this.engine.raw(`/api/texture/${encodeURIComponent(name)}`);
+            const res = await this.engine.raw(`/api/texture/${encodeURIComponent(name)}${size ? `?size=${size}` : ''}`);
             return res.ok ? mean(decodePng(new Uint8Array(await res.arrayBuffer()))).map(Math.round) : null;
         } catch {
             return null;
         }
+    }
+
+    /** The game's and haks' surface textures whose names hold `q`: [{ name, source }], at most `limit`. */
+    async gameTextures(q, limit) {
+        const r = await this.engine.get(`/api/game-textures?q=${encodeURIComponent(q)}&limit=${limit}`);
+        return r.status === 200 ? (r.body.textures ?? []) : [];
     }
 
     /** placeables.2da's rows with a model: [{ row, label, name, model, source }]. */

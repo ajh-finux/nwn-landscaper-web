@@ -732,3 +732,115 @@ input[type="color"] {
     min-width: 0;
     padding: 1px 0;
 }
+/* (Draw > Bridge: a texture field for each part of its style, a swatch beside each name) */
+.bridge-textures {
+    margin: 6px 0 2px;
+}
+.bridge-textures-head {
+    font-size: 12px;
+    opacity: 0.8;
+    margin-bottom: 3px;
+}
+.bridge-texture {
+    display: grid;
+    grid-template-columns: 4.2em 1fr auto;
+    align-items: center;
+    gap: 6px;
+    margin: 3px 0;
+}
+/* The swatch and name: a click opens the picker under it. */
+.bridge-texture-pick {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    padding: 2px 6px 2px 2px;
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+}
+.bridge-texture.picking .bridge-texture-pick {
+    outline: 1px solid var(--accent, #6cf);
+}
+.bridge-texture-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.bridge-texture-name.own {
+    opacity: 0.65;
+}
+.bridge-swatch {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.bridge-swatch.missing {
+    visibility: hidden;
+}
+.bridge-texture-reset[hidden] {
+    visibility: hidden;
+    display: inline-block;
+}
+.bridge-picker {
+    margin: 2px 0 8px;
+    padding: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.25);
+}
+.bridge-picker-search {
+    width: 100%;
+    box-sizing: border-box;
+    margin-bottom: 6px;
+    font: inherit;
+    font-size: 12px;
+    padding: 3px 5px;
+}
+.bridge-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+    gap: 4px;
+    max-height: 290px;
+    overflow-y: auto;
+}
+.bridge-picker-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 2px;
+    font-size: 10px;
+    border: 1px solid transparent;
+    background: none;
+}
+.bridge-picker-tile img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 2px;
+}
+/* (a texture's name, up to 16 characters, on two lines at most) */
+.bridge-picker-tile span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    line-height: 1.15;
+}
+.bridge-picker-tile:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+.bridge-picker-tile.chosen {
+    border-color: var(--accent, #6cf);
+}
+.bridge-picker-none {
+    grid-column: 1 / -1;
+    margin: 4px;
+    opacity: 0.7;
+}

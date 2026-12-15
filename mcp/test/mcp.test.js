@@ -104,6 +104,7 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'draw_coast',
         'remove_stream',
         'draw_bridge',
+        'find_game_textures',
         'remove_bridge',
         'draw_cliff',
         'remove_cliff',
@@ -314,6 +315,12 @@ test('draw_bridge builds a bridge for everyone, changes it by id, and remove_bri
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(human.share.area.bridges.at(-1).style, 'rope');
     assert.ok((await call('draw_bridge', { from: { x: 5, y: 20 }, to: { x: 25, y: 20 }, style: 'vine' })).isError, 'no such style');
+    // The game's textures by name and colour, for a bridge's own.
+    const woods = await call('find_game_textures', { query: 'wood' });
+    assert.deepEqual(woods.textures, [
+        { name: 'tcm02_wood01', source: 'game', colour: '#28a03c' },
+        { name: 'ttr01_wood02', source: 'game', colour: '#28a03c' },
+    ]);
     assert.equal((await call('remove_bridge', { id: human.share.area.bridges.at(-1).id })).changed, true);
     assert.match((await call('remove_bridge', { id: 999 })).error, /no bridge 999/);
     assert.equal((await call('remove_bridge', { id: b.id })).changed, true);

@@ -24,7 +24,7 @@ import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
-import { BRIDGE_WIDTH_MAX, BRIDGE_WIDTH_MIN, bridgeRecord, bridgeStyle, defaultDeck, isKit } from '../js/bridges.js';
+import { BRIDGE_WIDTH_MAX, BRIDGE_WIDTH_MIN, bridgeRecord, bridgeStyle, defaultDeck, isKit, TEXTURE_NAME } from '../js/bridges.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { request } from './engine.js';
@@ -454,6 +454,20 @@ export const TOOLS = {
                     in_area: !!a?.palette.some(p => turnOf(p).id === t.id),
                 })),
             });
+        },
+    },
+    find_game_textures: {
+        title: 'Find game textures',
+        description:
+            'The game’s and haks’ own textures (not the paint library) whose names hold `query`, for a bridge’s `textures` in ' +
+            'draw_bridge: each one’s name, source (`game` or the hak’s) and mean colour (`colour`, hex), to pick one lighter or darker ' +
+            'than another. Names follow the game’s: plank, wood, rope, stone, wall, cobble, brick…',
+        input: { query: z.string().min(2).max(16), limit: z.number().int().min(1).max(60).optional() },
+        async run(ctx, { query, limit = 30 }) {
+            const found = await ctx.lib.gameTextures(query.toLowerCase(), limit);
+            const hex = c => (c ? `#${c.map(v => v.toString(16).padStart(2, '0')).join('')}` : null);
+            const colours = await Promise.all(found.map(t => ctx.lib.textureColour(t.name, 32)));
+            return answer({ textures: found.map((t, i) => ({ name: t.name, source: t.source, colour: hex(colours[i]) })) });
         },
     },
     list_placeables: {
@@ -891,7 +905,10 @@ export const TOOLS = {
             'hung from posts at the banks, sagging about a twelfth of its length; it ignores `deck`), or `kit:<id>`, a kit of ' +
             'placeables the server lists (the editor’s Style list; one it lacks is built as planks), as wide as its pieces: level ' +
             'at `deck`, or with `deck` left out sloping straight from bank to bank; `rails` (default ' +
-            'true) adds rails, parapets or rope handrails along its sides. The ground stays as it is: the export bakes the bridge into the tiles ' +
+            'true) adds rails, parapets or rope handrails along its sides. `textures` gives it textures of the game’s or a ' +
+            'hak’s in place of its style’s: `deck` (the planks, a rope bridge’s slats or an arch’s paving), `wood` (beams, posts and ' +
+            'rails), `stone` (an arch’s masonry) and `rope` (a rope bridge’s ropes), each a texture’s name; with `id` and no ' +
+            '`textures`, the bridge keeps its own. The ground stays as it is: the export bakes the bridge into the tiles ' +
             'it crosses and creatures walk over its deck, and under it where there is walkable ground below (NWNX WalkLayers). ' +
             'Run check_paths after: its `bridges` say whether each one is crossed. With `id` (session_info’s bridges), that ' +
             'bridge is changed or moved. remove_bridge takes it away.',
@@ -910,9 +927,20 @@ export const TOOLS = {
                 .optional()
                 .describe('planks (default), arch, rope, or kit:<id>'),
             rails: z.boolean().optional().describe('Rails or parapets along its sides (default true)'),
+            textures: z
+                .object(
+                    Object.fromEntries(
+                        ['deck', 'wood', 'stone', 'rope'].map(p => [p, z.string().regex(TEXTURE_NAME, 'a texture’s name').optional()]),
+                    ),
+                )
+                .strict()
+                .optional()
+                .describe(
+                    'Its own textures by part (deck, wood, stone, rope): a game’s or hak’s texture name each (find_game_textures); left out, its style’s',
+                ),
             id: z.number().int().min(1).optional().describe('A bridge to change or move'),
         },
-        async run(ctx, { from, to, width = BRIDGE_WIDTH_MIN, deck, style = 'planks', rails = true, id }) {
+        async run(ctx, { from, to, width = BRIDGE_WIDTH_MIN, deck, style = 'planks', rails = true, textures, id }) {
             const a = areaOf(ctx);
             onArea(a, [from, to]);
             if (id !== undefined && !a.bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
@@ -928,6 +956,7 @@ export const TOOLS = {
                 deck: deck ?? (isKit(style) ? null : defaultDeck(a, ...ends)),
                 style,
                 rails,
+                textures: textures ?? (id !== undefined ? a.bridges.find(b => b.id === id).textures : undefined),
             });
             return editing(ctx, { type: 'bridge', bridge });
         },
