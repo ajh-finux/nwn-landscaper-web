@@ -5,6 +5,11 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.1
+
+- **No change to the editor.** Released with the engine's 0.20.1: a narrow bridge over a deep drop can be walked across,
+  and an area with a bridge over walkable ground can be published.
+
 ## 0.20.0
 
 - **A bridge can bend.** In Draw > Bridge, Shift+click its deck to bend it there and drag the bend where it should go;
