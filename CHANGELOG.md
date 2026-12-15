@@ -5,6 +5,16 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.0
+
+- **A bridge can bend.** In Draw > Bridge, Shift+click its deck to bend it there and drag the bend where it should go;
+  Shift+click a bend to straighten it again. Up to 16 bends, in a smooth curve, and every style follows them. Moving or turning
+  the bridge takes its bends along. A bend tighter than the bridge is wide is refused, saying so. The AI bends one too:
+  `draw_bridge` takes `via`. Needs the engine's same release.
+- **A stone bridge can stand on piers.** In Draw > Bridge, a Stone arch has **Arches** (1 to 8): that many side by side, with
+  a pier and its cutwaters between each two, for a long bridge over a river. The AI sets them too: `draw_bridge` takes
+  `arches`. Needs the engine's same release.
+
 ## 0.19.6
 
 - **A bridge the path check can't cross no longer breaks the export or Live check.** Its warning has no tile, and the map's
