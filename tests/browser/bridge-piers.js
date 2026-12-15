@@ -38,7 +38,7 @@ try {
     await ed.setInput('#drawBridgeStyle', 'arch');
     await ed.waitFor(() => window.landscaper.area().bridges[0]?.style === 'arch', { what: 'the bridge turned to stone' });
     assert.equal(await shown(), true, 'a stone bridge has Arches');
-    // Beside the deck, just past its side: masonry there is a cutwater.
+    // A quarter of a metre past the deck's side: masonry there is a cutwater.
     const cutwaters = want =>
         ed.waitFor(
             want => {
