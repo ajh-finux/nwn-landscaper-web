@@ -4,6 +4,7 @@
 // The report box over the view: what an export or a path check found, or why something failed.
 
 import { $, el } from './dom.js';
+import { COUNTED } from './markers.js';
 import { clickCount } from './routes.js';
 import { context, prepareLink, REPORT_PAGE, remember, sendTeamReport, TEAM_WORDS, teamDraft } from './problem.js';
 
@@ -15,7 +16,10 @@ export function showReport(r, checkOnly = false, area = null) {
     const band = onBand(area);
     const failed = r.warnings.filter(w => w.kind === 'failed_route').length;
     const closed = r.warnings.filter(w => w.kind === 'closed_passage').length;
-    const winding = r.warnings.length - failed - closed;
+    const winding = r.warnings.filter(w => w.kind === 'expensive_crossing').length;
+    const bridges = r.warnings.filter(w => w.kind === 'bridge_not_crossed');
+    // (a kind this editor doesn't count yet: listed with the engine's reason)
+    const others = r.warnings.filter(w => !COUNTED.includes(w.kind));
     // Routes too long for one click that shorter clicks complete (newer engines): no fault, said apart.
     const long = r.routes.long ?? 0,
         clicks = (r.long_routes ?? []).map(w => w.clicks);
@@ -63,6 +67,16 @@ export function showReport(r, checkOnly = false, area = null) {
                       ),
                   ]
                 : []),
+            ...(bridges.length
+                ? [
+                      p(
+                          'warn',
+                          `● ${bridges.length} bridge${bridges.length > 1 ? 's' : ''} creatures can't walk across: orange markers on ${bridges.length > 1 ? 'them' : 'it'}.`,
+                      ),
+                      explain(bridges[0].why ?? "The game's pathfinding can't walk this bridge from one bank to the other."),
+                  ]
+                : []),
+            ...others.map(w => p('warn', `● ${w.why ?? String(w.kind).replaceAll('_', ' ')}`)),
             ...(r.missing_models?.length
                 ? [
                       p(

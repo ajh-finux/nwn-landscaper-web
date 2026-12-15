@@ -31,6 +31,7 @@ import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
+import { markerOf } from './markers.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -3077,18 +3078,14 @@ export class View {
         }
         this.markers = new THREE.Group();
         for (const w of warnings) {
-            const failed = w.kind === 'failed_route',
-                closed = w.kind === 'closed_passage';
-            const at = failed ? w.stops_at : closed ? w.at : [(w.from[0] + w.to[0]) / 2, (w.from[1] + w.to[1]) / 2];
-            const color = failed ? 0xe0402a : 0xff9a1f;
+            const m = markerOf(w);
+            if (!m) continue;
+            const { at, label: text, color } = m;
             const ground = this.area.heightAt(at[0], at[1]);
             const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 5, 12), new THREE.MeshBasicMaterial({ color }));
             pillar.position.set(at[0], ground + 2.5, this.area.sizeY - at[1]);
             this.markers.add(pillar);
-            const label = makeLabel(
-                failed ? 'Route stops here' : closed ? 'Passage closed' : `Tile ${w.tile[0]},${w.tile[1]}: too winding`,
-                color,
-            );
+            const label = makeLabel(text, color);
             label.position.set(at[0], ground + 6, this.area.sizeY - at[1]);
             this.markers.add(label);
         }
