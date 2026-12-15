@@ -296,3 +296,40 @@ test("a rope bridge lies on its banks and hangs from their edges, as the engine'
     for (const s of [0, 1, 1.5, 26, 28]) assert.equal(deckAlong(b, s, banks), 8);
     assert.ok(Math.abs(deckAlong(b, 13.75, banks) - (8 - 24.5 / 12)) < 1e-9);
 });
+
+test('a bridge bends through its points: kept, saved, sent, walked round its curve; a bend too tight is refused', async () => {
+    const { lineOf } = await import('../js/bridgeline.js');
+    const a = gully();
+    const bent = { ...plank, via: [[15, 22]] };
+    applyCommand(a, { type: 'bridge', bridge: bent });
+    assert.deepEqual(a.bridges[0].via, [[15, 22]]);
+    const back = Area.fromJSON(JSON.parse(json(a)));
+    assert.deepEqual(back.bridges[0].via, [[15, 22]]);
+    const sent = JSON.parse(decodeURIComponent(bridgeQuery(a, a.bridges[0]).split('b=')[1]));
+    assert.deepEqual(sent.via, [[15, 22]]);
+    // Its ground profile and outline go round the bend; a click on the bend takes it, one on the straight line between its ends doesn't.
+    assert.ok(sent.ground.length > groundProfile(a, plank).length, 'longer round its bend');
+    const outline = deckOutline(a.bridges[0], bankHeights(a, a.bridges[0]));
+    assert.ok(
+        outline.some(p => Math.abs(p.x - 15) < 1 && p.y > 22),
+        'its outline passes beyond its bend point',
+    );
+    assert.equal(bridgeAt(a.bridges, { x: 15, y: 22 })?.id, 1);
+    assert.equal(bridgeAt(a.bridges, { x: 15, y: 15 }), null);
+    // Straight again: no field, the same model asked for as before there were bends.
+    applyCommand(a, { type: 'bridge', bridge: { ...bent, id: 1, via: [] } });
+    assert.equal('via' in a.bridges[0], false);
+    assert.equal(bridgeQuery(a, a.bridges[0]), bridgeQuery(a, { ...plank }));
+    // The engine's curve: through each point, the same either way it is measured.
+    const line = lineOf([16, 25], [[30, 35]], [44, 25]);
+    const { along, across } = line.frame(30, 35);
+    assert.ok(Math.abs(across) < 0.05 && Math.abs(along - line.length / 2) < 0.3);
+    const [x, y] = line.at(9, 1.5);
+    const f = line.frame(x, y);
+    assert.ok(Math.abs(f.along - 9) < 0.05 && Math.abs(f.across - 1.5) < 0.05);
+    assert.deepEqual(lineOf([0, 0], [], [10, 0]).frame(4, 1), { along: 4, across: 1 });
+    // A hairpin, and too many bends.
+    assert.throws(() => checkBridge({ ...plank, from: [5, 15], to: [6, 15], via: [[5.5, 18]] }), /too tight/);
+    assert.throws(() => checkBridge({ ...plank, via: Array(17).fill([15, 20]) }), /up to 16 points/);
+    assert.throws(() => checkBridge({ ...plank, via: [[15]] }), /up to 16 points/);
+});

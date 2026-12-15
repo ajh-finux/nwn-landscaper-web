@@ -14,6 +14,7 @@ import { $, el, say } from './dom.js';
 import { edit } from './edits.js';
 import { keymap } from './keys.js';
 import { Transformer } from './transform.js';
+import { bridgeLine } from './bridgeline.js';
 import { saveSoon } from './save.js';
 import {
     BRIDGE_WIDTH_DEFAULT,
@@ -29,6 +30,7 @@ import {
     deckOutline,
     defaultDeck,
     checkBridge,
+    BRIDGE_BENDS_MAX,
     BRIDGE_ARCHES_MAX,
     isKit,
     bridgeRecord,
@@ -77,6 +79,7 @@ function made(a) {
         ...(open.id != null && { id: open.id }),
         from: open.from.map(metres),
         to: open.to.map(metres),
+        via: open.via.map(q => q.map(metres)),
         // (A kit is walked as wide as its pieces: its own width.)
         width: kitOf(style())?.width ?? width(),
         deck: Number.isFinite(deck) && deck !== null ? deck : isKit(style()) ? null : defaultDeck(a, open.from, open.to),
@@ -86,6 +89,15 @@ function made(a) {
         ...(Object.keys(textures).length && { textures }),
     };
 }
+
+/** The open state of bridge `b`: its id, ends and bend points, as a drag changes them. */
+const opened = b => ({ id: b.id, from: [...b.from], to: [...b.to], via: (b.via ?? []).map(q => [...q]) });
+
+/** Where bridge `b`'s points are: its ends and bend points, `{ from, to, via }`, copies. */
+const where = b => ({ from: [...b.from], to: [...b.to], via: b.via.map(q => [...q]) });
+
+/** Whether `a` and `b` (where's) differ. */
+const differ = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
 
 /** The style the texture fields are for (they are made again when it changes). */
 let partsFor = null;
@@ -265,19 +277,20 @@ function textureFields() {
 let handles = null;
 let held = null;
 
-/** The ends of the bridge the handles hold as `o`. */
+/** The ends and bend points of the bridge the handles hold as `o`: moved and turned with it as one. */
 function endsOf(o) {
-    const dx = (Math.cos(o.bearing) * o.len) / 2,
-        dy = (Math.sin(o.bearing) * o.len) / 2;
-    return { from: [o.x - dx, o.y - dy], to: [o.x + dx, o.y + dy] };
+    const c = Math.cos(o.bearing),
+        s = Math.sin(o.bearing),
+        [from, to, ...via] = o.points.map(([u, v]) => [o.x + u * c - v * s, o.y + u * s + v * c]);
+    return { from, to, via };
 }
 
 /** Bridge `id` as the handles hold it as `o`. A sloping kit's deck stays sloping until its height is changed. */
 function heldBridge(o) {
     const b = ctx.area().bridges.find(x => x.id === o.id);
-    const { from, to } = endsOf(o);
+    const { from, to, via } = endsOf(o);
     const deck = hangs(b.style) || (o.deck === null && o.lift === o.lift0) ? b.deck : o.lift;
-    return bridgeRecord({ ...b, from, to, width: kitOf(b.style)?.width ?? o.scale, deck });
+    return bridgeRecord({ ...b, from, to, via, width: kitOf(b.style)?.width ?? o.scale, deck });
 }
 
 /** What the handles hold for bridge `b`. */
@@ -286,12 +299,20 @@ function holding(a, b) {
         banks = bankHeights(a, b),
         mid = deckAlong(b, len / 2, banks);
     const lift = b.deck ?? mid;
+    // (on its deck halfway along it, turned the way from one end to the other: its ends and bend points from there, along that
+    // way and across it, so they move and turn with it as one)
+    const [x, y] = bridgeLine(b).at(len / 2),
+        bearing = Math.atan2(b.to[1] - b.from[1], b.to[0] - b.from[0]),
+        c = Math.cos(bearing),
+        s = Math.sin(bearing);
+    const points = [b.from, b.to, ...(b.via ?? [])].map(([px, py]) => [(px - x) * c + (py - y) * s, -(px - x) * s + (py - y) * c]);
     return {
         id: b.id,
-        x: (b.from[0] + b.to[0]) / 2,
-        y: (b.from[1] + b.to[1]) / 2,
+        x,
+        y,
         z: mid,
-        bearing: Math.atan2(b.to[1] - b.from[1], b.to[0] - b.from[0]),
+        bearing,
+        points,
         scale: b.width,
         lift,
         lift0: lift,
@@ -442,7 +463,7 @@ export function bridgeFrame3d(on) {
     const a = ctx.area(),
         b = open?.id != null && a && !ctx.readOnly?.() ? a.bridges.find(x => x.id === open.id) : null;
     // (the bridge as it stands, its ends where a drag has them: worked out again only when it changes)
-    const at = b ? { ...b, from: open.from, to: open.to } : null,
+    const at = b ? { ...b, ...where(open) } : null,
         seen = at && JSON.stringify(at);
     if (seen !== handles?.seen) {
         const now = at ? { ...holding(a, at), seen } : null;
@@ -469,14 +490,15 @@ export function closeBridge() {
     drag = null;
 }
 
-/** The Draw overlay's draft for the bridge open, or null: its outline and its two ends. */
+/** The Draw overlay's draft for the bridge open, or null: its outline, its two ends and its bend points. */
 export function bridgeOverlay(a) {
     if (!open) return null;
-    const b = { ...made(a), from: open.from, to: open.to },
+    const b = made(a),
         banks = bankHeights(a, b);
     const ends = [
         { x: open.from[0], y: open.from[1], z: deckAlong(b, 0, banks) },
         { x: open.to[0], y: open.to[1], z: deckAlong(b, Infinity, banks) },
+        ...open.via.map(([x, y]) => ({ x, y, z: endHeight(a, b, { x, y }) })),
     ];
     return { path: deckOutline(b, banks), edges: [], anchors: ends, handles: [], chosen: null };
 }
@@ -516,7 +538,7 @@ function showFields(b) {
 export function openBridge(id) {
     const b = ctx.area()?.bridges.find(x => x.id === id);
     if (!b) return false;
-    open = { id: b.id, from: [...b.from], to: [...b.to] };
+    open = opened(b);
     showFields(b);
     say(`Bridge ${b.id}: ${keysText(b)}.`);
     return true;
@@ -529,20 +551,40 @@ export function bridgeDown(e, p) {
     const a = ctx.area();
     // (where the pointer meets a bridge's model, if it does)
     const m = ctx.view.pickBridge?.(e.clientX, e.clientY) ?? null;
-    const hold = kind => {
-        drag = { kind, at: m && kind === 'move' ? m : p, was: { from: [...open.from], to: [...open.to] } };
+    const hold = (kind, bend) => {
+        drag = { kind, bend, at: m && kind === 'move' ? m : p, was: where(open) };
         if (m && kind === 'move') drag.level = m.z;
     };
     if (open?.id != null) {
         const b = made(a);
-        // (its ends where the overlay draws them, at the deck's height, or where its model's ramps meet the ground)
+        // (its ends and bend points where the overlay draws them, at the deck's height, or where its model's ramps meet the ground)
         const near = ([x, y]) =>
             [endHeight(a, b, { x, y }), a.groundAt(x, y)].some(z => {
                 const s = ctx.view.screenAt(x, y, z);
                 return s && Math.hypot(s.x - e.clientX, s.y - e.clientY) <= GRAB_PX;
             });
+        const bend = open.via.findIndex(near);
+        // Shift on a bend point takes it away; Shift elsewhere on the deck adds one there, in its place along it, to drag.
+        if (e.shiftKey && bend >= 0) {
+            open.via.splice(bend, 1);
+            applyBridge();
+            return true;
+        }
+        const on = m ? m.id === open.id : bridgeAt([b], p);
+        if (e.shiftKey && on && open.via.length < BRIDGE_BENDS_MAX) {
+            const line = bridgeLine(b),
+                s = line.frame(p.x, p.y).along,
+                k = open.via.filter(q => line.frame(q[0], q[1]).along < s).length;
+            const was = where(open);
+            open.via.splice(k, 0, [p.x, p.y]);
+            drag = { kind: 'via', bend: k, at: p, was };
+            return true;
+        }
+        if (bend >= 0) {
+            hold('via', bend);
+            return true;
+        }
         const end = near(open.from) ? 'from' : near(open.to) ? 'to' : null;
-        const on = m ? m.id === open.id : bridgeAt([{ ...b, from: open.from, to: open.to }], p);
         if (end || on) {
             hold(end ?? 'move');
             return true;
@@ -557,7 +599,7 @@ export function bridgeDown(e, p) {
     }
     // A new one: from here to where the drag ends. (Its deck is level with the higher bank, a kit's sloping, unless the panel says otherwise.)
     if (open?.id != null) $('drawBridgeDeck').value = '';
-    open = { id: null, from: [p.x, p.y], to: [p.x, p.y] };
+    open = { id: null, from: [p.x, p.y], to: [p.x, p.y], via: [] };
     drag = { kind: 'to', at: p, was: null };
     say('Drag to the other bank and let go.');
     ctx.refresh();
@@ -575,7 +617,9 @@ export function bridgeMove(p, e) {
             dy = p.y - drag.at.y;
         open.from = [drag.was.from[0] + dx, drag.was.from[1] + dy];
         open.to = [drag.was.to[0] + dx, drag.was.to[1] + dy];
-    } else open[drag.kind] = [p.x, p.y];
+        open.via = drag.was.via.map(q => [q[0] + dx, q[1] + dy]);
+    } else if (drag.kind === 'via') open.via[drag.bend] = [p.x, p.y];
+    else open[drag.kind] = [p.x, p.y];
     ctx.refresh();
 }
 
@@ -584,7 +628,7 @@ export function bridgeUp() {
     if (!drag) return false;
     const was = drag;
     drag = null;
-    const moved = !was.was || was.was.from.some((v, k) => v !== open.from[k]) || was.was.to.some((v, k) => v !== open.to[k]);
+    const moved = !was.was || differ(was.was, where(open));
     if (moved) applyBridge();
     ctx.refresh();
     return true;
@@ -603,7 +647,7 @@ export function applyBridge() {
         else {
             // (back to the bridge as it is)
             const now = a.bridges.find(x => x.id === open.id);
-            if (now) open = { id: now.id, from: [...now.from], to: [...now.to] };
+            if (now) open = opened(now);
         }
         ctx.refresh();
         return;
@@ -615,7 +659,7 @@ export function applyBridge() {
         say(`The bridge wasn't built: ${err.message}`);
         return;
     }
-    open = { id: r.bridge.id, from: [...r.bridge.from], to: [...r.bridge.to] };
+    open = opened(r.bridge);
     showFields(r.bridge);
     ctx.view.updateBridges();
     saveSoon();
@@ -636,7 +680,8 @@ function said(b) {
 function keysText(b) {
     const k = id => keymap.label(id);
     return [
-        'drag it to move it, an end to move that end',
+        'drag it to move it, an end or bend to move that',
+        'Shift+click its deck adds a bend, Shift+click a bend removes it',
         `${k('selected.move')} move`,
         `${k('selected.rotate')} turn`,
         ...(kitOf(b.style) ? [] : [`${k('selected.scale')} width`]),
@@ -695,7 +740,7 @@ export function followBridge(a) {
     const now = a.bridges.find(x => x.id === open.id);
     if (!now) open = null;
     else if (!drag) {
-        open = { id: now.id, from: [...now.from], to: [...now.to] };
+        open = opened(now);
         // (its fields too, or the next change would put back what was undone; only when it changed, so typing isn't undone)
         if (!held?.active && JSON.stringify(now) !== shown) showFields(now);
     }

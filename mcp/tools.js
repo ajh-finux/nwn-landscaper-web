@@ -27,6 +27,7 @@ import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
 import {
     BRIDGE_WIDTH_DEFAULT,
     BRIDGE_ARCHES_MAX,
+    BRIDGE_BENDS_MAX,
     BRIDGE_WIDTH_MAX,
     BRIDGE_WIDTH_MIN,
     bridgeRecord,
@@ -917,7 +918,8 @@ export const TOOLS = {
             'at `deck`, or with `deck` left out sloping straight from bank to bank; `rails` (default ' +
             'true) adds rails, parapets or rope handrails along its sides; `arches` (an arch’s, 1 to 8, default 1) sets it on ' +
             'that many arches side by side, with piers and cutwaters between them where there is ground to stand them on, for ' +
-            'a long bridge over a river. `textures` gives it textures of the game’s or a ' +
+            'a long bridge over a river. `via` bends it: points it passes through between its ends, in order, in a smooth ' +
+            'curve (up to 16; a bend tighter than the bridge is wide is refused). `textures` gives it textures of the game’s or a ' +
             'hak’s in place of its style’s: `deck` (the planks, a rope bridge’s slats or an arch’s paving), `wood` (beams, posts and ' +
             'rails), `stone` (an arch’s masonry) and `rope` (a rope bridge’s ropes), each a texture’s name; with `id` and no ' +
             '`textures`, the bridge keeps its own. The ground stays as it is: the export bakes the bridge into the tiles ' +
@@ -927,6 +929,11 @@ export const TOOLS = {
         input: {
             from: point,
             to: point,
+            via: z
+                .array(point)
+                .max(BRIDGE_BENDS_MAX)
+                .optional()
+                .describe('Points it bends through between its ends, in order (default: straight; with `id`, its own)'),
             width: z.number().min(BRIDGE_WIDTH_MIN).max(BRIDGE_WIDTH_MAX).optional().describe('Metres (2 to 10, default 4)'),
             deck: metres
                 .optional()
@@ -959,9 +966,9 @@ export const TOOLS = {
                 ),
             id: z.number().int().min(1).optional().describe('A bridge to change or move'),
         },
-        async run(ctx, { from, to, width = BRIDGE_WIDTH_DEFAULT, deck, style = 'planks', rails = true, arches, textures, id }) {
+        async run(ctx, { from, to, width = BRIDGE_WIDTH_DEFAULT, deck, style = 'planks', rails = true, arches, via, textures, id }) {
             const a = areaOf(ctx);
-            onArea(a, [from, to]);
+            onArea(a, [from, to, ...(via ?? [])]);
             if (id !== undefined && !a.bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
             const ends = [
                 [from.x, from.y],
@@ -971,6 +978,7 @@ export const TOOLS = {
                 ...(id !== undefined && { id }),
                 from: ends[0],
                 to: ends[1],
+                via: via ? via.map(p => [p.x, p.y]) : id !== undefined ? a.bridges.find(b => b.id === id).via : undefined,
                 width,
                 deck: deck ?? (isKit(style) ? null : defaultDeck(a, ...ends)),
                 style,
