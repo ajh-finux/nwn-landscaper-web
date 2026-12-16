@@ -5,6 +5,11 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.5
+
+- **No change to the editor.** Released with the engine's 0.20.5: a high bridge whose ends lie a metre or so over their
+  banks can be walked across again.
+
 ## 0.20.4
 
 - **Walkable shows water the game won't walk.** With deep water exported as walked or swum on a `surfacemat.2da` row the module
