@@ -724,3 +724,34 @@ test('a ford, a stream and the lake it steps into make the same ground in any or
     ])
         assert.equal(at(order), want, order.map(c => c.shape ?? c.featureKind).join(', '));
 });
+
+test("a backed-up stream that already couldn't hold its water doesn't stop a change that doesn't reach it", async () => {
+    const { streamBodies } = await import('../js/streams.js');
+    const { solveWater, pondsOf } = await import('../js/joins.js');
+    const a = ground();
+    applyCommand(a, lake());
+    applyCommand(a, stream({ level: 6 }));
+    // As an area saved so may hold, its water would run out of its bed:
+    // (a channel north from its water at x 15 through its bank, under the lake's level)
+    const s = a.curves.find(c => c.featureKind === 'stream' && !c.shape),
+        keys = new Set(s.bed.map(e => e[0]));
+    let q = k(a, 15, 30);
+    for (; keys.has(q); q += a.nx) a.heights[q] = 5;
+    a.heights[q] = 5;
+    const streams = a.curves.filter(c => c.featureKind === 'stream'),
+        solved = solveWater(a, streams, pondsOf(a.water, a.curves));
+    assert.throws(() => streamBodies(a, s, () => null, solved.get(s.id)), /spill out of its bed/);
+    // A road far from it is drawn.
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 5, y: 52 },
+            { x: 25, y: 52 },
+        ],
+        width: 4,
+        texture: 'grassMedium',
+        level: true,
+    });
+    assert.equal(a.curves.filter(c => c.featureKind === 'road').length, 1);
+});

@@ -474,6 +474,23 @@ function layStack(area, before, after, id, fixed, retry, now) {
     const solved = solveWater(ground, all, ponds),
         // (a stream that opens into other water or is backed up by it: that water may have changed)
         joined = new Set(all.filter(s => s.mouths?.length || solved.get(s.id).eff.size).map(s => s.id));
+    // Whether stream `sid` couldn't hold its water over the ground before the change.
+    let solvedBefore = null;
+    const failedBefore = sid => {
+        const was = before.find(c => c.id === sid && c.featureKind === 'stream');
+        if (!was) return false;
+        solvedBefore ??= solveWater(
+            area,
+            before.filter(c => c.featureKind === 'stream'),
+            pondsOf(area.water, before),
+        );
+        try {
+            streamBodies(area, was, k => roadLevelAt(area, k), solvedBefore.get(sid));
+            return false;
+        } catch {
+            return true;
+        }
+    };
     const fresh = [];
     let nextId = Math.max(0, ...area.water.map(b => (Number.isInteger(b.id) ? b.id : 0))) + 1;
     for (let q = 0; q < out.length; q++) {
@@ -489,8 +506,9 @@ function layStack(area, before, after, id, fixed, retry, now) {
         try {
             bodies = streamBodies(ground, s, k => roadLevelAt(ground, k), j);
         } catch (e) {
-            // (one the change doesn't reach keeps its water as it was)
-            if (!mine && !cut.has(s.id) && !near && !joined.has(s.id)) continue;
+            // (one the change doesn't reach keeps its water as it was; one joined to other water too, if it couldn't hold it
+            // before the change either: else nothing at all could be drawn in its area until that is mended)
+            if (!mine && !cut.has(s.id) && !near && (!joined.has(s.id) || failedBefore(s.id))) continue;
             // (the curve being drawn has no number yet to the builder)
             if (e.curve && e.curve.id === id && N) throw new Error(`the ${curveNoun(N)}${e.message.slice(curveName(N).length)}`);
             if (mine || e.curve) throw e;
