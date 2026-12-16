@@ -223,6 +223,7 @@ export async function placeDown(e, p) {
         let best = null,
             bd = 2.5;
         for (const o of ctx.area().objects) {
+            if (!ctx.view.objectVisible(o)) continue;
             const d = Math.hypot(o.x - p.x, o.y - p.y);
             if (d < bd) {
                 best = o;

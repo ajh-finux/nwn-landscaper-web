@@ -224,9 +224,9 @@ export function takesStep(cmd) {
  * A brush stroke: `{ type: 'stroke', tool, radius, points: [{ x, y, dt, radius?, strength? }, ...] }` (area metres, seconds
  * since the last point; a point's own radius or strength when the builder changed them mid-stroke) and the tool's own:
  * sculpting `strength` (and `flattenTo`); paint `strength` and a `texture` with its `softness`, or a `mix` ({ textures: [{ id,
- * weight }], patch, soft, seed }); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`,
- * `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model, appearance, base }]); ambience `kind`, `erase`,
- * `density`, `wind` and `seed`.
+ * weight }], patch, soft, seed }); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
+ * (`keep`: the ids of the hidden objects it passes by), `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model,
+ * appearance, base }]); ambience `kind`, `erase`, `density`, `wind` and `seed`.
  */
 function strokeState(area, cmd, state) {
     if (cmd.tool === 'paint') {
@@ -356,11 +356,20 @@ export function pickWeighted(mix, r) {
     return mix.findLast((_, k) => shares[k] > 0);
 }
 
+const kept = new WeakMap();
+/** An erase's `keep` as a set, made once a stroke (a forest's trees are thousands). */
+function keptBy(cmd) {
+    if (!cmd.keep) return null;
+    if (!kept.has(cmd)) kept.set(cmd, new Set(cmd.keep));
+    return kept.get(cmd);
+}
+
 /** A scatter stroke's point: a few tries at a random point in the brush, each kept when no object is nearer than the density's
  *  spacing and the ground suits (Shift's `erase`: the objects under the brush go). */
 function scatterAt(area, cmd, p, radius, rand, out) {
     if (cmd.erase) {
-        const gone = new Set(area.objects.filter(o => dm.hypot(o.x - p.x, o.y - p.y) <= radius));
+        const keep = keptBy(cmd);
+        const gone = new Set(area.objects.filter(o => !keep?.has(o.id) && dm.hypot(o.x - p.x, o.y - p.y) <= radius));
         if (gone.size) {
             area.objects = area.objects.filter(o => !gone.has(o));
             out.removed.push(...gone);

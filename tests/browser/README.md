@@ -202,6 +202,14 @@ back with Ctrl+Z and reloads the page, checking each time that every object stan
 file, kept for `landscaper export`.
 
 ```sh
+node tests/browser/show-trees.js              # show-trees-*.png in tests/browser/out/
+```
+
+`show-trees.js` puts trees, boulders and a tree placeable on a new area and unticks Show > Trees: the trees are hidden and the
+rest stays, a click in Place picks none of them, Scatter's Shift erase passes them by, the area's data is unchanged, and the
+choice outlasts a reload.
+
+```sh
 node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
 ```
 

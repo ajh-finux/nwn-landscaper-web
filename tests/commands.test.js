@@ -288,6 +288,14 @@ test('scatter places the same objects for the same seed, on their ground, and Sh
     const other = flat();
     applyCommand(other, { ...cmd, seed: 8 });
     assert.notDeepEqual(other.objects, a.objects, 'another seed, other places');
+    // (the objects Show hides are passed by: `keep`)
+    const hidden = b.objects[0].id;
+    const passed = applyCommand(b, stroke('scatter', [{ x: 20, y: 20 }], { radius: 40, erase: true, seed: 1, keep: [hidden] }));
+    assert.equal(passed.removed.length, r.added.length - 1);
+    assert.deepEqual(
+        b.objects.map(o => o.id),
+        [hidden],
+    );
     const gone = applyCommand(a, stroke('scatter', [{ x: 20, y: 20 }], { radius: 40, erase: true, seed: 1 }));
     assert.equal(gone.removed.length, r.added.length);
     assert.equal(a.objects.length, 0);

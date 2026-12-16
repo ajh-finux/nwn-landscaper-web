@@ -261,6 +261,8 @@ function updatePanels() {
 // The Show menu's Scenery: unticked, the view hides what Place and Scatter put down (to work on the ground under a forest),
 // but in the tools that place it or things among it. Remembered in this browser.
 const SCENERY_KEY = 'landscaper.showScenery';
+// Trees: unticked, hidden in every tool (to work on the ground in a forest). Remembered in this browser.
+const TREES_KEY = 'landscaper.showTrees';
 const RELIEF_KEY = 'landscaper.relief';
 let sceneryTicked = store.get(SCENERY_KEY) !== 'off';
 function showScenery() {
@@ -818,7 +820,8 @@ updatePanels();
     const boxes = [...document.querySelectorAll('#menuShow input[data-kind]')];
     // In the Things tool everything shows, whatever is ticked: the button says so.
     const label = () => {
-        $('btnShow').textContent = thingsTool.active ? 'Show: all' : `Show (${thingsTool.shown.size + (sceneryTicked ? 1 : 0)})`;
+        const ticked = thingsTool.shown.size + (sceneryTicked ? 1 : 0) + (trees.checked ? 1 : 0);
+        $('btnShow').textContent = thingsTool.active ? 'Show: all' : `Show (${ticked})`;
     };
     const scenery = $('showScenery');
     scenery.checked = sceneryTicked;
@@ -829,6 +832,22 @@ updatePanels();
         label();
     };
     scenery.onchange = () => setScenery(scenery.checked);
+    const trees = $('showTrees');
+    const setTrees = on => {
+        trees.checked = on;
+        store.set(TREES_KEY, on ? 'on' : 'off');
+        hideTrees();
+        label();
+        // (which models are trees is known once the placeables' list is in)
+        if (!on) models.load().then(hideTrees, () => {});
+    };
+    const hideTrees = () => {
+        view.setShowTrees(trees.checked);
+        if (view.selected && !view.objectVisible(view.selected)) selectObject(null);
+        thingsTool.refresh();
+    };
+    setTrees(store.get(TREES_KEY) !== 'off');
+    trees.onchange = () => setTrees(trees.checked);
     // The ground's relief from its textures' normal maps (view only; off on a slow machine). Remembered in this browser.
     const relief = $('showRelief');
     relief.checked = store.get(RELIEF_KEY) !== 'off';
@@ -852,6 +871,7 @@ updatePanels();
             thingsTool.setShown(cb.dataset.kind, on);
         }
         setScenery(on);
+        setTrees(on);
     };
     // An imported area's ground picture and tile objects, shown or hidden in the view only (ported from ajh-finux's fork).
     $('showOriginalGround').onchange = () => view.setImportGround({ only: $('showOriginalGround').checked });

@@ -284,3 +284,19 @@ test('a quick button finds what a thing is, not what it shows or stands on (#254
     // Typed words still match anywhere: a search for "painting tree" finds the paintings.
     assert.deepEqual(names('painting tree'), ['Painting, burning tree (81)', 'Painting 2, trees and sky']);
 });
+
+test('isTree: the tree chip’s trees, by the model’s own name when the list lacks it (Show > Trees)', () => {
+    const m = library([
+        { row: 1, label: 'Tree_Oak', name: 'Tree, oak', model: 'plc_a01', source: 'game' },
+        { row: 2, label: 'Painting', name: 'Painting, burning tree', model: 'plc_a02', source: 'game' },
+        { row: 3, label: 'Rock', name: 'Rock, grey', model: 'plc_a03', source: 'game' },
+    ]);
+    assert.equal(m.isTree('plc_a01'), true);
+    assert.equal(m.isTree('plc_a02'), false, 'a painting of a tree');
+    assert.equal(m.isTree('plc_a03'), false);
+    assert.equal(m.isTree('my_tree_07'), true, 'not in the list: its model’s name');
+    assert.equal(m.isTree('my_bush_07'), false);
+    assert.equal(m.isTree(undefined), false);
+    m.setList([{ row: 1, label: 'Crate', name: 'Crate', model: 'plc_a01', source: 'game' }]);
+    assert.equal(m.isTree('plc_a01'), false, 'a new list, read again');
+});
