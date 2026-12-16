@@ -96,6 +96,14 @@ that the view's light matches the engine's formula at fixed points. The library'
 normal maps writes it).
 
 ```sh
+node tests/browser/compass.js                 # compass-*.png in tests/browser/out/
+```
+
+`compass.js` raises a plateau in the area's north half and checks the compass's needle at four quarter turns, an odd angle and
+straight down, that a click on it turns the view back to north round the same point, that the status line gives the pointer's
+metres, and that the compass stays clear of the report, the inspector and an open piece's panel, in a large and a small window.
+
+```sh
 node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
 ```
 
