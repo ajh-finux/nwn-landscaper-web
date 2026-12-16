@@ -239,6 +239,26 @@ test('trees are placeables unless the area chose baked; the choice shows once so
     assert.equal(S.costs(S.factsOf(a), S.settingsOf(a)).trees, 'Trees baked into every tile they stand over: a bigger hak.');
 });
 
+test("the project's row for walked deep water is offered where the area's deep water was closed, an open one's kept", () => {
+    const a = Area.create('aa', 3, 'flat', 5);
+    a.export = { deep_water: 'blocked', deep_water_surface: 17 };
+    S.setProjectSurface(24);
+    try {
+        assert.equal(S.settingsOf(a).deep_water_surface, 24);
+        assert.equal(S.settingsOf({}).deep_water_surface, 24);
+        a.export = { deep_water: 'swim', deep_water_surface: 17 };
+        assert.equal(S.settingsOf(a).deep_water_surface, 17);
+        a.export = { deep_water: 'swim' };
+        assert.equal(S.settingsOf(a).deep_water_surface, 24);
+        assert.deepEqual([30, 256, null].map(S.surfaceRow), [30, 24, 24]);
+        S.setProjectSurface('24');
+        assert.equal(S.surfaceRow(), 17);
+    } finally {
+        S.setProjectSurface(null);
+    }
+    assert.equal(S.settingsOf(a).deep_water_surface, 17);
+});
+
 test('deep water is closed unless the area chose walkable, and the note says what the module must do', () => {
     const a = Area.create('aa', 3, 'flat', 5);
     assert.equal(S.settingsOf(a).deep_water, 'blocked');

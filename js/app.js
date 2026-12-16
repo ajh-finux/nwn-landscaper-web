@@ -115,6 +115,7 @@ import { initPieces, piecesShown } from './piecesui.js';
 import { initLive, showLive, checkSoon } from './live.js';
 import { initMissing, showMissing } from './missing.js';
 import { initExport } from './export.js';
+import { setProjectSurface } from './exportsettings.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
 import { edit, editsFor } from './edits.js';
 import { initShare, joinIfLive, share } from './shareui.js';
@@ -948,6 +949,7 @@ async function loadMe() {
     reportContext.team = !!me.team;
     reportContext.reports = !!me.reports;
     reportContext.project = me.project || null;
+    setProjectSurface(me.deep_water_surface);
     if (reportContext.reports)
         $('helpReport').title = 'Tell the team what went wrong: a report box opens with a draft, which you check before it is sent';
     reportContext.names = [me.user, me.name];

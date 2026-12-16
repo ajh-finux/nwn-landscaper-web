@@ -55,6 +55,7 @@ export function settingsOf(area) {
     const pick = (key, values, old) => (values.includes(e[key]) ? e[key] : old && values.includes(a[key]) ? a[key] : DEFAULTS[key]);
     const imported = isImport(area);
     const edge = ['original', 'build', 'none'].includes(e.edge) && (imported || e.edge !== 'original') ? e.edge : null;
+    const deep = pick('deep_water', ['blocked', 'walkable', 'swim'], false);
     return {
         ground: pick('ground', ['baked', 'blended'], true),
         download: pick('download', ['standard', 'smaller'], true),
@@ -62,14 +63,22 @@ export function settingsOf(area) {
         tiles: pick('tiles', ['keep', 'rebuild'], false),
         picture: PICTURES.includes(e.picture) ? e.picture : DEFAULTS.picture,
         trees: pick('trees', ['baked', 'placeables'], false),
-        deep_water: pick('deep_water', ['blocked', 'walkable', 'swim'], false),
-        deep_water_surface: surfaceRow(e.deep_water_surface),
+        deep_water: deep,
+        // (closed deep water never showed its row: it takes the project's when the builder opens it)
+        deep_water_surface: surfaceRow(deep === 'blocked' ? null : e.deep_water_surface),
         fall_sounds: e.fall_sounds !== false,
     };
 }
 
-/** A surfacemat.2da row walked deep water may take: a whole number from 0 to 255, else deep water's own (17). */
-export const surfaceRow = v => (Number.isInteger(v) && v >= 0 && v <= 255 ? v : DEFAULTS.deep_water_surface);
+const isRow = v => Number.isInteger(v) && v >= 0 && v <= 255;
+/** The project's row for walked deep water (the engine's `LANDSCAPER_DEEP_WATER_SURFACE`, from /api/me), else null. */
+let projectRow = null;
+/** Takes the project's row for walked deep water from /api/me's `deep_water_surface` (null or no row: deep water's own). */
+export function setProjectSurface(v) {
+    projectRow = isRow(v) ? v : null;
+}
+/** A surfacemat.2da row walked deep water may take: a whole number from 0 to 255, else the project's, else deep water's own (17). */
+export const surfaceRow = v => (isRow(v) ? v : (projectRow ?? DEFAULTS.deep_water_surface));
 
 /** Saves settings `s` with `area`: every key written, so a canvas's settings win over a piece's older atmosphere. */
 export function saveSettings(area, s) {
