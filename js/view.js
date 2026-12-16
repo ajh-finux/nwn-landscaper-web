@@ -32,7 +32,7 @@ import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
 import { markerOf, onTheMap } from './markers.js';
-import { ObjectBatches, PROXY_LAYER } from './objectbatch.js';
+import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -882,7 +882,7 @@ export class View {
             if (batched) m.layers.set(PROXY_LAYER);
         });
         if (!batched) return;
-        inst.userData.batchKey = `${inst.visible}:${casts}`;
+        inst.userData.batchKey = batchKey(inst, casts);
         this.objectBatches.placed(inst, inst.userData.batchKey);
     }
 

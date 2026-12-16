@@ -11,6 +11,14 @@ import * as THREE from 'three';
 /** The layer an object's own meshes are on: picked (the view's raycaster sees it), never drawn. */
 export const PROXY_LAYER = 1;
 
+// Copies are batched by cells this many metres across, so a close view still skips the batches out of sight.
+const CELL = 128;
+
+/** What decides object `root`'s batches besides its models: whether it shows, casts a shadow, and its cell. */
+export function batchKey(root, casts) {
+    return `${root.visible}:${casts}:${Math.floor(root.position.x / CELL)},${Math.floor(root.position.z / CELL)}`;
+}
+
 /** Whether `node` and its parents up to `root` are all shown. */
 function shown(node, root) {
     for (let n = node; n; n = n.parent) {
@@ -101,7 +109,7 @@ export class ObjectBatches {
             root.traverse(m => {
                 if (!m.isMesh || m.layers.mask !== 1 << PROXY_LAYER || !shown(m, root)) return;
                 const materials = Array.isArray(m.material) ? m.material : [m.material];
-                const key = `${m.geometry.uuid}|${materials.map(x => x.uuid).join(',')}|${m.castShadow}|${m.receiveShadow}`;
+                const key = `${root.userData.batchKey}|${m.geometry.uuid}|${materials.map(x => x.uuid).join(',')}|${m.castShadow}|${m.receiveShadow}`;
                 if (!buckets.has(key)) buckets.set(key, { mesh: m, items: [] });
                 const b = buckets.get(key);
                 list.push([b, b.items.length, m]);
