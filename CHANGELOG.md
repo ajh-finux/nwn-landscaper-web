@@ -5,6 +5,41 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.4
+
+- **Walkable shows water the game won't walk.** With deep water exported as walked or swum on a `surfacemat.2da` row the module
+  doesn't walk, that water is red under Walkable. Check paths gives each stretch of it one red marker with the routes it stops
+  (instead of a marker for every route), names the rows the module walks that look like water, and **Use row** sets Export's
+  surface row to the likeliest one; Undo takes it back.
+- Area settings: **Play** beside each music and ambient sound choice plays it as the game does, one at a time, until **Stop** or
+  the dialog closes. **Sound** in the **Show** menu turns the editor's sound off or on, with its volume beside it, kept in this
+  browser. Needs an engine with `/api/area-sound`.
+- Select: **In the area**, a list of everything placed in the area on the right of the view: creatures, placeables, doors,
+  triggers and transitions, encounters, waypoints, sounds, stores, items, and what Place and Scatter put down, grouped by kind
+  with counts, with a filter by name, tag or resref. A row selects what it names and brings the camera round it; what is
+  selected in the view is lit in the list. A row's × deletes it. A group's tick is the Show menu's for that kind: it hides or
+  shows every row of its group on the map, and nothing else (Place and Scatter's, real placeables too, always show in Select).
+  It follows every change, others' in a live session and an imported area's own objects as they arrive, and stays quick with
+  thousands of placeables.
+- **Show > Trees.** Unticked, the view hides the trees (placed, scattered or planted by a forest edge, and the area's own tree
+  placeables) in every tool, to sculpt or paint the ground under a forest: clicks, the Select tool, a saved group's selection
+  and Scatter's erase pass them by. The area and its export keep them, and the choice is remembered in this browser.
+- **Area settings shows every section.** A field the dialog can't show now says so in its place, keeping the area's value,
+  instead of leaving out every section after it (Weather, Music and sound, Look, Local variables); and OK no longer fails on an
+  area whose stored settings hold a plain value where a group (weather, music) belongs.
+- **Area settings opens at once in a heavy area.** What it needs from the engine is asked when the Area menu opens, both
+  questions together, instead of one after the other on the click, each waiting for the view's next frame.
+- View: placed objects are drawn in batches, every copy of a model in one draw, shadows too, and the view draws only while
+  something changes or moves: a busy imported area with thousands of trees and rocks no longer keeps the editor busy.
+- Draw, Bridge: laying or moving a bridge takes away the small plants and objects in its way and anything that reaches into
+  its deck, so none comes up through it; Ctrl+Z puts them back.
+- Things, Creature: looks the engine finds (a world's birds and beasts with no blueprint) show as "look" in the list, and place
+  a creature wearing that look, named after it.
+- A compass in the 3D view's lower right corner: its needle points north (y up the area) as the camera turns, and a click
+  turns the view to face north. The status line already gives the pointer's position in metres.
+- View: an object moved, turned or sized by an edit that changes it in place (a script's or a live session's) moves in the view
+  at once, not only at the next full redraw.
+
 ## 0.20.3
 
 - Draw, Bridge: **Turn** beside the deck's texture lays its planks the other way, and **Footsteps** picks the sound of feet on
