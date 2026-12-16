@@ -101,8 +101,6 @@ try {
     const sizeY = await L(() => window.landscaper.area().sizeY);
     const o = values[5];
     await ed.apply({ type: 'set', changes: [{ path: ['objects', { id: o.id }, 'x'], value: o.x + 3 }] });
-    // (as the tools do: a set changes the object in place, which the view's redraw doesn't see)
-    await L(id => window.landscaper.view.moveObject(window.landscaper.area().objects.find(q => q.id === id)), o.id);
     const moved = await batches();
     assert.ok(near(moved.places, o.x + 3, sizeY - o.y), 'a copy where it went');
     assert.ok(!near(moved.places, o.x, sizeY - o.y), 'none where it was');

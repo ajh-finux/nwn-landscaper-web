@@ -245,6 +245,13 @@ objects' own meshes only picked; that a move, Ctrl+Z and Show > Trees reach the 
 times a second rather than every frame.
 
 ```sh
+node tests/browser/object-set.js              # object-set.png in tests/browser/out/
+```
+
+`object-set.js` moves, turns and sizes a placed object with a `set` edit, as a script or a live session sends one, and checks
+the view draws it there at once, and back again after Ctrl+Z.
+
+```sh
 node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
 ```
 
