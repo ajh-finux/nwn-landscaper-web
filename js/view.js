@@ -74,6 +74,8 @@ const DIMMED = 0.4;
 // After input the view draws every frame for this long (ms); idle, once in this long.
 const BUSY_MS = 1000;
 const IDLE_MS = 200;
+// What places an object in the view (place), as syncObjects compares it.
+const PLACED = ['x', 'y', 'z', 'bearing', 'scale'];
 // Splat shading, as landscaper bakes it into the NWN tiles: each sample has
 // a texture (an index into the area palette, stored in uMat). Walkable
 // ground draws the paint smoothed (softpaint.js, uSoft), its edges crisp,
@@ -874,6 +876,7 @@ export class View {
         inst.position.set(o.x, o.z, this.area.sizeY - o.y);
         inst.rotation.y = o.bearing;
         inst.scale.setScalar(o.scale);
+        inst.userData.at = PLACED.map(k => o[k]);
         const casts = o.baked !== false,
             batched = !inst.userData.standIn;
         inst.traverse(m => {
@@ -1676,8 +1679,10 @@ export class View {
             }
             c.userData.object = now;
             if (!c.userData.decal) drawn.add(now);
-            // (a ground patch follows the ground, which undo may have moved: drawn again with its object)
-            if (c.userData.decal || ['x', 'y', 'z', 'bearing', 'scale'].some(k => now[k] !== was[k])) moved.add(now);
+            // (a ground patch follows the ground, which undo may have moved: drawn again with its object; a `set` changes the
+            // object in place, so it is matched against where it was drawn too)
+            const at = c.userData.at;
+            if (c.userData.decal || PLACED.some((k, i) => now[k] !== was[k] || now[k] !== at?.[i])) moved.add(now);
         }
         this.removeObjects(gone);
         for (const o of moved) if (drawn.has(o)) this.moveObject(o);
