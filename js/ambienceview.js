@@ -142,6 +142,11 @@ export class AmbienceLayer {
         this.frame(this.time ?? 0);
     }
 
+    /** Whether any shown point moves (`shows(object)`: whether it is drawn). */
+    moving(shows) {
+        return [this.soft, this.glow].some(l => l.list.some(q => !q.mark) && shows(l.points));
+    }
+
     /** Moves the points to time `t` (seconds); `px`: pixels a metre at 1 m from the camera. */
     frame(t, px) {
         this.time = t;

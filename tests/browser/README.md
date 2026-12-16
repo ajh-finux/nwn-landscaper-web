@@ -237,6 +237,14 @@ rest stays, a click in Place picks none of them, Scatter's Shift erase passes th
 choice outlasts a reload. A saved group holding a hidden tree selects without it, and won't move without it.
 
 ```sh
+node tests/browser/object-batches.js          # object-batches-*.png in tests/browser/out/
+```
+
+`object-batches.js` puts trees and boulders on a new area and checks they are drawn in batches, one per model mesh, with the
+objects' own meshes only picked; that a move, Ctrl+Z and Show > Trees reach the batches; and that the view, idle, draws a few
+times a second rather than every frame.
+
+```sh
 node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
 ```
 
