@@ -31,7 +31,7 @@ import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
-import { markerOf } from './markers.js';
+import { markerOf, onTheMap } from './markers.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -3106,7 +3106,7 @@ export class View {
             });
         }
         this.markers = new THREE.Group();
-        for (const w of warnings) {
+        for (const w of onTheMap(warnings)) {
             const m = markerOf(w);
             if (!m) continue;
             const { at, label: text, color } = m;

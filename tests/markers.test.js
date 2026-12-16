@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markerOf } from '../js/markers.js';
+import { markerOf, onTheMap } from '../js/markers.js';
 
 test("every kind of the path check's warnings has a marker at its place, and one without a place none", () => {
     const at = w => markerOf(w)?.at;
@@ -18,12 +18,39 @@ test("every kind of the path check's warnings has a marker at its place, and one
     assert.deepEqual(markerOf(bridge), { at: [75, 60], label: 'Bridge not crossed', color: 0xff9a1f });
     assert.equal(label({ kind: 'ambience_skipped', at: [5, 5], count: 3 }), 'Ambience left out');
     assert.equal(label({ kind: 'some_new_check', at: [1, 2] }), 'some new check');
-    assert.deepEqual(markerOf({ kind: 'unwalked_surface', surface: 17, at: [86, 46] }), {
+    assert.deepEqual(markerOf({ kind: 'unwalked_surface', surface: 17, rows: [], routes: 208, at: [86, 46] }), {
         at: [86, 46],
-        label: 'Water not walked in the game',
+        label: 'Water not walked in the game: 208 routes stop',
         color: 0xe0402a,
     });
-    assert.equal(label({ kind: 'unwalked_surface', surface: 15, at: [1, 1] }), 'Not walked in the game');
+    assert.equal(
+        label({ kind: 'unwalked_surface', surface: 17, rows: [], routes: 1, at: [1, 1] }),
+        'Water not walked in the game: 1 route stops',
+    );
+    assert.equal(label({ kind: 'unwalked_surface', surface: 15, at: [1, 1] }), 'Ground not walked in the game');
     assert.equal(markerOf({ kind: 'expensive_crossing' }), null);
     assert.equal(markerOf({ kind: 'bridge_not_crossed', from: [1, 2] }), null);
+});
+
+test('routes stopped by ground the game does not walk are left to one marker on each stretch of it; other stops keep theirs', () => {
+    const stretch = (k, at) => ({ kind: 'unwalked_surface', surface: 17, stretch: k, rows: [], routes: 1, at });
+    const stop = (at, more = {}) => ({ kind: 'failed_route', from: [0, 0], to: [9, 9], stops_at: at, ...more });
+    const warnings = [
+        stretch(0, [50, 50]),
+        stretch(1, [90, 70]),
+        stop([48, 40], { cause: 'unwalked_surface', surface: 17, stretch: 0 }),
+        stop([88, 70], { cause: 'unwalked_surface', surface: 17, stretch: 1 }),
+        stop([10, 10]),
+        // (a stretch the report doesn't carry: its route keeps its own marker)
+        stop([20, 20], { cause: 'unwalked_surface', surface: 17, stretch: 5 }),
+    ];
+    assert.deepEqual(
+        onTheMap(warnings).map(w => markerOf(w).at),
+        [
+            [50, 50],
+            [90, 70],
+            [10, 10],
+            [20, 20],
+        ],
+    );
 });

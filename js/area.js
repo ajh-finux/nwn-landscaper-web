@@ -93,6 +93,7 @@ export const UNDO_FIELDS = [
     'originals',
     'clearance',
     'atmosphere',
+    'export',
     'shadow',
     'ambience',
     'lights',

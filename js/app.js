@@ -59,7 +59,7 @@ import { initActivity } from './activity.js';
 import { initHaks } from './haks.js';
 import { initPublish } from './publish.js';
 import { initScripts } from './scripts.js';
-import { initReport, showError } from './report.js';
+import { initReport, reportActions, showError } from './report.js';
 import { initNewArea } from './newarea.js';
 import { initShowcase } from './showcase.js';
 import { initModelImport } from './glbdialog.js';
@@ -115,7 +115,7 @@ import { initPieces, piecesShown } from './piecesui.js';
 import { initLive, showLive, checkSoon } from './live.js';
 import { initMissing, showMissing } from './missing.js';
 import { initExport } from './export.js';
-import { setProjectSurface } from './exportsettings.js';
+import { setProjectSurface, settingsOf } from './exportsettings.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
 import { edit, editsFor } from './edits.js';
 import { initShare, joinIfLive, share } from './shareui.js';
@@ -1146,6 +1146,14 @@ $('btnCeiling').onclick = async () => {
     view.markDirty(view.everything(), false);
     saveSoon();
     say(area.clearance ? `The ceiling stays ${area.clearance} m over the floor.` : 'One flat roof.');
+};
+// The path check's Use row: walked deep water on a surface row the module walks, as one undo step.
+reportActions.useSurfaceRow = row => {
+    if (!area || locked()) return;
+    edit(area, { type: 'set', changes: [{ path: ['export'], value: { ...settingsOf(area), deep_water_surface: row } }] });
+    view.markDirty(view.everything(), false);
+    saveSoon();
+    say(`Walked deep water now takes surface row ${row}: check paths again to see the routes.`);
 };
 $('btnTileSwap').onclick = () => {
     if (area && !locked()) tileSwap.setOpen(true);

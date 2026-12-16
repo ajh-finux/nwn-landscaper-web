@@ -11,6 +11,10 @@ import { context, prepareLink, REPORT_PAGE, remember, sendTeamReport, TEAM_WORDS
 /** How many of `area`'s objects stand on its band, past its edge: scenery, not objects outside the area. */
 export const onBand = area => area?.objects.filter(o => area.beyond(o.x, o.y)).length ?? 0;
 
+/** What the report's buttons do, set by app.js: `useSurfaceRow(row)` makes `row` the area's walked deep water's surface row
+ *  (null: the report offers no button). */
+export const reportActions = { useSurfaceRow: null };
+
 /** Shows what an export or a path check (`checkOnly`) found in the report box: `r` is the engine's report, `area` the area sent. */
 export function showReport(r, checkOnly = false, area = null) {
     const band = onBand(area);
@@ -19,7 +23,10 @@ export function showReport(r, checkOnly = false, area = null) {
     const winding = r.warnings.filter(w => w.kind === 'expensive_crossing').length;
     const bridges = r.warnings.filter(w => w.kind === 'bridge_not_crossed');
     // (a kind this editor doesn't count yet: listed with the engine's reason)
-    const others = r.warnings.filter(w => !COUNTED.includes(w.kind));
+    const others = r.warnings.filter(w => !COUNTED.includes(w.kind) && w.kind !== 'unwalked_surface');
+    // Ground on a surface row the game doesn't walk: one line for each row (its stretches share it), and the routes it stops.
+    const unwalked = [...new Map(r.warnings.filter(w => w.kind === 'unwalked_surface').map(w => [w.surface, w])).values()];
+    const atUnwalked = r.warnings.filter(w => w.kind === 'failed_route' && w.cause === 'unwalked_surface').length;
     // Routes too long for one click that shorter clicks complete (newer engines): no fault, said apart.
     const long = r.routes.long ?? 0,
         clicks = (r.long_routes ?? []).map(w => w.clicks);
@@ -45,7 +52,14 @@ export function showReport(r, checkOnly = false, area = null) {
                 : []),
             ...(failed
                 ? [
-                      p('bad', `● ${failed} route(s) stop short: red markers, where the walker stops.`),
+                      p(
+                          'bad',
+                          atUnwalked === 0
+                              ? `● ${failed} route(s) stop short: red markers, where the walker stops.`
+                              : atUnwalked === failed
+                                ? `● ${failed} route(s) stop short, all at ground the game doesn't walk: one red marker on each stretch of it.`
+                                : `● ${failed} route(s) stop short: ${atUnwalked} at ground the game doesn't walk (one red marker on each stretch of it), the rest at red markers where the walker stops.`,
+                      ),
                       explain(
                           `The ground joins the two ends, but NWN's pathfinding finds no way through, so a player clicking past there stops short. NWN only crosses from one 10 m tile to the next at a few fixed points on each tile edge, so the usual causes are a passage the tiles can't use (see closed passages), a steep step between tile heights, or a narrow way along a tile edge or corner. Widen or straighten the way there, soften the slope, or keep openings away from tile edges and corners (every 10 m on the grid).`,
                       ),
@@ -76,6 +90,24 @@ export function showReport(r, checkOnly = false, area = null) {
                       explain(bridges[0].why ?? "The game's pathfinding can't walk this bridge from one bank to the other."),
                   ]
                 : []),
+            ...unwalked.map(w => {
+                const use = reportActions.useSurfaceRow;
+                const row = (w.rows ?? []).find(x => x.row === w.suggest);
+                return el(
+                    'p',
+                    { className: 'bad' },
+                    `● ${w.why}. `,
+                    row && use
+                        ? el('button', {
+                              type: 'button',
+                              className: 'use-row',
+                              textContent: `Use row ${row.row} (${row.label})`,
+                              title: "Sets Export's surface row for walked deep water to this one (Undo takes it back); check paths again to see",
+                              onclick: () => use(row.row),
+                          })
+                        : null,
+                );
+            }),
             ...others.map(w => p('warn', `● ${w.why ?? String(w.kind).replaceAll('_', ' ')}`)),
             ...(r.missing_models?.length
                 ? [
