@@ -5,6 +5,17 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.3
+
+- Draw, Bridge: **Turn** beside the deck's texture lays its planks the other way, and **Footsteps** picks the sound of feet on
+  the deck: its style's, or any of the game's walkable surfaces.
+- **A team server's own row for walked deep water.** Where the engine sets `LANDSCAPER_DEEP_WATER_SURFACE`, the Export
+  dialog's surface row starts from that row for an area whose deep water was closed until now, rather than 17. A row an area
+  with walked deep water already chose is kept. Needs the engine's same release.
+- **A stream that already spilled no longer blocks every change.** A stream backed up by other water that couldn't hold it
+  (its water past the area's edge running over its banks there, say) refused every road or stream drawn anywhere in the area,
+  saying it "couldn't keep its water then". A change that doesn't reach it now goes through, and it keeps its water as it was.
+
 ## 0.20.2
 
 - **No change to the editor.** Released with the engine's 0.20.2: a bridge that ramps down to a bank lower than the ground
