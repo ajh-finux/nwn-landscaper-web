@@ -286,15 +286,19 @@
 }
 /* Cut at: its label and height stay on one line; the slider takes what is left. */
 #cutRow label,
-#cutRow output {
+#cutRow output,
+#soundVolumeRow label,
+#soundVolumeRow output {
     flex: none;
     white-space: nowrap;
 }
-#cutRow output {
+#cutRow output,
+#soundVolumeRow output {
     min-width: 6ch;
     text-align: right;
 }
-#cutRow input {
+#cutRow input,
+#soundVolumeRow input[type="range"] {
     flex: 1;
     min-width: 0;
 }

@@ -42,6 +42,7 @@ import { ask } from './ask.js';
 import { initBrushSettings, wheelSize } from './brush-settings.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
+import { soundPrefs, setSoundPrefs, onSound } from './sounds.js';
 import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
 import { $, el, session, store, say } from './dom.js';
 import { showNoGame } from './nogame.js';
@@ -764,6 +765,23 @@ initLayers({
     madeBy: 'NWN Landscaper',
 });
 initMenus();
+
+// Show's sound: on or off and the volume, kept in this browser (sounds.js).
+{
+    const on = $('soundOn'),
+        vol = $('soundVolume');
+    const show = () => {
+        const p = soundPrefs();
+        on.checked = p.on;
+        vol.value = Math.round(p.volume * 100);
+        vol.disabled = !p.on;
+        $('soundVolumeOut').textContent = `${vol.value}%`;
+    };
+    on.onchange = () => setSoundPrefs({ on: on.checked });
+    vol.oninput = () => setSoundPrefs({ volume: vol.value / 100 });
+    onSound(show);
+    show();
+}
 
 $('btnSky').onclick = () => {
     skyOpen = !skyOpen;

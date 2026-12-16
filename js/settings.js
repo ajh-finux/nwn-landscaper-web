@@ -9,8 +9,9 @@
 
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
-import { $ } from './dom.js';
+import { $, el, say } from './dom.js';
 import { edit } from './edits.js';
+import { soundPrefs, onSound, playing, playPreview, stopPreview, soundUrl } from './sounds.js';
 
 const PVP = [
     [0, 'No PvP'],
@@ -68,6 +69,36 @@ const FIELDS = [
     // (The sky is chosen in Sky & fog, with the light it suits: atmosphere.js.)
 ];
 
+/** Play and Stop beside a music or ambient sound choice: the row chosen, as the game plays it. */
+function previewButton(f, select) {
+    const key = `settings:${f.p}`;
+    const b = el('button', { type: 'button', className: 'small soundplay' });
+    b.dataset.path = f.p;
+    const start = () => {
+        const name = select.selectedOptions[0]?.text ?? `Row ${select.value}`;
+        playPreview(key, soundUrl(f.list, select.value), why => say(`${name} can't be previewed: ${why}`));
+    };
+    b.sync = () => {
+        const on = playing() === key,
+            off = !soundPrefs().on;
+        b.textContent = on ? '■ Stop' : '▶ Play';
+        b.setAttribute('aria-pressed', String(on));
+        b.disabled = off;
+        b.title = off
+            ? 'Sound is off: turn it on in Show > Sound'
+            : on
+              ? 'Stop the preview'
+              : `Hear ${f.l.toLowerCase()} as the game plays it`;
+    };
+    b.onclick = () => (playing() === key ? stopPreview() : start());
+    // (a new choice while it plays: hear the new one)
+    select.addEventListener('change', () => {
+        if (playing() === key) start();
+    });
+    b.sync();
+    return b;
+}
+
 /** Opens the dialog for `area`. `template`: what a new area starts with; `onSave()` after OK. */
 export function openSettings(area, template, lists, onSave) {
     const dlg = $('settingsDialog'),
@@ -79,10 +110,17 @@ export function openSettings(area, template, lists, onSave) {
     body.textContent = '';
     const inputs = [];
     let section = null;
+    // (Play is off with the editor's sound: say where it is turned on)
+    const mutedNote = el('span', { className: 'note', textContent: ' (sound is off: Show > Sound)' });
+    const syncMuted = () => {
+        mutedNote.hidden = soundPrefs().on;
+    };
+    syncMuted();
     for (const f of FIELDS) {
         if (f.h) {
             const h = document.createElement('h4');
             h.textContent = f.h;
+            if (f.h === 'Music and sound') h.append(mutedNote);
             section = document.createElement('div');
             section.className = 'setgrid';
             body.append(h, section);
@@ -118,7 +156,10 @@ export function openSettings(area, template, lists, onSave) {
             }
             if (f.p === 'name' && area.settings?.nameText) input.placeholder = area.settings.nameText;
             if (f.note) label.title = f.note;
-            label.append(span, input);
+            if ((f.list === 'music' || f.list === 'ambient') && input.tagName === 'SELECT') {
+                input.dataset.path = f.p;
+                label.append(span, el('span', { className: 'soundrow' }, input, previewButton(f, input)));
+            } else label.append(span, input);
             if (f.p.startsWith('scripts.')) label.appendChild(scriptPicker(input, 'action'));
             section.appendChild(label);
             inputs.push([f, input, f.t === 'check' ? input.checked : input.value]);
@@ -148,6 +189,19 @@ export function openSettings(area, template, lists, onSave) {
         });
     };
     drawVars();
+    // (one preview at a time, and none once the dialog is gone)
+    const unhear = onSound(() => {
+        for (const b of body.querySelectorAll('button.soundplay')) b.sync();
+        syncMuted();
+    });
+    dlg.addEventListener(
+        'close',
+        () => {
+            unhear();
+            stopPreview();
+        },
+        { once: true },
+    );
     const ok = $('settingsOk');
     ok.onclick = e => {
         // Nothing is applied while a value is out of range: the browser shows which one, and the dialog stays open.
