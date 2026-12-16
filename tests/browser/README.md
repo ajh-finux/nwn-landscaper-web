@@ -202,6 +202,14 @@ tapestry or banner of a tree and every placeable named a tree. The haks give it 
 checks the game's own placeables.
 
 ```sh
+NWN_HOME=<user folder> LANDSCAPER_HAKS=<haks> node tests/browser/creature-look.js [OUT] [QUERY]   # look-*.png
+```
+
+`creature-look.js` searches Things' creatures for a look (QUERY, default seagull), places it and checks it wears the look under
+its name, then makes the builder's own blueprint from it and checks that wears the look too. The haks give it a world's own
+looks; without them it finds the game's.
+
+```sh
 node tests/browser/objects-follow-ground.js   # follow-*.png in tests/browser/out/
 ```
 

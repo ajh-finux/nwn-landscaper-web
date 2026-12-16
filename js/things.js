@@ -70,6 +70,9 @@ const MODEL_KINDS = new Set(['door', 'placeable']);
  *   `bpConversationRow`, `bpProperties`, `bpGear`, `bpAppearance` and `bpDoorLook`.
  * Every other method is here.
  */
+/** What tells search results apart: a blueprint's resref, a creature look's row (every look shares its stock base's resref). */
+const bpKey = b => (b.source === 'look' ? `look:${b.look}` : b.resref);
+
 export class ThingsTool {
     /** `ctx`: { $, area(), view, readOnly(), saveSoon(), say(text) }. */
     constructor(ctx) {
@@ -370,10 +373,13 @@ export class ThingsTool {
         for (const b of list) {
             const e = document.createElement('button');
             e.type = 'button';
-            e.className = `bp${this.blueprint?.resref === b.resref ? ' active' : ''}`;
+            e.className = `bp${this.blueprint && bpKey(this.blueprint) === bpKey(b) ? ' active' : ''}`;
             e.innerHTML = `<span class="thumb"></span><span class="txt"><b></b><small></small></span>`;
             e.querySelector('b').textContent = b.name;
-            e.querySelector('small').textContent = `${b.resref}${b.source === 'game' ? ' · stock' : b.source === 'mine' ? ' · mine' : ''}`;
+            e.querySelector('small').textContent =
+                b.source === 'look'
+                    ? `look · on a stock ${b.resref}`
+                    : `${b.resref}${b.source === 'game' ? ' · stock' : b.source === 'mine' ? ' · mine' : ''}`;
             // What a creature looks like, drawn when its entry scrolls into view.
             // The module's creatures and items come from the review service; a placeable's or door's model from the game's data.
             if ((['creature', 'item'].includes(k.kind) && b.source === 'module') || ['placeable', 'door'].includes(k.kind)) {
@@ -680,6 +686,11 @@ export class ThingsTool {
             ...(at.outline ? { outline: at.outline } : {}),
         };
         if (k.preset) t.fields = { ...k.preset.fields };
+        // A creature look: the stock creature it stands on, wearing it and named after it.
+        if (k.blueprint && this.blueprint?.thing) {
+            t.fields = { ...t.fields, ...this.blueprint.thing.fields };
+            if (this.blueprint.thing.name) t.name = this.blueprint.thing.name;
+        }
         if (!k.blueprint) {
             // A plain one has no blueprint to name it: a tag from the area and its number.
             const prefix = { waypoint: 'WP', trigger: 'TRG', transition: 'TRG' }[k.id] ?? 'T';
