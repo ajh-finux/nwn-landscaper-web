@@ -1110,14 +1110,23 @@ initShare({
     },
 });
 let areaLists = null;
+/** What Area settings needs from the engine, asked together. Asked when the Area menu opens: in a heavy area each answer
+ *  waits for the view's next frame, so asked on the click, one after the other, the dialog took a minute to open. */
+const settingsData = () => {
+    // (a failed answer isn't kept: the next time asks again, and the settings show plain numbers meanwhile)
+    areaLists ??= api('/api/area-lists')
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then(l => {
+            if (!l) areaLists = null;
+            return l;
+        });
+    return Promise.all([thingsTool.loadMeta(), areaLists]);
+};
 $('btnSettings').onclick = async () => {
     if (!area || locked()) return;
-    const meta = await thingsTool.loadMeta();
-    // (a failed answer isn't kept: the next time asks again, and the settings show plain numbers meanwhile)
-    areaLists ??= await api('/api/area-lists')
-        .then(r => (r.ok ? r.json() : null))
-        .catch(() => null);
-    openSettings(area, meta.template, areaLists ?? {}, () => {
+    const [meta, lists] = await settingsData();
+    openSettings(area, meta.template, lists ?? {}, () => {
         saveSoon();
         say('Area settings kept.');
     });
@@ -1129,6 +1138,7 @@ $('menuArea')
         $('btnHeightmap').hidden = !area || area.enclosed();
         $('btnPurge').hidden = !!purgeRefusal(area);
         $('btnTileSwap').hidden = !importName(area);
+        if (area) settingsData();
     });
 $('btnCeiling').onclick = async () => {
     if (!area?.enclosed() || locked()) return;

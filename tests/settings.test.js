@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The Area settings dialog (settings.js): a field that can't be shown leaves the sections after it, and a stored value of the
-// wrong shape doesn't stop OK.
+// The Area settings dialog (settings.js): a field that can't be shown leaves the sections after it, a stored value of the
+// wrong shape doesn't stop OK, and what it asks the engine is asked once.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stub } from './browser.js';
+import { engine, stub } from './browser.js';
 
 stub('scripts.js');
 // (what the dialog uses of <select> and <option>, beyond the fake page's elements)
@@ -24,6 +24,7 @@ document.createElement = tag => {
 };
 const { openSettings } = await import('../js/settings.js');
 const { Area } = await import('../js/area.js');
+const { ThingsTool } = await import('../js/things.js');
 
 const LISTS = {
     music: [{ row: 0, name: 'None' }],
@@ -95,4 +96,27 @@ test('a group stored as a plain value is replaced on OK, not an error', () => {
     ok();
     assert.deepEqual(a.settings.weather, { rain: 0, snow: 0, lightning: 0, wind: 0 });
     assert.deepEqual(a.settings.vars, []);
+});
+
+test('the things meta asked twice while the first answer is coming is asked of the engine once', { timeout: 5000 }, async () => {
+    engine.reset();
+    let answer;
+    engine.routes.set('GET /api/things-meta', () => new Promise(r => (answer = r)));
+    const t = Object.create(ThingsTool.prototype);
+    const both = Promise.all([t.loadMeta(), t.loadMeta()]);
+    await new Promise(r => setTimeout(r, 10));
+    answer([{ kinds: [], template: { pvp: 3 } }]);
+    const [a, b] = await both;
+    assert.equal(a.template.pvp, 3);
+    assert.equal(b, a);
+    assert.deepEqual(
+        engine.log.filter(l => l.includes('things-meta')),
+        ['GET /api/things-meta'],
+    );
+    // (a failed answer is asked again next time)
+    const u = Object.create(ThingsTool.prototype);
+    engine.routes.set('GET /api/things-meta', () => [{ error: 'no' }, 500]);
+    assert.deepEqual(await u.loadMeta(), { kinds: [], template: {} });
+    engine.routes.set('GET /api/things-meta', () => [{ kinds: [], template: { pvp: 1 } }]);
+    assert.equal((await u.loadMeta()).template.pvp, 1);
 });

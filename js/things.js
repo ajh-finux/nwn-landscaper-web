@@ -146,12 +146,18 @@ export class ThingsTool {
 
     async loadMeta() {
         if (this.meta) return this.meta;
-        try {
-            const r = await api('/api/things-meta');
-            if (r.ok) this.meta = await r.json();
-        } catch {
-            /* try again next time */
-        }
+        // (one question at a time: a second caller waits for the answer already coming)
+        this.metaAsk ??= (async () => {
+            try {
+                const r = await api('/api/things-meta');
+                if (r.ok) this.meta = await r.json();
+            } catch {
+                /* try again next time */
+            }
+        })().finally(() => {
+            this.metaAsk = null;
+        });
+        await this.metaAsk;
         return this.meta ?? { kinds: [], template: {} };
     }
 
