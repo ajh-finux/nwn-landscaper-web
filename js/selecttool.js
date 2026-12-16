@@ -120,11 +120,19 @@ export function initSelectTool(ctx) {
             resetDelta();
         }
         if (!a) return { all: [], chosen: [] };
-        const all = selectables(a, ctx.thingsTool.ghosts());
+        // (what Show hides can't be selected, even as a group's member)
+        const all = [],
+            hidden = new Set();
+        for (const s of selectables(a, ctx.thingsTool.ghosts())) {
+            if (hides(s)) hidden.add(s.identity);
+            else all.push(s);
+        }
         const by = new Map(all.map(s => [s.identity, s]));
         for (const id of members) if (!by.has(id)) members.delete(id);
-        return { all, by, chosen: [...members].map(id => by.get(id)) };
+        return { all, by, hidden, chosen: [...members].map(id => by.get(id)) };
     }
+    /** Whether selectable `s` is hidden by Show (Trees, Imported tile objects). */
+    const hides = s => (s.kind === 'object' ? !view.objectVisible(s.record) : ctx.thingsTool.hiddenTree(s.record));
 
     // --- Saved groups (groups.js) ----------------------------------------------------------------------------------------
     /** The identities a hit on `ids` takes: themselves, and every member of a group one of them is in. */
@@ -139,7 +147,10 @@ export function initSelectTool(ctx) {
             ctx.area(),
             list.map(s => s.identity),
         );
-        return p ? `Only part of group ${p.group.name} is selected: click one of its members to take it whole, or ungroup it.` : null;
+        if (!p) return null;
+        if (p.group.members.some(m => state().hidden.has(m)))
+            return `Group ${p.group.name} holds trees Show hides: tick Show > Trees to move it whole.`;
+        return `Only part of group ${p.group.name} is selected: click one of its members to take it whole, or ungroup it.`;
     }
     function makeGroup() {
         const { chosen: list } = state(),

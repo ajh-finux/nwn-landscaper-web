@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // Show > Trees (nwn-landscaper#366): trees and rocks put down on a new area, then Trees unticked. The trees are hidden (rocks and
-// a tree placeable thing as well as scattered trees checked), a click on one in Place picks nothing, Scatter's Shift erase passes
-// them by, the area's data is unchanged, and the choice outlasts a reload. Screenshots with Trees shown and hidden. Run: node
-// tests/browser/show-trees.js [OUT] (README.md here). Exit 1 on a failure.
+// a tree placeable thing as well as scattered trees checked), a saved group with a tree in it selects and moves without it, a
+// click on one in Place picks nothing, Scatter's Shift erase passes them by, the area's data is unchanged, and the choice outlasts
+// a reload. Screenshots with Trees shown and hidden. Run: node tests/browser/show-trees.js [OUT] (README.md here). Exit 1 on a
+// failure.
 
 import { strict as assert } from 'node:assert';
 import { dirname, join, resolve } from 'node:path';
@@ -100,6 +101,51 @@ try {
     });
     await ed.screenshot(join(out, 'show-trees-menu.png'), { clip: menu });
     await L(() => document.getElementById('btnShow').click());
+
+    // Select: a saved group of a tree and a boulder takes only the boulder, by its name or a click, and can't move the tree.
+    await ed.apply({ type: 'group', action: 'create', id: 'g0000000000a1', name: 'Grove', members: ['object:900', 'object:902'] });
+    await ed.tool('select');
+    const selection = () => L(() => window.landscaper.selecting.selection);
+    await L(() => {
+        const l = document.getElementById('selectGroupList');
+        l.value = l.options[1].value;
+        l.dispatchEvent(new Event('change'));
+    });
+    assert.deepEqual(await selection(), ['object:902'], 'the group by its name: the boulder alone');
+    await ed.press('Escape');
+    await ed.frameOn(24, 24, 48, { top: true });
+    await ed.settle(10);
+    await ed.clickGround(values[2].x, values[2].y);
+    assert.deepEqual(await selection(), ['object:902'], 'a click on the boulder: not the hidden tree');
+    await L(() => window.landscaper.selecting.select(['object:900']));
+    assert.deepEqual(await selection(), ['object:902'], 'the hidden tree asked for by its id: its group, without it');
+    await ed.clickGround(values[2].x, values[2].y);
+    const objectsNow = () => L(() => JSON.stringify(window.landscaper.area().objects));
+    const unmoved = await objectsNow();
+    await ed.setInput('#selectDy', 4);
+    await ed.press('Enter');
+    await ed.saved();
+    assert.equal(await objectsNow(), unmoved, 'the group did not move without its tree');
+    assert.match(await L(() => document.getElementById('selectGroupInfo').textContent), /Show > Trees/);
+    await ed.setInput('#selectDy', 0);
+    await ed.press('Delete');
+    await ed.saved();
+    assert.deepEqual(
+        await L(() =>
+            window.landscaper
+                .area()
+                .objects.filter(o => o.id === 900 || o.id === 902)
+                .map(o => o.id),
+        ),
+        [900],
+        'Delete took the boulder, not the hidden tree',
+    );
+    await ed.press('Control+z');
+    await ed.waitFor(() => window.landscaper.area().objects.length === 9, { what: 'undo of the delete' });
+    await ed.press('Escape');
+    // (the group out of the way: the rest compares the area with how it was)
+    await ed.apply({ type: 'group', action: 'ungroup', id: 'g0000000000a1' });
+    await ed.saved();
 
     // Place: a click on a hidden tree picks nothing (it would select it), and Shift+click near one removes none.
     await ed.tool('place');

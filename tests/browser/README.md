@@ -207,7 +207,7 @@ node tests/browser/show-trees.js              # show-trees-*.png in tests/browse
 
 `show-trees.js` puts trees, boulders and a tree placeable on a new area and unticks Show > Trees: the trees are hidden and the
 rest stays, a click in Place picks none of them, Scatter's Shift erase passes them by, the area's data is unchanged, and the
-choice outlasts a reload.
+choice outlasts a reload. A saved group holding a hidden tree selects without it, and won't move without it.
 
 ```sh
 node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
