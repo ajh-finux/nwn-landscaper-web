@@ -28,7 +28,8 @@ const get = (o, path, d = '') => path.split('.').reduce((v, k) => v?.[k], o) ?? 
 const put = (o, path, v) => {
     const ks = path.split('.');
     let t = o;
-    for (const k of ks.slice(0, -1)) t = t[k] ??= {};
+    // (a value where a group should be, such as `weather: 5`, becomes the group)
+    for (const k of ks.slice(0, -1)) t = t[k] = t[k] !== null && typeof t[k] === 'object' ? t[k] : {};
     t[ks.at(-1)] = v;
 };
 
@@ -90,36 +91,44 @@ export function openSettings(area, template, lists, onSave) {
         const label = document.createElement('label');
         const span = document.createElement('span');
         span.textContent = f.l;
-        let input;
-        if (f.list && lists?.[f.list]?.length) {
-            // A choice from the game's own table, by name (the number it stores is the table's row).
-            input = document.createElement('select');
-            const rows = lists[f.list];
-            const now = Number(get(current, f.p, 0));
-            for (const r of rows) input.add(new Option(r.name, r.row));
-            if (!rows.some(r => r.row === now)) input.add(new Option(`Row ${now}`, now));
-            input.value = String(now);
-        } else if (f.t === 'select') {
-            input = document.createElement('select');
-            for (const [v, n] of f.o) input.add(new Option(n, v));
-            input.value = String(get(current, f.p, f.o[0][0]));
-        } else {
-            input = document.createElement('input');
-            input.type = f.t === 'check' ? 'checkbox' : f.t;
-            if (f.max && f.t === 'text') input.maxLength = f.max;
-            if (f.t === 'number') {
-                if (f.min != null) input.min = f.min;
-                if (f.max != null) input.max = f.max;
+        try {
+            let input;
+            if (f.list && lists?.[f.list]?.length) {
+                // A choice from the game's own table, by name (the number it stores is the table's row).
+                input = document.createElement('select');
+                const rows = lists[f.list];
+                const now = Number(get(current, f.p, 0));
+                for (const r of rows) input.add(new Option(r.name, r.row));
+                if (!rows.some(r => r.row === now)) input.add(new Option(`Row ${now}`, now));
+                input.value = String(now);
+            } else if (f.t === 'select') {
+                input = document.createElement('select');
+                for (const [v, n] of f.o) input.add(new Option(n, v));
+                input.value = String(get(current, f.p, f.o[0][0]));
+            } else {
+                input = document.createElement('input');
+                input.type = f.t === 'check' ? 'checkbox' : f.t;
+                if (f.max && f.t === 'text') input.maxLength = f.max;
+                if (f.t === 'number') {
+                    if (f.min != null) input.min = f.min;
+                    if (f.max != null) input.max = f.max;
+                }
+                if (f.t === 'check') input.checked = !!get(current, f.p, false);
+                else input.value = get(current, f.p, f.t === 'number' ? 0 : '');
             }
-            if (f.t === 'check') input.checked = !!get(current, f.p, false);
-            else input.value = get(current, f.p, f.t === 'number' ? 0 : '');
+            if (f.p === 'name' && area.settings?.nameText) input.placeholder = area.settings.nameText;
+            if (f.note) label.title = f.note;
+            label.append(span, input);
+            if (f.p.startsWith('scripts.')) label.appendChild(scriptPicker(input, 'action'));
+            section.appendChild(label);
+            inputs.push([f, input, f.t === 'check' ? input.checked : input.value]);
+        } catch (err) {
+            // One field that can't be shown mustn't take the sections after it with it; OK keeps the area's value.
+            console.error(`Area settings: ${f.p}:`, err);
+            span.textContent = `${f.l}: can't be shown (${err.message})`;
+            label.replaceChildren(span);
+            section.appendChild(label);
         }
-        if (f.p === 'name' && area.settings?.nameText) input.placeholder = area.settings.nameText;
-        if (f.note) label.title = f.note;
-        label.append(span, input);
-        if (f.p.startsWith('scripts.')) label.appendChild(scriptPicker(input, 'action'));
-        section.appendChild(label);
-        inputs.push([f, input, f.t === 'check' ? input.checked : input.value]);
     }
     // Local variables.
     const vh = document.createElement('h4');
@@ -127,7 +136,7 @@ export function openSettings(area, template, lists, onSave) {
     const vbox = document.createElement('div');
     vbox.className = 'varbox';
     body.append(vh, vbox);
-    const vars = structuredClone(current.vars ?? []);
+    const vars = structuredClone(Array.isArray(current.vars) ? current.vars : []);
     let varsChanged = false;
     const drawVars = () => {
         vbox.textContent = '';
