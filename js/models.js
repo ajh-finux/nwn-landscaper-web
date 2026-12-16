@@ -151,6 +151,7 @@ export class ModelLibrary {
     setList(list) {
         this.list = list;
         this.index = [];
+        this.trees = null;
         const seen = new Set();
         for (const p of list) {
             // A row whose model is nowhere can't be drawn or baked (an engine before sources said none: all are there).
@@ -207,6 +208,16 @@ export class ModelLibrary {
         const out = [];
         for (let j = 0; j < Math.max(0, ...share); j++) for (const p of picks) if (j < p.length) out.push(p[j]);
         return out;
+    }
+
+    /** Whether `model` is a tree, as the Place tool's tree chip finds them; by the model's own name when the list lacks it. */
+    isTree(model) {
+        if (!model) return false;
+        if (!this.trees) {
+            this.trees = new Map();
+            for (const e of this.index) this.trees.set(e.p.model, isKind(e.kind, WHOLE.tree));
+        }
+        return this.trees.get(model) ?? isKind(kindWords({ model }), WHOLE.tree);
     }
 
     /** The name a placeable of `model` shows in the panels (its model's when none has one, or the list isn't loaded). */

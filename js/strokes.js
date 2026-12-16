@@ -382,7 +382,12 @@ export function initStrokes(c) {
                 a = ctx.area();
             stroke = s;
             const begin = flats => {
-                if (stroke === s && ctx.area() === a) s.live = editLive(a, scatterCommand(e.shiftKey, flats, s.radius));
+                if (stroke !== s || ctx.area() !== a) return;
+                const cmd = scatterCommand(e.shiftKey, flats, s.radius);
+                // (Shift's erase passes by the objects Show hides)
+                const keep = e.shiftKey ? a.objects.filter(o => o.id != null && !ctx.view.objectVisible(o)).map(o => o.id) : [];
+                if (keep.length) cmd.keep = keep;
+                s.live = editLive(a, cmd);
             };
             if (e.shiftKey) begin([]);
             else

@@ -3109,9 +3109,18 @@ export class View {
         this.updateObjectShadows();
     }
 
-    /** Whether object `o` shows (Show > Imported tile objects). */
+    /** Whether object `o` shows (Show > Imported tile objects, Trees). */
     objectVisible(o) {
+        if (this.showTrees === false && this.models?.isTree(o?.model)) return false;
         return this.showLegacyTiles !== false || !o?.model?.startsWith('@import:');
+    }
+
+    /** Shows or hides the trees among the placed objects (Show > Trees), in the view only: hidden, they can't be picked. */
+    setShowTrees(on) {
+        this.showTrees = on;
+        for (const c of this.objectGroup?.children ?? []) c.visible = this.objectVisible(c.userData.object);
+        if (this.selectionBox && this.selected && !this.objectVisible(this.selected)) this.selectionBox.visible = false;
+        this.updateObjectShadows();
     }
 
     /** Shows or hides the placed objects (Place and Scatter) with their ground patches and shadows: in the view only. */

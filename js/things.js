@@ -231,6 +231,12 @@ export class ThingsTool {
             });
     }
 
+    /** Whether placeable `t` is a tree the Show menu's Trees hides. */
+    hiddenTree(t) {
+        const view = this.ctx.view;
+        return view.showTrees === false && t.kind === 'placeable' && !!view.models?.isTree(this.modelOf(t));
+    }
+
     /** The model thing `t` (a door or placeable) is drawn as: an original's own (the engine reads it from the area's file), else
      *  its blueprint's, asked for once a blueprint. Undefined while it is asked for (the view draws it once it is in), null when
      *  it has none (its marker is drawn). */
@@ -246,7 +252,9 @@ export class ThingsTool {
                 // (the engine not there: asked again on the next redraw)
                 if (m === undefined) this.modelNames.delete(key);
                 else this.modelNames.set(key, m);
-                if (m) this.ctx.view.redrawThings?.();
+                // (a tree is known only now: Show's Trees may hide it)
+                if (m && !this.active && this.ctx.view.showTrees === false) this.refresh();
+                else if (m) this.ctx.view.redrawThings?.();
             });
         }
         return this.modelNames.get(key);
@@ -905,14 +913,8 @@ export class ThingsTool {
         // Out of the Things tool, the kinds ticked in the Show menu: the editor's own and the original's, as plain markers (doors
         // and placeables as their models), with nothing to grab, no selection, no panel.
         if (!this.active) {
-            this.ctx.view.setThings(
-                a.things.filter(t => this.shown.has(t.kind)),
-                null,
-                null,
-                this.ghosts().filter(g => this.shown.has(g.kind)),
-                null,
-                true,
-            );
+            const shows = t => this.shown.has(t.kind) && !this.hiddenTree(t);
+            this.ctx.view.setThings(a.things.filter(shows), null, null, this.ghosts().filter(shows), null, true);
             this.syncHandle();
             return;
         }
