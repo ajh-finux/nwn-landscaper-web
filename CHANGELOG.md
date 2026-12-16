@@ -5,6 +5,11 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.2
+
+- **No change to the editor.** Released with the engine's 0.20.2: a bridge that ramps down to a bank lower than the ground
+  under it can be walked across.
+
 ## 0.20.1
 
 - **No change to the editor.** Released with the engine's 0.20.1: a narrow bridge over a deep drop can be walked across,
