@@ -11,12 +11,11 @@ import * as THREE from 'three';
 /** The layer an object's own meshes are on: picked (the view's raycaster sees it), never drawn. */
 export const PROXY_LAYER = 1;
 
-// Copies are batched by cells this many metres across, so a close view still skips the batches out of sight.
-const CELL = 128;
-
-/** What decides object `root`'s batches besides its models: whether it shows, casts a shadow, and its cell. */
+/** What decides object `root`'s batches besides its models: whether it shows and casts a shadow. One batch a model mesh over
+ *  the whole area: batching by 128 m cells, so a close view skipped the far ones, gave 3 times the draws for a tenth fewer
+ *  triangles. */
 export function batchKey(root, casts) {
-    return `${root.visible}:${casts}:${Math.floor(root.position.x / CELL)},${Math.floor(root.position.z / CELL)}`;
+    return `${root.visible}:${casts}`;
 }
 
 /** Whether `node` and its parents up to `root` are all shown. */
