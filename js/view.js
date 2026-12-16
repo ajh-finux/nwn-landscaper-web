@@ -32,6 +32,7 @@ import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
 import { markerOf, onTheMap } from './markers.js';
+import { ObjectBatches, PROXY_LAYER } from './objectbatch.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -70,6 +71,9 @@ const WORK_FOG = new THREE.Color(0x3a4048);
 const BLOCKED_TINT = new THREE.Color(1.0, 0.42, 0.36);
 /** How much an open piece's neighbours' ground is dimmed (Open piece): seen, and told apart from the piece. */
 const DIMMED = 0.4;
+// After input the view draws every frame for this long (ms); idle, once in this long.
+const BUSY_MS = 1000;
+const IDLE_MS = 200;
 // Splat shading, as landscaper bakes it into the NWN tiles: each sample has
 // a texture (an index into the area palette, stored in uMat). Walkable
 // ground draws the paint smoothed (softpaint.js, uSoft), its edges crisp,
@@ -409,6 +413,9 @@ export class View {
         };
         this.uniforms.uTex.value.needsUpdate = true;
         this.raycaster = new THREE.Raycaster();
+        // (the objects' own meshes are picked, their batches drawn)
+        this.raycaster.layers.enable(PROXY_LAYER);
+        this.objectBatches = new ObjectBatches(this.scene);
         this.dirty = null;
         // Counts the ground's changes and redraws, so a kept pick (lastPick) or outline (setThings) knows the ground moved.
         this.groundVersion = 0;
@@ -422,22 +429,67 @@ export class View {
         // The underlay's pictures by id (setPictures).
         this.pictures = new Map();
         new ResizeObserver(() => this.resize()).observe(container);
+        // Drawn only when something may have changed: the camera moved, the page had input in the last second, something
+        // animates, the view was told (invalidate), and otherwise a few times a second for what nothing reported (a model
+        // arriving, a live edit). A heavy area drawn every frame kept the page too busy to answer.
+        const seenCamera = new THREE.Matrix4(),
+            seenProjection = new THREE.Matrix4();
+        this.drawnAt = 0;
+        this.busyUntil = 0;
+        const busy = () => {
+            this.busyUntil = performance.now() + BUSY_MS;
+        };
+        for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup'])
+            window.addEventListener(type, busy, { capture: true, passive: true });
         const loop = () => {
             requestAnimationFrame(loop);
             this.onFrame?.();
-            if (this.dirty) this.flush();
-            else this.followWindow();
+            if (this.dirty) {
+                this.flush();
+                this.redraw = true;
+            } else this.followWindow();
             if (this.bandDirty) this.updateBand();
             this.controls.update();
             this.updateFog();
+            if (this.objectBatches.update(this.objectGroup)) this.redraw = true;
+            const now = performance.now();
             const px = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
-            this.ambience.frame(performance.now() / 1000, px);
+            this.ambience.frame(now / 1000, px);
             // (the falls' streaks run down as the game's do)
-            if (this.falls) this.falls.material.map.offset.y = ((performance.now() / 1000) * FLOW_SPEED) % 1;
+            if (this.falls) this.falls.material.map.offset.y = ((now / 1000) * FLOW_SPEED) % 1;
             // (nothing to draw while Pieces mode covers the view)
-            if (!this.covered) this.renderer.render(this.scene, this.camera);
+            if (this.covered) return;
+            this.camera.updateMatrixWorld();
+            const moved = !seenCamera.equals(this.camera.matrixWorld) || !seenProjection.equals(this.camera.projectionMatrix);
+            const due =
+                this.redraw ||
+                moved ||
+                this.renderer.shadowMap.needsUpdate ||
+                now < this.busyUntil ||
+                now - this.drawnAt >= IDLE_MS ||
+                this.animating();
+            if (!due) return;
+            seenCamera.copy(this.camera.matrixWorld);
+            seenProjection.copy(this.camera.projectionMatrix);
+            this.redraw = false;
+            this.drawnAt = now;
+            this.renderer.render(this.scene, this.camera);
         };
         requestAnimationFrame(loop);
+    }
+
+    /** Draws the view again on the next frame (something changed that the camera and input don't show). */
+    invalidate() {
+        this.redraw = true;
+    }
+
+    /** Whether anything shown moves by itself (the falls, the ambience's motes), so the view draws every frame. */
+    animating() {
+        const shows = o => {
+            for (let n = o; n; n = n.parent) if (!n.visible) return false;
+            return true;
+        };
+        return (!!this.falls && shows(this.falls)) || this.ambience.moving(shows);
     }
 
     /**
@@ -544,6 +596,7 @@ export class View {
             h = this.container.clientHeight;
         if (!w || !h) return;
         this.renderer.setSize(w, h);
+        this.redraw = true;
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
     }
@@ -821,10 +874,16 @@ export class View {
         inst.position.set(o.x, o.z, this.area.sizeY - o.y);
         inst.rotation.y = o.bearing;
         inst.scale.setScalar(o.scale);
-        const casts = o.baked !== false;
+        const casts = o.baked !== false,
+            batched = !inst.userData.standIn;
         inst.traverse(m => {
-            if (m.isMesh) m.castShadow = casts;
+            if (!m.isMesh) return;
+            m.castShadow = casts;
+            if (batched) m.layers.set(PROXY_LAYER);
         });
+        if (!batched) return;
+        inst.userData.batchKey = `${inst.visible}:${casts}`;
+        this.objectBatches.placed(inst, inst.userData.batchKey);
     }
 
     /** Uses the texture library to show painted textures. */
@@ -1559,6 +1618,7 @@ export class View {
     /** Placed objects, from the model library (set by the app). The models' geometry and materials are the library's,
      *  shared by every copy and kept; what this group made itself (the ground patches) is freed with it. */
     async updateObjects() {
+        this.objectBatches.rebuild();
         if (this.objectGroup) {
             this.scene.remove(this.objectGroup);
             for (const c of this.objectGroup.children) if (c.userData.decal) disposeDecal(c);
@@ -1769,6 +1829,7 @@ export class View {
 
     /** Takes objects (a Set) out of the view. */
     removeObjects(gone) {
+        this.objectBatches.rebuild();
         if (!this.objectGroup) return;
         for (const c of [...this.objectGroup.children])
             if (gone.has(c.userData.object)) {
@@ -3132,6 +3193,7 @@ export class View {
 
     /** Shows or hides the objects cut from an imported area's tiles, with their ground patches, in the view only. */
     setLegacyTiles(on) {
+        this.objectBatches.rebuild();
         this.showLegacyTiles = on;
         for (const c of this.objectGroup?.children ?? []) c.visible = this.objectVisible(c.userData.object);
         if (this.selectionBox && this.selected && !this.objectVisible(this.selected)) this.selectionBox.visible = false;
@@ -3146,6 +3208,7 @@ export class View {
 
     /** Shows or hides the trees among the placed objects (Show > Trees), in the view only: hidden, they can't be picked. */
     setShowTrees(on) {
+        this.objectBatches.rebuild();
         this.showTrees = on;
         for (const c of this.objectGroup?.children ?? []) c.visible = this.objectVisible(c.userData.object);
         if (this.selectionBox && this.selected && !this.objectVisible(this.selected)) this.selectionBox.visible = false;

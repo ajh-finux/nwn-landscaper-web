@@ -539,6 +539,8 @@ export class Editor {
         await this.eval(
             n =>
                 new Promise(ok => {
+                    // (the view draws only on a change it sees: these frames are drawn whatever the script changed)
+                    window.landscaper?.view?.invalidate?.();
                     const step = k => (k ? requestAnimationFrame(() => step(k - 1)) : ok());
                     step(n);
                 }),
