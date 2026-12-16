@@ -18,6 +18,12 @@ test("every kind of the path check's warnings has a marker at its place, and one
     assert.deepEqual(markerOf(bridge), { at: [75, 60], label: 'Bridge not crossed', color: 0xff9a1f });
     assert.equal(label({ kind: 'ambience_skipped', at: [5, 5], count: 3 }), 'Ambience left out');
     assert.equal(label({ kind: 'some_new_check', at: [1, 2] }), 'some new check');
+    assert.deepEqual(markerOf({ kind: 'unwalked_surface', surface: 17, at: [86, 46] }), {
+        at: [86, 46],
+        label: 'Water not walked in the game',
+        color: 0xe0402a,
+    });
+    assert.equal(label({ kind: 'unwalked_surface', surface: 15, at: [1, 1] }), 'Not walked in the game');
     assert.equal(markerOf({ kind: 'expensive_crossing' }), null);
     assert.equal(markerOf({ kind: 'bridge_not_crossed', from: [1, 2] }), null);
 });

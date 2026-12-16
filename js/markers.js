@@ -30,6 +30,8 @@ export function markerOf(w) {
             return { at, label: Array.isArray(w.tile) ? `Tile ${w.tile[0]},${w.tile[1]}: too winding` : 'Too winding', color: ORANGE };
         case 'bridge_not_crossed':
             return { at, label: 'Bridge not crossed', color: ORANGE };
+        case 'unwalked_surface':
+            return { at, label: w.surface === 17 ? 'Water not walked in the game' : 'Not walked in the game', color: RED };
         case 'ambience_skipped':
             return { at, label: 'Ambience left out', color: ORANGE };
         default:

@@ -285,3 +285,13 @@ test('deep water is closed unless the area chose walkable, and the note says wha
     assert.equal(closed.deep_water, 'Creatures stay out of water deeper than they wade.');
     assert.equal(closed.deep_water_module, null, 'closed: nothing for the module to do');
 });
+
+test("deep water walked on a row the game doesn't walk is the depth Walkability shows red; else none", () => {
+    const walked = new Set([1, 3, 6, 24]);
+    const s = v => ({ ...S.DEFAULTS, ...v });
+    assert.equal(S.unwalkedDepth(s({ deep_water: 'swim', deep_water_surface: 17 }), walked), 0.9 - 0.1, 'swum: from swim depth');
+    assert.equal(S.unwalkedDepth(s({ deep_water: 'walkable', deep_water_surface: 17 }), walked), 0.5, 'walked: past wading');
+    assert.equal(S.unwalkedDepth(s({ deep_water: 'swim', deep_water_surface: 24 }), walked), null, 'a row the game walks');
+    assert.equal(S.unwalkedDepth(s({ deep_water: 'blocked' }), walked), null, 'closed: kept out on purpose');
+    assert.equal(S.unwalkedDepth(s({ deep_water: 'swim', deep_water_surface: 17 }), null), null, 'the rows not known');
+});

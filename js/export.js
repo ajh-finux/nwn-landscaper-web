@@ -304,6 +304,8 @@ export function initExport(c) {
             ctx.saveSoon?.();
             // (the view shows relief on mixed tiles as the export's ground where textures meet gives it)
             ctx.view?.updateReliefTiles?.();
+            // (and deep water the game won't walk on the row chosen, red)
+            ctx.view?.markDirty?.(ctx.view.everything(), false);
         }
         if (a.canvas) return exportCanvas(a);
         const btn = $('btnExport');

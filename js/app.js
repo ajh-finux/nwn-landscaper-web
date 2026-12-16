@@ -950,6 +950,7 @@ async function loadMe() {
     reportContext.reports = !!me.reports;
     reportContext.project = me.project || null;
     setProjectSurface(me.deep_water_surface);
+    if (engine.up && me.game !== false) view.loadWalkedRows();
     if (reportContext.reports)
         $('helpReport').title = 'Tell the team what went wrong: a report box opens with a draft, which you check before it is sent';
     reportContext.names = [me.user, me.name];
