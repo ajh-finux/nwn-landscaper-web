@@ -272,7 +272,7 @@ ThingsTool.prototype.bpCreateForm = function (box, from) {
         if (!typed) resref.value = slug(name.value);
     };
     const note = Object.assign(document.createElement('p'), { className: 'note' });
-    note.textContent = `A copy of ${from.name}. The resref is its file name in the module; it can't be changed later and can't be one that exists.`;
+    note.textContent = `A copy of ${from.source === 'look' ? `a stock ${from.resref} wearing ${from.name}` : from.name}. The resref is its file name in the module; it can't be changed later and can't be one that exists.`;
     const go = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Make it' });
     const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancel' });
     cancel.onclick = () => this.bpFinder();
@@ -284,6 +284,18 @@ ThingsTool.prototype.bpCreateForm = function (box, from) {
             note.textContent = r.error || res.statusText;
             note.classList.add('err');
             return;
+        }
+        // A creature look's own copy wears the look, not its stock base's.
+        if (from.thing?.fields) {
+            const e = await api(`/api/new-blueprint-edit?ext=${ext}&resref=${encodeURIComponent(r.resref)}`, {
+                method: 'POST',
+                body: JSON.stringify(from.thing.fields),
+            });
+            if (!e.ok) {
+                note.textContent = (await json(e)).error || e.statusText;
+                note.classList.add('err');
+                return;
+            }
         }
         this.blueprint = { resref: r.resref, name: r.name, source: 'mine' };
         this.ctx.$('thingSearch').value = r.resref;
