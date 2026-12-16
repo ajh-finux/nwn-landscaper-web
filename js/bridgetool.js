@@ -58,8 +58,11 @@ const deckField = () => ($('drawBridgeDeck').value === '' ? null : +$('drawBridg
 const style = () => (bridgeStyle($('drawBridgeStyle').value) ? $('drawBridgeStyle').value : 'planks');
 /** The panel's arches, a stone bridge's: a whole number, 1 to BRIDGE_ARCHES_MAX. */
 const arches = () => Math.min(BRIDGE_ARCHES_MAX, Math.max(1, Math.round(Number($('drawBridgeArches')?.value) || 1)));
-/** The server's bridge kits (`GET /api/bridge-kits`): `{ id: 'kit:<id>', name, width }`. */
+/** The server's bridge kits (`GET /api/bridge-kits`): `{ id: 'kit:<id>', name, width, surface }`. */
 let kits = [];
+/** The deck surfaces it offers (`surfaces` there): each style's (`styles`: planks, arch, rope) and the game's walkable
+ *  surfacemat.2da rows (`rows`: `{ row, label }`). */
+let surfaces = { styles: {}, rows: [] };
 /** The kit of style `s`, if it is one this server has. */
 const kitOf = s => kits.find(k => k.id === s);
 
@@ -87,6 +90,8 @@ function made(a) {
         rails: $('drawBridgeRails').checked,
         arches: arches(),
         ...(Object.keys(textures).length && { textures }),
+        ...($('drawBridgeTurn')?.value === 'true' && !isKit(style()) && { turn: true }),
+        ...($('drawBridgeSurface')?.value && { surface: Number($('drawBridgeSurface').value) }),
     };
 }
 
@@ -203,6 +208,13 @@ function openPicker(row, input, [part, label, own, words]) {
     fill();
 }
 
+/** Turns the deck's Turn button `button` on or off (its value, which `made` reads, and how it shows). */
+function setTurn(button, on) {
+    if (!button) return;
+    button.value = String(on);
+    button.setAttribute?.('aria-pressed', String(on));
+}
+
 /** A row for each part of the style that takes a texture (bridges.js TEXTURE_PARTS): its swatch and name, a click on it opening
  *  a picker of the game's and haks' textures as thumbnails, and × back to the style's own. Each part's choice is kept in a hidden
  *  input (`drawBridgeTex-<part>`, empty for the style's own), which `made` reads. */
@@ -240,7 +252,28 @@ function textureFields() {
             textContent: '×',
             title: `Back to the style's own (${own})`,
         });
-        const row = el('div', { className: 'bridge-texture' }, el('span', { textContent: label }), pick, reset, input);
+        // (the deck's: laid the other way, for a texture whose boards the engine reads wrong or a deck wanted with them along it)
+        const turn =
+            part === 'deck'
+                ? el('button', {
+                      type: 'button',
+                      id: 'drawBridgeTurn',
+                      className: 'small bridge-texture-turn',
+                      textContent: '⟳',
+                      title: `Lay the ${label.toLowerCase()}'s texture the other way round: its boards along the bridge instead of across it`,
+                  })
+                : el('span');
+        if (part === 'deck') {
+            // (kept through a change of style)
+            const was = open?.id != null && ctx.area()?.bridges.find(x => x.id === open.id)?.turn === true;
+            setTurn(turn, was);
+            turn.onclick = () => {
+                setTurn(turn, turn.value !== 'true');
+                if (open?.id != null) applyBridge();
+                ctx.refresh();
+            };
+        }
+        const row = el('div', { className: 'bridge-texture' }, el('span', { textContent: label }), pick, reset, turn, input);
         const show = () => {
             const v = input.value;
             img.src = swatch(v || own, 64);
@@ -387,6 +420,7 @@ export function initBridgeTool(c) {
     };
     for (const id of ['drawBridgeWidth', 'drawBridgeDeck', 'drawBridgeArches']) $(id).onchange = changed;
     $('drawBridgeRails').onchange = changed;
+    if ($('drawBridgeSurface')) $('drawBridgeSurface').onchange = changed;
     $('drawBridgeStyle').onchange = () => {
         kitWidth();
         changed();
@@ -400,10 +434,16 @@ export async function loadBridgeKits() {
     try {
         const r = await api('/api/bridge-kits');
         if (!r.ok) return;
-        kits = ((await r.json()).kits ?? []).filter(k => bridgeStyle(k.id) && Number.isFinite(k.width));
+        const j = await r.json();
+        kits = (j.kits ?? []).filter(k => bridgeStyle(k.id) && Number.isFinite(k.width));
+        surfaces = {
+            styles: j.surfaces?.styles ?? {},
+            rows: (j.surfaces?.rows ?? []).filter(s => Number.isInteger(s.row) && typeof s.label === 'string'),
+        };
     } catch {
         return;
     }
+    surfaceField();
     const select = $('drawBridgeStyle');
     for (const k of kits) {
         if ([...select.options].some(o => o.value === k.id)) continue;
@@ -414,6 +454,34 @@ export async function loadBridgeKits() {
     }
 }
 
+/** surfacemat.2da row `row`'s label, as the server gives it, else its number. */
+const surfaceLabel = row => surfaces.rows.find(s => s.row === row)?.label ?? `row ${row}`;
+
+/** Footsteps: the style's surface first (empty: none of its own in the record), then each of the game's walkable surfaces, and
+ *  `keep` (an open bridge's) when the server didn't list it. */
+function surfaceField(keep) {
+    const select = $('drawBridgeSurface');
+    if (!select) return;
+    const v = keep !== undefined ? (keep == null ? '' : String(keep)) : select.value;
+    const s = $('drawBridgeStyle').value;
+    const own = kitOf(s)?.surface ?? surfaces.styles[isKit(s) ? 'planks' : s];
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = Number.isInteger(own) ? `Style's (${surfaceLabel(own)})` : "Style's";
+    const rows = surfaces.rows.map(x => x.row);
+    if (v !== '' && !rows.includes(Number(v))) rows.push(Number(v));
+    select.replaceChildren(
+        first,
+        ...rows.map(r => {
+            const o = document.createElement('option');
+            o.value = String(r);
+            o.textContent = surfaceLabel(r);
+            return o;
+        }),
+    );
+    select.value = v;
+}
+
 /** The deck field's hint, as index.html has it. */
 let deckTitle = null;
 
@@ -421,6 +489,7 @@ let deckTitle = null;
  *  bridge hangs from its banks (Deck greyed out, saying so). */
 function kitWidth() {
     textureFields();
+    surfaceField();
     const kit = kitOf($('drawBridgeStyle').value),
         rope = hangs($('drawBridgeStyle').value),
         deck = $('drawBridgeDeck');
@@ -532,6 +601,8 @@ function showFields(b) {
         // (its swatch shows it)
         input.dispatchEvent?.(new Event('input'));
     }
+    setTurn($('drawBridgeTurn'), b.turn === true);
+    surfaceField(b.surface ?? null);
 }
 
 /** Opens bridge `id` as a click on it does. False when the area has none. */

@@ -333,3 +333,34 @@ test('a bridge bends through its points: kept, saved, sent, walked round its cur
     assert.throws(() => checkBridge({ ...plank, via: Array(17).fill([15, 20]) }), /up to 16 points/);
     assert.throws(() => checkBridge({ ...plank, via: [[15]] }), /up to 16 points/);
 });
+
+test("a bridge's turned deck and footsteps are kept and saved; only the turn changes its model", () => {
+    const a = gully();
+    applyCommand(a, { type: 'bridge', bridge: { ...plank, turn: true, surface: 4 } });
+    assert.equal(a.bridges[0].turn, true);
+    assert.equal(a.bridges[0].surface, 4);
+    const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
+    assert.equal(back.bridges[0].turn, true);
+    assert.equal(back.bridges[0].surface, 4);
+    const sent = JSON.parse(decodeURIComponent(bridgeQuery(a, a.bridges[0]).split('b=')[1]));
+    assert.equal(sent.turn, true);
+    assert.equal('surface' in sent, false, "its footsteps don't change its model");
+    // Neither: no fields at all, as before.
+    applyCommand(a, { type: 'bridge', bridge: { ...plank, id: 1, turn: false } });
+    assert.equal('turn' in a.bridges[0], false);
+    assert.equal('surface' in a.bridges[0], false);
+    a.undo();
+    assert.equal(a.bridges[0].surface, 4, 'undone, its footsteps back');
+    // A kit's pieces keep their own textures: no turn; its footsteps are its own to choose.
+    applyCommand(a, { type: 'bridge', bridge: { ...plank, id: 1, deck: null, style: 'kit:oak', turn: true, surface: 9 } });
+    assert.equal('turn' in a.bridges[0], false);
+    assert.equal(a.bridges[0].surface, 9);
+    for (const [b, why] of [
+        [{ turn: 'yes' }, /turned or not/],
+        [{ surface: -1 }, /surfacemat/],
+        [{ surface: 256 }, /surfacemat/],
+        [{ surface: 2.5 }, /surfacemat/],
+        [{ surface: '4' }, /surfacemat/],
+    ])
+        assert.throws(() => checkBridge({ ...plank, ...b }), why);
+});

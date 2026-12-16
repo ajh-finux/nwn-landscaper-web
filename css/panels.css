@@ -743,7 +743,7 @@ input[type="color"] {
 }
 .bridge-texture {
     display: grid;
-    grid-template-columns: 4.2em 1fr auto;
+    grid-template-columns: 4.2em 1fr auto auto;
     align-items: center;
     gap: 6px;
     margin: 3px 0;
@@ -780,6 +780,11 @@ input[type="color"] {
 }
 .bridge-swatch.missing {
     visibility: hidden;
+}
+/* The deck's Turn: lit while its texture is laid the other way. */
+.bridge-texture-turn[aria-pressed="true"] {
+    outline: 1px solid var(--accent, #6cf);
+    color: var(--accent, #6cf);
 }
 .bridge-texture-reset[hidden] {
     visibility: hidden;

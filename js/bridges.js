@@ -57,6 +57,8 @@ export const textureParts = style => TEXTURE_PARTS[style] ?? [];
 /** A texture's name as the game's are: up to 16 letters, digits and _, lower case. */
 export const TEXTURE_NAME = /^[a-z0-9_]{1,16}$/;
 const PARTS = ['deck', 'wood', 'stone', 'rope'];
+/** The highest surfacemat.2da row a bridge's footsteps can be (heightmap.rs MAX_SURFACE). */
+export const SURFACE_MAX = 255;
 
 /** What the engine's ramps rise a metre (heightmap.rs BRIDGE_RAMP). */
 export const BRIDGE_RAMP = 0.35;
@@ -94,6 +96,9 @@ export function checkBridge(b) {
     if (typeof b.rails !== 'boolean') throw new Error('a bridge has rails or not');
     if (b.arches !== undefined && !(Number.isInteger(b.arches) && b.arches >= 1 && b.arches <= BRIDGE_ARCHES_MAX))
         throw new Error(`a stone bridge has 1 to ${BRIDGE_ARCHES_MAX} arches`);
+    if (b.turn !== undefined && typeof b.turn !== 'boolean') throw new Error("a bridge's deck is turned or not");
+    if (b.surface !== undefined && b.surface !== null && !(Number.isInteger(b.surface) && b.surface >= 0 && b.surface <= SURFACE_MAX))
+        throw new Error(`a bridge's footsteps are a surfacemat.2da row, 0 to ${SURFACE_MAX}`);
     if (b.textures !== undefined) {
         if (!b.textures || typeof b.textures !== 'object' || Array.isArray(b.textures))
             throw new Error("a bridge's textures are { deck, wood, stone, rope }");
@@ -124,6 +129,9 @@ export function bridgeRecord(b) {
         ...(PARTS.some(p => b.textures?.[p]) && {
             textures: Object.fromEntries(PARTS.filter(p => b.textures[p]).map(p => [p, b.textures[p]])),
         }),
+        // (each only when set: a record without them lays its deck as the engine reads its texture, with its style's footsteps)
+        ...(b.turn === true && !isKit(b.style) && { turn: true }),
+        ...(Number.isInteger(b.surface) && { surface: b.surface }),
     };
 }
 
@@ -166,7 +174,8 @@ export function groundProfile(area, b) {
 /** The engine's request for bridge `b`'s model over `area`'s ground as it is now (`GET /api/bridge`). A kit's pieces stand on
  *  nothing but its banks, so it is sent the ends alone: ground edited under its middle doesn't ask for the model again. */
 export function bridgeQuery(area, b) {
-    const { id: _, ...fields } = bridgeRecord(b);
+    // (its footsteps don't change its model)
+    const { id: _, surface: __, ...fields } = bridgeRecord(b);
     const all = groundProfile(area, b),
         ground = isKit(b.style) ? [all[0], all.at(-1)] : all;
     return `/api/bridge?b=${encodeURIComponent(JSON.stringify({ ...fields, ground }))}`;
