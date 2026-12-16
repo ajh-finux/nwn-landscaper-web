@@ -690,6 +690,114 @@ input[type="color"] {
     z-index: 1;
 }
 
+/* The Select tool's list of what is in the area (thinglist.js): its rows absolutely placed in a sizer as tall as all of them,
+   only those in sight made. */
+.thing-list-panel:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    width: 320px;
+    overflow: hidden;
+}
+.thing-list-panel .note {
+    flex: none;
+}
+.thing-list {
+    position: relative;
+    flex: 1;
+    min-height: 120px;
+    overflow-y: auto;
+    border-top: 1px solid #000;
+}
+.thing-list-sizer {
+    position: relative;
+}
+.thing-list-head,
+.thing-list-row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px;
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.thing-list-head {
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--panel);
+}
+.thing-list-head:hover,
+.thing-list-row:hover {
+    background: var(--panel-2);
+    color: var(--text);
+}
+.thing-list-head .chevron::before {
+    content: "▾";
+    display: inline-block;
+    width: 10px;
+}
+.thing-list-head[aria-expanded="false"] .chevron::before {
+    content: "▸";
+}
+.thing-list-head .n {
+    margin-left: auto;
+    font-weight: 400;
+}
+.thing-list-head .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: none;
+}
+.thing-list-row {
+    padding-left: 30px;
+}
+.thing-list-row .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 0 1 auto;
+}
+.thing-list-row .more {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+.thing-list-row.selected {
+    background: #4a4330;
+    color: #fff;
+    box-shadow: inset 3px 0 #ffe17c;
+}
+.thing-list-row .del {
+    flex: none;
+    padding: 0 6px;
+    font-size: 15px;
+    line-height: 20px;
+    color: var(--muted);
+    background: none;
+    border: none;
+    visibility: hidden;
+}
+.thing-list-row:hover .del,
+.thing-list-row.selected .del {
+    visibility: visible;
+}
+.thing-list-row .del:hover {
+    color: var(--bad);
+}
+.select-list-reopen {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    z-index: 1;
+}
+
 /* Draw's layers: two lines each, its show and lock ticks, name and count over its buttons. */
 .layer-list {
     display: flex;

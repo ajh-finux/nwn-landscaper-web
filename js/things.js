@@ -208,6 +208,8 @@ export class ThingsTool {
         if (this.area() !== a) return; // another area was opened meanwhile
         this.originals = list;
         this.refresh();
+        // (the Select tool's list, open meanwhile, takes them in at once)
+        this.ctx.originalsLoaded?.();
     }
 
     /** The originals still in the area, where the editor now has them. */

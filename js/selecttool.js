@@ -31,7 +31,8 @@ import {
     selectables,
     unchanged,
 } from './selection.js';
-import { projectedOutlines, drawnIdentities, focusSelection } from './selectview.js';
+import { projectedOutlines, drawnIdentities, focusSelection, focusAt } from './selectview.js';
+import { initThingList } from './thinglist.js';
 import { GROUP_NAME_MAX, groupName, groupOf, groupPivot, newGroupId, nextGroupName, partGroups, wholeGroup, withGroups } from './groups.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -59,6 +60,7 @@ export function initSelectTool(ctx) {
         pending = false,
         chosen = null, // Lines: { kind: 'curve' | 'water', id }
         dismissed = false,
+        listDismissed = false,
         svg = null,
         rmb = null;
     const shapeButtons = [...$('selectShape').children];
@@ -90,6 +92,7 @@ export function initSelectTool(ctx) {
         for (const k of ['operation', 'match', 'axis']) if (p && [...fields[k].options].some(o => o.value === p[k])) fields[k].value = p[k];
         if (p?.snap !== undefined) fields.snap.checked = !!p.snap;
         for (const k of ['grid', 'nudge']) if (Number.isFinite(p?.[k])) fields[k].value = p[k];
+        listDismissed = p?.list === false;
     }
     function remember() {
         ctx.store.set(
@@ -102,6 +105,7 @@ export function initSelectTool(ctx) {
                 snap: fields.snap.checked,
                 grid: +fields.grid.value,
                 nudge: +fields.nudge.value,
+                list: !listDismissed,
             }),
         );
     }
@@ -427,6 +431,71 @@ export function initSelectTool(ctx) {
         refresh();
     }
 
+    // --- The list of what is in the area (thinglist.js) ----------------------------------------------------------------
+    const list = initThingList({
+        box: $('selectList'),
+        search: $('selectListSearch'),
+        count: $('selectListCount'),
+        readOnly: () => !editable(),
+        shown: kind => ctx.thingsTool.shown.has(kind),
+        // (through the Show menu's own tick, so the menu and its button say the same)
+        setShown(kind, on) {
+            const box = document.querySelector(`#menuShow input[data-kind="${kind}"]`);
+            if (!box || box.checked === on) return;
+            box.checked = on;
+            box.dispatchEvent(new Event('change'));
+        },
+        choose(ids, at) {
+            if (pending || gesture) return;
+            if (lines()) shape = 'box';
+            members = new Set(expand(ids));
+            resetDelta();
+            listed.selection = members;
+            refresh();
+            look(at);
+        },
+        remove(identity) {
+            const { by } = state();
+            const s = by?.get(identity);
+            if (pending || gesture || !s || !editable()) return;
+            ctx.apply(removeCommand([s]));
+            members.delete(identity);
+            say(`Removed ${describe(s)}. Ctrl+Z puts it back.`);
+            refresh();
+        },
+    });
+    /** What the list was last given: the area's selectables are listed again when the area changed (`listed.dirty`), and the
+     *  selection lit again when it changed; a selection the list didn't make is scrolled into sight. */
+    const listed = { area: null, dirty: true, count: -1, selection: null, shown: '' };
+    function refreshList(all) {
+        const a = ctx.area();
+        if (listed.dirty || listed.area !== a || listed.count !== all.length) {
+            listed.dirty = false;
+            listed.area = a;
+            listed.count = all.length;
+            list.setEntries(all);
+        }
+        const shown = [...ctx.thingsTool.shown].sort().join();
+        if (shown !== listed.shown) {
+            listed.shown = shown;
+            list.redraw();
+        }
+        list.setSelection(members, listed.selection !== members);
+        listed.selection = members;
+    }
+    /** Brings the camera round entry `e` (thinglist.js) of the list: what is drawn of it, else the ground where it stands (a kind
+     *  the Show menu hides). */
+    function look(e) {
+        const r = focusSelection(view, new Set([e.identity]));
+        if (r.moved) return say(`${e.name}: selected.`);
+        if (r.count) return say(`${e.name}: selected; too big for the camera to show at once.`);
+        const a = ctx.area(),
+            s = state().by?.get(e.identity),
+            z = Number.isFinite(s?.record.z) ? s.record.z : a.floorAt(e.x, e.y);
+        focusAt(view, e.x, e.y, z);
+        say(`${e.name}: selected. Its kind is hidden on the map: tick it in the list or the Show menu to see it.`);
+    }
+
     // --- Drawing ------------------------------------------------------------------------------------------------------
     function polygon(points, colour, { fill = 'none', dashed = false, closed = true, width = 2 } = {}) {
         const r = canvas.getBoundingClientRect(),
@@ -473,7 +542,7 @@ export function initSelectTool(ctx) {
 
     /** Draws the outlines and sets the panel's buttons and lines. */
     function refresh() {
-        const { chosen: list } = state();
+        const { all, chosen: list } = state();
         $('selectObjects').hidden = lines();
         $('selectLines').hidden = !lines();
         for (const b of shapeButtons) {
@@ -482,8 +551,11 @@ export function initSelectTool(ctx) {
         }
         $('selectPanel').hidden = !on || dismissed;
         $('selectReopen').hidden = !on || !dismissed;
+        $('selectListPanel').hidden = !on || listDismissed;
+        $('selectListReopen').hidden = !on || !listDismissed;
         svg?.replaceChildren();
         if (!on || !ctx.area()) return;
+        if (!listDismissed) refreshList(all);
         if (!svg) {
             svg = document.createElementNS(SVG, 'svg');
             svg.classList.add('select-overlay');
@@ -746,6 +818,19 @@ export function initSelectTool(ctx) {
         refresh();
         $('selectClose').focus();
     };
+    $('selectListClose').onclick = () => {
+        listDismissed = true;
+        remember();
+        refresh();
+        $('selectListReopen').focus();
+    };
+    $('selectListReopen').onclick = () => {
+        listDismissed = false;
+        listed.dirty = true;
+        remember();
+        refresh();
+        $('selectListClose').focus();
+    };
     $('selectClear').onclick = clear;
     $('selectFocus').onclick = focus;
     $('selectDelete').onclick = remove;
@@ -805,6 +890,7 @@ export function initSelectTool(ctx) {
         show() {
             if (on) return;
             on = true;
+            listed.dirty = true;
             refresh();
         },
         /** Another tool is chosen: the selection is let go. */
@@ -820,11 +906,16 @@ export function initSelectTool(ctx) {
         },
         /** Redraws the outlines (the area changed: undo, someone else's edit, models arriving). */
         refresh() {
+            listed.dirty = true;
             if (on) refresh();
         },
         /** The selection's identities (for tests and the browser check). */
         get selection() {
             return [...members];
+        },
+        /** The list's rows (for the browser check). */
+        get listRows() {
+            return list.rows;
         },
         /** Selects `ids` (identities), as a drag would with Replace. */
         select(ids) {

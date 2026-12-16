@@ -516,6 +516,16 @@
                 </div>
             </div>
         </section>
+        <!-- Everything placed in the area, for the Select tool: on the right, so the tool's options and the list don't share one scroll. -->
+        <section id="selectListPanel" class="side-panel right thing-list-panel" aria-labelledby="selectListHeading" hidden>
+            <button type="button" class="panel-close" id="selectListClose" title="Hide the list (the tool stays on)">×</button>
+            <h3 id="selectListHeading">In the area</h3>
+            <input id="selectListSearch" type="search" placeholder="Filter by name, tag or resref…" autocomplete="off" spellcheck="false" aria-label="Filter the list by name, tag or resref">
+            <p class="note" id="selectListCount" role="status"></p>
+            <div id="selectList" class="thing-list"></div>
+            <p class="note">Click to select it and look at it; Ctrl+click adds or takes away, Shift+click takes a run.</p>
+        </section>
+        <button type="button" id="selectListReopen" class="select-list-reopen" aria-controls="selectListPanel" hidden>In the area</button>
         <section id="rampPanel" class="side-panel" hidden>
             <h3>Ramp</h3>
             <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
