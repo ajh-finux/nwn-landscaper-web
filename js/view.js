@@ -24,14 +24,14 @@ import { metresOf, reliefGlsl, triplanarGlsl, variedGlsl, varyOf } from './tripl
 import { AmbienceLayer } from './ambienceview.js';
 import { SOFT_GLSL, SoftGrid, edgeOf, seed } from './softpaint.js';
 import { reliefBand, reliefTiles } from './ground.js';
-import { settingsOf } from './exportsettings.js';
+import { settingsOf, unwalkedDepth } from './exportsettings.js';
 import { normalOf } from './textures.js';
 import { Coarse, QUARTER, windowAt, wholeWindow } from './canvasview.js';
 import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
-import { markerOf } from './markers.js';
+import { markerOf, onTheMap } from './markers.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -356,6 +356,10 @@ export class View {
         this.scene.add(this.cursor);
 
         this.showWalkability = true;
+        // The game's walkable surfacemat.2da rows (null: not known), and how deep the water is that the export walks on a row
+        // the game doesn't (the water's shader, 1e9: none): Walkability shows it red, as the game keeps creatures out of it.
+        this.walkedRows = null;
+        this.unwalkedDeep = { value: 1e9 };
         this.library = null;
         this.textured = false;
         this.uniforms = {
@@ -1150,6 +1154,7 @@ export class View {
             }
         const span = Math.max(hi - lo, 1);
         const c = new THREE.Color();
+        this.showUnwalkedWater();
         this.colourOf = (i, j, out) => this.sampleColour(i, j, out, lo, span);
         this.coarse?.update({ i0, i1, j0, j1 });
         const inside = this.inWindow(i0, i1, j0, j1) ?? { i0: 0, i1: -1, j0: 0, j1: -1 };
@@ -2524,15 +2529,19 @@ export class View {
         });
         // Where the ground is over the level, nothing (the ground hid it, flickering where the two all but met); a film over the
         // shallows, deepening to the full colour where it is too deep to walk.
+        const red = BLOCKED.toArray()
+            .map(v => v.toFixed(3))
+            .join(', ');
         material.onBeforeCompile = shader => {
+            shader.uniforms.uUnwalked = this.unwalkedDeep;
             shader.vertexShader = shader.vertexShader
                 .replace('#include <common>', '#include <common>\nattribute float aDepth;\nvarying float vDepth;')
                 .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDepth = aDepth;');
             shader.fragmentShader = shader.fragmentShader
-                .replace('#include <common>', '#include <common>\nvarying float vDepth;')
+                .replace('#include <common>', '#include <common>\nvarying float vDepth;\nuniform float uUnwalked;')
                 .replace(
                     '#include <color_fragment>',
-                    `#include <color_fragment>\nif (vDepth <= 0.0) discard;\ndiffuseColor.a *= mix(${WATER_FILM.toFixed(3)}, 1.0, smoothstep(0.0, ${SHALLOW.toFixed(3)}, vDepth));`,
+                    `#include <color_fragment>\nif (vDepth <= 0.0) discard;\ndiffuseColor.a *= mix(${WATER_FILM.toFixed(3)}, 1.0, smoothstep(0.0, ${SHALLOW.toFixed(3)}, vDepth));\nif (vDepth >= uUnwalked) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${red}), 0.6);`,
                 );
         };
         material.customProgramCacheKey = () => 'landscaper-water';
@@ -2604,6 +2613,26 @@ export class View {
     setShowWalkability(on) {
         this.showWalkability = on;
         this.markDirty(this.everything(), false);
+    }
+
+    /** The water the export walks on a row the game doesn't, red under Walkability (the area's export settings now). */
+    showUnwalkedWater() {
+        const d = this.showWalkability && this.area ? unwalkedDepth(settingsOf(this.area), this.walkedRows) : null;
+        this.unwalkedDeep.value = d ?? 1e9;
+    }
+
+    /** Takes the game's walkable surfacemat.2da rows from the engine (`GET /api/bridge-kits`), once; none: deep water untinted. */
+    async loadWalkedRows() {
+        try {
+            const r = await api('/api/bridge-kits');
+            if (!r.ok) return;
+            const rows = ((await r.json()).surfaces?.rows ?? []).map(s => s.row).filter(Number.isInteger);
+            if (!rows.length) return;
+            this.walkedRows = new Set(rows);
+        } catch {
+            return;
+        }
+        if (this.area) this.markDirty(this.everything(), false);
     }
 
     /** The tile grid, draped 5 cm above the ground: the lines along the tile edges, one segment between each two samples,
@@ -3077,7 +3106,7 @@ export class View {
             });
         }
         this.markers = new THREE.Group();
-        for (const w of warnings) {
+        for (const w of onTheMap(warnings)) {
             const m = markerOf(w);
             if (!m) continue;
             const { at, label: text, color } = m;

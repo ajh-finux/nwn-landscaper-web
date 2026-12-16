@@ -80,6 +80,19 @@ export function setProjectSurface(v) {
 /** A surfacemat.2da row walked deep water may take: a whole number from 0 to 255, else the project's, else deep water's own (17). */
 export const surfaceRow = v => (isRow(v) ? v : (projectRow ?? DEFAULTS.deep_water_surface));
 
+/** The engine's heightmap::SWIM_DEPTH, less the slack within which a face still takes walked deep water's row (tile.rs). */
+const SWUM = 0.9 - 0.1;
+
+/**
+ * How deep water must be for export settings `s` to write it on their walked-deep-water row, when the game doesn't walk that row
+ * (`walked`: the game's walkable surfacemat.2da rows, null when unknown): creatures can't enter it, though the path nodes say
+ * they can. Null when nothing is lost so: deep water closed, the row walked, or the rows not known.
+ */
+export function unwalkedDepth(s, walked) {
+    if (s.deep_water === 'blocked' || !walked || walked.has(surfaceRow(s.deep_water_surface))) return null;
+    return s.deep_water === 'swim' ? SWUM : SHALLOW;
+}
+
 /** Saves settings `s` with `area`: every key written, so a canvas's settings win over a piece's older atmosphere. */
 export function saveSettings(area, s) {
     area.export = { ...settingsOf({}), ...s };

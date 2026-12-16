@@ -30,11 +30,23 @@ export function markerOf(w) {
             return { at, label: Array.isArray(w.tile) ? `Tile ${w.tile[0]},${w.tile[1]}: too winding` : 'Too winding', color: ORANGE };
         case 'bridge_not_crossed':
             return { at, label: 'Bridge not crossed', color: ORANGE };
+        case 'unwalked_surface': {
+            const stop = w.routes > 0 ? `: ${w.routes} route${w.routes > 1 ? 's stop' : ' stops'}` : '';
+            return { at, label: `${Array.isArray(w.rows) ? 'Water' : 'Ground'} not walked in the game${stop}`, color: RED };
+        }
         case 'ambience_skipped':
             return { at, label: 'Ambience left out', color: ORANGE };
         default:
             return { at, label: String(w.kind ?? 'Warning').replaceAll('_', ' '), color: ORANGE };
     }
+}
+
+/** The warnings the map marks: a route stopped by ground the game doesn't walk is left to its stretch's one marker (the
+ *  engine's `unwalked_surface`, which counts it), so a lake doesn't drown in a marker for every route across it. */
+export function onTheMap(warnings) {
+    const stretch = w => `${w.surface}/${w.stretch}`;
+    const shown = new Set(warnings.filter(w => w.kind === 'unwalked_surface').map(stretch));
+    return warnings.filter(w => !(w.kind === 'failed_route' && w.cause === 'unwalked_surface' && shown.has(stretch(w))));
 }
 
 /** The kinds the report counts on lines of their own; any other is listed with its reason. */
