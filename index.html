@@ -9,7 +9,7 @@
          changes the hash, and the browser then refuses it until the hash here is updated), no script from elsewhere, no
          requests to another site. It backs up the rule that data goes into the page as text (README, "Development"). The
          engine reads this tag and sends the same policy as a header, adding frame-ancestors 'none': change it here only. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-kGkDpilfc1u3Vrr22vTtgpEiH28fRD0yuSrJdcXBNDE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-kGkDpilfc1u3Vrr22vTtgpEiH28fRD0yuSrJdcXBNDE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
     <title>NWN Landscaper</title>
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/dialogs.css">
@@ -103,11 +103,12 @@
         <button type="button" class="top-btn active" id="btnWalk" title="Show where NWN won't let creatures walk (W)"><span class="icon" data-icon="walk"></span><span class="lbl">Walkable</span></button>
         <button type="button" class="top-btn" id="btnMarkers" title="Show or hide the path check's markers on the map (M); the checks go on"><span class="icon" data-icon="markers"></span><span class="lbl">Markers hidden</span></button>
         <div class="menu" id="menuShow">
-            <button class="top-btn menu-btn" type="button" id="btnShow" aria-haspopup="true" aria-expanded="false" title="Which things show on the map when the Things tool isn't selected">Show</button>
+            <button class="top-btn menu-btn" type="button" id="btnShow" aria-haspopup="true" aria-expanded="false" title="Which things show on the map when the Things tool isn't selected, and the editor's sound">Show</button>
             <div class="menu-list" hidden>
                 <label class="menu-item" data-stay title="The trees, rocks and bushes placed with Place and Scatter. Unticked, the view hides them, to sculpt or paint the ground under them; Place, Scatter and Things still show them. The area and its export keep them."><input type="checkbox" id="showScenery"><span>Scenery (Place and Scatter)</span></label>
                 <label class="menu-item" data-stay title="The trees among them, and the area's tree placeables. Unticked, the view hides them in every tool, to work on the ground under them: clicks, the Select tool and Scatter's erase pass them by. The area and its export keep them."><input type="checkbox" id="showTrees"><span>Trees</span></label>
                 <label class="menu-item" data-stay title="Stones and cobbles lit with the bumps their textures' normal maps give them, as the game lights them. Untick on a slow machine: the ground is then drawn flat, in the view only"><input type="checkbox" id="showRelief" checked><span>Ground relief (normal maps)</span></label>
+                <div class="menu-item" data-stay id="soundVolumeRow" title="The editor's sound: it plays only when you ask, with Play beside an area's music and ambient sound in Area settings. Unticked, it plays nothing. Remembered in this browser"><input type="checkbox" id="soundOn" checked><label for="soundOn">Sound</label><input type="range" id="soundVolume" min="0" max="100" step="5" value="60" aria-label="Volume"><output id="soundVolumeOut">60%</output></div>
                 <hr class="menu-sep">
                 <p class="menu-note" data-stay>On the map out of the Things tool (in it, everything shows). The area's own objects as well as yours.</p>
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="creature"><span class="dot"></span><span>Creatures</span></label>

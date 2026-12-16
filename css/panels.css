@@ -354,7 +354,8 @@ input[type="color"] {
 /* A slider row: its <label> (pointed at the slider), the readout and the slider. The row was the <label> once; the cursor and
    unicode-bidi are what a <label> has, so the row looks and behaves as before. */
 .side-panel .slider,
-#cutRow {
+#cutRow,
+#soundVolumeRow {
     cursor: default;
     unicode-bidi: normal;
 }
