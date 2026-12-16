@@ -168,3 +168,23 @@ export function focusSelection(view, identities) {
     }
     return { count: found.size, moved: true };
 }
+
+/** Brings the camera round `size` metres of the area at `x`, `y` (metres east and north), `z` high: for what isn't drawn (a kind
+ *  the Show menu hides). Whether it could. */
+export function focusAt(view, x, y, z, size = 8) {
+    const c = new THREE.Vector3(x, z, view.area.sizeY - y),
+        h = new THREE.Vector3(size / 2, size / 2, size / 2);
+    const pose = focusPose(view, new THREE.Box3(c.clone().sub(h), c.clone().add(h)));
+    if (!pose) return false;
+    const damping = view.controls.enableDamping;
+    try {
+        view.controls.enableDamping = false;
+        view.controls.update();
+        view.controls.target.copy(pose.target);
+        view.camera.position.copy(pose.position);
+        view.controls.update();
+    } finally {
+        view.controls.enableDamping = damping;
+    }
+    return true;
+}

@@ -186,6 +186,15 @@ back only its own change; both pages must hold the same area after every step. L
 way while the host deletes one of its members, so the engine orders the delete first: the rest still move, the same in both.
 
 ```sh
+node tests/browser/thing-list.js [OUT] [--area FILE]   # thing-list-*.png in tests/browser/out/
+```
+
+`thing-list.js` checks the Select tool's list of what is in the area: its groups and counts, the filter, a row clicked (selected,
+the camera round it, a hidden kind too), Ctrl and Shift clicks, a rock clicked in the view lighting its row, a group's Show tick,
+a row's delete and Ctrl+Z; then a second browser joins live and its list follows the host's edits. With `--area`, a saved area
+(a busy one, thousands of placeables) is opened last: the list is timed, scrolled to its end, and a row far down is clicked.
+
+```sh
 NWN_HOME=<user folder> LANDSCAPER_HAKS=<haks> node tests/browser/place-chips.js   # place-chips-tree.png
 ```
 
