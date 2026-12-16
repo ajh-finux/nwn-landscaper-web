@@ -10,6 +10,7 @@
 
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
+import { initCompass } from './compass.js';
 import { TOOLS } from './tools.js';
 import { ICONS } from './icons.js';
 import { TextureLibrary } from './textures.js';
@@ -151,6 +152,7 @@ try {
 } catch (err) {
     noWebgl(err);
 }
+initCompass(view, $('viewport'));
 let area = null;
 // (Report a problem tells the team which area was open.)
 reportContext.areaName = () => area?.name ?? null;
