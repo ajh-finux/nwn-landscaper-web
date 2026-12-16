@@ -130,6 +130,7 @@ export class ModelLibrary {
         this.index = []; // one entry a model there is, in the list's order: { p, text (lower case), source }
         this.plants = null; // model -> { kind, height, width, large }, once asked for (loadGroups)
         this.flats = new Map(); // model -> Promise<flat JSON>
+        this.loadedFlats = new Map(); // model -> flat JSON, once in (loadedFlat)
         this.groups = new Map(); // model -> Promise<THREE.Group>
         this.textures = new Map(); // name -> THREE.Texture
         this.loaded = new Map(); // name -> Promise (settles when the image is in)
@@ -256,7 +257,11 @@ export class ModelLibrary {
             this.flats.set(
                 model,
                 api(`/api/model/${encodeURIComponent(model)}`).then(r => {
-                    if (r.ok) return r.json();
+                    if (r.ok)
+                        return r.json().then(f => {
+                            this.loadedFlats.set(model, f);
+                            return f;
+                        });
                     if (r.status === 404 && !this.missing.has(model)) {
                         this.missing.add(model);
                         this.onMissing?.(model);
@@ -266,6 +271,11 @@ export class ModelLibrary {
             );
         }
         return this.flats.get(model);
+    }
+
+    /** The model's flat if it is in already, a stand-in's when the engine has no such model, else null: for what can't wait. */
+    loadedFlat(model) {
+        return this.loadedFlats.get(model) ?? (this.missing.has(model) ? STAND_IN_FLAT : null);
     }
 
     /** The model's shape for placing and moving an object: its flat, or a stand-in's when the engine has no such model. */
@@ -314,7 +324,7 @@ export class ModelLibrary {
     forgetPieces(name, key) {
         const m = `@import:${name}:${key}`.toLowerCase();
         const mine = s => s.toLowerCase() === m || s.toLowerCase().startsWith(`${m}_`);
-        for (const map of [this.flats, this.groups]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
+        for (const map of [this.flats, this.loadedFlats, this.groups]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
         const patch = `/api/import-file/${encodeURIComponent(name)}/decal_${key}`;
         for (const [k, t] of [...this.textures]) {
             if (!k.includes(patch)) continue;

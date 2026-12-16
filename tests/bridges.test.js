@@ -364,3 +364,47 @@ test("a bridge's turned deck and footsteps are kept and saved; only the turn cha
     ])
         assert.throws(() => checkBridge({ ...plank, ...b }), why);
 });
+
+test('a bridge laid or moved takes away the plants in its way and what reaches into its deck, as one undo step', async () => {
+    const { clearedBy } = await import('../js/bridges.js');
+    const a = gully();
+    // Sizes by model: a bush 0.8 m tall, a tree 8 m tall and 1.5 m across, a rock 1 m tall.
+    const sizes = {
+        bush: { bottom: 0, top: 0.8, reach: 0.5 },
+        tree: { bottom: 0, top: 8, reach: 1.5 },
+        rock: { bottom: 0, top: 1, reach: 0.5 },
+    };
+    const sizeOf = o => sizes[o.model] ?? null;
+    const put = (model, x, y, z, more = {}) => a.objects.push({ id: a.nextObjectId++, model, x, y, z, bearing: 0, scale: 1, ...more });
+    put('bush', 6, 15, 5); // 1: on the bank under the deck's end
+    put('bush', 6, 17.3, 5); // 2: 0.3 m past its side
+    put('bush', 6, 19, 5); // 3: well beside it
+    put('tree', 15, 15, 1); // 4: in the gully, up through the deck
+    put('rock', 15, 15.5, 1); // 5: in the gully, 3 m under the deck: room over it
+    put('tree', 15, 20, 1); // 6: in the gully beside the bridge, its crown 1.5 m from it: not in the deck
+    put('bush', 18, 15, 5, { lift: 4 }); // 7: set on the deck
+    put('mystery', 7, 15, 5); // 8: a model not known yet
+    put('@import:t:1', 8, 15, 5); // 9: an imported tile's piece
+    assert.deepEqual(clearedBy(a, plank, sizeOf), [1, 2, 4]);
+    const ids = () => a.objects.map(o => o.id);
+    const r = applyCommand(a, { type: 'bridge', bridge: plank, clear: clearedBy(a, plank, sizeOf) });
+    assert.deepEqual(
+        r.removed.map(o => o.id),
+        [1, 2, 4],
+    );
+    assert.deepEqual(
+        a.objects.map(o => o.id),
+        [3, 5, 6, 7, 8, 9],
+    );
+    // Moved across the bush beside it, it takes that too; undo puts it back, and undo again the first three and no bridge.
+    const moved = { ...plank, id: 1, from: [5, 19], to: [25, 19] };
+    applyCommand(a, { type: 'bridge', bridge: moved, clear: clearedBy(a, moved, sizeOf) });
+    assert.ok(!a.objects.some(o => o.id === 3));
+    applyCommand(a, { type: 'undo' });
+    assert.ok(a.objects.some(o => o.id === 3));
+    applyCommand(a, { type: 'undo' });
+    assert.deepEqual(ids(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(a.bridges, []);
+    // A bad list is refused.
+    assert.throws(() => applyCommand(a, { type: 'bridge', bridge: plank, clear: ['x'] }), /list of their ids/);
+});

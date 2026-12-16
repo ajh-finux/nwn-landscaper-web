@@ -296,3 +296,40 @@ export function deckOutline(b, banks, step = 1) {
         left = side(b.width / 2).reverse();
     return [...right, ...left, right[0]];
 }
+
+/** Under this height (m) an object is small, ground cover a person sees over (the engine's plants.rs LARGE_FROM). */
+export const SMALL_BELOW = 1.5;
+/** A small object whose top comes this near (m) a deck over it goes: no one walks there, and plants show through its sides. */
+const SMALL_ROOM = 2.5;
+/** How far (m) under a deck's top its underside may reach (beams, an arch's slab): a large object above it is in the deck. */
+const DECK_DEPTH = 0.5;
+/** How far (m) past a deck's sides and ends a small object goes too, so leaves beside it don't lean through its edge. */
+const SMALL_BESIDE = 0.5;
+/** An object raised off the ground whose foot is this near (m) the deck or above stands on it, and stays. */
+const ON_DECK = 0.25;
+
+/** The ids of `area`'s objects bridge `b` takes away when laid or moved: small ones (plants, scattered stones) under or
+ *  beside its deck where its deck is low over them, and large ones only where they reach into the deck; none stood on it.
+ *  `sizeOf(o)`: object
+ *  `o`'s `{ bottom, top, reach }`: its height over its origin and how far its foot reaches across (m, scaled), or null when not known (then left). */
+export function clearedBy(area, b, sizeOf) {
+    const line = bridgeLine(b),
+        len = line.length,
+        banks = bankHeights(area, b),
+        out = [];
+    for (const o of area.objects) {
+        // (never an imported tile's piece, a walked-on top or one kept at its height: ground and floors, not things on them)
+        if (o.walkTop || o.fixed || String(o.model).startsWith('@import:')) continue;
+        const size = sizeOf(o);
+        if (!size) continue;
+        const small = size.top - size.bottom < SMALL_BELOW,
+            beside = small ? SMALL_BESIDE : Math.max(size.reach, 0),
+            { along, across } = line.frame(o.x, o.y);
+        if (along < -beside || along > len + beside || Math.abs(across) > b.width / 2 + beside) continue;
+        const deck = deckAlong(b, along, banks);
+        // (raised off the ground onto the deck: one where the deck lies on the ground is the ground's)
+        if (o.z + size.bottom >= deck - ON_DECK && o.z > area.groundAt(o.x, o.y) + ON_DECK) continue;
+        if (o.z + size.top > deck - (small ? SMALL_ROOM : DECK_DEPTH)) out.push(o.id);
+    }
+    return out;
+}
