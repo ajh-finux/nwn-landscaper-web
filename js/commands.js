@@ -653,11 +653,14 @@ const HANDLERS = {
             return { entrance: e ?? null };
         },
     },
-    /** `{ bridge: { id?, from, to, width, deck, style, rails } }` (bridges.js): a new bridge (no id), or bridge `id` changed or
-     *  moved. Its ground stays as it is: the engine builds the bridge over it. */
+    /** `{ bridge: { id?, from, to, width, deck, style, rails }, clear? }` (bridges.js): a new bridge (no id), or bridge `id`
+     *  changed or moved, taking away objects `clear` (ids: what bridges.js clearedBy finds in its way). Its ground stays as it
+     *  is: the engine builds the bridge over it. */
     bridge: {
         check(area, cmd) {
             checkBridge(cmd.bridge);
+            if (cmd.clear !== undefined && !(Array.isArray(cmd.clear) && cmd.clear.every(Number.isInteger)))
+                throw new Error('the objects a bridge clears are a list of their ids');
             const id = cmd.bridge.id;
             if (id != null && !area.bridges.some(b => b.id === id)) throw new Error(`there is no bridge ${id}: it was taken away`);
             if (id == null && area.bridges.length >= BRIDGES_MAX) throw new Error(`an area holds ${BRIDGES_MAX} bridges at most`);
@@ -668,7 +671,10 @@ const HANDLERS = {
             const b = bridgeRecord({ ...cmd.bridge, id: k >= 0 ? cmd.bridge.id : area.nextBridgeId++ });
             if (k >= 0) area.bridges[k] = b;
             else area.bridges.push(b);
-            return { bridge: b };
+            const clear = new Set(cmd.clear ?? []),
+                removed = clear.size ? area.objects.filter(o => clear.has(o.id)) : [];
+            if (removed.length) area.objects = area.objects.filter(o => !clear.has(o.id));
+            return { bridge: b, removed };
         },
     },
     /** `{ id }`: takes bridge `id` away. */

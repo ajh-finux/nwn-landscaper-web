@@ -36,7 +36,11 @@ import {
     bridgeRecord,
     textureParts,
     TEXTURE_NAME,
+    clearedBy,
 } from './bridges.js';
+import { models } from './place.js';
+import { standInSize } from './models.js';
+import { baseOf } from './footing.js';
 
 /** Pixels from a bridge's end within which a press takes hold of that end. */
 const GRAB_PX = 12;
@@ -725,26 +729,44 @@ export function applyBridge() {
     }
     let r;
     try {
-        r = edit(a, { type: 'bridge', bridge: b });
+        r = edit(a, { type: 'bridge', bridge: b, clear: clearedBy(a, b, sizeOf) });
     } catch (err) {
         say(`The bridge wasn't built: ${err.message}`);
         return;
     }
     open = opened(r.bridge);
     showFields(r.bridge);
+    if (r.removed.length) ctx.view.removeObjects(new Set(r.removed));
     ctx.view.updateBridges();
     saveSoon();
-    said(r.bridge);
+    said(r.bridge, r.removed.length);
+}
+
+/** Object `o`'s size for clearedBy, from its model's outline once loaded (every object the view shows has it): its height, and
+ *  how far its foot reaches from its origin. */
+function sizeOf(o) {
+    const f = models?.loadedFlat(o.model);
+    if (!f) return null;
+    const scale = o.scale ?? 1;
+    if (f.standIn) {
+        const [w, h] = standInSize(o.model);
+        return { bottom: 0, top: h * scale, reach: (w / 2) * scale };
+    }
+    // (across, its foot alone: a tree whose crown hangs over a deck stands beside it)
+    const base = baseOf(f),
+        reach = base ? Math.max(...[...base.min, ...base.max].map(Math.abs)) : 0;
+    return { bottom: f.min[2] * scale, top: f.max[2] * scale, reach: reach * scale };
 }
 
 /** What the status line says of bridge `b` once built: its length and deck, and the keys that change it. */
-function said(b) {
+function said(b, cleared = 0) {
     const deck = hangs(b.style)
         ? 'hanging from bank to bank'
         : b.deck === null
           ? 'its deck sloping from bank to bank'
           : `its deck at ${b.deck} m`;
-    say(`Bridge ${b.id}, ${Math.round(bridgeLength(b) * 10) / 10} m, ${deck}. ${keysText(b)} · Ctrl+Z undoes.`);
+    const gone = cleared ? ` Took away ${cleared} object${cleared === 1 ? '' : 's'} in its way.` : '';
+    say(`Bridge ${b.id}, ${Math.round(bridgeLength(b) * 10) / 10} m, ${deck}.${gone} ${keysText(b)} · Ctrl+Z undoes.`);
 }
 
 /** The ways to change bridge `b` open, as the Place tool says them for a placeable. */
