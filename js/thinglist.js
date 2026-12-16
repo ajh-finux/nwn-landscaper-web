@@ -7,19 +7,20 @@
 
 import { THING_COLOURS, css } from './thingcolours.js';
 
-/** The list's groups, in order: `kinds` are the Show menu's kinds it hides and shows (none: always shown in the Select tool). */
+/** The list's groups, in order: `kind` is the Show menu's tick that hides and shows every row of the group, and only those (none:
+ *  the Select tool always shows them). Each group is one tick's whole scope, so a tick never leaves rows of its group shown:
+ *  triggers and transitions share one, and placeables put down with Place are Place and Scatter's, which the tool always shows. */
 export const LIST_GROUPS = [
     { id: 'creature', label: 'Creatures', kind: 'creature' },
     { id: 'placeable', label: 'Placeables', kind: 'placeable' },
     { id: 'door', label: 'Doors', kind: 'door' },
-    { id: 'transition', label: 'Transitions', kind: 'trigger' },
-    { id: 'trigger', label: 'Triggers', kind: 'trigger' },
+    { id: 'trigger', label: 'Triggers and transitions', kind: 'trigger' },
     { id: 'encounter', label: 'Encounters', kind: 'encounter' },
     { id: 'waypoint', label: 'Waypoints', kind: 'waypoint' },
     { id: 'sound', label: 'Sounds', kind: 'sound' },
     { id: 'store', label: 'Stores', kind: 'store' },
     { id: 'item', label: 'Items', kind: 'item' },
-    { id: 'scenery', label: 'Scenery', kind: null },
+    { id: 'scenery', label: 'Place and Scatter', kind: null },
 ];
 const GROUP = new Map(LIST_GROUPS.map(g => [g.id, g]));
 /** A row's height in pixels: fixed, so the rows in sight follow from the scroll alone. */
@@ -29,8 +30,7 @@ const text = v => (typeof v === 'string' ? v : v == null ? '' : String(v));
 
 /** Which group selectable `s` goes in. */
 export function groupOf(s) {
-    if (s.kind === 'object') return s.record.baked === false ? 'placeable' : 'scenery';
-    if (s.type === 'trigger') return s.record.fields?.Type === 1 ? 'transition' : 'trigger';
+    if (s.kind === 'object') return 'scenery';
     return GROUP.has(s.type) ? s.type : 'placeable';
 }
 
@@ -44,15 +44,19 @@ export function listEntries(all) {
             tag = s.kind === 'object' ? '' : text(r.tag),
             name = (s.kind === 'object' ? '' : text(r.name) || text(r.label)) || tag || resref || s.type,
             group = groupOf(s);
+        // (what the group's name doesn't say: a transition among the triggers, a real placeable among Place's scenery)
+        const note =
+            s.type === 'trigger' && r.fields?.Type === 1 ? 'transition' : s.kind === 'object' && r.baked === false ? 'placeable' : '';
         return {
             identity: s.identity,
             group,
             name,
             tag,
             resref,
+            note,
             x: s.x,
             y: s.y,
-            find: `${name}\u0000${tag}\u0000${resref}`.toLowerCase(),
+            find: `${name}\u0000${tag}\u0000${resref}\u0000${note}`.toLowerCase(),
         };
     });
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -140,7 +144,11 @@ export function initThingList(ctx) {
             r.setAttribute('aria-expanded', String(!collapsed.has(g.id)));
             r.tabIndex = 0;
             r.dataset.group = g.id;
-            r.title = collapsed.has(g.id) ? 'Show them' : 'Fold them away';
+            r.title = `${collapsed.has(g.id) ? 'Unfold' : 'Fold'} the list's ${g.label.toLowerCase()}${
+                g.kind
+                    ? ''
+                    : ". The Select tool always shows them on the map; out of it, the Show menu's Scenery tick hides them all. Placeables put down with Place are here, marked placeable"
+            }`;
             const chevron = document.createElement('span');
             chevron.className = 'chevron';
             const label = document.createElement('span');
@@ -154,7 +162,7 @@ export function initThingList(ctx) {
                 const eye = document.createElement('input');
                 eye.type = 'checkbox';
                 eye.checked = ctx.shown(g.kind);
-                eye.title = `Show ${g.kind === 'trigger' ? 'triggers and transitions' : g.label.toLowerCase()} on the map (the Show menu)`;
+                eye.title = `Shows or hides all ${row.total} ${g.label.toLowerCase()} here on the map, out of the Things tool (the Show menu's ${g.label} tick)`;
                 eye.setAttribute('aria-label', eye.title);
                 eye.dataset.kind = g.kind;
                 r.append(eye);
@@ -171,9 +179,13 @@ export function initThingList(ctx) {
         const more = document.createElement('span');
         more.className = 'more';
         // (scenery has no tag, and its name is its model: where it stands tells one tree from another)
-        more.textContent =
+        more.textContent = [
+            e.note,
             [e.tag && e.tag !== e.name ? e.tag : '', e.resref && e.resref !== e.name ? e.resref : ''].filter(Boolean).join(' · ') ||
-            `${Math.round(e.x)}, ${Math.round(e.y)}`;
+                `${Math.round(e.x)}, ${Math.round(e.y)}`,
+        ]
+            .filter(Boolean)
+            .join(' · ');
         r.append(name, more);
         if (!ro) {
             const del = document.createElement('button');
@@ -191,7 +203,7 @@ export function initThingList(ctx) {
         const d = document.createElement('span');
         d.className = 'dot';
         const kind = GROUP.get(group).kind;
-        d.style.background = kind ? css(THING_COLOURS[group === 'transition' ? 'trigger' : kind] ?? 0xffffff) : '#6f9a5a';
+        d.style.background = kind ? css(THING_COLOURS[kind] ?? 0xffffff) : '#6f9a5a';
         return d;
     }
 

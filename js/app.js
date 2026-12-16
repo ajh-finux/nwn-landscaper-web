@@ -277,6 +277,7 @@ const thingsTool = new ThingsTool({
     saveSoon: () => saveSoon(),
     say,
     goTo: goToArea,
+    originalsLoaded: () => selecting?.refresh(),
 });
 selectTool('raise');
 

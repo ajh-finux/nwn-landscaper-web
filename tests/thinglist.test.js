@@ -29,12 +29,12 @@ function busy() {
     return selectables(a, ghosts);
 }
 
-test('each kind goes in its group: scenery and real placeables apart, transitions apart from triggers', () => {
+test("each kind goes in its group, one Show menu tick's whole scope: Place's placeables with its scenery, transitions with triggers", () => {
     const by = new Map(busy().map(s => [s.identity, groupOf(s)]));
     assert.equal(by.get('object:1'), 'scenery');
-    assert.equal(by.get('object:2'), 'placeable');
+    assert.equal(by.get('object:2'), 'scenery');
     assert.equal(by.get('thing:1'), 'creature');
-    assert.equal(by.get('thing:2'), 'transition');
+    assert.equal(by.get('thing:2'), 'trigger');
     assert.equal(by.get('thing:3'), 'trigger');
     assert.equal(by.get('thing:5'), 'placeable');
     assert.equal(by.get('original:Door List:0'), 'door');
@@ -50,13 +50,22 @@ test('entries name what the builder named, else its tag, else its resref; sorted
     const wolf = e.find(x => x.identity === 'thing:1');
     assert.deepEqual([wolf.name, wolf.tag, wolf.resref], ['Wolf', 'WOLF_A', 'nw_wolf']);
     assert.equal(e.find(x => x.identity === 'thing:2').name, 'TO_TOWN');
+    // (what the group doesn't say)
+    assert.equal(e.find(x => x.identity === 'thing:2').note, 'transition');
+    assert.equal(e.find(x => x.identity === 'thing:3').note, '');
+    assert.equal(e.find(x => x.identity === 'object:2').note, 'placeable');
+    assert.equal(e.find(x => x.identity === 'object:1').note, '');
     assert.equal(e.find(x => x.identity === 'thing:5').name, 'plc_barrel');
     assert.equal(e.find(x => x.identity === 'object:1').name, 'tnp_tree_t21');
     assert.equal(e.find(x => x.identity === 'original:Door List:0').resref, 'tm_door01');
     const order = LIST_GROUPS.map(g => g.id);
     for (let k = 1; k < e.length; k++) assert.ok(order.indexOf(e[k - 1].group) <= order.indexOf(e[k].group));
     const placeables = e.filter(x => x.group === 'placeable').map(x => x.name);
-    assert.deepEqual(placeables, ['plc_barrel', 'plc_chest1']);
+    assert.deepEqual(placeables, ['plc_barrel']);
+    // A group's tick is the Show menu's: every group but Place and Scatter's has one, and no two groups share one.
+    const kinds = LIST_GROUPS.map(g => g.kind).filter(Boolean);
+    assert.equal(new Set(kinds).size, kinds.length);
+    assert.equal(LIST_GROUPS.find(g => g.id === 'scenery').kind, null);
 });
 
 test('rows: a header with its count over each group; the filter matches name, tag or resref in any case', () => {
@@ -67,12 +76,11 @@ test('rows: a header with its count over each group; the filter matches name, ta
         heads.map(h => [h.header, h.count]),
         [
             ['creature', 1],
-            ['placeable', 2],
+            ['placeable', 1],
             ['door', 1],
-            ['transition', 1],
-            ['trigger', 1],
+            ['trigger', 2],
             ['waypoint', 1],
-            ['scenery', 1],
+            ['scenery', 2],
         ],
     );
     assert.equal(all.length, heads.length + e.length);
@@ -82,6 +90,7 @@ test('rows: a header with its count over each group; the filter matches name, ta
         ['NW_WOLF', ['thing:1']],
         ['inn', ['original:Door List:0']],
         ['plc_', ['thing:5', 'object:2']],
+        ['transition', ['thing:2']],
     ]) {
         const rows = listRows(e, { filter: f });
         assert.deepEqual(
@@ -91,16 +100,22 @@ test('rows: a header with its count over each group; the filter matches name, ta
         );
         assert.ok(rows.filter(r => r.header).every(h => h.count === rows.filter(r => r.entry?.group === h.header).length));
     }
-    const some = listRows(e, { filter: 'plc_' }).find(r => r.header);
-    assert.deepEqual([some.count, some.total], [2, 2]);
+    const some = listRows(e, { filter: 'plc_' }).filter(r => r.header);
+    assert.deepEqual(
+        some.map(h => [h.header, h.count, h.total]),
+        [
+            ['placeable', 1, 1],
+            ['scenery', 1, 2],
+        ],
+    );
     assert.deepEqual(listRows(e, { filter: 'nothing like it' }), []);
 });
 
 test('a folded group keeps its header and count, not its rows', () => {
     const e = listEntries(busy());
-    const rows = listRows(e, { collapsed: new Set(['placeable']) });
-    assert.ok(rows.some(r => r.header === 'placeable' && r.count === 2));
-    assert.ok(!rows.some(r => r.entry?.group === 'placeable'));
+    const rows = listRows(e, { collapsed: new Set(['scenery']) });
+    assert.ok(rows.some(r => r.header === 'scenery' && r.count === 2));
+    assert.ok(!rows.some(r => r.entry?.group === 'scenery'));
 });
 
 test('thousands of entries: listed quickly, and only the rows in sight made', () => {
