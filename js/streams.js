@@ -62,9 +62,19 @@ export const STREAM_WIDTH_MIN = 1.25;
 export const STREAM_WIDTH_MAX = 30;
 export const STREAM_DEPTH_MIN = 0.25;
 export const STREAM_DEPTH_MAX = 10;
-/** The most samples one stream cuts, and bodies of water it makes. */
+/** The most samples one stream cuts, and bodies of water it makes. A lake or a coast is held to the area instead: it may cut
+ *  every sample of it, and make a few bodies a tile (samplesMost, bodiesMost). */
 export const STREAM_SAMPLES_MAX = 12000;
 export const STREAM_BODIES_MAX = 128;
+/** How many pieces of a lake's or a coast's water one tile may hold, at most. */
+const BODIES_A_TILE = 4;
+/** The most samples stream `s` may cut over `ground` (an area, or a copy of it), its banks too. */
+const samplesMost = (ground, s) => (s.shape ? ground.nx * ground.ny : STREAM_SAMPLES_MAX);
+/** The most bodies of water stream `s` may make over `ground`: a lake's or a coast's, a tile's 4-connected pieces of it each. */
+const bodiesMost = (ground, s) =>
+    s.shape
+        ? Math.max(STREAM_BODIES_MAX, BODIES_A_TILE * Math.ceil(ground.nx / patch()) * Math.ceil(ground.ny / patch()))
+        : STREAM_BODIES_MAX;
 /** The most bodies of water a coast's sea past the area's edge makes (one each band tile it reaches, at most). */
 const SEA_BODIES_MAX = 1024;
 /** Samples a side of the rectangle a stream's body of water is held to: a tile's. (A function: area.js imports this file.) */
@@ -510,7 +520,7 @@ export function frameStreamOf(grid, s) {
  */
 function bedOf(ground, s) {
     if (s.shape) {
-        const b = shapeBed(ground, s, STREAM_SAMPLES_MAX);
+        const b = shapeBed(ground, s, samplesMost(ground, s));
         return {
             depth: b.depth,
             band: () => coastBandOf(ground, s),
@@ -726,8 +736,8 @@ export function cutStream(
                 ground.heights[k] = owned;
             }
         if (step) sills(ground, bed, levelAt);
-        // (an area file keeps a bed this big at most, banks too: validStream; a lake's banks have no other bound)
-        if (bed.length - carried.size > STREAM_SAMPLES_MAX)
+        // (an area file keeps a bed this big at most, banks too: validStream)
+        if (bed.length - carried.size > samplesMost(ground, s))
             throw new Error(`the ${noun} and its banks are too large: draw it in smaller pieces`);
         if (bed.some(e => e[1] - e[2] > STREAM_DEPTH_MAX + CUT_BELOW_MAX))
             throw new Error(`the ${noun}'s level is far below the ground: it would cut a canyon, raise it`);
@@ -876,7 +886,7 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
     const levels = [...new Set([...below].map(levelAt))].sort((a, b) => b - a),
         bodies = levels.flatMap(l => patches(ground, new Set([...below].filter(k => levelAt(k) === l)), l));
     // (a canvas's sea carried from its area takes as many as the band did)
-    if (bodies.length > STREAM_BODIES_MAX + (framed ? SEA_BODIES_MAX : 0))
+    if (bodies.length > bodiesMost(ground, s) + (framed ? SEA_BODIES_MAX : 0))
         throw new Error(`the ${noun} needs too many pieces of water: draw it in shorter pieces`);
     if (sea) seaPastEdge(ground, s, below, bodies, levelAt);
     return bodies;
@@ -1016,7 +1026,7 @@ export function validStream(c, samples, nx = 0) {
     if (!Array.isArray(c.water) || !c.water.every(Number.isInteger)) return false;
     // (a coast or a stream on a canvas made from an area holds its sea or channel past the edge as bed too, and where that area
     // was: roads.js curvesOnto)
-    if (!Array.isArray(c.bed) || c.bed.length > (c.frame || c.carried ? samples : STREAM_SAMPLES_MAX)) return false;
+    if (!Array.isArray(c.bed) || c.bed.length > (c.frame || c.carried || c.shape ? samples : STREAM_SAMPLES_MAX)) return false;
     if (c.frame !== undefined) {
         const f = c.frame;
         if (c.shape === 'lake' || !Array.isArray(f) || f.length !== 4 || !f.every(v => Number.isInteger(v) && v >= 0)) return false;

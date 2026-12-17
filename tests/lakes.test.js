@@ -876,3 +876,51 @@ test('a coast changed on a canvas made from its area can be undone while sharing
     const size = carrySize(changeOf(c, run));
     assert.ok(size <= CARRY_MAX, `${size} bytes`);
 });
+
+// A coast drawn the natural way, from one side of the area to the other, and a lake over most of it: as large as the area
+// holds, not a stream's 12,000 samples (STREAM_SAMPLES_MAX).
+/** The largest area (32 by 32 tiles), its ground falling gently east, with `cmd` cut into it: checked cut, saved, read back,
+ *  undone, and cut the same again in a fresh copy (as each editor in a live session does). */
+function wholeArea(cmd) {
+    const a = ground((x, y) => 5 + 0.002 * (320 - x) + 0.001 * y, 32),
+        was = a.heights.slice(),
+        copy = Area.fromJSON(JSON.parse(json(a)));
+    applyCommand(a, cmd);
+    const c = a.curves.at(-1);
+    assert.ok(c.bed.length > 12000, `a bed of ${c.bed.length} samples`);
+    const back = Area.fromJSON(JSON.parse(json(a)));
+    assert.equal(back.curves.length, 1, 'read back with its curve');
+    assert.deepEqual(back.curves[0].bed, c.bed);
+    assert.deepEqual(back.heights, a.heights);
+    applyCommand(copy, cmd);
+    assert.deepEqual(copy.heights, a.heights, 'the same in another editor');
+    assert.deepEqual(copy.water, a.water);
+    a.undo();
+    assert.deepEqual(a.heights, was, 'undone');
+    assert.equal(a.curves.length, 0);
+    return c;
+}
+
+for (const sea of ['left', 'right'])
+    test(`a coast 100 m wide right across the largest area cuts, saves, shares and undoes (the sea on its ${sea})`, () => {
+        const c = wholeArea(
+            coast({
+                anchors: [
+                    { x: 160, y: 0 },
+                    { x: 175, y: 160 },
+                    { x: 160, y: 320 },
+                ],
+                width: 100,
+                bank: 20,
+                depth: 6,
+                sea,
+                level: 4.8,
+            }),
+        );
+        assert.ok(c.water.length > 128, `${c.water.length} pieces of water`);
+    });
+
+test('a lake over most of the largest area cuts, saves, shares and undoes', () => {
+    const c = wholeArea(lake({ anchors: square(160, 160, 115), bank: 40, depth: 6, level: 4.8 }));
+    assert.ok(c.bed.length > 150000, `a bed of ${c.bed.length} samples`);
+});

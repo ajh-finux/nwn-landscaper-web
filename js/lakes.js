@@ -52,9 +52,9 @@ const POINTS = {
         [1, 1],
     ],
 };
-/** The most work (samples times outline segments) finding a lake's depths. */
-const WORK_MAX = 40e6;
 const EPS = 1e-7;
+/** The side of the squares a coast's line is checked for crossing itself in (m). */
+const COURSE_CELL = 4;
 /** How fast a coast's shore past its end opens out in the band (metres): it eases out over its shelf's width plus the square of how
  *  far the sea has gone on out past the area's edge, over this. */
 const OPEN_OUT = 12;
@@ -107,10 +107,10 @@ export function coastDepthAt(s, d) {
 /** The line a lake or a coast is drawn along: a lake's outline, closed; a coast's line. */
 export const shapePath = s => linePath(s.anchors, s.shape === 'lake');
 
-/** Refuses a coast line that crosses or touches itself: which side is the sea would change along it. */
+/** Refuses a coast line that crosses or touches itself: which side is the sea would change along it. Each segment is tested
+ *  against those sharing a square of a grid with it, not every other one. */
 function checkCourse(path) {
     const pts = path.filter((q, i) => !i || dm.hypot(q.x - path[i - 1].x, q.y - path[i - 1].y) > EPS);
-    if (pts.length * pts.length > WORK_MAX) throw new Error('the coast is too long: draw it in shorter pieces');
     const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x),
         sign = x => (x > EPS ? 1 : x < -EPS ? -1 : 0),
         box = (p, q, r, s) =>
@@ -118,12 +118,35 @@ function checkCourse(path) {
             Math.max(r.x, s.x) + EPS >= Math.min(p.x, q.x) &&
             Math.max(p.y, q.y) + EPS >= Math.min(r.y, s.y) &&
             Math.max(r.y, s.y) + EPS >= Math.min(p.y, q.y);
-    for (let i = 1; i < pts.length; i++)
-        for (let j = i + 2; j < pts.length; j++) {
-            const [p, q, r, s] = [pts[i - 1], pts[i], pts[j - 1], pts[j]];
-            if (box(p, q, r, s) && sign(cross(p, q, r)) * sign(cross(p, q, s)) <= 0 && sign(cross(r, s, p)) * sign(cross(r, s, q)) <= 0)
-                throw new Error('the coast crosses itself: draw it as one line along the shore');
-        }
+    // (segment i runs from pts[i - 1] to pts[i]; the grid's squares hold the segments whose boxes reach into them)
+    const cells = new Map(),
+        seen = new Int32Array(pts.length).fill(-1),
+        cell = v => Math.floor(v / COURSE_CELL);
+    for (let j = 1; j < pts.length; j++) {
+        const [r, s] = [pts[j - 1], pts[j]],
+            ci0 = cell(Math.min(r.x, s.x) - EPS),
+            ci1 = cell(Math.max(r.x, s.x) + EPS),
+            cj0 = cell(Math.min(r.y, s.y) - EPS),
+            cj1 = cell(Math.max(r.y, s.y) + EPS);
+        for (let cj = cj0; cj <= cj1; cj++)
+            for (let ci = ci0; ci <= ci1; ci++) {
+                const key = `${ci},${cj}`,
+                    held = cells.get(key);
+                for (const i of held ?? []) {
+                    if (i > j - 2 || seen[i] === j) continue;
+                    seen[i] = j;
+                    const [p, q] = [pts[i - 1], pts[i]];
+                    if (
+                        box(p, q, r, s) &&
+                        sign(cross(p, q, r)) * sign(cross(p, q, s)) <= 0 &&
+                        sign(cross(r, s, p)) * sign(cross(r, s, q)) <= 0
+                    )
+                        throw new Error('the coast crosses itself: draw it as one line along the shore');
+                }
+                if (held) held.push(j);
+                else cells.set(key, [j]);
+            }
+    }
 }
 
 /** Refuses lake or coast `spec`'s own values (its `shape`, `depth`, `bank`, and a lake's `profile` and `cap`, a coast's `width`
@@ -169,29 +192,17 @@ export function shapeReach(s) {
     return Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + SPACING;
 }
 
-/** The lake's samples inside its outline, each with its distance from the shore: `{ dist (Map, ascending), reach (the most) }`.
- *  `most`: the most samples it may have. */
-function lakeInside(grid, s, most) {
+/** The lake's samples inside its outline, each with its distance from the shore: `{ dist (Map, ascending), reach (the most) }`. */
+function lakeInside(grid, s) {
     const path = shapePath(s),
-        inside = outlineInside(areaFrame(grid), path, 0);
-    if (inside.size > most) throw new Error('the lake is too large: draw it in smaller pieces');
-    if (inside.size * path.length > WORK_MAX) throw new Error('the lake is too large: draw it in smaller pieces');
-    const dist = new Map();
+        frame = areaFrame(grid),
+        inside = outlineInside(frame, path, 0);
+    // (no sample inside lies further from the outline than half its box's narrower side: shapeReach)
+    const near = inside.size ? stripReach(frame, path, shapeReach(s), true) : new Map(),
+        dist = new Map();
     let reach = 0;
     for (const k of inside.keys()) {
-        const x = (k % grid.nx) * SPACING,
-            y = Math.floor(k / grid.nx) * SPACING;
-        let d2 = Infinity;
-        for (let i = 1; i < path.length; i++) {
-            const p = path[i - 1],
-                q = path[i],
-                dx = q.x - p.x,
-                dy = q.y - p.y,
-                len = dx * dx + dy * dy,
-                t = len > 0 ? unit(((x - p.x) * dx + (y - p.y) * dy) / len) : 0;
-            d2 = Math.min(d2, dm.sq(x - p.x - t * dx) + dm.sq(y - p.y - t * dy));
-        }
-        const d = Math.sqrt(d2);
+        const d = near.get(k).d;
         dist.set(k, d);
         reach = Math.max(reach, d);
     }
@@ -248,10 +259,30 @@ function coastReach(frame, s) {
  * (outside a lake's outline; a coast's land side), a Map to their distance past it. `most`: the most samples it may cut.
  */
 export function shapeBed(grid, s, most) {
+    // (the same for the same grid size and shape: one edit asks for it several times, stack.js, streams.js and coastEntry)
+    const key = JSON.stringify([grid.nx, grid.ny, s.shape, s.anchors, s.width, s.bank, s.depth, s.sea, s.profile, s.cap]);
+    let b = beds.get(key);
+    if (!b) {
+        b = bedOfShape(grid, s);
+        if (beds.size >= 4) beds.delete(beds.keys().next().value);
+        beds.set(key, b);
+    }
+    if (b.depth.size > most)
+        throw new Error(
+            s.shape === 'lake'
+                ? 'the lake is too large: draw it in smaller pieces'
+                : 'the coast is too long or wide: draw it in shorter pieces',
+        );
+    return b;
+}
+
+/** shapeBed's, kept for the last few asked. Shared: don't change them. */
+const beds = new Map();
+function bedOfShape(grid, s) {
     const frame = areaFrame(grid),
         path = shapePath(s);
     if (s.shape === 'lake') {
-        const { dist, reach } = lakeInside(grid, s, most);
+        const { dist, reach } = lakeInside(grid, s);
         if (!dist.size) throw new Error('the lake lies outside the area');
         if (!(reach > EPS)) throw new Error('the lake has no ground inside its outline: draw it wider');
         const depth = new Map([...dist].map(([k, d]) => [k, lip(lakeDepthAt(s, d, reach), d, Math.min(s.depth, s.cap ?? Infinity))]));
@@ -267,10 +298,7 @@ export function shapeBed(grid, s, most) {
     }
     checkCourse(path);
     const depth = new Map();
-    for (const [k, v] of coastReach(frame, s)) {
-        depth.set(k, v.depth);
-        if (depth.size > most) throw new Error('the coast is too long or wide: draw it in shorter pieces');
-    }
+    for (const [k, v] of coastReach(frame, s)) depth.set(k, v.depth);
     if (!depth.size) throw new Error('the coast has no sea inside the area: turn its sea the other way, or move it');
     return {
         depth,

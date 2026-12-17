@@ -1269,10 +1269,13 @@ function paintedOver(area, old, next, after) {
  *  changed to cross a causeway drawn before it, that it was under by that rule, goes back over it (ids follow drawing). */
 function underRoads(area, after, s, old) {
     const near = c => {
-        const reach = new Set(pathReach(area, bedPath(c), streamReach(c)).keys),
-            bed = c.shape ? new Set(bedSamplesOf(area, c)) : null;
+        // (worked out at the first levelled road asked about: an area without one needn't)
+        let reach = null,
+            bed = null;
         return r => {
             if (r.featureKind !== 'road' || !r.level) return null;
+            reach ??= new Set(pathReach(area, bedPath(c), streamReach(c)).keys);
+            if (c.shape) bed ??= new Set(bedSamplesOf(area, c));
             if (r.ford && (roadHeightsOf(r).area?.keys ?? []).some(q => reach.has(q))) return 'under';
             if (!bed) return null;
             if (pathReach(area, curvePath(r.anchors), SPACING).keys.some(q => bed.has(q))) return r.ford ? null : 'across';

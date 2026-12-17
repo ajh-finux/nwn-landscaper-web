@@ -242,21 +242,41 @@ function showStreamFit(a) {
             : '');
 }
 
-/** The lake's or coast's planned bed for the draft, as last worked out: `{ key, bed (shapeBed's), error }`. Worked out again
- *  only when its points or fields change, not as the pointer moves. */
+/** The lake's or coast's planned bed for the draft, as last worked out: `{ key, bed (shapeBed's), error, ms (how long it
+ *  took) }`. Worked out again only when its points or fields change, not as the pointer moves; while a point is dragged, one
+ *  slower than PLAN_SLOW_MS follows a beat behind (planLater), so the line keeps up with the pointer on a big area. */
 let planned = null;
+const PLAN_SLOW_MS = 30;
+let planDue = null;
 function plan(a) {
     if (!draft || (kind !== 'lake' && kind !== 'coast') || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return null;
     const s = { anchors: draft.anchors.map(p => ({ ...p })), ...shapeFields() },
         key = JSON.stringify(s);
     if (planned?.key === key && planned.area === a) return planned;
+    if (drag && planned?.area === a && planned.ms > PLAN_SLOW_MS && planDue !== true) {
+        planLater(planned.ms);
+        return planned;
+    }
+    if (typeof planDue === 'number') clearTimeout(planDue);
+    planDue = null;
+    const t = performance.now();
     planned = { key, area: a, s, bed: null, error: null };
     try {
         planned.bed = shapeBed(a, s, Infinity);
     } catch (e) {
         planned.error = e.message;
     }
+    planned.ms = performance.now() - t;
     return planned;
+}
+
+/** The draft's bed worked out again `ms` from now (as long as it took last time: the pointer has the rest), once. */
+function planLater(ms) {
+    if (planDue) return;
+    planDue = setTimeout(() => {
+        planDue = true;
+        refreshDraw();
+    }, ms);
 }
 
 /** Dots on the ground where the draft lake or coast will cut, from pale (shallow) to deep blue: how deep each sample's cut is
