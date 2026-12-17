@@ -12,6 +12,7 @@ import { THING_COLOURS } from './thingcolours.js';
 import * as THREE from 'three';
 import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PAN_STATES, anchorDistance, controlsInternals, moveOrbitPoint, releasePointer } from './camanchor.js';
 import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
 import { FLOW_SPEED, fallStrips, flowTexture, sheetColumns } from './falls.js';
@@ -334,6 +335,11 @@ export class View {
         // Left button sculpts; right orbits, middle pans, wheel zooms.
         this.controls.mouseButtons = { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
         this.renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+        // Each move turns round, zooms toward and pans by the ground at the view's centre (anchorTarget); after Focus, round what
+        // it focused on until the view is moved (targetHeld).
+        this.targetHeld = false;
+        this.controls.addEventListener('start', () => this.anchorTarget(PAN_STATES.has(this.controls.state)));
+        this.dropLostPointers();
 
         // The working light, and the area's own (setAtmosphere).
         this.workSun = new THREE.DirectionalLight(0xffffff, WORK_SUN);
@@ -1012,6 +1018,7 @@ export class View {
         // (1 m: close enough to place a small thing by eye)
         this.controls.minDistance = 1;
         this.controls.maxDistance = s * 3 + 100;
+        this.targetHeld = false;
         this.controls.update();
     }
 
@@ -1020,6 +1027,7 @@ export class View {
         const mid = this.area.heightAt(x, y);
         this.controls.target.set(x, mid, this.area.sizeY - y);
         this.camera.position.set(x, mid + size * 0.95, this.area.sizeY - y + size * 1.15);
+        this.targetHeld = false;
         this.controls.update();
     }
 
@@ -1031,10 +1039,44 @@ export class View {
         this.coarse?.update(this.everything());
     }
 
+    /** Moves the point the camera turns round, zooms toward and pans by onto the ground at the view's centre, the camera kept
+     *  where it is (camanchor.js): the view doesn't change, and the next move goes as far as that ground is away. A point Focus
+     *  put on what it focused on (targetHeld) stays until the view is moved (`moving`). */
+    anchorTarget(moving = false) {
+        const area = this.area,
+            c = this.controls,
+            cam = this.camera.position;
+        if (this.targetHeld && !moving) return;
+        this.targetHeld = false;
+        if (!area || !this.mesh) return;
+        const dir = c.target.clone().sub(cam);
+        if (dir.lengthSq() < 1e-12) return;
+        dir.normalize();
+        const hit = this.groundHit(cam, dir) ?? this.bandHit(cam, dir);
+        const d = anchorDistance({ hit: hit ? hit.distanceTo(cam) : null, min: c.minDistance, max: c.maxDistance });
+        if (d != null) moveOrbitPoint(c, cam.clone().addScaledVector(dir, d));
+    }
+
+    /** The orbit controls keep each pointer pressed on the view until its release reaches the document: one they never see (a
+     *  tool or menu took it, or it came up outside the window) leaves them ignoring every later press until the next one does.
+     *  Such a pointer is let go here (camanchor.js releasePointer; nothing when the controls' own parts it uses are gone). */
+    dropLostPointers() {
+        const c = this.controls;
+        if (!controlsInternals(c)) return;
+        const drop = id => releasePointer(c, id);
+        // (after the release's own listeners: the controls' is on the document)
+        window.addEventListener('pointerup', e => setTimeout(() => drop(e.pointerId)), true);
+        this.renderer.domElement.addEventListener('lostpointercapture', e => setTimeout(() => drop(e.pointerId)));
+        window.addEventListener('blur', () => {
+            for (const id of [...c._pointers]) drop(id);
+        });
+    }
+
     // --- The camera from the keyboard (the mouse's: right-drag turns, middle-drag moves, wheel zooms) ----------------
 
     /** Moves the view along the ground: `right` and `forward` in steps of a tenth of the distance to what it looks at. */
     panBy(right, forward) {
+        this.anchorTarget(true);
         const off = this.camera.position.clone().sub(this.controls.target);
         const away = new THREE.Vector3(-off.x, 0, -off.z);
         if (away.lengthSq() < 1e-6) away.set(0, 0, -1);
@@ -1048,6 +1090,7 @@ export class View {
 
     /** Turns the view round what it looks at: `dTheta` about the vertical, `dPhi` up or down (radians). */
     orbitBy(dTheta, dPhi) {
+        this.anchorTarget();
         const off = this.camera.position.clone().sub(this.controls.target);
         const sph = new THREE.Spherical().setFromVector3(off);
         sph.theta += dTheta;
@@ -1058,6 +1101,7 @@ export class View {
 
     /** Moves in (factor < 1) or out, within the limits the wheel has. */
     zoomBy(factor) {
+        this.anchorTarget();
         const off = this.camera.position.clone().sub(this.controls.target);
         const d = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, off.length() * factor));
         this.camera.position.copy(this.controls.target).add(off.setLength(d));
@@ -1066,6 +1110,7 @@ export class View {
 
     /** Straight down on what it looks at, from where it is now. */
     topDown() {
+        this.anchorTarget();
         const off = this.camera.position.clone().sub(this.controls.target);
         const sph = new THREE.Spherical().setFromVector3(off);
         sph.phi = 0.02;

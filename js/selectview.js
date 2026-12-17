@@ -163,6 +163,8 @@ export function focusSelection(view, identities) {
         view.controls.target.copy(pose.target);
         view.camera.position.copy(pose.position);
         view.controls.update();
+        // (turns and zooms keep going round it until the view is moved: view.js anchorTarget)
+        view.targetHeld = true;
     } finally {
         view.controls.enableDamping = damping;
     }
@@ -183,6 +185,8 @@ export function focusAt(view, x, y, z, size = 8) {
         view.controls.target.copy(pose.target);
         view.camera.position.copy(pose.position);
         view.controls.update();
+        // (turns and zooms keep going round it until the view is moved: view.js anchorTarget)
+        view.targetHeld = true;
     } finally {
         view.controls.enableDamping = damping;
     }
