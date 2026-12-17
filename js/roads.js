@@ -26,6 +26,7 @@ import { checkSections, profileOf, profileReach } from './sections.js';
 import { validCliff, paintCliff } from './cliffs.js';
 import { validForest } from './forests.js';
 import { validWaterfall } from './waterfalls.js';
+import { nearest } from './nearest.js';
 import * as dm from './dmath.js';
 
 /** The kinds of curve the Draw tool makes (a stream's are in streams.js, a cliff's in cliffs.js, a forest edge's in forests.js).
@@ -194,56 +195,33 @@ export function roadEdges(path, width, prof = null) {
  * how far along the path (metres) its nearest point is.
  */
 export function pathReach(grid, path, reach, origin = 0) {
-    const r2 = reach * reach,
-        n = grid.nx;
-    const xs = path.map(p => p.x),
-        ys = path.map(p => p.y);
-    const bi0 = Math.max(0, Math.ceil((Math.min(...xs) - reach + origin) / SPACING)),
-        bi1 = Math.min(grid.nx - 1, Math.floor((Math.max(...xs) + reach + origin) / SPACING));
-    const bj0 = Math.max(0, Math.ceil((Math.min(...ys) - reach + origin) / SPACING)),
-        bj1 = Math.min(grid.ny - 1, Math.floor((Math.max(...ys) + reach + origin) / SPACING));
-    if (bi0 > bi1 || bj0 > bj1) return { keys: [], d: [], s: [] };
-    const w = bi1 - bi0 + 1,
-        best = new Float64Array(w * (bj1 - bj0 + 1)).fill(Infinity),
-        along = new Float64Array(best.length);
-    const seg = (a, b, s0) => {
-        const i0 = Math.max(bi0, Math.ceil((Math.min(a.x, b.x) - reach + origin) / SPACING)),
-            i1 = Math.min(bi1, Math.floor((Math.max(a.x, b.x) + reach + origin) / SPACING));
-        const j0 = Math.max(bj0, Math.ceil((Math.min(a.y, b.y) - reach + origin) / SPACING)),
-            j1 = Math.min(bj1, Math.floor((Math.max(a.y, b.y) + reach + origin) / SPACING));
-        const dx = b.x - a.x,
-            dy = b.y - a.y,
-            len = dx * dx + dy * dy,
-            l = Math.sqrt(len);
-        for (let j = j0; j <= j1; j++)
-            for (let i = i0; i <= i1; i++) {
-                const x = i * SPACING - origin,
-                    y = j * SPACING - origin;
-                const t = len > 0 ? Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / len)) : 0;
-                const ex = x - a.x - t * dx,
-                    ey = y - a.y - t * dy,
-                    d2 = ex * ex + ey * ey,
-                    c = (j - bj0) * w + (i - bi0);
-                if (d2 <= r2 && d2 < best[c]) {
-                    best[c] = d2;
-                    along[c] = s0 + t * l;
-                }
-            }
-        return s0 + l;
-    };
-    if (path.length === 1) seg(path[0], path[0], 0);
-    let s = 0;
-    for (let k = 0; k + 1 < path.length; k++) s = seg(path[k], path[k + 1], s);
-    const keys = [],
+    // (a point is a line that goes nowhere)
+    const n = nearest(
+            { x0: -origin, y0: -origin, nx: grid.nx, ny: grid.ny },
+            path.length === 1 ? [path[0], path[0]] : path,
+            reach,
+            Infinity,
+        ),
+        keys = [],
         d = [],
         at = [];
-    for (let c = 0; c < best.length; c++)
-        if (best[c] !== Infinity) {
-            keys.push((bj0 + Math.floor(c / w)) * n + bi0 + (c % w));
-            d.push(Math.sqrt(best[c]));
-            at.push(along[c]);
+    for (let j = 0; j < n.bh; j++)
+        for (let i = 0; i < n.bw; i++) {
+            const c = j * n.bw + i;
+            if (n.flags[c]) {
+                keys.push((n.bj0 + j) * grid.nx + n.bi0 + i);
+                d.push(Math.sqrt(n.near[c]));
+                at.push(n.along[c]);
+            }
         }
     return { keys, d, s: at };
+}
+
+/** The samples of `grid` within `reach` metres of `path`, as a Set (pathReach's keys): with no limit (a coast's sea), every
+ *  sample, without measuring each from the line. */
+export function reachSet(grid, path, reach) {
+    if (reach === Infinity) return { has: k => k >= 0 && k < grid.nx * grid.ny, add() {}, all: true };
+    return new Set(pathReach(grid, path, reach).keys);
 }
 
 /** The samples of `grid` within `extra` metres past the edge of curve `curve` along `path` (`prof`: curveProfile's, or null
@@ -990,7 +968,7 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G;
         if (grid !== area && !band) continue;
-        const foot = curve.shape ? shapeFoot(grid, curve, Infinity) : curveReach(grid, path, curve, prof, 0, origin),
+        const foot = curve.shape ? shapeFoot(grid, curve) : curveReach(grid, path, curve, prof, 0, origin),
             idx = [],
             ok = grid === area ? take : takeBand;
         for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n]) && ok(foot.keys[n])) idx.push(n);

@@ -84,7 +84,13 @@ export function waterNow(area, except) {
 export function plannedWater(ground, s, bedSamples) {
     const out = new Map();
     if (s.level == null) return out;
-    const lv = stepped(s) ? levelsOf(ground, s) : () => Math.fround(s.level);
+    if (!stepped(s)) {
+        // (one level: one record for every sample, a coast's being most of a canvas; nothing changes them)
+        const at = { level: Math.fround(s.level), id: s.id, line: !s.shape };
+        for (const k of bedSamples) out.set(k, at);
+        return out;
+    }
+    const lv = levelsOf(ground, s);
     for (const k of bedSamples) out.set(k, { level: lv(k), id: s.id, line: !s.shape });
     return out;
 }
@@ -220,6 +226,35 @@ export function withMouths(old, fresh) {
     return out;
 }
 
+/** Each sample's water, as solveWater gathers it: its first as a level and an id in arrays a sample long, any more in a list
+ *  of its own (`[level, id, ...]`), as a coast's or a lake's may be most of a canvas, nearly all of it one water. */
+class Waters {
+    constructor(n) {
+        this.level = new Float64Array(n).fill(Number.NaN);
+        this.id = new Float64Array(n);
+        this.more = new Map();
+    }
+
+    add(k, l, id) {
+        if (Number.isNaN(this.level[k])) {
+            this.level[k] = l;
+            this.id[k] = id;
+            return;
+        }
+        const m = this.more.get(k);
+        if (m) m.push(l, id);
+        else this.more.set(k, [l, id]);
+    }
+
+    /** `fn(level, id)` for each water at sample `k`, in the order added. */
+    each(k, fn) {
+        if (Number.isNaN(this.level[k])) return;
+        fn(this.level[k], this.id[k]);
+        const m = this.more.get(k);
+        if (m) for (let n = 0; n < m.length; n += 2) fn(m[n], m[n + 1]);
+    }
+}
+
 /**
  * The streams' water over `ground` together (each a record with its `bed`, `level` and `mouths`), with the ponds (`ponds`:
  * bodies no stream holds): for each stream's id, `{ eff, dead, other }`: `eff` the samples of its bed where higher water backs
@@ -235,7 +270,8 @@ export function solveWater(ground, streams, ponds) {
         s,
         lv: s.level == null ? null : stepped(s) ? levelsOf(ground, s) : () => s.level,
         keys: s.bed.map(e => e[0]),
-        set: new Set(s.bed.map(e => e[0])),
+        // (a line stream's alone is backed up: a coast's bed may be most of a canvas)
+        set: s.shape ? null : new Set(s.bed.map(e => e[0])),
         eff: new Map(),
         dead: new Set(),
     }));
@@ -256,22 +292,20 @@ export function solveWater(ground, streams, ponds) {
     };
     const levelOf = (x, k) => x.eff.get(k) ?? (x.lv && !x.dead.has(k) ? x.lv(k) : -Infinity);
     const build = () => {
-        const W = new Map(),
-            add = (k, l, id) => {
-                if (!W.has(k)) W.set(k, []);
-                W.get(k).push([l, id]);
-            };
+        const W = new Waters(nx * ny);
         for (const x of info)
             for (const k of x.keys) {
                 const l = levelOf(x, k);
-                if (h[k] < l) add(k, l, x.s.id);
+                if (h[k] < l) W.add(k, l, x.s.id);
             }
-        for (const [k, l] of pondW) add(k, l, 0);
+        for (const [k, l] of pondW) W.add(k, l, 0);
         return W;
     };
     const otherOf = (W, id) => k => {
         let best;
-        for (const [l, by] of W.get(k) ?? []) if (by !== id && !(best >= l)) best = l;
+        W.each(k, (l, by) => {
+            if (by !== id && !(best >= l)) best = l;
+        });
         return best;
     };
     let W = build();
@@ -285,8 +319,9 @@ export function solveWater(ground, streams, ponds) {
             for (const k of x.keys) {
                 const mine = levelOf(x, k);
                 for (const m of [k, ...beside(k, nx, ny)])
-                    for (const [o, by] of W.get(m) ?? [])
+                    W.each(m, (o, by) => {
                         if (by !== x.s.id && o > mine + JOIN_EPS && h[k] < o && backs(x.s, by)) seeds.push([o, k]);
+                    });
             }
             seeds.sort((p, q) => q[0] - p[0] || p[1] - q[1]);
             for (const [l, k0] of seeds) {

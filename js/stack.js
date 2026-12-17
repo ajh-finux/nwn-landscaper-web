@@ -23,7 +23,7 @@
 
 import {
     curvePath,
-    pathReach,
+    reachSet,
     roadHeightsOf,
     withRoadHeights,
     roadLevelPlan,
@@ -51,15 +51,15 @@ import { cliffPlan } from './cliffs.js';
 import { coastBandOf, coastBanksOf, frameBandOf } from './lakes.js';
 import { waterNow, plannedWater, mouthsOf, withMouths, solveWater, pondsOf } from './joins.js';
 
-/** The heights curve `c` owns as Maps, sample to [beneath, its own]: `{ area, band }` (a stream's: its bed, but what the builder
- *  changed by hand). */
+/** The heights curve `c` owns as Maps, sample to [sample, beneath, its own] (a stream's its bed's entries themselves): `{ area,
+ *  band }` (a stream's: its bed, but what the builder changed by hand). */
 function ownedOf(c) {
     const out = { area: new Map(), band: new Map() };
     if (c.featureKind === 'stream') {
-        for (const e of c.bed) if (e[3] !== 0) out.area.set(e[0], [e[1], e[2]]);
+        for (const e of c.bed) if (e[3] !== 0) out.area.set(e[0], e);
         // (a coast's sea past the area's edge: kept as a road keeps its band heights)
         const b = roadHeightsOf(c).band;
-        if (b) for (let n = 0; n < b.keys.length; n++) out.band.set(b.keys[n], [b.under[n], b.own[n]]);
+        if (b) for (let n = 0; n < b.keys.length; n++) out.band.set(b.keys[n], [b.keys[n], b.under[n], b.own[n]]);
         return out;
     }
     const { area, band } = roadHeightsOf(c);
@@ -67,7 +67,7 @@ function ownedOf(c) {
         [area, out.area],
         [band, out.band],
     ])
-        if (o) for (let n = 0; n < o.keys.length; n++) m.set(o.keys[n], [o.under[n], o.own[n]]);
+        if (o) for (let n = 0; n < o.keys.length; n++) m.set(o.keys[n], [o.keys[n], o.under[n], o.own[n]]);
     return out;
 }
 
@@ -120,7 +120,7 @@ function reachOf(area, list, q, ownedBy) {
             ['band', ground.band],
         ])
             if (G)
-                for (const [k, [under, own]] of ownedBy(list[b])[g])
+                for (const [k, [, under, own]] of ownedBy(list[b])[g])
                     if (g === 'band' ? Math.abs(G.heights[k] - own) <= BAND_NEAR : G.heights[k] === own) G.heights[k] = under;
     }
     return Object.fromEntries(roadPlans(ground, list, q, null).map(p => [p.band ? 'band' : 'area', new Set(p.keys)]));
@@ -157,13 +157,18 @@ function layStack(area, before, after, id, fixed, retry, now) {
     {
         const M = after.find(c => c.id === id);
         if (M?.featureKind === 'stream' && M.level != null) {
-            const planned = plannedWater(area, M, bedSamplesOf(area, M));
+            // (worked out at the first line stream beside it that needs it)
+            let planned = null;
+            const plannedNow = () => {
+                planned ??= plannedWater(area, M, bedSamplesOf(area, M));
+                return planned;
+            };
             after = after.map(t => {
                 if (t.featureKind !== 'stream' || t.shape || t.level == null || t.id === id || !before.includes(t)) return t;
                 const under = new Map(t.bed.map(e => [e[0], e[1]])),
                     fresh = fixed.has(t.id)
                         ? fixed.get(t.id)
-                        : mouthsOf(area, t, planned, k => under.get(k) ?? area.heights[k], new Map([...byId, [id, M]]));
+                        : mouthsOf(area, t, plannedNow(), k => under.get(k) ?? area.heights[k], new Map([...byId, [id, M]]));
                 if (!fresh.length) return t;
                 const mouths = withMouths(t.mouths, fresh);
                 if (JSON.stringify(mouths) === JSON.stringify(t.mouths ?? [])) return t;
@@ -183,7 +188,7 @@ function layStack(area, before, after, id, fixed, retry, now) {
     if (!O && stepping.size) {
         const M = after.find(c => c.id === id),
             first = after.findIndex(c => stepping.has(c.id)),
-            mine = new Set(pathReach(area, bedPath(M), streamReach(M)).keys),
+            mine = reachSet(area, bedPath(M), streamReach(M)),
             near = c => {
                 const o = ownedOf(c);
                 for (const k of o.area.keys()) if (mine.has(k)) return true;
@@ -224,13 +229,16 @@ function layStack(area, before, after, id, fixed, retry, now) {
     // anywhere it may reach)
     if (inPlace && N.featureKind === 'cliff')
         for (const p of cliffPlan(area, N)) for (const k of p.keys) reached[p.band ? 'band' : 'area'].add(k);
-    else if (inPlace && levels(N))
-        for (const k of pathReach(
+    else if (inPlace && levels(N)) {
+        const r = reachSet(
             area,
             N.featureKind === 'stream' ? bedPath(N) : curvePath(N.anchors),
             N.featureKind === 'stream' ? streamReach(N) : widest(N) / 2 + 16,
-        ).keys)
-            reached.area.add(k);
+        );
+        // (a coast's sea reaches every sample)
+        if (r.all) reached.area = r;
+        else for (const k of r) reached.area.add(k);
+    }
     // (a coast changed in its place cuts under the curves over it past the area's edge too)
     if (inPlace && N.shape === 'coast' && area.band)
         for (const m of [coastBandOf(area, N), coastBanksOf(area, N)]) for (const k of m.keys()) reached.band.add(k);
@@ -265,14 +273,16 @@ function layStack(area, before, after, id, fixed, retry, now) {
     // that hold the water of the streams over it, so where the stream's water was or will be, the road is laid again)
     const wetLine = s => s?.featureKind === 'stream' && s.level != null;
     if (wetLine(O) || wetLine(N)) {
-        const holds = waterHolds(area, [...(wetLine(O) ? [O] : []), ...(wetLine(N) ? [{ ...N, bed: undefined }] : [])]),
-            oAt = O ? before.indexOf(O) : -1;
+        // (worked out at the first levelled road below it: a coast's is most of the area)
+        let holds = null;
+        const oAt = O ? before.indexOf(O) : -1;
         for (const t of before) {
             if (t.featureKind !== 'road' || !t.level) continue;
             const nAt = after.findIndex(c => c.id === t.id),
                 below = (oAt >= 0 && before.indexOf(t) < oAt) || (at >= 0 && nAt >= 0 && nAt < at);
             if (!below) continue;
             let near = false;
+            holds ??= waterHolds(area, [...(wetLine(O) ? [O] : []), ...(wetLine(N) ? [{ ...N, bed: undefined }] : [])]);
             for (const k of ownedBy(t).area.keys())
                 if (holds.has(k)) {
                     near = true;
@@ -303,14 +313,14 @@ function layStack(area, before, after, id, fixed, retry, now) {
         const at = before.indexOf(c);
         for (const g of ['area', 'band']) {
             const G = grid(g);
-            for (const [k, [under, own]] of ownedBy(c)[g]) {
+            for (const [k, [, under, own]] of ownedBy(c)[g]) {
                 const cur = G.heights[k];
                 if (!(g === 'band' ? Math.abs(cur - own) <= BAND_NEAR : cur === own)) continue;
                 let v = under;
                 for (let q = at - 1; q >= 0; q--) {
                     const e = ownedBy(before[q])[g].get(k);
                     if (e) {
-                        v = e[1];
+                        v = e[2];
                         break;
                     }
                 }
@@ -364,7 +374,7 @@ function layStack(area, before, after, id, fixed, retry, now) {
             const beneath = new Map();
             for (let b = q - 1; b >= 0; b--)
                 if (out[b].featureKind === 'road' && out[b].level)
-                    for (const [k, [under, own]] of ownedBy(out[b]).area)
+                    for (const [k, [, under, own]] of ownedBy(out[b]).area)
                         if (ground.heights[k] === own && !beneath.has(k)) beneath.set(k, under);
             const bed = cutStream(ground, s, {
                 beneath: k => beneath.get(k),
@@ -376,9 +386,12 @@ function layStack(area, before, after, id, fixed, retry, now) {
             });
             // (a stream cut again over changed ground keeps what the builder changed by hand; a coast changed on a canvas too,
             // past its old area's edge, as the band keeps it)
-            const has = new Set(bed.map(b => b[0])),
-                past = c === N && frame ? (s.shape ? frameBandOf : frameStreamOf)(ground, s).outside : null;
-            for (const e of old) if (e[3] === 0 && !has.has(e[0]) && (c !== N || past?.(e[0]))) bed.push(e);
+            const free = old.filter(e => e[3] === 0);
+            if (free.length) {
+                const has = new Set(bed.map(b => b[0])),
+                    past = c === N && frame ? (s.shape ? frameBandOf : frameStreamOf)(ground, s).outside : null;
+                for (const e of free) if (!has.has(e[0]) && (c !== N || past?.(e[0]))) bed.push(e);
+            }
             const band = bed.band;
             delete bed.band;
             next = { ...s, bed: bed.sort((a, b) => a[0] - b[0]) };
@@ -424,10 +437,12 @@ function layStack(area, before, after, id, fixed, retry, now) {
             }
             next = withRoadHeights(c, parts.area, parts.band);
         }
-        if (was) mark(was);
-        mark(ownedOf(next));
-        owns.set(next, ownedOf(next));
         out[q] = next;
+        // (the ground beneath the curves laid again over it: none, none to mark, a coast's being most of a canvas)
+        if (out.slice(q + 1).some(c => c === N || peeled.has(c.id))) {
+            if (was) mark(was);
+            mark(ownedBy(next));
+        }
     }
 
     // (each stream stepping down into the changed one laid under it, a lake changed in its place: its mouths again, over the
@@ -466,8 +481,6 @@ function layStack(area, before, after, id, fixed, retry, now) {
     // waters meet they join, and higher water backs up a bed that meets it (joins.js solveWater).
     ground.curves = out;
     const rect = changed(area.heights, ground.heights, nx);
-    const changedKeys = new Set();
-    if (rect) for (let k = 0; k < ground.heights.length; k++) if (ground.heights[k] !== area.heights[k]) changedKeys.add(k);
     let water = area.water.filter(b => !(O?.water ?? []).includes(b.id));
     const ponds = pondsOf(water, before),
         all = out.filter(c => c.featureKind === 'stream');
@@ -498,7 +511,7 @@ function layStack(area, before, after, id, fixed, retry, now) {
         if (s.featureKind !== 'stream') continue;
         const mine = s.id === id,
             j = solved.get(s.id),
-            near = s.bed.some(e => changedKeys.has(e[0]));
+            near = !!rect && s.bed.some(e => ground.heights[e[0]] !== area.heights[e[0]]);
         // (every wet stream floods again, as one drained or backed up elsewhere may change it; only those the change reaches
         // are refused)
         if (s.level == null && !j.eff.size && !(s.water ?? []).length) continue;
