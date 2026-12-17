@@ -9,9 +9,8 @@
 import { SPACING } from './area.js';
 import * as dm from './dmath.js';
 
-/** How far past its own ground each segment's search reaches (m, radians): room for rounding only. */
+/** How far past its own ground each segment's search reaches (m): room for rounding only. */
 const PAD = 1e-3;
-const TURN = 1e-4;
 
 /**
  * Calls `fn(i, j)` for each sample of `frame` (`{ x0, y0, nx, ny }`) inside convex polygon `poly` (points in area metres, in
@@ -70,7 +69,7 @@ function fan(c, from, sweep, r) {
 
 /**
  * The samples of `frame` (`{ x0, y0, nx, ny }`: sample (i, j) at area metres x0 + i × SPACING, y0 + j × SPACING) within
- * `reach` metres of line `path`, over the box of them it can reach (its first sample `bi0`, `bj0`, `bw` by `bh` samples): for
+ * `reach` metres of line `path` (Infinity: all of it), over the box of them it can reach (its first sample `bi0`, `bj0`, `bw` by `bh` samples): for
  * each, `near` its squared distance from the line (Infinity beyond `reach`), `along` how far along the line (metres) its
  * nearest point is, and `flags` which side it lies on and past which end (0 beyond `reach`; else 1 + (side + 1) + 3 × (end + 1),
  * side 1 left, -1 right, 0 on it, end -1 the first, 1 the last, 0 neither). `total`: the line's length. Where two segments are
@@ -105,7 +104,14 @@ export function nearest(frame, path, reach, most, refusal) {
         dirs.push(l > PAD / 1000 ? dm.atan2(dy, dx) : null);
         s0 += l;
     }
-    const R = reach + PAD,
+    // (no further than the frame's farthest sample from the line: a coast's open sea reaches as far as the area goes)
+    const fx0 = x0,
+        fy0 = y0,
+        fx1 = x0 + (nx - 1) * SPACING,
+        fy1 = y0 + (ny - 1) * SPACING,
+        R = Math.min(reach, dm.hypot(Math.max(xhi, fx1) - Math.min(xlo, fx0), Math.max(yhi, fy1) - Math.min(ylo, fy0))) + PAD,
+        // (as far round as PAD at the reach's end)
+        TURN = PAD / R,
         bi0 = Math.max(0, Math.ceil((xlo - R - x0) / SPACING)),
         bi1 = Math.min(nx - 1, Math.floor((xhi + R - x0) / SPACING)),
         bj0 = Math.max(0, Math.ceil((ylo - R - y0) / SPACING)),

@@ -11,6 +11,7 @@ import { blendForSave, blendFromSave } from './blend.js';
 import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
 import { validCurves, CURVES_MAX } from './roads.js';
+import { curvesForSave, curvesFromSave } from './streams.js';
 import { checkBridge, BRIDGES_MAX } from './bridges.js';
 import { readGroups, tidy as tidyGroups } from './groups.js';
 import { readLayers, tidy as tidyLayers } from './layers.js';
@@ -1001,7 +1002,7 @@ export class Area {
             ...picturesForSave(this.underlays),
             band: this.band?.toJSON(this) ?? null,
             // (no keys at all for an area that never had a curve, so its file is as before)
-            ...(this.curves.length && { curves: this.curves }),
+            ...(this.curves.length && { curves: curvesForSave(this.curves) }),
             ...(this.nextCurveId > 1 && { nextCurveId: this.nextCurveId }),
             // (no keys for an area that never had a bridge, so its file is as before)
             ...(this.bridges.length && { bridges: this.bridges }),
@@ -1053,8 +1054,9 @@ export class Area {
         // (a curve this editor can't keep is left out alone, and said so: never every curve for one; past CURVES_MAX, the first)
         const fits = c => validCurves([c], area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND), area.nx);
         if (Array.isArray(o.curves)) {
-            const kept = o.curves.filter(fits),
-                out = o.curves.length - kept.length;
+            const all = curvesFromSave(o.curves),
+                kept = all.filter(fits),
+                out = all.length - kept.length;
             area.curves = kept.slice(0, CURVES_MAX);
             if (out)
                 area.openNotes.push(
@@ -1192,6 +1194,18 @@ function pick(o, fields) {
 export function same(a, b) {
     if (Object.is(a, b)) return true;
     if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+    // (an array by its items, not its keys as strings: a coast's bed holds millions)
+    if (Array.isArray(a)) {
+        if (a.length !== b.length) return false;
+        for (let n = 0; n < a.length; n++) {
+            const x = a[n],
+                y = b[n];
+            // (equal numbers without a call: but 0 and -0, which Object.is tells apart)
+            if ((x === y && x !== 0) || same(x, y)) continue;
+            return false;
+        }
+        return true;
+    }
     const ka = Object.keys(a);
     if (ka.length !== Object.keys(b).length) return false;
     for (const k of ka) if (!Object.hasOwn(b, k) || !same(a[k], b[k])) return false;

@@ -310,10 +310,12 @@ test('lakes and coasts save and open again; a bad one is left out', () => {
     assert.equal(json(b), json(a));
     assert.equal(b.curves[0].cap, 1);
     assert.equal(b.curves[1].sea, 'left');
-    const n = a.heights.length;
-    assert.ok(validCurves(JSON.parse(json(a)).curves, n));
-    assert.ok(!validCurves([{ ...JSON.parse(json(a)).curves[0], profile: 'deep' }], n));
-    assert.ok(!validCurves([{ ...JSON.parse(json(a)).curves[1], bank: 6 }], n));
+    // (the coast's sea runs on out into the band: its heights there are kept too)
+    const n = a.heights.length,
+        nb = a.band.heights.length;
+    assert.ok(validCurves(JSON.parse(json(a)).curves, n, nb));
+    assert.ok(!validCurves([{ ...JSON.parse(json(a)).curves[0], profile: 'deep' }], n, nb));
+    assert.ok(!validCurves([{ ...JSON.parse(json(a)).curves[1], bank: 6 }], n, nb));
 });
 
 test("a lake's bed paint covers its inside, fading in from the shore", () => {
@@ -578,10 +580,72 @@ test('band ground the builder changed by hand stays theirs when the coast is cha
     assert.ok(b.curves[0].bandKept.includes(k));
 });
 
-test("on a canvas, which has no band, a coast's water may not reach the edge", () => {
+test("without a band round it, a coast's water may not reach the area's edge", () => {
     const a = ground();
     a.band = null;
     assert.throws(() => applyCommand(a, eastSea({ level: 4.5 })), /reaches the area's edge/);
+});
+
+test("on a canvas a coast's sea runs on to the canvas's edge, its water too, and opens again as it was, said nothing of", async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const c = CanvasArea.create('cvsea', 16, 'flat', 5);
+    // (160 m across, the coast 10 m in from its east edge: its sea to the west, most of the canvas, a bed saved packed)
+    applyCommand(
+        c,
+        coast({
+            anchors: [
+                { x: 150, y: 5 },
+                { x: 150, y: 155 },
+            ],
+            width: 20,
+            bank: 4,
+            depth: 3,
+            level: 4.5,
+        }),
+    );
+    nearly(h(c, 0, 80), 1.5, 1e-4);
+    c.floodWater();
+    assert.equal(c.waterLevel[k(c, 0, 80)], 4.5, 'its water at the edge');
+    assert.ok(c.curves[0].bed.length > 12000, `a big bed: ${c.curves[0].bed.length}`);
+    const hd = JSON.parse(JSON.stringify(c.header()));
+    assert.ok(!Array.isArray(hd.curves[0].bed) && typeof hd.curves[0].bed.under === 'string', 'saved packed');
+    const d = CanvasArea.fromHeader({ header: hd, version: 'v', blocks: {} }, {});
+    assert.deepEqual(d.curves, c.curves);
+    assert.deepEqual(d.openNotes, [], 'no curve left out');
+    // A lake's water still may not reach it.
+    const e = CanvasArea.create('cvlk', 4, 'flat', 5);
+    assert.throws(() => applyCommand(e, lake({ anchors: square(4, 20, 6), level: 4.5 })), /reaches the area's edge/);
+});
+
+test('a bed of more samples than a stream holds saves packed, and reads back the same, hand-changed samples and all', () => {
+    const a = ground(() => 5, 16);
+    applyCommand(
+        a,
+        coast({
+            anchors: [
+                { x: 150, y: 5 },
+                { x: 150, y: 155 },
+            ],
+            width: 20,
+            bank: 4,
+            depth: 3,
+        }),
+    );
+    // (one sample the builder changed by hand since: kept as it is)
+    a.curves[0].bed[100] = [...a.curves[0].bed[100], 0];
+    const o = JSON.parse(json(a)),
+        b = Area.fromJSON(o);
+    assert.equal(typeof o.curves[0].bed.cut, 'string');
+    assert.deepEqual(o.curves[0].bed.free, [[a.curves[0].bed[100][0], 1]]);
+    assert.deepEqual(b.curves, a.curves);
+    assert.deepEqual(b.openNotes, []);
+    // A small one stays as it was, so a file without a big one reads as before.
+    const c = ground();
+    applyCommand(c, farSea());
+    assert.ok(Array.isArray(JSON.parse(json(c)).curves[0].bed));
+    // A packed one that doesn't add up is left out, and said so.
+    o.curves[0].bed.runs[0][1] += 1;
+    assert.equal(Area.fromJSON(o).curves.length, 0);
 });
 
 test("a coast's sea past the edge floods the same when the area is opened again, its band saved to the centimetre", () => {
@@ -751,9 +815,9 @@ test("on a canvas made from its area, a coast moved or turned has its sea past t
     // Its sea turned west: none left past the old east edge.
     const west = changed(() => ({ sea: 'left' }));
     for (const x of [92, 95, 110, 130, 139.375]) nearly(at(west, x), 5, 1e-6);
-    // Moved back inside the old area: the same.
+    // Moved back inside the old area: its sea runs on past its width, over the old edge and on to the canvas's, as deep, no step.
     const inside = changed(an => ({ anchors: an.map(p => ({ ...p, x: 60 })) }));
-    for (const x of [92, 95, 110, 130, 139.375]) nearly(at(inside, x), 5, 1e-6);
+    for (const x of [75, 88, 90, 92, 95, 110, 130, 139.375]) nearly(at(inside, x), 1.5, 1e-6);
 });
 
 test('on a canvas, ground changed by hand on the sea floor past the old edge stays theirs when the coast is changed, as in the band', async () => {
@@ -794,7 +858,8 @@ test('a canvas saved when a coast kept how deep it cut past the edge opens with 
     const c = CanvasArea.fromArea(a, 'lkcv', 5),
         hd = JSON.parse(JSON.stringify(c.header()));
     delete hd.curves[0].frame;
-    // (how deep it cut each bed sample past the old edge, as the old format kept)
+    // (its bed a list, as the old format kept it, and how deep it cut each bed sample past the old edge)
+    hd.curves[0].bed = JSON.parse(JSON.stringify(c.curves[0].bed));
     const [x0, y0] = [50 / S, 50 / S],
         inside = key => key % c.nx >= x0 && key % c.nx < x0 + a.nx && ((key / c.nx) | 0) >= y0 && ((key / c.nx) | 0) < y0 + a.ny;
     hd.curves[0].carried = hd.curves[0].bed.filter(e => !inside(e[0])).map(e => [e[0], e[1] - e[2]]);
@@ -829,7 +894,8 @@ test("a canvas saved the old way whose pieces were recut since finds its area fr
         hd.pieces = r.pieces;
         hd.pieceNextId = r.nextId;
         delete hd.curves[0].frame;
-        // (how deep it cut each bed sample past the old edge, as the old format kept)
+        // (its bed a list, as the old format kept it, and how deep it cut each bed sample past the old edge)
+        hd.curves[0].bed = JSON.parse(JSON.stringify(c.curves[0].bed));
         hd.curves[0].carried = hd.curves[0].bed.filter(e => !inside(e[0])).map(e => [e[0], e[1] - e[2]]);
         // (ground kept by hand past the edge was in the bed but not carried: out at the canvas's edge, and one sample past the area's)
         const kept = [k(c, 139.375, 70), k(c, 90.625, 30)].map(key => [key, c.heights[key], c.heights[key], 0]);
@@ -923,4 +989,62 @@ for (const sea of ['left', 'right'])
 test('a lake over most of the largest area cuts, saves, shares and undoes', () => {
     const c = wholeArea(lake({ anchors: square(160, 160, 115), bank: 40, depth: 6, level: 4.8 }));
     assert.ok(c.bed.length > 150000, `a bed of ${c.bed.length} samples`);
+});
+
+// A coast north along x = 30, 8 m wide: past its width its sea holds full depth on to the area's edge, no wall.
+const farSea = (more = {}) =>
+    coast({
+        anchors: [
+            { x: 30, y: 5 },
+            { x: 30, y: 35 },
+        ],
+        width: 8,
+        bank: 2,
+        depth: 3,
+        sea: 'left',
+        ...more,
+    });
+
+test("past its width a coast's sea holds its full depth on to the area's edge, either side, dry or wet", () => {
+    for (const [sea, xs] of [
+        ['left', [22, 15, 5, 0]],
+        ['right', [38.125, 39.375]],
+    ])
+        for (const level of [undefined, 4.5]) {
+            const a = ground();
+            applyCommand(a, farSea({ sea, ...(level != null && { level }), ...(sea === 'right' && { width: 6 }) }));
+            // (a wet one's depth is from its water)
+            for (const x of xs) nearly(h(a, x, 20), (level ?? 5) - 3, 1e-4);
+            if (level != null) assert.equal(a.waterLevel[k(a, xs.at(-1), 20)], 4.5);
+        }
+});
+
+test("a coast's rounded ends rise smoothly all the way out to sea: no step where its width ends", () => {
+    const a = ground();
+    applyCommand(a, farSea());
+    // Past its first end (y < 5), along rows across the sea: as high all the way out past its width (x 22), and from there,
+    // where the floor begins to rise towards the shore, no step: it rises from there gently, then more.
+    for (const y of [4.375, 3.75, 3.125]) {
+        for (let x = 0; x <= 21.875; x += S) nearly(h(a, x, y), h(a, 0, y), 1e-4);
+        assert.ok(h(a, 0, y) < 5, 'the sea reaches out past the end, rising');
+        const steps = [21.875, 22.5, 23.125].map(x => h(a, x + S, y) - h(a, x, y));
+        assert.ok(steps[0] <= steps[1] + 1e-4 && steps[1] <= steps[2] + 1e-4 && steps[0] < 0.1, `steps ${steps.map(v => v.toFixed(3))}`);
+    }
+});
+
+test("a coast's sea past its width stops at a chasm and at other water, as a sea stops at a shore", () => {
+    // A chasm right across the area at x = 12: past it the ground stays.
+    const a = ground();
+    for (let y = 0; y <= 40; y += 1) applyCommand(a, { type: 'stroke', tool: 'chasm', radius: 1, fill: false, points: [{ x: 12, y }] });
+    applyCommand(a, farSea());
+    nearly(h(a, 18, 20), 2, 1e-4);
+    assert.equal(h(a, 5, 20), 5, 'beyond the chasm, untouched');
+    // A lake's water out at sea, as high as the sea's: the sea goes round it, joining it, and leaves its bed as it was.
+    const b = ground();
+    applyCommand(b, lake({ anchors: square(8, 20, 4), level: 4.6 }));
+    const bed = h(b, 8, 20);
+    applyCommand(b, farSea({ level: 4.6 }));
+    assert.equal(h(b, 8, 20), bed, "the lake's bed as it was");
+    nearly(h(b, 8, 10), 1.6, 1e-4);
+    nearly(h(b, 0, 20), 1.6, 1e-4);
 });

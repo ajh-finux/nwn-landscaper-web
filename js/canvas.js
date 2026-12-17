@@ -9,7 +9,7 @@
 import { Area, SPACING, TILE } from './area.js';
 import { generateHeightMap } from './noise.js';
 import { validCurves, curvesOnto } from './roads.js';
-import { streamBodies } from './streams.js';
+import { streamBodies, curvesForSave, curvesFromSave } from './streams.js';
 import { tidy as tidyGroups } from './groups.js';
 import { tidy as tidyLayers } from './layers.js';
 import { picturesForSave } from './pictures.js';
@@ -227,6 +227,7 @@ export class CanvasArea extends Area {
         if (o.export == null) delete o.export;
         // (no roads: no keys, so a canvas without any reads as before them)
         if (!o.curves.length) delete o.curves;
+        else o.curves = curvesForSave(o.curves);
         if (o.nextCurveId <= 1) delete o.nextCurveId;
         // (no groups: no key, as an area's)
         if (!o.groups.length) delete o.groups;
@@ -433,6 +434,8 @@ export class CanvasArea extends Area {
             materials: null,
             band: null,
             water: [],
+            // (its curves are read below, against the canvas's samples: against these few, most would be left out, and said so)
+            curves: undefined,
         });
         for (const f of Object.keys(area)) {
             if (
@@ -475,7 +478,8 @@ export class CanvasArea extends Area {
         c.canvas.tagPrefix = typeof h.tagPrefix === 'string' && h.tagPrefix ? h.tagPrefix : null;
         c.water = Array.isArray(h.water) ? h.water : [];
         // (read against the canvas's own samples: the area read above was 3 tiles)
-        c.curves = validCurves(h.curves, c.nx * c.ny, 0, c.nx) ? h.curves.map(r => carriedToFrame(r, c)) : [];
+        const curves = curvesFromSave(h.curves);
+        c.curves = validCurves(curves, c.nx * c.ny, 0, c.nx) ? curves.map(r => carriedToFrame(r, c)) : [];
         c.nextCurveId = Math.max(Number.isInteger(h.nextCurveId) ? h.nextCurveId : 1, ...c.curves.map(r => r.id + 1));
         dropEmpty(c);
         c.floodWater();

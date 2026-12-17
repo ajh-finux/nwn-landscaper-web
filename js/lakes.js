@@ -15,7 +15,7 @@
 //   at `width`. Its ends are square; the land side is left as it is (a wet coast's banks slope up from the water there).
 
 import { SPACING } from './area.js';
-import { linePath, stripReach, outlineInside, areaFrame } from './sides.js';
+import { linePath, stripReach, outlineEach, areaFrame } from './sides.js';
 import * as dm from './dmath.js';
 
 /** A lake's or a coast's depth (m), and a lake's bank width, at least and at most. */
@@ -183,9 +183,11 @@ export function validShape(c) {
     return c.shape === 'lake' ? c.width === undefined && c.sea === undefined : c.profile === undefined && c.cap === undefined;
 }
 
-/** How far (m) from its line lake or coast `s` may cut, its banks aside: a lake to the middle of its outline, a coast its width. */
+/** How far (m) from its line lake or coast `s` may cut, its banks aside: a lake to the middle of its outline, a coast's sea as far
+ *  as the area goes. */
 export function shapeReach(s) {
-    if (s.shape === 'coast') return s.width;
+    // (a coast's sea runs on past its width, as far as the area goes)
+    if (s.shape === 'coast') return Infinity;
     const path = shapePath(s),
         xs = path.map(p => p.x),
         ys = path.map(p => p.y);
@@ -196,16 +198,16 @@ export function shapeReach(s) {
 function lakeInside(grid, s) {
     const path = shapePath(s),
         frame = areaFrame(grid),
-        inside = outlineInside(frame, path, 0);
-    // (no sample inside lies further from the outline than half its box's narrower side: shapeReach)
-    const near = inside.size ? stripReach(frame, path, shapeReach(s), true) : new Map(),
         dist = new Map();
-    let reach = 0;
-    for (const k of inside.keys()) {
-        const d = near.get(k).d;
+    // (no sample inside lies further from the outline than half its box's narrower side: shapeReach)
+    let near = null,
+        reach = 0;
+    outlineEach(frame, path, k => {
+        near ??= stripReach(frame, path, shapeReach(s), true);
+        const d = near.distance(k);
         dist.set(k, d);
         reach = Math.max(reach, d);
-    }
+    });
     return { dist, reach };
 }
 
@@ -224,38 +226,48 @@ function coastTips(path) {
 }
 
 /**
- * Coast `s`'s sea bed over `frame` (sides.js): a Map (ascending) from each sample it cuts to `{ depth, edge }`, `edge` how far
- * in it lies from the bed's edge. Past each end of its line the bed eases back up to the land over its shelf's width, so its
- * ends are rounded, not a square step.
+ * Coast `s`'s sea bed over `frame` (sides.js): a Map (ascending) from each sample it cuts to `{ depth, edge, end, open }`, `edge`
+ * how far in it lies from the shore (or a rounded end), `open` whether it lies past its width. Its floor falls to its depth at
+ * its width, and past it the sea holds that depth on out to the frame's edge, as a sea does, rather than stopping in a wall
+ * (openSea stops it at other water and chasms). Past each end of its line the bed eases back up to the land over its shelf's
+ * width, out to sea as near the shore, so its ends are rounded, not a square step.
  */
 function coastReach(frame, s) {
+    const out = new Map();
+    coastEach(frame, s, (k, depth, edge, end, open) => out.set(k, { depth, edge, end, open }));
+    return out;
+}
+
+/** coastReach's samples, ascending, each as `fn(k, depth, edge, end, open)`: without an object for each, a coast's sea being
+ *  most of a canvas. */
+function coastEach(frame, s, fn) {
     const path = shapePath(s),
-        out = new Map(),
         tips = coastTips(path);
-    for (const [k, v] of stripReach(frame, path, s.width + s.bank, true)) {
-        if (!(v.d > EPS) || !seaward(s, v.sign)) continue;
-        if (!v.end) {
-            if (v.d <= s.width) out.set(k, { depth: lip(coastDepthAt(s, v.d), v.d, s.depth), edge: Math.min(v.d, s.width - v.d), end: 0 });
-            continue;
+    stripReach(frame, path, Infinity, true).each((k, d, sign, _along, end) => {
+        if (!(d > EPS) || !seaward(s, sign)) return;
+        if (!end) {
+            fn(k, lip(coastDepthAt(s, Math.min(d, s.width)), d, s.depth), d, 0, d > s.width);
+            return;
         }
-        const { p, tx, ty } = tips[v.end],
+        const { p, tx, ty } = tips[end],
             x = frame.x0 + (k % frame.nx) * SPACING - p.x,
             y = frame.y0 + Math.floor(k / frame.nx) * SPACING - p.y,
             past = x * tx + y * ty,
             across = Math.abs(x * ty - y * tx);
-        if (across > s.width || past >= s.bank) continue;
-        out.set(k, {
-            depth: lip(coastDepthAt(s, across) * (1 - smooth(past / s.bank)), Math.min(across, s.bank - past), s.depth),
-            edge: Math.min(across, s.width - across, s.bank - past),
-            end: v.end,
-        });
-    }
-    return out;
+        if (past >= s.bank) return;
+        fn(
+            k,
+            lip(coastDepthAt(s, Math.min(across, s.width)) * (1 - smooth(past / s.bank)), Math.min(across, s.bank - past), s.depth),
+            Math.min(across, s.bank - past),
+            end,
+            across > s.width,
+        );
+    });
 }
 
 /**
- * Lake or coast `s`'s bed over `grid` (the area): `{ depth (Map, sample to how deep its bed is cut there, ascending), reach (a
- * lake's deepest inside, metres from the shore), past(extra) }`: `past` the samples beyond its edge within `extra` metres
+ * Lake or coast `s`'s bed over `grid` (the area): `{ depth (Map, sample to how deep its bed is cut there, ascending), open (a
+ * coast's samples past its width: openSea), reach (a lake's deepest inside, metres from the shore), past(extra) }`: `past` the samples beyond its edge within `extra` metres
  * (outside a lake's outline; a coast's land side), a Map to their distance past it. `most`: the most samples it may cut.
  */
 export function shapeBed(grid, s, most) {
@@ -276,6 +288,53 @@ export function shapeBed(grid, s, most) {
     return b;
 }
 
+/**
+ * Bed `b` (shapeBed's) of a coast over `ground` as it is: its sea past its width only where it reaches from the strip within
+ * its width without crossing other water (not its own: `own()`, a Set of the samples of its bed as last cut) or a chasm, so it
+ * stops there as a sea stops at a shore. A Map (ascending), as `b.depth`; `b.depth` itself when nothing stops it, and a lake's.
+ */
+export function openSea(ground, b, own = () => new Set()) {
+    if (!b.open?.size) return b.depth;
+    const n = ground.nx,
+        ny = ground.ny,
+        water = ground.waterLevel,
+        chasm = ground.chasm,
+        cave = ground.enclosed?.();
+    let mine = null;
+    const mineHas = k => {
+        mine ??= own();
+        return mine.has(k);
+    };
+    const stopped = [];
+    for (const k of b.open)
+        if (chasm?.[k] || (water && !Number.isNaN(water[k]) && !mineHas(k)) || (cave && ground.void(k % n, Math.floor(k / n))))
+            stopped.push(k);
+    // (nothing in its way: all of it, the open sea lying along the strip within its width)
+    if (!stopped.length) return b.depth;
+    // (0: not its open sea; 1: open sea not reached yet; 2: reached)
+    const state = new Uint8Array(n * ny),
+        queue = [];
+    for (const k of b.open) state[k] = 1;
+    for (const k of stopped) state[k] = 0;
+    const go = m => {
+        if (state[m] !== 1) return;
+        state[m] = 2;
+        queue.push(m);
+    };
+    for (const k of b.depth.keys()) if (!b.open.has(k)) queue.push(k);
+    while (queue.length) {
+        const k = queue.pop(),
+            i = k % n;
+        if (i > 0) go(k - 1);
+        if (i < n - 1) go(k + 1);
+        if (k >= n) go(k - n);
+        if (k + n < n * ny) go(k + n);
+    }
+    const out = new Map();
+    for (const [k, d] of b.depth) if (state[k] === 2 || !b.open.has(k)) out.set(k, d);
+    return out;
+}
+
 /** shapeBed's, kept for the last few asked. Shared: don't change them. */
 const beds = new Map();
 function bedOfShape(grid, s) {
@@ -285,23 +344,31 @@ function bedOfShape(grid, s) {
         const { dist, reach } = lakeInside(grid, s);
         if (!dist.size) throw new Error('the lake lies outside the area');
         if (!(reach > EPS)) throw new Error('the lake has no ground inside its outline: draw it wider');
-        const depth = new Map([...dist].map(([k, d]) => [k, lip(lakeDepthAt(s, d, reach), d, Math.min(s.depth, s.cap ?? Infinity))]));
+        // (each distance made its depth in place: a lake's may be most of a canvas, and the samples are the same)
+        const most = Math.min(s.depth, s.cap ?? Infinity),
+            depth = dist;
+        for (const [k, d] of dist) depth.set(k, lip(lakeDepthAt(s, d, reach), d, most));
         return {
             depth,
             reach,
             past: extra => {
                 const out = new Map();
-                for (const [k, v] of stripReach(frame, path, extra, true)) if (!dist.has(k)) out.set(k, v.d);
+                for (const [k, v] of stripReach(frame, path, extra, true)) if (!depth.has(k)) out.set(k, v.d);
                 return out;
             },
         };
     }
     checkCourse(path);
-    const depth = new Map();
-    for (const [k, v] of coastReach(frame, s)) depth.set(k, v.depth);
+    const depth = new Map(),
+        open = new Set();
+    coastEach(frame, s, (k, d, _edge, _end, o) => {
+        depth.set(k, d);
+        if (o) open.add(k);
+    });
     if (!depth.size) throw new Error('the coast has no sea inside the area: turn its sea the other way, or move it');
     return {
         depth,
+        open,
         reach: null,
         past: extra => {
             const out = new Map();
@@ -587,7 +654,7 @@ function coastBanks(area, bed, depth) {
 }
 
 /** Lake or coast `s`'s paint over `grid`: its bed's samples, as roads.js curveReach gives a road's, `{ keys, d, r }`, `r - d`
- *  each one's distance in from the bed's edge (a lake's shore; a coast's shore or its far edge), for its soft edge. */
+ *  each one's distance in from the bed's edge (a lake's shore; a coast's shore or its rounded ends), for its soft edge. */
 export function shapeFoot(grid, s, most) {
     const out = { keys: [], d: [], r: [] },
         R = 1e3;
@@ -599,7 +666,10 @@ export function shapeFoot(grid, s, most) {
         }
         return out;
     }
+    // (its open sea where it was cut: it stops at other water and chasms, openSea)
+    const cut = s.bed && grid.heights ? new Set(s.bed.map(e => e[0])) : null;
     for (const [k, v] of coastReach(areaFrame(grid), s)) {
+        if (v.open && cut && !cut.has(k)) continue;
         out.keys.push(k);
         out.d.push(R - v.edge);
         out.r.push(R);

@@ -100,6 +100,12 @@ class Strip {
         return at >= 0 && this.#kept(at) ? this.#value(at) : undefined;
     }
 
+    /** get(k).d, without an object: undefined when it isn't one. */
+    distance(k) {
+        const at = this.#at(k);
+        return at >= 0 && this.#kept(at) ? Math.sqrt(this.near[at]) : undefined;
+    }
+
     *keys() {
         for (let j = 0; j < this.bh; j++)
             for (let i = 0; i < this.bw; i++) if (this.#kept(j * this.bw + i)) yield (this.bj0 + j) * this.nx + this.bi0 + i;
@@ -115,6 +121,17 @@ class Strip {
 
     [Symbol.iterator]() {
         return this.entries();
+    }
+
+    /** Calls `fn(k, d, sign, s, end)` for each sample, ascending, as entries gives them but without an object for each. */
+    each(fn) {
+        for (let j = 0; j < this.bh; j++)
+            for (let i = 0; i < this.bw; i++) {
+                const at = j * this.bw + i;
+                if (!this.#kept(at)) continue;
+                const f = this.flags[at] - 1;
+                fn((this.bj0 + j) * this.nx + this.bi0 + i, Math.sqrt(this.near[at]), (f % 3) - 1, this.along[at], Math.floor(f / 3) - 1);
+            }
     }
 }
 
@@ -139,8 +156,22 @@ export const sideReach = (side, width) => (side === 'both' ? width / 2 : width);
  * metres of it (else Infinity): a Map, ascending.
  */
 export function outlineInside(frame, path, near = 0) {
-    const { x0, y0, nx, ny } = frame,
-        out = new Map();
+    const out = new Map();
+    outlineEach(frame, path, k => out.set(k, Infinity));
+    if (near > 0 && out.size) {
+        // (a closed path has no ends: what lies nearest its first point is near it too)
+        const edge = stripReach(frame, path, near, true);
+        for (const key of out.keys()) {
+            const e = edge.get(key);
+            if (e) out.set(key, e.d);
+        }
+    }
+    return out;
+}
+
+/** outlineInside's samples, ascending, each as `fn(k)`: without a Map of them, a lake's being most of a canvas. */
+export function outlineEach(frame, path, fn) {
+    const { x0, y0, nx, ny } = frame;
     const ys = path.map(p => p.y);
     const jlo = Math.max(0, Math.ceil((Math.min(...ys) - y0) / SPACING)),
         jhi = Math.min(ny - 1, Math.floor((Math.max(...ys) - y0) / SPACING));
@@ -164,18 +195,9 @@ export function outlineInside(frame, path, near = 0) {
         for (let n = 0; n + 1 < xs.length; n += 2) {
             const i0 = Math.max(0, Math.ceil((xs[n] - x0) / SPACING)),
                 i1 = Math.min(nx - 1, Math.floor((xs[n + 1] - x0) / SPACING));
-            for (let i = i0; i <= i1; i++) out.set(j * nx + i, Infinity);
+            for (let i = i0; i <= i1; i++) fn(j * nx + i);
         }
     }
-    if (near > 0 && out.size) {
-        // (a closed path has no ends: what lies nearest its first point is near it too)
-        const edge = stripReach(frame, path, near, true);
-        for (const key of out.keys()) {
-            const e = edge.get(key);
-            if (e) out.set(key, e.d);
-        }
-    }
-    return out;
 }
 
 /** The smallest frame of SPACING samples holding `path` and `margin` metres round it. */

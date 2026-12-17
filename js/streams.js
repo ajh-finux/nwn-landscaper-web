@@ -23,7 +23,7 @@
 // `fade` metres, laid and owned as a road's paint is (roads.js paintRoad, its `runs`): changing or removing the stream puts back
 // the paint it still shows, and paint laid over it by any tool is the builder's from then on.
 
-import { MAX_RISE, SPACING, TILE } from './area.js';
+import { MAX_RISE, SPACING, TILE, toBase64, fromBase64 } from './area.js';
 import {
     checkAnchors,
     curvePath,
@@ -43,6 +43,7 @@ import {
     validShape,
     shapeReach,
     shapeBed,
+    openSea,
     shapePath,
     coastBandOf,
     coastBanksOf,
@@ -522,7 +523,7 @@ function bedOf(ground, s) {
     if (s.shape) {
         const b = shapeBed(ground, s, samplesMost(ground, s));
         return {
-            depth: b.depth,
+            depth: openSea(ground, b, () => ownBed(ground, s)),
             band: () => coastBandOf(ground, s),
             banks: () => coastBanksOf(ground, s),
             at: () => null,
@@ -549,6 +550,13 @@ function bedOf(ground, s) {
         past: extra =>
             new Map([...footOf(ground, path, s, prof, extra)].map(([k, v]) => [k, { e: v.d - v.r, bank: v.bank, depth: v.depth }])),
     };
+}
+
+/** The samples of stream `s`'s bed as last cut over `ground` (the area's record of it too, when `s` is it changed): its own
+ *  water lies over them. */
+function ownBed(ground, s) {
+    const was = ground.curves?.find(c => c !== s && c.id === s.id);
+    return new Set([...(s.bed ?? []), ...(was?.bed ?? [])].map(e => e[0]));
 }
 
 /** The samples stream `s` cuts its bed into over `ground` (not its banks). */
@@ -670,7 +678,8 @@ export function cutStream(
             b = Math.floor(Math.abs(d) / SPACING + 1e-3);
         return (upper ? strips.get(st)?.get(b) : b < runs.get(st)) ? st[1] : null;
     };
-    const cut = new Map();
+    // (how deep it cut each, for a dry bed made walkable alone)
+    const cut = !wet && s.walk ? new Map() : null;
     for (const [k, want] of foot) {
         if (past(k) || !cuts(k, 'bed lies')) continue;
         const under = ground.heights[k],
@@ -681,7 +690,7 @@ export function cutStream(
             lip = over !== null ? over + SILL : Infinity,
             owned = Math.fround(Math.min(under, lip, (wet && !faced ? levelAt(k) : under) - want));
         bed.push([k, under, owned]);
-        cut.set(k, under - owned);
+        cut?.set(k, under - owned);
         ground.heights[k] = owned;
     }
     // (there, its sea bed and, with water, its banks: less than nothing below the water)
@@ -845,33 +854,56 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
         // (where other water backs up into it, that water's level: joins.js)
         levelAt = k => eff.get(k) ?? own(k),
         dead = joins?.dead ?? new Set(),
-        keys = new Set(s.bed.map(e => e[0])),
-        below = new Set([...keys].filter(k => ground.heights[k] < levelAt(k) && !dead.has(k))),
-        other = joins?.other ?? (() => undefined);
+        // (a mask, not a Set: a coast's bed may be most of a canvas)
+        keys = new Uint8Array(ground.heights.length),
+        below = new Set();
+    for (const e of s.bed) {
+        const k = e[0];
+        keys[k] = 1;
+        if (ground.heights[k] < levelAt(k) && !dead.has(k)) below.add(k);
+    }
+    const other = joins?.other ?? (() => undefined);
     // (a coast's sea and a stream's water may reach the edge: they run on into the band round the area, checked below; a lake's
-    // may not, nor any on a canvas, which has no band to run on into)
+    // may not, nor a stream's on a canvas, which has no band to run on into)
     const sea = s.shape !== 'lake' && !!ground.band,
         // (and on a canvas made from its area, a coast's past that area's old edge, which is its band there: lakes.js frameBandOf)
         framed = !ground.band && s.shape !== 'lake' && !!s.frame,
+        // (a coast's sea on a canvas runs on to its edge, as it does past an area's into the band: each piece's band carries it)
+        open = s.shape === 'coast' && !!ground.canvas,
         past = framed ? frameStreamOf(ground, s).outside : () => false;
     for (const k of below) {
         const level = levelAt(k);
         const i = k % n,
             j = (k / n) | 0;
-        if (!sea && !past(k) && (i === 0 || j === 0 || i === n - 1 || j === ground.ny - 1))
+        if (!sea && !open && !past(k) && (i === 0 || j === 0 || i === n - 1 || j === ground.ny - 1))
             throw new Error(
                 `the ${noun}'s water reaches the area's edge: keep it dry there, or ${s.shape ? 'move it in' : 'end it sooner'}`,
             );
-        for (const m of [i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, j > 0 ? k - n : -1, j < ground.ny - 1 ? k + n : -1]) {
+        for (let side = 0; side < 4; side++) {
+            const m =
+                side === 0
+                    ? i > 0
+                        ? k - 1
+                        : -1
+                    : side === 1
+                      ? i < n - 1
+                          ? k + 1
+                          : -1
+                      : side === 2
+                        ? j > 0
+                            ? k - n
+                            : -1
+                        : j < ground.ny - 1
+                          ? k + n
+                          : -1;
             if (m < 0 || !(ground.heights[m] < level)) continue;
+            // (its own water as high, the most of them: first, as it needs nothing else asked)
+            if (keys[m] && !(levelAt(m) < level)) continue;
             // (other water as high: they join, one surface)
             if (other(m) >= level - JOIN_EPS) continue;
             // (a levelled road or a cliff showing where it runs out is what lets it: named, as at a step it would be the step)
             const by = roadAt(m) ?? roadAt(k);
-            if (keys.has(m)) {
-                if (!(levelAt(m) < level)) continue;
-                if (!by) throw new Error(stepRefused(ground, s, own, k, m, level, levelAt(m)));
-            }
+            if (keys[m] && !by) throw new Error(stepRefused(ground, s, own, k, m, level, levelAt(m)));
             if (by) {
                 const road = curveNoun(by) === 'road',
                     e = new Error(
@@ -884,7 +916,7 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
         }
     }
     const levels = [...new Set([...below].map(levelAt))].sort((a, b) => b - a),
-        bodies = levels.flatMap(l => patches(ground, new Set([...below].filter(k => levelAt(k) === l)), l));
+        bodies = levels.flatMap(l => patches(ground, levels.length === 1 ? below : new Set([...below].filter(k => levelAt(k) === l)), l));
     // (a canvas's sea carried from its area takes as many as the band did)
     if (bodies.length > bodiesMost(ground, s) + (framed ? SEA_BODIES_MAX : 0))
         throw new Error(`the ${noun} needs too many pieces of water: draw it in shorter pieces`);
@@ -953,12 +985,20 @@ function seaPastEdge(ground, s, below, bodies, levelAt) {
  *  level), else its first. */
 function patches(area, below, level, heights = null) {
     const n = area.nx,
-        seen = new Set(),
+        // (a mask for a coast's, most of a canvas; a Set for a stream's few)
+        big = below.size > STREAM_SAMPLES_MAX,
+        mask = big ? new Uint8Array(n * area.ny) : null,
+        set = big ? null : new Set(),
+        seen = k => (big ? mask[k] === 1 : set.has(k)),
+        see = k => {
+            if (big) mask[k] = 1;
+            else set.add(k);
+        },
         out = [];
     const p = patch(),
-        tile = k => `${Math.floor((k % n) / p)},${Math.floor(Math.floor(k / n) / p)}`;
+        tile = k => Math.floor((k % n) / p) + 65536 * Math.floor(Math.floor(k / n) / p);
     for (const k of [...below].sort((a, b) => a - b)) {
-        if (seen.has(k)) continue;
+        if (seen(k)) continue;
         const t = tile(k),
             stack = [k];
         let i0 = Infinity,
@@ -966,7 +1006,13 @@ function patches(area, below, level, heights = null) {
             i1 = -1,
             j1 = -1,
             seed = k;
-        seen.add(k);
+        see(k);
+        const visit = q => {
+            if (below.has(q) && !seen(q) && tile(q) === t) {
+                see(q);
+                stack.push(q);
+            }
+        };
         while (stack.length) {
             const m = stack.pop(),
                 i = m % n,
@@ -976,12 +1022,10 @@ function patches(area, below, level, heights = null) {
             i1 = Math.max(i1, i);
             j0 = Math.min(j0, j);
             j1 = Math.max(j1, j);
-            const next = [i > 0 && m - 1, i < n - 1 && m + 1, j > 0 && m - n, j < area.ny - 1 && m + n];
-            for (const q of next)
-                if (q !== false && below.has(q) && !seen.has(q) && tile(q) === t) {
-                    seen.add(q);
-                    stack.push(q);
-                }
+            if (i > 0) visit(m - 1);
+            if (i < n - 1) visit(m + 1);
+            if (j > 0) visit(m - n);
+            if (j < area.ny - 1) visit(m + n);
         }
         out.push({ i: seed % n, j: (seed / n) | 0, level, bounds: [i0, j0, i1, j1] });
     }
@@ -1007,6 +1051,77 @@ export function releaseStreams(area) {
 
 /** Whether body `body` of the area's water is a stream's (its level is the stream's to change). */
 export const streamWater = (area, body) => !!body && streamsOf(area).some(c => c.water.includes(body.id));
+
+/**
+ * A bed of more samples than a stream holds (a lake's or a coast's, which may be most of the area), as a saved area keeps it:
+ * `{ runs: [[first, count], ...], under, cut, free }`, `under` and `cut` base64 of its Float32 heights in the runs' order, as a
+ * road keeps its heights (a tenth of the size of numbers in JSON), and `free` the runs of samples the builder changed by hand
+ * (those of four). A smaller one is saved as it is, so a file without one reads as before.
+ */
+function packBed(bed) {
+    const runs = [],
+        free = [],
+        under = new Float32Array(bed.length),
+        cut = new Float32Array(bed.length);
+    const run = (list, k) => {
+        const t = list.at(-1);
+        if (t && t[0] + t[1] === k) t[1]++;
+        else list.push([k, 1]);
+    };
+    bed.forEach((e, n) => {
+        run(runs, e[0]);
+        if (e.length === 4) run(free, e[0]);
+        under[n] = e[1];
+        cut[n] = e[2];
+    });
+    const b64 = v => toBase64(new Uint8Array(v.buffer));
+    return { runs, under: b64(under), cut: b64(cut), ...(free.length && { free }) };
+}
+
+/** The bed `v` packed as packBed's, as [sample, under, cut(, 0)] entries; `v` itself when it isn't one (validStream refuses it). */
+function unpackBed(v) {
+    if (Array.isArray(v) || typeof v?.under !== 'string' || typeof v.cut !== 'string' || !Array.isArray(v.runs)) return v;
+    try {
+        const under = new Float32Array(fromBase64(v.under).buffer),
+            cut = new Float32Array(fromBase64(v.cut).buffer),
+            free = new Set(),
+            bed = [];
+        for (const [first, count] of v.free ?? []) for (let k = first; k < first + count; k++) free.add(k);
+        for (const [first, count] of v.runs) {
+            if (!Number.isInteger(first) || !Number.isInteger(count) || count < 1 || bed.length + count > under.length) return v;
+            for (let k = first; k < first + count; k++) {
+                const n = bed.length;
+                bed.push(free.has(k) ? [k, under[n], cut[n], 0] : [k, under[n], cut[n]]);
+            }
+        }
+        return bed.length === under.length && under.length === cut.length ? bed : v;
+    } catch {
+        return v;
+    }
+}
+
+/** packBed's for each bed, and how many of its samples were the builder's then: releaseStreams marks more in place, never
+ *  fewer, so a count still the same is the same bed (each save packs again only what changed: a coast's takes seconds). */
+const packed = new WeakMap();
+function packedBed(bed) {
+    let free = 0;
+    for (const e of bed) if (e.length === 4) free++;
+    const was = packed.get(bed);
+    if (was?.free === free) return was.v;
+    const v = packBed(bed);
+    packed.set(bed, { free, v });
+    return v;
+}
+
+/** Curves `list` as an area's file keeps them: big beds packed (packBed). */
+export const curvesForSave = list =>
+    list.map(c => (c.featureKind === 'stream' && c.bed?.length > STREAM_SAMPLES_MAX ? { ...c, bed: packedBed(c.bed) } : c));
+
+/** Curves `list` as a file kept them (curvesForSave's), their beds as records hold them: anything else as it was. */
+export const curvesFromSave = list =>
+    Array.isArray(list)
+        ? list.map(c => (c?.featureKind === 'stream' && c.bed && !Array.isArray(c.bed) ? { ...c, bed: unpackBed(c.bed) } : c))
+        : list;
 
 /** Whether `c` is a stream record an area of `samples` samples can keep (as a saved area holds it). */
 export function validStream(c, samples, nx = 0) {

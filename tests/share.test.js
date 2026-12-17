@@ -570,6 +570,53 @@ test('a change too big to carry is refused for undo with a reason, and undo goes
     await stopAll([ann]);
 });
 
+test('a coast too big to carry is undone and redone while sharing, by the commands that take it away and draw it again', async () => {
+    const { CARRY_MAX } = await import('../js/revert.js');
+    const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    const coast = {
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'coast',
+        anchors: [
+            { x: 150, y: 2 },
+            { x: 165, y: 160 },
+            { x: 150, y: 318 },
+        ],
+        width: 100,
+        bank: 20,
+        depth: 6,
+        sea: 'left',
+        level: 4.5,
+    };
+    const k = (x, y) => Math.round(y / 0.625) * 513 + Math.round(x / 0.625);
+    edit(ann, coast);
+    // (Bob raises the land on the other side meanwhile: his stays through Ann's undo and redo)
+    edit(bob, stroke('raise', 280, 160));
+    await converge(engine, eds);
+    const entry = ann.share.undos.at(-1);
+    assert.ok(entry.size > CARRY_MAX && !entry.change && entry.curve?.kind === 'new', `${entry.size} bytes, too big to carry`);
+    const raised = bob.area.heights[k(281, 160)],
+        sent = engine.head;
+    assert.ok(raised > 5 && ann.area.heights[k(20, 160)] < 0, 'the sea cut to the west edge, and the raise');
+    assert.equal(undo(ann).done, true, 'undone');
+    await converge(engine, eds);
+    assert.ok(JSON.stringify(engine.log.slice(sent)).length < 4096, 'by a short command');
+    for (const ed of eds) {
+        assert.deepEqual(ed.area.curves, []);
+        assert.equal(ed.area.heights[k(20, 160)], 5, 'the sea gone');
+        assert.equal(ed.area.heights[k(281, 160)], raised, "Bob's raise stays");
+    }
+    assert.equal(redo(ann).done, true, 'redone');
+    await converge(engine, eds);
+    for (const ed of eds) assert.ok(ed.area.curves.length === 1 && ed.area.heights[k(20, 160)] < 0, 'drawn again');
+    // (drawn again it has a new id: undo takes that one)
+    assert.equal(undo(ann).done, true, 'undone again');
+    await converge(engine, eds);
+    for (const ed of eds) assert.deepEqual(ed.area.curves, []);
+    await stopAll(eds);
+});
+
 test('a dropped connection blocks edits, and the stream resumes from the last command with the pending ones resent', async () => {
     const { engine, eds } = await session('Ann', 'Bob');
     const [ann, bob] = eds;

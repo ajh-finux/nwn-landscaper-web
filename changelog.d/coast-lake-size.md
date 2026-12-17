@@ -1,5 +1,9 @@
-- **A coast or a lake as large as the area.** Draw > Coast no longer says a coast is too long or wide when it runs from one side
-  of the area to the other: a coast or a lake may now cut as much of the area as it holds (a stream keeps its own limit), with
-  as many pieces of water as it needs. Working out where it cuts is much faster too, so its blue dots keep up as you drag its
-  points, and roads, cliffs and forest edges are worked out faster as well. Saving one that large needs an engine that takes an area of up
-  to 32 MB ([nwn-landscaper#384](https://github.com/plenarius/nwn-landscaper/pull/384)).
+- **A coast's sea goes on to the edge, and a coast or a lake may be as large as the area.** A coast's **Width** is now where
+  its floor reaches full depth, not where the sea stops: past it the sea holds that depth on out to the area's edge (and on a
+  canvas to the canvas's), stopping only at other water, a chasm or the line's rounded ends, so it no longer ends in a wall
+  out at sea. Its rounded ends rise smoothly all the way out. Draw > Coast no longer says a coast is too long or wide when it
+  runs from one side of the area to the other: a coast or a lake may cut as much of the area as it holds (a stream keeps its
+  own limit). Undo works for one while sharing live however large it is. Large beds are saved packed, so an area or canvas
+  with one stays small enough to save, and drawing, saving and opening one is much faster. Saving one that large needs an
+  engine that takes an area of up to 32 MB and a canvas save of up to 72 MB
+  ([nwn-landscaper#384](https://github.com/plenarius/nwn-landscaper/pull/384)).

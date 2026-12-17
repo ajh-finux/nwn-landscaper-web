@@ -1244,6 +1244,14 @@ function stacked(area, { old, plan }, id) {
  *  removed or drawn under a road, its reach before or after (painted or not: a causeway paints its faces in the bed), in
  *  the list's order (`after`: the curves as they will be). */
 function paintedOver(area, old, next, after) {
+    const over = new Set(old ? area.curves.slice(area.curves.indexOf(old) + 1) : []);
+    if (next) {
+        const ids = new Set(after.slice(after.indexOf(next) + 1).map(c => c.id));
+        for (const c of area.curves) if (ids.has(c.id)) over.add(c);
+    }
+    over.delete(old);
+    // (none over it: no reach to work out, a coast's being as wide as the area)
+    if (!over.size) return [];
     const keys = new Set(old ? paintKeys(old) : []),
         bandKeys = new Set(old ? paintKeys(old, true) : []);
     for (const s of [old, next])
@@ -1253,12 +1261,6 @@ function paintedOver(area, old, next, after) {
     if (next?.featureKind === 'road' && after.at(-1) !== next)
         for (const k of pathReach(area, curvePath(next.anchors), widest(next) / 2).keys) keys.add(k);
     if (!keys.size && !bandKeys.size) return [];
-    const over = new Set(old ? area.curves.slice(area.curves.indexOf(old) + 1) : []);
-    if (next) {
-        const ids = new Set(after.slice(after.indexOf(next) + 1).map(c => c.id));
-        for (const c of area.curves) if (ids.has(c.id)) over.add(c);
-    }
-    over.delete(old);
     return area.curves.filter(c => over.has(c) && (paintKeys(c).some(k => keys.has(k)) || paintKeys(c, true).some(k => bandKeys.has(k))));
 }
 

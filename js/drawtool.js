@@ -49,6 +49,7 @@ import {
 } from './streams.js';
 import {
     shapeBed,
+    openSea,
     shapeSection,
     LAKE_BANK_MIN,
     LAKE_BANK_MAX,
@@ -262,7 +263,10 @@ function plan(a) {
     const t = performance.now();
     planned = { key, area: a, s, bed: null, error: null };
     try {
-        planned.bed = shapeBed(a, s, Infinity);
+        const bed = shapeBed(a, s, Infinity),
+            own = a.curves.find(c => c.id === draft.id)?.bed ?? [];
+        // (a coast's sea stops at other water and chasms past its width, as its cut will: lakes.js openSea)
+        planned.bed = { ...bed, depth: openSea(a, bed, () => new Set(own.map(e => e[0]))) };
     } catch (e) {
         planned.error = e.message;
     }
