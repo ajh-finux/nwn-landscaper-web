@@ -45,7 +45,7 @@ import { carve } from './entrance.js';
 import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
-import { pointsOnBase, firmUnder, groundOf, followGround, standing, followFrom } from './footing.js';
+import { pointsOnBase, firmUnder, standing, followFrom, addBases, cleanBases } from './footing.js';
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
@@ -67,6 +67,45 @@ const SETTABLE = new Set(UNDO_FIELDS);
 /** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
 const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'heights', 'rule']);
+/** Whether `cmd` may move the ground under objects (grounded, stacked): what carries the wide objects' bases (footing.js
+ *  widesOf) as `bases`. */
+export const movesGround = cmd =>
+    MOVES_GROUND.has(cmd.type) ||
+    (cmd.type === 'stroke' && MOVE_GROUND.has(cmd.tool)) ||
+    cmd.type === 'curve' ||
+    cmd.type === 'curveRemove' ||
+    cmd.type === 'tileSwap';
+/** The box (metres, `{ x0, y0, x1, y1 }`) in which command `cmd` (movesGround's) may move the ground, for the wide objects' bases
+ *  it carries; null: anywhere. A stroke's is its points' so far (extendStroke takes the rest's). */
+export function editBox(cmd) {
+    const box = (pts, r) =>
+        pts.length
+            ? {
+                  x0: Math.min(...pts.map(p => p.x)) - r,
+                  y0: Math.min(...pts.map(p => p.y)) - r,
+                  x1: Math.max(...pts.map(p => p.x)) + r,
+                  y1: Math.max(...pts.map(p => p.y)) + r,
+              }
+            : { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const pts = list => (Array.isArray(list) ? list.filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.y)) : []);
+    if (cmd.type === 'stroke') {
+        const p = pts(cmd.points);
+        return box(p, Math.max(cmd.radius ?? 0, ...p.map(q => q.radius ?? 0)));
+    }
+    // (a curve's ground reaches its width and fall-off past its line; the curves laid again over it, a little more)
+    if (cmd.type === 'curve' && pts(cmd.anchors).length)
+        return box(pts(cmd.anchors), (cmd.width ?? 0) + (cmd.falloff ?? 0) + (cmd.bank ?? 0) + 15);
+    if (cmd.type === 'tileSwap' && cmd.rect) {
+        const { i0, i1, j0, j1 } = cmd.rect;
+        return { x0: (i0 - 1) * SPACING, y0: (j0 - 1) * SPACING, x1: (i1 + 1) * SPACING, y1: (j1 + 1) * SPACING };
+    }
+    if (cmd.type === 'rule' && cmd.region) {
+        const r = cmd.region;
+        return { x0: Math.min(r.x0, r.x1), y0: Math.min(r.y0, r.y1), x1: Math.max(r.x0, r.x1), y1: Math.max(r.y0, r.y1) };
+    }
+    return null;
+}
+
 /** The commands that leave the roads' ground to the roads (roads.js watchCurves): theirs, and those that put a state back. */
 const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'layerImport', 'undo', 'redo', 'revert', 'set', 'legacyPurge']);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
@@ -102,6 +141,9 @@ export function applyCommand(area, cmd, env = {}) {
 export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
     const h = handler(cmd);
     const run = { cmd: copy(cmd), state: {}, env, before: null };
+    // (the wide objects' bases, footing.js widesOf: what the objects on ground it moves follow; checked, as another editor's)
+    const bases = cleanBases(run.cmd.bases);
+    if (bases) run.state.bases = bases;
     // (from the area as its save reads back, as every editor of a live session holds it: Area.asSaved)
     area.asSaved();
     // (a command that can be refused is checked first, so a refused one takes no undo step and leaves Redo as it was)
@@ -111,12 +153,19 @@ export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
         run.before = area.snapshot();
     } else if (takesStep(cmd)) area.beginStroke();
     const apply = () => h.apply(area, run.cmd, run.state, env);
-    run.result = watched(area, run.cmd, MOVES_GROUND.has(cmd.type) ? () => grounded(area, apply) : apply);
+    run.result = watched(area, run.cmd, MOVES_GROUND.has(cmd.type) ? () => grounded(area, apply, { bases }) : apply);
     return run;
 }
 
-/** Adds `points` to a stroke under way and applies them. Returns what they changed. */
-export function extendStroke(area, run, points) {
+/** Adds `points` to a stroke under way and applies them; `bases` (footing.js widesOf), the wide objects they reach that the
+ *  stroke doesn't have yet, first: their ground is still as the stroke began. Returns what they changed. */
+export function extendStroke(area, run, points, bases = null) {
+    const more = cleanBases(copy(bases));
+    if (more) {
+        run.cmd.bases = { ...run.cmd.bases, ...more };
+        run.state.bases = { ...run.state.bases, ...more };
+        if (run.state.standing) addBases(area, run.state.standing, more);
+    }
     const from = run.cmd.points.length;
     run.cmd.points.push(...copy(points));
     return watched(area, run.cmd, () => applyStrokePoints(area, run.cmd, from, run.state));
@@ -301,12 +350,12 @@ function stampPoints(area, cmd, from, state) {
 }
 
 /** Runs `f`, a part of an edit that moves the ground, and moves the objects standing on it with it (footing.js followFrom), a
- *  forest's trees staying its own. `run`: a stroke's state, which keeps where they stood when it began. Returns what `f`
- *  returned, with `objects` the objects moved, when any. */
+ *  forest's trees staying its own. `run`: a stroke's state, which keeps where they stood when it began, and `bases` the command's
+ *  wide objects' bases. Returns what `f` returned, with `objects` the objects moved, when any. */
 function grounded(area, f, run = {}) {
     if (!run.standing) {
         if (!area.objects.length) return f();
-        run.standing = standing(area);
+        run.standing = standing(area, run.bases);
         run.owning = forestsOwning(area);
     }
     const out = f();
@@ -942,7 +991,7 @@ const HANDLERS = {
     tileSwap: {
         check: (area, cmd) => checkTileSwap(area, cmd),
         apply(area, cmd) {
-            const r = grounded(area, () => applyTileSwap(area, cmd));
+            const r = grounded(area, () => applyTileSwap(area, cmd), { bases: cleanBases(cmd.bases) });
             return { ...r, wet: reflood(area, true) };
         },
     },
@@ -1171,7 +1220,7 @@ function reflood(area, always = false) {
  * and water the plan's, and curve `id` (if any) painted. The curves drawn over the old one whose paint meets it are lifted first
  * and laid again after, each on the samples it owned, so a soft edge blends over what is beneath it now. What it changed, as a
  * command returns it: `heights` the rectangle when any height did (the view redraws the shadows there), `wet` the water
- * flooded again, and `objects` those that moved with the ground under them (footing.js followGround).
+ * flooded again, and `objects` those that moved with the ground under them (footing.js followFrom).
  */
 /** Curve command `cmd`, checked (its `state`), drawn. */
 function drawCurve(area, cmd, state) {
@@ -1184,9 +1233,9 @@ function drawCurve(area, cmd, state) {
     return stacked(area, state, state.id);
 }
 
-function stacked(area, { old, plan }, id) {
+function stacked(area, { old, plan, bases }, id) {
     // (the objects standing on ground it moves move with it, and a forest's stay its own)
-    const under = plan.rect || plan.bandChanged ? groundOf(area) : null,
+    const under = plan.rect || plan.bandChanged ? standing(area, bases) : null,
         owning = under && forestsOwning(area);
     const next = id === undefined ? null : plan.curves.find(c => c.id === id),
         over = old || next?.featureKind === 'stream' || plan.curves.at(-1) !== next ? paintedOver(area, old, next, plan.curves) : [];
@@ -1228,7 +1277,7 @@ function stacked(area, { old, plan }, id) {
     }
     const moved = !!plan.rect || plan.bandChanged;
     rect = union(union(rect, union(lifted.rect, laid.rect)), plan.rect);
-    const objects = under ? followGround(area, under) : [];
+    const objects = under ? followFrom(area, under) : [];
     if (objects.length) followTrees(area, owning, objects);
     return {
         rect,

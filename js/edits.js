@@ -5,8 +5,19 @@
 // each command applied is kept, in order, in a log of the area's edits since it was opened. With ?debug, replayEdits() applies
 // the log to the area as it was opened and says whether that makes the area as it is.
 
+import * as dm from './dmath.js';
 import { Area } from './area.js';
-import { applyCommand, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, counters } from './commands.js';
+import {
+    applyCommand,
+    startCommand,
+    extendStroke,
+    updateCommand,
+    endCommand,
+    cancelCommand,
+    counters,
+    movesGround,
+    editBox,
+} from './commands.js';
 
 /** The area the log is of, its commands, the area as it was opened (JSON text; only when asked to keep it), and the live edit
  *  under way. */
@@ -21,6 +32,40 @@ let share = null;
 /** Sends the edits of a shared area to live session `s` (null: none). */
 export function shareEdits(s) {
     share = s;
+}
+
+/** Where the bases of an area's wide objects come from (footing.js widesOf, from the models the view has in), or null. */
+let wides = null;
+
+/** Gives the edits that move the ground the bases of area `a`'s wide objects from `f(a, box, skip)` (footing.js widesOf's: those
+ *  within `box`, leaving out the models in `skip`), so they follow all the ground under them (footing.js followFrom). */
+export function widesFrom(f) {
+    wides = f;
+}
+
+/** `cmd`, with the bases of `a`'s wide objects when it may move the ground under them. */
+function withBases(a, cmd) {
+    if (!wides || cmd.bases || !a.objects.length || !movesGround(cmd)) return cmd;
+    const bases = wides(a, editBox(cmd), null);
+    return bases ? { ...cmd, bases } : cmd;
+}
+
+/** The bases of the wide objects `points`, added to stroke `run`, reach that it doesn't have yet, or null. A model none of whose
+ *  objects the stroke's points so far reached: their ground is still as it began, so the stroke applied whole (as the others in
+ *  a live session and a replay apply it) moves them the same. */
+function moreBases(a, run, points) {
+    const cmd = run.cmd;
+    if (!wides || cmd.type !== 'stroke' || !movesGround(cmd) || !a.objects.length) return null;
+    const more = wides(a, editBox({ ...cmd, points }), cmd.bases ?? null);
+    if (!more || !cmd.points.length) return more;
+    const before = editBox(cmd);
+    for (const o of a.objects) {
+        const outline = more[o.model];
+        if (!outline) continue;
+        const r = Math.max(0, ...outline.map(([x, y]) => dm.hypot(x, y))) * (o.scale ?? 1) + 1;
+        if (o.x + r >= before.x0 && o.x - r <= before.x1 && o.y + r >= before.y0 && o.y - r <= before.y1) delete more[o.model];
+    }
+    return Object.keys(more).length ? more : null;
 }
 
 /** Makes `cmds` the log (a live session's commands in the order it applied them, its own unconfirmed last). */
@@ -50,7 +95,7 @@ export function edit(a, cmd) {
     // (In a live session undo and redo take back your own last change: see share.js.)
     if ((cmd.type === 'undo' || cmd.type === 'redo') && share?.has(a)) return share.undoRedo(a, cmd);
     const was = counters(a);
-    const run = startCommand(a, cmd);
+    const run = startCommand(a, withBases(a, cmd));
     const out = { ...run.result, ...endCommand(a, run) };
     log.push(run.cmd);
     if (share?.has(a)) share.done(a, run, was);
@@ -66,14 +111,14 @@ export function editLive(a, cmd, opts) {
     finishEdit();
     track(a);
     const was = counters(a);
-    const run = startCommand(a, cmd, {}, opts);
+    const run = startCommand(a, withBases(a, cmd), {}, opts);
     const live = {
         result: run.result,
         get open() {
             return open === live;
         },
-        add: points => (live.open ? extendStroke(a, run, points) : null),
-        update: next => (live.open ? updateCommand(a, run, next) : null),
+        add: points => (live.open ? extendStroke(a, run, points, moreBases(a, run, points)) : null),
+        update: next => (live.open ? updateCommand(a, run, withBases(a, next)) : null),
         end: () => (live.open ? finishEdit() : null),
         cancel() {
             if (!live.open) return;

@@ -10,6 +10,7 @@ import { roomRect, roomFloor, rampPlan, descentPlan, DIG_MIN } from './tools.js'
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
 import { models, transformer, selectObject, placeDown, placeDrag } from './place.js';
+
 import { scatterMix, scatterCommand, showScatter } from './scatter.js';
 import { ambienceCommand, ambienceReady, showAmbienceStroke } from './ambiencetool.js';
 import { waterDown, waterDrag, showWater } from './water.js';
@@ -23,6 +24,9 @@ import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } f
 import { initReplaceTool, replaceDown, replacing } from './replacetool.js';
 import { initDrawTool, drawDown, drawMove, drawUp, roadWidth, drawHandles, drawFrame } from './drawtool.js';
 import { turnedId } from './turn.js';
+
+/** How long a brush that moves the ground waits for the models standing on it (ms). */
+const MODELS_WAIT_MS = 4000;
 
 /** What app.js gives this file (initStrokes): `area()`, `tool()`, `readOnly()`, `view`, the Things tool (`thingsTool`),
  *  `selectTool(id)`, the Paint tool's `paintTexture()`, `mixOn()`, `currentMix()`, `picking()`, `setPicking(on)` and
@@ -447,13 +451,19 @@ export function initStrokes(c) {
         if (ctx.tool() === 'chasm') {
             // Shift fills it in. The brush stays at the level where it started (see View.pickLevel).
             const radius = +ctx.sizeIn.value;
-            stroke = {
-                tool: 'chasm',
-                brush: true,
-                radius,
-                level: p.z,
-                live: editLive(ctx.area(), { type: 'stroke', tool: 'chasm', radius, fill: e.shiftKey, points: [] }),
+            const a = ctx.area(),
+                s = { tool: 'chasm', brush: true, radius, level: p.z, live: null };
+            stroke = s;
+            const begin = () => {
+                if (stroke === s && ctx.area() === a)
+                    s.live = editLive(a, { type: 'stroke', tool: 'chasm', radius, fill: e.shiftKey, points: [] });
             };
+            const wait = models?.settled(
+                a.objects.map(o => o.model),
+                MODELS_WAIT_MS,
+            );
+            if (wait) wait.then(begin);
+            else begin();
             capture(e.pointerId);
             return;
         }
@@ -519,8 +529,26 @@ export function initStrokes(c) {
                 const start = a.heightAt(p.x, p.y);
                 Object.assign(cmd, { texture, flattenTo: a.enclosed() && start >= a.roof - 0.5 ? a.roof - CAVE_ROCK : start });
             }
-            Object.assign(stroke, { brush: true, radius: cmd.radius, strength: cmd.strength, live: editLive(a, cmd) });
-            if (tool === 'paint' || tool === 'dig') ctx.view.syncPalette();
+            Object.assign(stroke, { brush: true, radius: cmd.radius, strength: cmd.strength, live: null });
+            const s = stroke,
+                begin = () => {
+                    if (stroke !== s || ctx.area() !== a) return;
+                    s.live = editLive(a, cmd);
+                    if (tool === 'paint' || tool === 'dig') ctx.view.syncPalette();
+                };
+            // (a brush that moves the ground begins once the models standing on it are in, a few seconds at most: its edit
+            // carries the wide ones' bases, so they follow all the ground under them)
+            const wait =
+                tool === 'paint'
+                    ? null
+                    : models?.settled(
+                          a.objects.map(o => o.model),
+                          MODELS_WAIT_MS,
+                      );
+            if (wait) {
+                say('Reading the models standing on the ground first…');
+                wait.then(begin);
+            } else begin();
         }
         dbg.strokes++;
         dbg.note = '';

@@ -105,7 +105,7 @@ function stillOwned(area, curve) {
 export const forestsOwning = area =>
     new Map(area.curves.filter(c => c.featureKind === 'forest-edge').map(c => [c.id, stillOwned(area, c)]));
 
-/** Forest edges' records of their trees moved with the ground (footing.js followGround: `moved`), each still the forest's
+/** Forest edges' records of their trees moved with the ground (footing.js followFrom: `moved`), each still the forest's
  *  before (`owning`, forestsOwning's) given its new height, so it stays the forest's. */
 export function followTrees(area, owning, moved) {
     const z = new Map(moved.map(o => [o.id, o.z]));

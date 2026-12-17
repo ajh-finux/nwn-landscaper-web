@@ -267,21 +267,47 @@ export class ModelLibrary {
         if (!this.flats.has(model)) {
             this.flats.set(
                 model,
-                api(`/api/model/${encodeURIComponent(model)}`).then(r => {
-                    if (r.ok)
-                        return r.json().then(f => {
-                            this.loadedFlats.set(model, f);
-                            return f;
-                        });
-                    if (r.status === 404 && !this.missing.has(model)) {
-                        this.missing.add(model);
-                        this.onMissing?.(model);
-                    }
-                    return Promise.reject(new Error(`no model ${model}`));
-                }),
+                api(`/api/model/${encodeURIComponent(model)}`).then(
+                    r => {
+                        if (r.ok)
+                            return r.json().then(f => {
+                                this.loadedFlats.set(model, f);
+                                return f;
+                            });
+                        if (r.status === 404 && !this.missing.has(model)) {
+                            this.missing.add(model);
+                            this.onMissing?.(model);
+                        }
+                        if (r.status !== 404) this.again(model);
+                        return Promise.reject(new Error(`no model ${model}`));
+                    },
+                    err => {
+                        this.again(model);
+                        throw err;
+                    },
+                ),
             );
         }
         return this.flats.get(model);
+    }
+
+    /** Lets a model whose answer failed otherwise than with a 404 (the engine busy, the network) be asked for once more. */
+    again(model) {
+        this.retried ??= new Set();
+        if (this.retried.has(model)) return;
+        this.retried.add(model);
+        this.flats.delete(model);
+    }
+
+    /** Null when every one of `list`'s models is in (or the engine has none of it); else asks for them and resolves when they
+     *  are, or after `ms`: what an edit that moves objects with the ground waits for, so it carries their bases. */
+    settled(list, ms) {
+        const want = [...new Set(list)].filter(m => !this.loadedFlats.has(m) && !this.missing.has(m));
+        if (!want.length) return null;
+        return Promise.race([
+            Promise.allSettled(want.map(m => this.flat(m).catch(() => this.flat(m)))),
+            new Promise(r => setTimeout(r, ms)),
+        ]);
     }
 
     /** The model's flat if it is in already, a stand-in's when the engine has no such model, else null: for what can't wait. */

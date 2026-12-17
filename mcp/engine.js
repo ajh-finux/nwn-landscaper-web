@@ -74,7 +74,7 @@ export function engineAt(base = ENGINE_URL) {
             return { status: res.status, body: await json(res) };
         },
         /** A file the engine serves (a texture's swatch), as a Response. */
-        raw: path => send(path),
+        raw: (path, opts) => send(path, opts),
         transport: {
             status: async area => (await get(`/api/session?${q(area)}`)).body,
             join: (area, name, kind) => post(`/api/session/join?${q(area)}`, kind ? { name, kind } : { name }),

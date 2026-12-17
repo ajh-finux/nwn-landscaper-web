@@ -150,6 +150,27 @@ export async function fakeEngine(area) {
                     { row: 4, label: 'Rock', name: 'Rock', model: 'plc_rock', source: 'game' },
                 ],
             });
+        // (a model name the engine refuses, and one it fails on)
+        if (u.pathname.endsWith('/api/model/plc_bad')) return send(400, { error: 'not a model name' });
+        if (u.pathname.endsWith('/api/model/plc_flaky')) return send(502, { error: 'busy' });
+        // (a rock formation 6 m across: a wide one, which follows the ground under its whole base)
+        if (u.pathname.endsWith('/api/model/plc_crag'))
+            return send(200, {
+                footprint: [
+                    [
+                        [-3, -3],
+                        [3, -3],
+                        [3, 3],
+                    ],
+                    [
+                        [-3, -3],
+                        [3, 3],
+                        [-3, 3],
+                    ],
+                ],
+                positions: [],
+                min: [0, 0, 0],
+            });
         if (u.pathname.startsWith('/api/model/'))
             return u.pathname.endsWith('plc_oak') || u.pathname.endsWith('plc_rock')
                 ? send(200, {
