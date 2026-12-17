@@ -433,6 +433,99 @@ function coastEach(frame, s, fn, open = !!s.far) {
 }
 
 /**
+ * A rough look at lake or coast `s`'s bed over `grid`, for a point being dragged (Draw's dots), in a few milliseconds where
+ * shapeBed takes seconds: `{ depth, reach }` as shapeBed's, but only every `stride`th sample each way, its line thinned to a
+ * point every few metres, and a coast's sea past its width not stopped at other water or a chasm (openSea).
+ */
+export function roughShapeDepth(grid, s, stride) {
+    const full = shapePath(s),
+        lake = s.shape === 'lake',
+        gap = Math.max(SPACING, (stride * SPACING) / 2),
+        path = [full[0]];
+    for (const p of full) if (dm.hypot(p.x - path.at(-1).x, p.y - path.at(-1).y) >= gap) path.push(p);
+    const end = full.at(-1);
+    if (path.at(-1) !== end) path.push(end);
+    if (lake && (path[0].x !== end.x || path[0].y !== end.y)) path.push(path[0]);
+    const last = path.length - 2,
+        tips = lake ? null : coastTips(path),
+        depth = new Map(),
+        far = [],
+        // (each segment's start, its way along, and one over its length squared: the loop over them is the cost)
+        ax = new Float64Array(last + 1),
+        ay = new Float64Array(last + 1),
+        sx = new Float64Array(last + 1),
+        sy = new Float64Array(last + 1),
+        inv = new Float64Array(last + 1);
+    for (let n = 0; n <= last; n++) {
+        ax[n] = path[n].x;
+        ay[n] = path[n].y;
+        sx[n] = path[n + 1].x - ax[n];
+        sy[n] = path[n + 1].y - ay[n];
+        const len = sx[n] * sx[n] + sy[n] * sy[n];
+        inv[n] = len > 0 ? 1 / len : 0;
+    }
+    let reach = 0;
+    for (let j = 0; j < grid.ny; j += stride)
+        for (let i = 0; i < grid.nx; i += stride) {
+            const x = i * SPACING,
+                y = j * SPACING;
+            let best = Infinity,
+                c = -1,
+                inside = false;
+            for (let n = 0; n <= last; n++) {
+                const px = x - ax[n],
+                    py = y - ay[n],
+                    dx = sx[n],
+                    dy = sy[n],
+                    t = Math.min(1, Math.max(0, (px * dx + py * dy) * inv[n])),
+                    ex = px - t * dx,
+                    ey = py - t * dy,
+                    d2 = ex * ex + ey * ey;
+                if (lake && py < 0 !== py - dy < 0 && px < (py * dx) / dy) inside = !inside;
+                if (d2 < best) {
+                    best = d2;
+                    c = n;
+                }
+            }
+            const a = path[c],
+                b = path[c + 1],
+                dx = b.x - a.x,
+                dy = b.y - a.y,
+                len = dx * dx + dy * dy,
+                raw = len > 0 ? ((x - a.x) * dx + (y - a.y) * dy) / len : 0,
+                cross = dx * (y - a.y) - dy * (x - a.x),
+                d = Math.sqrt(best),
+                k = j * grid.nx + i;
+            if (lake) {
+                if (inside && d > EPS) {
+                    far.push([k, d]);
+                    reach = Math.max(reach, d);
+                }
+                continue;
+            }
+            if (!(d > EPS) || !seaward(s, Math.sign(cross))) continue;
+            const e = c === 0 && raw < 0 ? -1 : c === last && raw > 1 ? 1 : 0;
+            if (!e) {
+                if (d <= s.width || s.far) depth.set(k, lip(coastDepthAt(s, Math.min(d, s.width)), d, s.depth));
+                continue;
+            }
+            const { p, tx, ty } = tips[e],
+                past = (x - p.x) * tx + (y - p.y) * ty,
+                across = Math.abs((x - p.x) * ty - (y - p.y) * tx);
+            if (past >= s.bank || (!s.far && across > s.width)) continue;
+            depth.set(
+                k,
+                lip(coastDepthAt(s, Math.min(across, s.width)) * (1 - smooth(past / s.bank)), Math.min(across, s.bank - past), s.depth),
+            );
+        }
+    if (lake) {
+        const most = Math.min(s.depth, s.cap ?? Infinity);
+        for (const [k, d] of far) depth.set(k, lip(lakeDepthAt(s, d, reach), d, most));
+    }
+    return { depth, reach: lake ? reach : null };
+}
+
+/**
  * Lake or coast `s`'s bed over `grid` (the area): `{ depth (Map, sample to how deep its bed is cut there, ascending), open (a
  * coast's samples past its width: openSea), reach (a lake's deepest inside, metres from the shore), past(extra) }`: `past` the samples beyond its edge within `extra` metres
  * (outside a lake's outline; a coast's land side), a Map to their distance past it. `most`: the most samples it may cut.

@@ -12,7 +12,7 @@ import './browser.js';
 const { Area } = await import('../js/area.js');
 const { applyCommand, startCommand, endCommand, changeOf } = await import('../js/commands.js');
 const { carrySize, CARRY_MAX } = await import('../js/revert.js');
-const { lakeDepthAt, coastDepthAt, shapeSection, shapeBed } = await import('../js/lakes.js');
+const { lakeDepthAt, coastDepthAt, shapeSection, shapeBed, roughShapeDepth } = await import('../js/lakes.js');
 const { validCurves } = await import('../js/roads.js');
 const { fallColumns, MIN_DROP } = await import('../js/falls.js');
 const L = await import('../js/layers.js');
@@ -1136,4 +1136,114 @@ test('a winding coast on a big area is cut in seconds, not refused', () => {
     applyCommand(a, { ...coast({ anchors, width: 60, bank: 10, depth: 4 }), level: 4.5 });
     assert.ok(Date.now() - t < 20000, `${Date.now() - t} ms`);
     assert.ok(h(a, 2, 160) < 1 && h(a, 318, 160) === 5, 'its sea out to the west edge, the land east');
+});
+
+test("a stream drawn into a coast's sea isn't taken for the builder's change to the coast by the next edit", () => {
+    const sea = {
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'coast',
+        anchors: [
+            { x: 40, y: 2 },
+            { x: 45, y: 40 },
+            { x: 40, y: 78 },
+        ],
+        width: 20,
+        bank: 5,
+        depth: 6,
+        sea: 'left',
+        level: 3.5,
+    };
+    const alone = Area.create('m', 8, 'flat', 5);
+    applyCommand(alone, sea);
+    const a = Area.create('m', 8, 'flat', 5);
+    applyCommand(a, sea);
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'stream',
+        anchors: [
+            { x: 75, y: 70 },
+            { x: 35, y: 70 },
+        ],
+        width: 4,
+        depth: 1,
+        level: 4.5,
+    });
+    assert.ok(a.curves[1].mouths?.length, 'the stream runs into the sea');
+    // (an edit of nothing the curves own: under the stream the heights are the stream's, the coast's own beneath it)
+    applyCommand(a, { type: 'layer', action: 'create', id: 'water', name: 'Water' });
+    applyCommand(a, { type: 'layer', action: 'rename', id: 'water', name: 'Sea' });
+    assert.deepEqual(
+        a.curves.map(c => c.bed.filter(e => e[3] === 0).length),
+        [0, 0],
+        'no sample is the builder’s',
+    );
+    // The stream taken away and the coast made deeper, it is as drawn so alone: no step where the stream ran.
+    applyCommand(a, { type: 'curveRemove', id: a.curves[1].id });
+    applyCommand(a, { ...sea, id: a.curves[0].id, depth: 8 });
+    applyCommand(alone, { ...sea, id: alone.curves[0].id, depth: 8 });
+    assert.ok(
+        a.heights.every((v, i) => v === alone.heights[i]),
+        'the coast as drawn',
+    );
+});
+
+test('the rough look at a lake or a coast while a point is dragged is the bed it plans, on a sparser grid', () => {
+    const a = Area.create('r', 32, 'flat', 5),
+        stride = 6;
+    for (const s of [
+        {
+            ...coast(),
+            anchors: [
+                { x: 150, y: 2 },
+                { x: 165, y: 160 },
+                { x: 150, y: 318 },
+            ],
+            width: 100,
+            bank: 20,
+            depth: 6,
+            far: true,
+        },
+        {
+            ...coast(),
+            anchors: [
+                { x: 60, y: 40 },
+                { x: 200, y: 120 },
+                { x: 260, y: 280 },
+            ],
+            width: 30,
+            bank: 8,
+            depth: 4,
+            sea: 'right',
+        },
+        {
+            ...lake(),
+            anchors: [
+                { x: 40, y: 40 },
+                { x: 280, y: 40 },
+                { x: 280, y: 280 },
+                { x: 40, y: 280 },
+            ],
+            bank: 40,
+            depth: 6,
+        },
+    ]) {
+        const exact = shapeBed(a, s, Infinity).depth,
+            rough = roughShapeDepth(a, s, stride).depth;
+        let grid = 0,
+            same = 0;
+        for (let j = 0; j < a.ny; j += stride)
+            for (let i = 0; i < a.nx; i += stride) {
+                const k = j * a.nx + i,
+                    e = exact.get(k),
+                    r = rough.get(k);
+                grid++;
+                if (e === undefined ? r === undefined : r !== undefined && Math.abs(e - r) <= 0.1) same++;
+            }
+        assert.ok(
+            [...rough.keys()].every(k => (k % a.nx) % stride === 0 && Math.floor(k / a.nx) % stride === 0),
+            'on its grid',
+        );
+        assert.ok(same >= 0.99 * grid, `${s.shape}: ${same} of ${grid} samples as planned`);
+    }
 });

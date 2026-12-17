@@ -49,6 +49,7 @@ import {
 } from './streams.js';
 import {
     shapeBed,
+    roughShapeDepth,
     openSea,
     shapeSection,
     LAKE_BANK_MIN,
@@ -246,16 +247,32 @@ function showStreamFit(a) {
 }
 
 /** The lake's or coast's planned bed for the draft, as last worked out: `{ key, bed (shapeBed's), error, ms (how long it
- *  took) }`. Worked out again only when its points or fields change, not as the pointer moves; while a point is dragged, one
- *  slower than PLAN_SLOW_MS follows a beat behind (planLater), so the line keeps up with the pointer on a big area. */
+ *  took), rough }`. Worked out again only when its points or fields change, not as the pointer moves; while a point is dragged,
+ *  one slower than PLAN_SLOW_MS follows a beat behind (planLater), so the line keeps up with the pointer on a big area, and one
+ *  slower than PLAN_ROUGH_MS (a coast across a canvas: seconds) gives way to a rough one (`rough`: lakes.js roughShapeDepth,
+ *  milliseconds) until the pointer comes up, when the exact one is worked out once. */
 let planned = null;
-const PLAN_SLOW_MS = 30;
+const PLAN_SLOW_MS = 30,
+    PLAN_ROUGH_MS = 150;
 let planDue = null;
 function plan(a) {
     if (!draft || (kind !== 'lake' && kind !== 'coast') || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return null;
     const s = { anchors: draft.anchors.map(p => ({ ...p })), ...shapeFields() },
         key = JSON.stringify(s);
-    if (planned?.key === key && planned.area === a) return planned;
+    if (planned?.key === key && planned.area === a && (!planned.rough || drag)) return planned;
+    if (planned?.area === a && planned.ms > PLAN_ROUGH_MS && planDue !== true) {
+        if (drag) {
+            // (its dots on a grid about as sparse as the exact one's: plannedDots shows about 4000)
+            const stride = Math.max(1, Math.ceil(Math.sqrt((a.nx * a.ny) / 8000)));
+            planned = { key, area: a, s, bed: roughShapeDepth(a, s, stride), error: null, ms: planned.ms, rough: true };
+            return planned;
+        }
+        // (the pointer up: the line drawn where it let go first, then the exact bed)
+        if (planned.rough) {
+            planLater(0);
+            return planned;
+        }
+    }
     if (drag && planned?.area === a && planned.ms > PLAN_SLOW_MS && planDue !== true) {
         planLater(planned.ms);
         return planned;
@@ -303,7 +320,7 @@ function plannedDots(a) {
         }
     }
     p.most = most;
-    const step = Math.max(1, Math.ceil(Math.sqrt(cuts.length / 4000)));
+    const step = p.rough ? 1 : Math.max(1, Math.ceil(Math.sqrt(cuts.length / 4000)));
     return cuts
         .filter(([k]) => (k % a.nx) % step === 0 && Math.floor(k / a.nx) % step === 0)
         .map(([k, cut]) => ({ x: (k % a.nx) * SPACING, y: Math.floor(k / a.nx) * SPACING, f: cut / most }));
