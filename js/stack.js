@@ -23,7 +23,7 @@
 
 import {
     curvePath,
-    pathReach,
+    reachSet,
     roadHeightsOf,
     withRoadHeights,
     roadLevelPlan,
@@ -188,7 +188,7 @@ function layStack(area, before, after, id, fixed, retry, now) {
     if (!O && stepping.size) {
         const M = after.find(c => c.id === id),
             first = after.findIndex(c => stepping.has(c.id)),
-            mine = new Set(pathReach(area, bedPath(M), streamReach(M)).keys),
+            mine = reachSet(area, bedPath(M), streamReach(M)),
             near = c => {
                 const o = ownedOf(c);
                 for (const k of o.area.keys()) if (mine.has(k)) return true;
@@ -229,13 +229,16 @@ function layStack(area, before, after, id, fixed, retry, now) {
     // anywhere it may reach)
     if (inPlace && N.featureKind === 'cliff')
         for (const p of cliffPlan(area, N)) for (const k of p.keys) reached[p.band ? 'band' : 'area'].add(k);
-    else if (inPlace && levels(N))
-        for (const k of pathReach(
+    else if (inPlace && levels(N)) {
+        const r = reachSet(
             area,
             N.featureKind === 'stream' ? bedPath(N) : curvePath(N.anchors),
             N.featureKind === 'stream' ? streamReach(N) : widest(N) / 2 + 16,
-        ).keys)
-            reached.area.add(k);
+        );
+        // (a coast's sea reaches every sample)
+        if (r.all) reached.area = r;
+        else for (const k of r) reached.area.add(k);
+    }
     // (a coast changed in its place cuts under the curves over it past the area's edge too)
     if (inPlace && N.shape === 'coast' && area.band)
         for (const m of [coastBandOf(area, N), coastBanksOf(area, N)]) for (const k of m.keys()) reached.band.add(k);

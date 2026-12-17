@@ -161,6 +161,8 @@ function shapeFields() {
     const w = width();
     return {
         shape: 'coast',
+        // (its sea on past its width to the edge: lakes.js coastEach)
+        far: true,
         width: w,
         depth: depth(),
         bank: clampTo(+$('drawShelf').value, COAST_SHELF_MIN, w - COAST_SHELF_MIN, Math.min(4, w / 2)),

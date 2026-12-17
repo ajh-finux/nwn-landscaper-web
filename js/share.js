@@ -17,9 +17,8 @@
 // (mcp/) its own, as it joins as a participant of its own kind (`agent`).
 
 import { Area, UNDO_STEPS } from './area.js';
-import { startCommand, endCommand, takesStep, revertSet, counters, setCounters, changeOf } from './commands.js';
+import { startCommand, endCommand, takesStep, revertSet, counters, setCounters, changeOf, curveDefinition } from './commands.js';
 import { CARRY_MAX, canonical, carrySize, flip } from './revert.js';
-import { curveForFile } from './layers.js';
 import { api, json } from './api.js';
 
 export { canonical };
@@ -458,8 +457,8 @@ export class Share {
         return { done: true };
     }
 
-    /** Undo or redo of Draw curve change `entry` too big to carry (curveSteps): its curve taken away or put back as it was, or
-     *  the command made again, as an edit of its own, sent as any is. `from` and `to`: the undo and redo lists, this way round. */
+    /** Undo or redo of Draw curve change `entry` too big to carry (curveSteps): a curveBack, as an edit of its own, sent as
+     *  any is. `from` and `to`: the undo and redo lists, this way round. */
     curveStep(a, entry, undo, from, to) {
         const cmd = curveCommand(entry.curve, undo),
             was = counters(a);
@@ -474,7 +473,6 @@ export class Share {
         from.pop();
         to.push(entry);
         const out = { ...run.result, ...endCommand(a, run) };
-        followCurve(entry.curve, run, undo);
         a.lastChange = redrawOf(this.area, null, out, run.cmd);
         this.pending.push({ op: newOp(), cmd: run.cmd, run, was, undo: { entry, undo } });
         this.relog();
@@ -548,8 +546,6 @@ export class Share {
      *  stayed as someone else left it. */
     mine(e, p) {
         if (p.undo) {
-            // (where it lies in the log, the curve it made again has the id it got there)
-            if (p.undo.entry.curve) followCurve(p.undo.entry.curve, p.run, p.undo.undo);
             const r = p.run.result;
             const word = p.undo.undo ? 'undone' : 'redone';
             if (r?.kept && !r.done) this.h.say?.(`Nothing was ${word}: others have changed all of it since.`);
@@ -654,40 +650,38 @@ export class Share {
 }
 
 /**
- * How undo and redo take back and make again own Draw curve command `p` (applied: its `run`) when what it changed is too big
- * for one command to carry (a coast's sea across the area): `{ kind, id, cmd, old }`, `kind` what it did (`new`: drew curve
- * `id`; `change`: changed it; `remove`: took it away), `cmd` the command again (no id for a new one), `old` the curve as it was
- * as a command (curveForFile's, as a layer file draws it). Each is a few hundred bytes, and every editor works it out the same
- * over the area as the log has it; where someone changed the ground since, the curve's own rules keep what is theirs. null
- * for any other command.
+ * How undo and redo put back own Draw curve command `p` (applied: its `run`) when what it changed is too big for one command
+ * to carry (a coast's sea across the area): `{ id, b, a, atB, atA, rest }`, the curve's definition before and after
+ * (curveDefinition; null where there was none), its place in the curves before and after, and the rest of the change (its
+ * layers and groups, as carried). curveCommand makes a curveBack of it, a few hundred bytes, which every editor lays over
+ * the area as it has it, and which goes back as a carried change does: never over what others changed since. null for any
+ * other command, or a curve without a stack (a forest's edge, a waterfall).
  */
 function curveSteps(p) {
     const { cmd, run } = p,
-        old = run.state.old ?? run.state.forest ?? run.state.fall ?? null,
-        asCommand = c => {
-            const { closed, ...rest } = curveForFile(c);
-            return { ...rest, ...(closed && { closed }), type: 'curve' };
-        };
-    if (cmd.type === 'curve' && !old && Number.isInteger(run.result?.curve)) {
-        const { id, ...again } = cmd;
-        return { kind: 'new', id: run.result.curve, cmd: again, old: null };
-    }
-    if (cmd.type === 'curve' && old) return { kind: 'change', id: old.id, cmd: { ...cmd }, old: asCommand(old) };
-    if (cmd.type === 'curveRemove' && old) return { kind: 'remove', id: old.id, cmd: { ...cmd }, old: asCommand(old) };
-    return null;
+        st = run.state;
+    if ((cmd.type !== 'curve' && cmd.type !== 'curveRemove') || !st.plan) return null;
+    const id = st.old?.id ?? st.id,
+        made = cmd.type === 'curve' ? st.plan.curves.find(c => c.id === id) : null,
+        records = {};
+    for (const f of ['layers', 'groups']) if (p.change?.records?.[f]) records[f] = p.change.records[f];
+    const rest = Object.keys(records).length ? { records } : {};
+    return {
+        id,
+        b: st.old ? curveDefinition(st.old) : null,
+        a: made ? curveDefinition(made) : null,
+        atB: st.at ?? null,
+        atA: made ? st.plan.curves.indexOf(made) : null,
+        rest: rest.records ? rest : null,
+    };
 }
 
-/** The command undo (`undo`) or redo of curve change `c` (curveSteps's) sends. */
+/** The curveBack undo (`undo`) or redo of curve change `c` (curveSteps's) sends. */
 function curveCommand(c, undo) {
-    if (c.kind === 'change') return { ...(undo ? c.old : c.cmd), id: c.id };
-    const make = c.kind === 'new' ? !undo : undo;
-    return make ? { ...(c.kind === 'new' ? c.cmd : c.old) } : { type: 'curveRemove', id: c.id };
-}
-
-/** Curve change `c` after its undo (`undo`) or redo `run`: a curve made again has a new id, which the next one takes away. */
-function followCurve(c, run, undo) {
-    const made = c.kind === 'new' ? !undo : c.kind === 'remove' ? undo : false;
-    if (made && Number.isInteger(run.result?.curve)) c.id = run.result.curve;
+    const rest = c.rest && (undo ? c.rest : flip(c.rest));
+    return undo
+        ? { type: 'curveBack', id: c.id, b: c.b, a: c.a, at: c.atB, ...(rest && { rest }) }
+        : { type: 'curveBack', id: c.id, b: c.a, a: c.b, at: c.atA, ...(rest && { rest }) };
 }
 
 /** The transport over the engine's live-session routes, through api(). */

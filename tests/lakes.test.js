@@ -646,6 +646,13 @@ test('a bed of more samples than a stream holds saves packed, and reads back the
     // A packed one that doesn't add up is left out, and said so.
     o.curves[0].bed.runs[0][1] += 1;
     assert.equal(Area.fromJSON(o).curves.length, 0);
+    o.curves[0].bed.runs[0][1] -= 1;
+    // So is one whose hand-changed runs don't: read at once, not counted out ten billion samples long.
+    for (const free of [[[0, 1e10]], [[0, 0.5]], [[0, -1]], 'all', [[1.5, 1]]]) {
+        const t = Date.now();
+        assert.equal(Area.fromJSON({ ...o, curves: [{ ...o.curves[0], bed: { ...o.curves[0].bed, free } }] }).curves.length, 0);
+        assert.ok(Date.now() - t < 2000, JSON.stringify(free));
+    }
 });
 
 test("a coast's sea past the edge floods the same when the area is opened again, its band saved to the centimetre", () => {
@@ -1047,4 +1054,86 @@ test("a coast's sea past its width stops at a chasm and at other water, as a sea
     assert.equal(h(b, 8, 20), bed, "the lake's bed as it was");
     nearly(h(b, 8, 10), 1.6, 1e-4);
     nearly(h(b, 0, 20), 1.6, 1e-4);
+});
+
+test("a coast's sea past the area's edge stops where it stops inside: no cut past the edge beyond a chasm", () => {
+    const a = ground();
+    for (let y = 0; y <= 40; y += 1) applyCommand(a, { type: 'stroke', tool: 'chasm', radius: 1, fill: false, points: [{ x: 12, y }] });
+    const band = a.band.heights.slice();
+    applyCommand(a, farSea());
+    assert.equal(h(a, 3, 20), 5, 'inside, beyond the chasm: untouched');
+    // (past the west edge, by a sample to a few, as high as the ground beside it: no step down at the edge)
+    for (const x of [-S, -2 * S, -4 * S]) assert.equal(a.band.heights[bk(a, x, 20)], band[bk(a, x, 20)], `${x}`);
+    // Without the chasm the sea runs on out past it.
+    const b = ground();
+    applyCommand(b, farSea());
+    assert.ok(b.band.heights[bk(b, -S, 20)] < 3, 'cut past the edge');
+});
+
+test('a coast saved before its sea ran on keeps the bed it was cut with: an edit beside it cuts it again the same', () => {
+    // An 8 tile area, a levelled road east to west, and a coast 8 m wide over it as such a file holds them (no `far`).
+    const road = (width = 4) => ({
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 10, y: 40 },
+            { x: 70, y: 40 },
+        ],
+        width,
+        texture: 'dirt',
+        level: true,
+    });
+    const old = coast({
+        anchors: [
+            { x: 40, y: 5 },
+            { x: 40, y: 75 },
+        ],
+        width: 8,
+        bank: 2,
+        far: false,
+    });
+    const a = ground(() => 5, 8);
+    applyCommand(a, road());
+    applyCommand(a, old);
+    const o = JSON.parse(json(a));
+    assert.equal(o.curves[1].far, undefined, "saved as before: the old file's own record");
+    const b = Area.fromJSON(o);
+    assert.equal(h(b, 20, 20), 5, 'past its width, untouched');
+    // Widening the road cuts the coast again along the road: as a coast so drawn cuts all of it.
+    applyCommand(b, { ...road(8), id: b.curves[0].id });
+    assert.equal(h(b, 5, 40), 5, 'no channel out to the edge along the road');
+    assert.equal(h(b, 20, 41), 5);
+    // (the road changed goes on top: drawn so, as a whole)
+    assert.deepEqual(
+        b.curves.map(c => c.featureKind),
+        ['stream', 'road'],
+    );
+    const c = ground(() => 5, 8);
+    applyCommand(c, old);
+    applyCommand(c, road(8));
+    assert.ok(
+        b.heights.every((v, k) => v === c.heights[k]),
+        'the same heights as cut whole',
+    );
+    // A coast drawn now runs on to the edge, and an edit beside it cuts it again the same as whole too.
+    const d = ground(() => 5, 8);
+    applyCommand(d, road());
+    applyCommand(d, { ...old, far: undefined });
+    assert.equal(d.curves[1].far, true);
+    applyCommand(d, { ...road(8), id: d.curves[0].id });
+    const e = ground(() => 5, 8);
+    applyCommand(e, { ...old, far: undefined });
+    applyCommand(e, road(8));
+    assert.ok(d.heights.every((v, k) => v === e.heights[k]));
+    assert.ok(h(d, 5, 20) < 3, 'its sea on to the edge');
+});
+
+test('a winding coast on a big area is cut in seconds, not refused', () => {
+    const a = Area.create('wind', 32, 'flat', 5);
+    const anchors = [];
+    for (let j = 0; j <= 30; j++) anchors.push({ x: 160 + (j % 2 ? 25 : -25), y: 4 + j * 10.4 });
+    const t = Date.now();
+    applyCommand(a, { ...coast({ anchors, width: 60, bank: 10, depth: 4 }), level: 4.5 });
+    assert.ok(Date.now() - t < 20000, `${Date.now() - t} ms`);
+    assert.ok(h(a, 2, 160) < 1 && h(a, 318, 160) === 5, 'its sea out to the west edge, the land east');
 });

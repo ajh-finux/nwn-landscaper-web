@@ -217,6 +217,13 @@ export function pathReach(grid, path, reach, origin = 0) {
     return { keys, d, s: at };
 }
 
+/** The samples of `grid` within `reach` metres of `path`, as a Set (pathReach's keys): with no limit (a coast's sea), every
+ *  sample, without measuring each from the line. */
+export function reachSet(grid, path, reach) {
+    if (reach === Infinity) return { has: k => k >= 0 && k < grid.nx * grid.ny, add() {}, all: true };
+    return new Set(pathReach(grid, path, reach).keys);
+}
+
 /** The samples of `grid` within `extra` metres past the edge of curve `curve` along `path` (`prof`: curveProfile's, or null
  *  for a curve as wide all along), as pathReach, with each one's half width there (`r`). */
 export function curveReach(grid, path, curve, prof, extra, origin = 0) {
@@ -961,7 +968,7 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G;
         if (grid !== area && !band) continue;
-        const foot = curve.shape ? shapeFoot(grid, curve, Infinity) : curveReach(grid, path, curve, prof, 0, origin),
+        const foot = curve.shape ? shapeFoot(grid, curve) : curveReach(grid, path, curve, prof, 0, origin),
             idx = [],
             ok = grid === area ? take : takeBand;
         for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n]) && ok(foot.keys[n])) idx.push(n);

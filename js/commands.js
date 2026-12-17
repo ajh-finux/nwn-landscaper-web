@@ -10,7 +10,7 @@
 // as it grows, through the same code a whole command takes (startCommand, extendStroke, updateCommand, endCommand), so the
 // command that ends up logged makes what the drag made.
 
-import { UNDO_FIELDS, SPACING, fromBase64 } from './area.js';
+import { UNDO_FIELDS, SPACING, fromBase64, same } from './area.js';
 import { stamp, chasmStamp, chasmEdge, roomRect, roomFloor, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { mixPlan, mixStamp } from './mix.js';
 import { StrokePaint } from './blend.js';
@@ -26,6 +26,7 @@ import {
     liftRoad,
     paintKeys,
     pathReach,
+    reachSet,
     releaseCurves,
     brushCover,
     watchCurves,
@@ -52,7 +53,7 @@ import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './grou
 import { planStoneCircle } from './megalith.js';
 import { applyRule, checkRule } from './rules.js';
 import { Band } from './band.js';
-import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId } from './layers.js';
+import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId, curveForFile } from './layers.js';
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
 import { stampGeomorph, stampLayout, checkStamp } from './geomorph.js';
 import { applyTileSwap, checkTileSwap } from './tilefits.js';
@@ -68,9 +69,9 @@ const SETTABLE = new Set(UNDO_FIELDS);
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
 const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'heights', 'rule']);
 /** The commands that leave the roads' ground to the roads (roads.js watchCurves): theirs, and those that put a state back. */
-const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'layerImport', 'undo', 'redo', 'revert', 'set', 'legacyPurge']);
+const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'curveBack', 'layerImport', 'undo', 'redo', 'revert', 'set', 'legacyPurge']);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
-const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'layerImport', 'undo', 'redo']);
+const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'curveBack', 'layerImport', 'undo', 'redo']);
 /** The lists `add` and `remove` work on, with the counter that gives their ids. */
 const LISTS = { objects: 'nextObjectId', things: 'nextThingId' };
 
@@ -500,66 +501,7 @@ const HANDLERS = {
                 Object.assign(state, { old, id, fall: waterfallRecord(area, cmd, id) });
                 return;
             }
-            let curve;
-            if (cmd.featureKind === 'cliff') {
-                curve = cliffRecord(cmd, checkCliff(area, cmd), id);
-                if (curve.runs) checkCurvePaint(area, { ...cmd, fade: undefined }, 'cliff');
-            } else if (cmd.featureKind === 'stream') {
-                const anchors = checkStream(area, cmd);
-                if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, cmd.shape ?? 'stream');
-                if (old && (old.shape ?? null) !== (cmd.shape ?? null)) throw new Error(`no ${curveNoun(cmd)} ${cmd.id}`);
-                curve =
-                    cmd.shape === 'lake'
-                        ? {
-                              id,
-                              featureKind: 'stream',
-                              shape: 'lake',
-                              anchors,
-                              depth: cmd.depth,
-                              bank: cmd.bank,
-                              profile: cmd.profile ?? 'bell',
-                          }
-                        : cmd.shape === 'coast'
-                          ? {
-                                id,
-                                featureKind: 'stream',
-                                shape: 'coast',
-                                anchors,
-                                width: cmd.width,
-                                depth: cmd.depth,
-                                bank: cmd.bank,
-                                sea: cmd.sea,
-                            }
-                          : { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
-                if (cmd.shape === 'lake' && curve.profile === 'capped') curve.cap = cmd.cap;
-                if (cmd.level != null) curve.level = Math.fround(cmd.level);
-                // (its dry bed keeps walkable ground walkable: streams.js walkableBed; one saved before keeps its bed)
-                else curve.walk = true;
-                Object.assign(curve, { bed: [], water: [] });
-                if (cmd.mix) curve.mix = cmd.mix;
-                else if (cmd.texture != null) curve.texture = cmd.texture;
-                if (curve.mix || curve.texture) {
-                    if (cmd.fade > 0) curve.fade = cmd.fade;
-                    curve.runs = [];
-                }
-            } else {
-                const anchors = checkAnchors(cmd.anchors);
-                checkSections(anchors, 'road');
-                if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
-                    throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
-                if (cmd.mix ? !cmd.mix.textures?.length : typeof cmd.texture !== 'string') throw new Error('a road has a texture or a mix');
-                if (cmd.fade != null && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
-                    throw new Error(`a road's edge fades over 0 to ${fadeMax(cmd.width)} m (half its width)`);
-                if (cmd.level != null && typeof cmd.level !== 'boolean') throw new Error('level is true or false');
-                if (cmd.ford != null && typeof cmd.ford !== 'boolean') throw new Error('ford is true or false');
-                if (cmd.ford && !cmd.level) throw new Error('a ford is a levelled road: level it too');
-                curve = { id, featureKind: cmd.featureKind, anchors, width: cmd.width, runs: [] };
-                if (cmd.mix) curve.mix = cmd.mix;
-                else curve.texture = cmd.texture;
-                if (cmd.fade > 0) curve.fade = cmd.fade;
-                if (cmd.level) curve.level = true;
-                if (cmd.ford) curve.ford = true;
-            }
+            const curve = curveRecord(area, cmd, old, id);
             // (a stream or a cliff changed keeps its place in the stack: it is the ground; so does a road whose paint alone
             // changed; a road changed otherwise, or any new curve, goes on top; but a stream goes under the fords it crosses, so they dip through it whichever was drawn first, and a
             // lake or a coast under the levelled roads beside it; a causeway goes under the wet streams it crosses, which cut it)
@@ -569,7 +511,8 @@ const HANDLERS = {
                     : [...area.curves.filter(c => c !== old), curve];
             if (curve.featureKind === 'stream') after = underRoads(area, after, curve, old);
             after = causewaysUnder(area, after, curve);
-            Object.assign(state, { old, id, plan: planStack(area, area.curves, after, id) });
+            // (`at`: its place before, where a live session's undo puts it back: curveBack)
+            Object.assign(state, { old, id, at: old ? area.curves.indexOf(old) : null, plan: planStack(area, area.curves, after, id) });
         },
         apply(area, cmd, state) {
             const out = drawCurve(area, cmd, state);
@@ -594,6 +537,7 @@ const HANDLERS = {
             }
             Object.assign(state, {
                 old,
+                at: area.curves.indexOf(old),
                 plan: planStack(
                     area,
                     area.curves,
@@ -608,6 +552,28 @@ const HANDLERS = {
                 return { fall: true };
             }
             return state.forest ? { added: [], removed: removeForest(area, state.forest) } : stacked(area, state);
+        },
+    },
+    /**
+     * `{ id, b, a, at, rest }`: a live session's undo, or redo, of a curve change too big to carry whole (a coast's sea across
+     * the area), by what the curve was (`b`) and what the change left (`a`), as its definition (curveDefinition; null where
+     * there was none), laid by every editor over the area as it has it. As a carried change goes back (revert.js): a curve
+     * added is taken away while it is still as added; one taken away is put back with its id at its place (`at`) while no
+     * curve has that id; one changed gets back each field that still holds what the change left. Then `rest` (a carried
+     * change: its layers and groups) goes back too. Nothing, `kept`, when others have changed all of it since.
+     */
+    curveBack: {
+        check(area, cmd, state) {
+            state.kept = !planBack(area, cmd, state);
+        },
+        apply(area, cmd, state) {
+            if (state.kept) return { done: 0, kept: 1 };
+            const out = { ...stacked(area, state, cmd.b ? cmd.id : undefined), done: 1, kept: 0 };
+            if (cmd.rest) {
+                const r = revert(area, cmd.rest);
+                out.kept += r.kept;
+            }
+            return out;
         },
     },
     /** `{ width }`: a chasm along the whole edge, `width` metres in. */
@@ -1166,6 +1132,121 @@ function reflood(area, always = false) {
     return r;
 }
 
+/** curveBack's check: plans it in `state`, or false when others have changed all of it since (nothing to do). */
+function planBack(area, cmd, state) {
+    // (as the definitions come over the wire: a field undefined is none)
+    const eq = (x, y) => same(x === undefined ? x : JSON.parse(JSON.stringify(x)), y === undefined ? y : JSON.parse(JSON.stringify(y)));
+    const cur = area.curves.find(c => c.id === cmd.id) ?? null;
+    if (!cmd.a) {
+        if (cur || !cmd.b) return false;
+        const rec = curveRecord(area, { ...cmd.b, far: !!cmd.b.far, type: 'curve' }, null, cmd.id);
+        if (Array.isArray(cmd.b.frame)) rec.frame = cmd.b.frame;
+        const after = [...area.curves];
+        after.splice(Math.min(cmd.at ?? after.length, after.length), 0, rec);
+        Object.assign(state, { old: null, id: cmd.id, plan: planStack(area, area.curves, after, cmd.id) });
+        return true;
+    }
+    if (!cur || cur.featureKind !== cmd.a.featureKind) return false;
+    const now = curveDefinition(cur);
+    if (!cmd.b) {
+        if (!eq(now, cmd.a)) return false;
+        Object.assign(state, {
+            old: cur,
+            plan: planStack(
+                area,
+                area.curves,
+                area.curves.filter(c => c !== cur),
+                cmd.id,
+            ),
+        });
+        return true;
+    }
+    const back = { ...now };
+    for (const k of new Set([...Object.keys(cmd.a), ...Object.keys(cmd.b)]))
+        if (eq(now[k], cmd.a[k])) {
+            if (cmd.b[k] === undefined) delete back[k];
+            else back[k] = structuredClone(cmd.b[k]);
+        }
+    if (eq(back, now)) return false;
+    HANDLERS.curve.check(area, { ...back, far: !!back.far, type: 'curve', id: cmd.id }, state);
+    return true;
+}
+
+/** What curve `c` is as the builder drew it (curveForFile's: none of what the area made from it, nor its mouths into other
+ *  water, which the stack finds again), as curveBack compares and sends it. */
+export function curveDefinition(c) {
+    const { mouths, walk, ...d } = curveForFile(c);
+    return d;
+}
+
+/** The record of curve `cmd` (a stream, a cliff or a road) as the curve command makes it, its id `id` (`old`: the one it
+ *  changes, or null), its bed, water and paint still to be laid. Throws what the command refuses. */
+function curveRecord(area, cmd, old, id) {
+    let curve;
+    if (cmd.featureKind === 'cliff') {
+        curve = cliffRecord(cmd, checkCliff(area, cmd), id);
+        if (curve.runs) checkCurvePaint(area, { ...cmd, fade: undefined }, 'cliff');
+    } else if (cmd.featureKind === 'stream') {
+        const anchors = checkStream(area, cmd);
+        if (cmd.texture != null || cmd.mix != null) checkCurvePaint(area, cmd, cmd.shape ?? 'stream');
+        if (old && (old.shape ?? null) !== (cmd.shape ?? null)) throw new Error(`no ${curveNoun(cmd)} ${cmd.id}`);
+        curve =
+            cmd.shape === 'lake'
+                ? {
+                      id,
+                      featureKind: 'stream',
+                      shape: 'lake',
+                      anchors,
+                      depth: cmd.depth,
+                      bank: cmd.bank,
+                      profile: cmd.profile ?? 'bell',
+                  }
+                : cmd.shape === 'coast'
+                  ? {
+                        id,
+                        featureKind: 'stream',
+                        shape: 'coast',
+                        anchors,
+                        width: cmd.width,
+                        depth: cmd.depth,
+                        bank: cmd.bank,
+                        sea: cmd.sea,
+                        // (its sea runs on past its width: one saved before, or put back as it was, `far: false`, stops there)
+                        ...(cmd.far !== false && { far: true }),
+                    }
+                  : { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
+        if (cmd.shape === 'lake' && curve.profile === 'capped') curve.cap = cmd.cap;
+        if (cmd.level != null) curve.level = Math.fround(cmd.level);
+        // (its dry bed keeps walkable ground walkable: streams.js walkableBed; one saved before keeps its bed)
+        else curve.walk = true;
+        Object.assign(curve, { bed: [], water: [] });
+        if (cmd.mix) curve.mix = cmd.mix;
+        else if (cmd.texture != null) curve.texture = cmd.texture;
+        if (curve.mix || curve.texture) {
+            if (cmd.fade > 0) curve.fade = cmd.fade;
+            curve.runs = [];
+        }
+    } else {
+        const anchors = checkAnchors(cmd.anchors);
+        checkSections(anchors, 'road');
+        if (!(cmd.width >= ROAD_WIDTH_MIN && cmd.width <= ROAD_WIDTH_MAX))
+            throw new Error(`a road is ${ROAD_WIDTH_MIN} to ${ROAD_WIDTH_MAX} m wide`);
+        if (cmd.mix ? !cmd.mix.textures?.length : typeof cmd.texture !== 'string') throw new Error('a road has a texture or a mix');
+        if (cmd.fade != null && !(cmd.fade >= 0 && cmd.fade <= fadeMax(cmd.width)))
+            throw new Error(`a road's edge fades over 0 to ${fadeMax(cmd.width)} m (half its width)`);
+        if (cmd.level != null && typeof cmd.level !== 'boolean') throw new Error('level is true or false');
+        if (cmd.ford != null && typeof cmd.ford !== 'boolean') throw new Error('ford is true or false');
+        if (cmd.ford && !cmd.level) throw new Error('a ford is a levelled road: level it too');
+        curve = { id, featureKind: cmd.featureKind, anchors, width: cmd.width, runs: [] };
+        if (cmd.mix) curve.mix = cmd.mix;
+        else curve.texture = cmd.texture;
+        if (cmd.fade > 0) curve.fade = cmd.fade;
+        if (cmd.level) curve.level = true;
+        if (cmd.ford) curve.ford = true;
+    }
+    return curve;
+}
+
 /**
  * Makes plan `state.plan` (planStack's, for curve `state.old` changed or removed): the old one's paint lifted, the curves, heights
  * and water the plan's, and curve `id` (if any) painted. The curves drawn over the old one whose paint meets it are lifted first
@@ -1252,15 +1333,18 @@ function paintedOver(area, old, next, after) {
     over.delete(old);
     // (none over it: no reach to work out, a coast's being as wide as the area)
     if (!over.size) return [];
-    const keys = new Set(old ? paintKeys(old) : []),
-        bandKeys = new Set(old ? paintKeys(old, true) : []);
+    let keys = new Set(old ? paintKeys(old) : []);
+    const bandKeys = new Set(old ? paintKeys(old, true) : []);
     for (const s of [old, next])
         if (s?.featureKind === 'stream')
-            for (const k of pathReach(area, bedPath(s), s.shape ? shapeReach(s) : widest(s) / 2).keys) keys.add(k);
+            if (s.shape && shapeReach(s) === Infinity)
+                // (a coast's sea reaches every sample)
+                keys = reachSet(area, [], Infinity);
+            else if (!keys.all) for (const k of pathReach(area, bedPath(s), s.shape ? shapeReach(s) : widest(s) / 2).keys) keys.add(k);
     // (a road drawn under curves, as a causeway under a stream: its reach, which it hasn't painted yet)
     if (next?.featureKind === 'road' && after.at(-1) !== next)
         for (const k of pathReach(area, curvePath(next.anchors), widest(next) / 2).keys) keys.add(k);
-    if (!keys.size && !bandKeys.size) return [];
+    if (!keys.all && !keys.size && !bandKeys.size) return [];
     return area.curves.filter(c => over.has(c) && (paintKeys(c).some(k => keys.has(k)) || paintKeys(c, true).some(k => bandKeys.has(k))));
 }
 
@@ -1276,7 +1360,7 @@ function underRoads(area, after, s, old) {
             bed = null;
         return r => {
             if (r.featureKind !== 'road' || !r.level) return null;
-            reach ??= new Set(pathReach(area, bedPath(c), streamReach(c)).keys);
+            reach ??= reachSet(area, bedPath(c), streamReach(c));
             if (c.shape) bed ??= new Set(bedSamplesOf(area, c));
             if (r.ford && (roadHeightsOf(r).area?.keys ?? []).some(q => reach.has(q))) return 'under';
             if (!bed) return null;

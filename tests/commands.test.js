@@ -660,6 +660,8 @@ test('every command type is covered here', () => {
             'geomorphLayout',
             'curve',
             'curveRemove',
+            // (share.test.js: a live session's undo of a curve too big to carry)
+            'curveBack',
             'chasmEdge',
             'room',
             'ramp',

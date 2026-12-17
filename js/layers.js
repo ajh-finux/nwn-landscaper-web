@@ -265,7 +265,7 @@ const MADE = new Set([
 
 /** Curve `c` as a layer file keeps it: what the builder drew, none of what drawing it made in the area. */
 export function curveForFile(c) {
-    return Object.fromEntries(Object.entries(structuredClone(c)).filter(([k]) => !MADE.has(k)));
+    return structuredClone(Object.fromEntries(Object.entries(c).filter(([k]) => !MADE.has(k))));
 }
 
 /** Layer `layer` of `area` as a layer file's JSON (pictures: `[{ ...record, mime, data (base64) }]`, given by the caller, which

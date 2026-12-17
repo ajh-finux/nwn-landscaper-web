@@ -445,13 +445,17 @@ export class Area {
     floodWater() {
         const surface = this.surfaceLevel.fill(NaN),
             h = this.heights;
-        // (one grid for every body, and only the samples each floods visited: a stream's many small bodies cost what they flood)
-        const wet = new Uint8Array(this.nx * this.ny);
+        // (one grid for every body, and only the samples each floods visited and cleared after it: a stream's many small bodies
+        // cost what they flood, not the area's samples each)
+        const wet = new Uint8Array(this.nx * this.ny),
+            seen = [];
         for (const b of this.water) {
-            if (b !== this.water[0]) wet.fill(0);
             this.flood(b, wet, k => {
+                seen.push(k);
                 if (!(surface[k] >= b.level)) surface[k] = b.level;
             });
+            for (const k of seen) wet[k] = 0;
+            seen.length = 0;
         }
         dryShallows(surface, h, this.waterLevel);
         if (this.band) {

@@ -570,33 +570,36 @@ test('a change too big to carry is refused for undo with a reason, and undo goes
     await stopAll([ann]);
 });
 
-test('a coast too big to carry is undone and redone while sharing, by the commands that take it away and draw it again', async () => {
+const bigCoast = {
+    type: 'curve',
+    featureKind: 'stream',
+    shape: 'coast',
+    anchors: [
+        { x: 150, y: 2 },
+        { x: 165, y: 160 },
+        { x: 150, y: 318 },
+    ],
+    width: 100,
+    bank: 20,
+    depth: 6,
+    sea: 'left',
+    level: 4.5,
+};
+const k513 = (x, y) => Math.round(y / 0.625) * 513 + Math.round(x / 0.625);
+
+test('a coast too big to carry is undone and redone while sharing, by a short command each editor lays over its own area', async () => {
     const { CARRY_MAX } = await import('../js/revert.js');
     const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');
     const [ann, bob] = eds;
-    const coast = {
-        type: 'curve',
-        featureKind: 'stream',
-        shape: 'coast',
-        anchors: [
-            { x: 150, y: 2 },
-            { x: 165, y: 160 },
-            { x: 150, y: 318 },
-        ],
-        width: 100,
-        bank: 20,
-        depth: 6,
-        sea: 'left',
-        level: 4.5,
-    };
-    const k = (x, y) => Math.round(y / 0.625) * 513 + Math.round(x / 0.625);
-    edit(ann, coast);
+    const k = k513;
+    edit(ann, bigCoast);
     // (Bob raises the land on the other side meanwhile: his stays through Ann's undo and redo)
     edit(bob, stroke('raise', 280, 160));
     await converge(engine, eds);
     const entry = ann.share.undos.at(-1);
-    assert.ok(entry.size > CARRY_MAX && !entry.change && entry.curve?.kind === 'new', `${entry.size} bytes, too big to carry`);
+    assert.ok(entry.size > CARRY_MAX && !entry.change && entry.curve, `${entry.size} bytes, too big to carry`);
     const raised = bob.area.heights[k(281, 160)],
+        drawn = Float32Array.from(ann.area.heights),
         sent = engine.head;
     assert.ok(raised > 5 && ann.area.heights[k(20, 160)] < 0, 'the sea cut to the west edge, and the raise');
     assert.equal(undo(ann).done, true, 'undone');
@@ -609,11 +612,127 @@ test('a coast too big to carry is undone and redone while sharing, by the comman
     }
     assert.equal(redo(ann).done, true, 'redone');
     await converge(engine, eds);
-    for (const ed of eds) assert.ok(ed.area.curves.length === 1 && ed.area.heights[k(20, 160)] < 0, 'drawn again');
-    // (drawn again it has a new id: undo takes that one)
+    for (const ed of eds) {
+        assert.deepEqual(
+            ed.area.curves.map(c => c.id),
+            [1],
+            'drawn again, as the same curve',
+        );
+        assert.ok(
+            ed.area.heights.every((v, i) => v === drawn[i]),
+            'to the same heights',
+        );
+    }
     assert.equal(undo(ann).done, true, 'undone again');
     await converge(engine, eds);
     for (const ed of eds) assert.deepEqual(ed.area.curves, []);
+    await stopAll(eds);
+});
+
+test("undoing a big coast while sharing keeps another builder's change to it, and never sends the old one back over it", async () => {
+    const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    // Ann draws the coast; Bob makes it narrower: Ann's undo can't take away a coast Bob has changed since.
+    edit(ann, bigCoast);
+    await converge(engine, eds);
+    const id = ann.area.curves[0].id;
+    edit(bob, { ...bigCoast, id, width: 60 });
+    await converge(engine, eds);
+    const bobs = Float32Array.from(bob.area.heights);
+    const r = undo(ann);
+    await converge(engine, eds);
+    assert.match(ann.said.at(-1) ?? '', /others have changed/, `${r.done}: told why`);
+    for (const ed of eds) {
+        assert.equal(ed.area.curves.length, 1, 'the coast stays');
+        assert.equal(ed.area.curves[0].width, 60, "with Bob's width");
+        assert.ok(
+            ed.area.heights.every((v, i) => v === bobs[i]),
+            "and Bob's heights",
+        );
+    }
+    // Ann changes the depth, Bob then the width again: Ann's undo puts back the depth only.
+    edit(ann, { ...bigCoast, id, width: 60, depth: 9 });
+    await converge(engine, eds);
+    edit(bob, { ...bigCoast, id, width: 80, depth: 9 });
+    await converge(engine, eds);
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    for (const ed of eds) {
+        const c = ed.area.curves[0];
+        assert.deepEqual([c.id, c.width, c.depth], [id, 80, 6], "Ann's depth undone, Bob's width kept");
+    }
+    // The same edits as one fresh draw: the heights are what a full cut gives.
+    const fresh = Area.create('sea', 32, 'flat', 5);
+    applyCommand(fresh, { ...bigCoast, width: 80 });
+    assert.ok(
+        ann.area.heights.every((v, i) => v === fresh.heights[i]),
+        'cut as drawn',
+    );
+    assert.ok(bob.area.heights.every((v, i) => v === fresh.heights[i]));
+    await stopAll(eds);
+});
+
+test('undoing the removal of a big coast while sharing puts it back with its id, in its place, in its layer, with the mouths into it', async () => {
+    const { CARRY_MAX } = await import('../js/revert.js');
+    const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    edit(ann, { type: 'layer', action: 'create', id: 'water', name: 'Water' });
+    edit(ann, { ...bigCoast, level: 3.5, layer: 'water' });
+    edit(ann, {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 200, y: 40 },
+            { x: 200, y: 280 },
+        ],
+        width: 6,
+        texture: 'dirt',
+    });
+    edit(ann, {
+        type: 'curve',
+        featureKind: 'stream',
+        anchors: [
+            { x: 300, y: 300 },
+            { x: 140, y: 300 },
+        ],
+        width: 4,
+        depth: 1,
+        level: 4.5,
+    });
+    await converge(engine, eds);
+    // (Bob renames the layer meanwhile: the coast goes back into it under his name)
+    edit(bob, { type: 'layer', action: 'rename', id: 'water', name: 'Sea' });
+    await converge(engine, eds);
+    const drawn = a => a.curves.map(({ bed, water, runs, ...c }) => c),
+        before = JSON.stringify(drawn(ann.area)),
+        heights = Float32Array.from(ann.area.heights);
+    assert.deepEqual(
+        ann.area.curves.map(c => c.id),
+        [1, 2, 3],
+    );
+    assert.ok(ann.area.curves[2].mouths?.length, 'the stream has a mouth into the sea');
+    edit(ann, { type: 'curveRemove', id: 1 });
+    await converge(engine, eds);
+    const entry = ann.share.undos.at(-1);
+    assert.ok(entry.size > CARRY_MAX && entry.curve, `${entry.size} bytes, too big to carry`);
+    for (const ed of eds) {
+        assert.deepEqual(
+            ed.area.curves.map(c => c.id),
+            [2, 3],
+        );
+        assert.ok(!ed.area.layers[0].items.includes('curve:1'));
+    }
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    for (const ed of eds) {
+        // (as drawn, each with its mouths: their beds and water as the stack lays them again)
+        assert.equal(JSON.stringify(drawn(ed.area)), before, 'the same curves, in the same order, with the same mouths');
+        assert.ok(
+            ed.area.heights.every((v, i) => v === heights[i]),
+            'and heights',
+        );
+        assert.deepEqual([ed.area.layers[0].name, ed.area.layers[0].items.includes('curve:1')], ['Sea', true], 'in its layer');
+    }
     await stopAll(eds);
 });
 

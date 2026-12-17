@@ -50,6 +50,7 @@ import {
     frameBandOf,
     BAND_BANK_REACH,
 } from './lakes.js';
+import { SampleSet } from './samples.js';
 import * as dm from './dmath.js';
 
 /** How far a step's lip stands over the higher water, so it holds that water (m). */
@@ -521,11 +522,13 @@ export function frameStreamOf(grid, s) {
  */
 function bedOf(ground, s) {
     if (s.shape) {
-        const b = shapeBed(ground, s, samplesMost(ground, s));
+        const b = shapeBed(ground, s, samplesMost(ground, s)),
+            depth = openSea(ground, b, () => ownBed(ground, s));
+        // (past the area's edge, the sea carried out from it where it reaches the edge: stopped where it stops)
         return {
-            depth: openSea(ground, b, () => ownBed(ground, s)),
-            band: () => coastBandOf(ground, s),
-            banks: () => coastBanksOf(ground, s),
+            depth,
+            band: () => coastBandOf(ground, s, depth),
+            banks: () => coastBanksOf(ground, s, depth),
             at: () => null,
             slope: BANK_SLOPE,
             past: extra => new Map([...b.past(extra)].map(([k, e]) => [k, { e, bank: BANK_SLOPE }])),
@@ -856,11 +859,16 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
         dead = joins?.dead ?? new Set(),
         // (a mask, not a Set: a coast's bed may be most of a canvas)
         keys = new Uint8Array(ground.heights.length),
-        below = new Set();
+        below = s.bed.length > STREAM_SAMPLES_MAX ? new SampleSet(ground.heights.length) : new Set(),
+        levelSet = new Set();
     for (const e of s.bed) {
         const k = e[0];
         keys[k] = 1;
-        if (ground.heights[k] < levelAt(k) && !dead.has(k)) below.add(k);
+        const l = levelAt(k);
+        if (ground.heights[k] < l && !dead.has(k)) {
+            below.add(k);
+            levelSet.add(l);
+        }
     }
     const other = joins?.other ?? (() => undefined);
     // (a coast's sea and a stream's water may reach the edge: they run on into the band round the area, checked below; a lake's
@@ -915,7 +923,7 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
             throw new Error(`the ${noun}'s water would spill out of its bed: lower its level, or keep it dry`);
         }
     }
-    const levels = [...new Set([...below].map(levelAt))].sort((a, b) => b - a),
+    const levels = [...levelSet].sort((a, b) => b - a),
         bodies = levels.flatMap(l => patches(ground, levels.length === 1 ? below : new Set([...below].filter(k => levelAt(k) === l)), l));
     // (a canvas's sea carried from its area takes as many as the band did)
     if (bodies.length > bodiesMost(ground, s) + (framed ? SEA_BODIES_MAX : 0))
@@ -997,7 +1005,7 @@ function patches(area, below, level, heights = null) {
         out = [];
     const p = patch(),
         tile = k => Math.floor((k % n) / p) + 65536 * Math.floor(Math.floor(k / n) / p);
-    for (const k of [...below].sort((a, b) => a - b)) {
+    for (const k of below.ascending ?? [...below].sort((a, b) => a - b)) {
         if (seen(k)) continue;
         const t = tile(k),
             stack = [k];
@@ -1086,7 +1094,11 @@ function unpackBed(v) {
             cut = new Float32Array(fromBase64(v.cut).buffer),
             free = new Set(),
             bed = [];
-        for (const [first, count] of v.free ?? []) for (let k = first; k < first + count; k++) free.add(k);
+        if (v.free !== undefined && !Array.isArray(v.free)) return v;
+        for (const [first, count] of v.free ?? []) {
+            if (!Number.isInteger(first) || !Number.isInteger(count) || count < 1 || free.size + count > under.length) return v;
+            for (let k = first; k < first + count; k++) free.add(k);
+        }
         for (const [first, count] of v.runs) {
             if (!Number.isInteger(first) || !Number.isInteger(count) || count < 1 || bed.length + count > under.length) return v;
             for (let k = first; k < first + count; k++) {
