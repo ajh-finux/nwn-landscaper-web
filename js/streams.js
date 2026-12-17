@@ -1045,18 +1045,21 @@ function patches(area, below, level, heights = null) {
  *  was. */
 export function releaseStreams(area) {
     let any = false;
-    // (top first: under a stream drawn over it, as a stream into a coast's sea, the height shown is that one's, not the builder's)
+    // (top first: under a stream drawn over it, as a stream into a coast's sea, the height shown is that one's, not the builder's;
+    // but where that one's is the builder's, so it is in every stream under it, or taking it away would lay theirs back)
     const over = new Uint8Array(area.heights.length);
     for (let i = area.curves.length - 1; i >= 0; i--) {
         const c = area.curves[i];
         if (c.featureKind !== 'stream') continue;
         // (a levelled road drawn over the bed lies on it, as roads lie on roads: not the builder's change)
-        for (const e of c.bed)
-            if (e[3] !== 0 && !over[e[0]] && area.heights[e[0]] !== e[2] && !roadLevelAt(area, e[0])) {
+        for (const e of c.bed) {
+            const k = e[0];
+            if (e[3] !== 0 && (over[k] === 2 || (!over[k] && area.heights[k] !== e[2] && !roadLevelAt(area, k)))) {
                 e[3] = 0;
                 any = true;
             }
-        for (const e of c.bed) over[e[0]] = 1;
+        }
+        for (const e of c.bed) if (over[e[0]] !== 2) over[e[0]] = e[3] === 0 ? 2 : 1;
     }
     return any;
 }

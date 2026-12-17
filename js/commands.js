@@ -1188,7 +1188,7 @@ function planBack(area, cmd, state) {
     const cur = area.curves.find(c => c.id === cmd.id) ?? null;
     if (!cmd.a) {
         if (cur || !cmd.b) return false;
-        const rec = curveRecord(area, { ...cmd.b, far: !!cmd.b.far, type: 'curve' }, null, cmd.id);
+        const rec = curveRecord(area, { ...cmd.b, far: !!cmd.b.far, walk: !!cmd.b.walk, type: 'curve' }, null, cmd.id);
         if (Array.isArray(cmd.b.frame)) rec.frame = cmd.b.frame;
         const after = [...area.curves];
         after.splice(Math.min(cmd.at ?? after.length, after.length), 0, rec);
@@ -1217,14 +1217,15 @@ function planBack(area, cmd, state) {
             else back[k] = structuredClone(cmd.b[k]);
         }
     if (eq(back, now)) return false;
-    HANDLERS.curve.check(area, { ...back, far: !!back.far, type: 'curve', id: cmd.id }, state);
+    HANDLERS.curve.check(area, { ...back, far: !!back.far, walk: !!back.walk, type: 'curve', id: cmd.id }, state);
     return true;
 }
 
 /** What curve `c` is as the builder drew it (curveForFile's: none of what the area made from it, nor its mouths into other
- *  water, which the stack finds again), as curveBack compares and sends it. */
+ *  water, which the stack finds again), as curveBack compares and sends it; `walk` as the record has it (one saved before has
+ *  none, and is put back so). */
 export function curveDefinition(c) {
-    const { mouths, walk, ...d } = curveForFile(c);
+    const { mouths, ...d } = curveForFile(c);
     return d;
 }
 
@@ -1266,8 +1267,9 @@ function curveRecord(area, cmd, old, id) {
                   : { id, featureKind: 'stream', anchors, width: cmd.width, depth: cmd.depth };
         if (cmd.shape === 'lake' && curve.profile === 'capped') curve.cap = cmd.cap;
         if (cmd.level != null) curve.level = Math.fround(cmd.level);
-        // (its dry bed keeps walkable ground walkable: streams.js walkableBed; one saved before keeps its bed)
-        else curve.walk = true;
+        // (its dry bed keeps walkable ground walkable: streams.js walkableBed; one saved before keeps its bed, and one put back
+        // as it was by a live undo, `walk: false`, too)
+        else if (cmd.walk !== false) curve.walk = true;
         Object.assign(curve, { bed: [], water: [] });
         if (cmd.mix) curve.mix = cmd.mix;
         else if (cmd.texture != null) curve.texture = cmd.texture;

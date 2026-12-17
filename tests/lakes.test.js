@@ -1247,3 +1247,44 @@ test('the rough look at a lake or a coast while a point is dragged is the bed it
         assert.ok(same >= 0.99 * grid, `${s.shape}: ${same} of ${grid} samples as planned`);
     }
 });
+
+test("a live undo that sends a curve's definition keeps what the record had: a canvas coast's frame, an old stream's dry bed", async () => {
+    const { CanvasArea } = await import('../js/canvas.js');
+    const { curveDefinition } = await import('../js/commands.js');
+    const back = (g, id, b, a, at) => applyCommand(g, { type: 'curveBack', id, b, a, at });
+    // A coast on a canvas made from its area, changed and the change undone so: it keeps where its area was.
+    const a = ground();
+    applyCommand(a, eastSea({ level: 4.5 }));
+    const c = CanvasArea.fromArea(a, 'lkcv', 5),
+        frame = c.curves[0].frame,
+        id = c.curves[0].id;
+    assert.ok(Array.isArray(frame));
+    const was = curveDefinition(c.curves[0]);
+    applyCommand(c, { ...eastSea({ level: 4.5, depth: 4, anchors: c.curves[0].anchors }), id });
+    assert.deepEqual(c.curves[0].frame, frame, 'kept by a change');
+    back(c, id, was, curveDefinition(c.curves[0]), 0);
+    assert.equal(c.curves[0].depth, was.depth, 'undone');
+    assert.deepEqual(c.curves[0].frame, frame, 'and by its undo');
+    // A dry stream saved before its bed kept walkable ground walkable (no `walk`): put back as it was, taken away and back.
+    const s = ground();
+    applyCommand(s, {
+        type: 'curve',
+        featureKind: 'stream',
+        anchors: [
+            { x: 5, y: 20 },
+            { x: 35, y: 20 },
+        ],
+        width: 4,
+        depth: 1,
+    });
+    delete s.curves[0].walk;
+    const old = curveDefinition(s.curves[0]),
+        sid = s.curves[0].id;
+    applyCommand(s, { type: 'curveRemove', id: sid });
+    back(s, sid, old, null, 0);
+    assert.equal(s.curves[0].walk, undefined, 'removed and put back');
+    applyCommand(s, { ...old, type: 'curve', id: sid, depth: 1.5 });
+    assert.equal(s.curves[0].walk, true, 'a change makes it walk, as any change does');
+    back(s, sid, old, curveDefinition(s.curves[0]), 0);
+    assert.deepEqual([s.curves[0].depth, s.curves[0].walk], [1, undefined], 'its change undone');
+});
