@@ -5,10 +5,18 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.21.0
+
+- **Back from the toolset.** Importing an area the Landscaper exported opens your editable area, with what the toolset changed
+  since merged in, and a note listing it. Where you changed the same thing too, the toolset's is used, and **Keep mine** in the
+  note puts yours back; a door deleted in the toolset is listed there too, to bring back. An import runs whatever save is still
+  waiting first and holds any change made while it runs, so the area coming back isn't saved over.
+
 ## 0.20.5
 
-- **No change to the editor.** Released with the engine's 0.20.5: a high bridge whose ends lie a metre or so over their
-  banks can be walked across again.
+Not released on its own: it ships in 0.21.0.
+
+- **No change to the editor.** The engine's 0.20.5 fixed a high bridge whose ends lie a metre or so over their banks.
 
 ## 0.20.4
 
