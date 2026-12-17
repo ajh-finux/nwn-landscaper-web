@@ -739,3 +739,30 @@ test("a stepped stream is refused where its lower water can't hold back the uppe
     assert.throws(() => applyCommand(a, across({ anchors: anchors(3) })), /dry stream's sections/);
     assert.equal(a.curves.length, 0);
 });
+
+test('ground changed by hand where two streams overlap is the builder’s in both: kept when the one on top is taken away', () => {
+    const a = slope();
+    applyCommand(a, across());
+    applyCommand(
+        a,
+        across({
+            anchors: [
+                { x: 20, y: 5 },
+                { x: 20, y: 35 },
+            ],
+        }),
+    );
+    const [low, top] = a.curves,
+        at = k(a, 20, 20);
+    assert.ok(low.bed.some(e => e[0] === at) && top.bed.some(e => e[0] === at), 'both own where they cross');
+    applyCommand(a, lower(20, 20, 1));
+    const dug = h(a, 20, 20);
+    // (another edit, as releaseStreams runs after any)
+    applyCommand(a, { type: 'layer', action: 'create', id: 'w', name: 'W' });
+    for (const c of a.curves) assert.equal(c.bed.find(e => e[0] === at)?.[3], 0, `stream ${c.id}: the builder’s there`);
+    applyCommand(a, { type: 'curveRemove', id: top.id });
+    assert.equal(h(a, 20, 20), dug, 'kept when the stream on top goes');
+    // (the one under it changed there is refused, as any stream whose bed would lie over the builder's ground: nothing cut)
+    assert.throws(() => applyCommand(a, { ...across({ depth: 1.5 }), id: low.id }), /changed by hand/);
+    assert.equal(h(a, 20, 20), dug, 'and when the one under it would change');
+});
