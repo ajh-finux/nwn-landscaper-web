@@ -47,6 +47,7 @@ import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
 import { $, el, session, store, say } from './dom.js';
 import { showNoGame } from './nogame.js';
 import { initImport, reimport } from './import.js';
+import { initRoundTrip, showRoundTrip } from './roundtrip.js';
 import { initSky, showAreaSky, refreshSky, skyShowsNight } from './sky.js';
 import { initLightTool, showLightTool, lightPair } from './lighttool.js';
 import { initMenus } from './menus.js';
@@ -575,6 +576,7 @@ initPlace(editor);
 initMissingModels({ area: () => area, models });
 
 initImport({ ...editor, openArea });
+initRoundTrip({ ...editor, saveSoon: () => saveSoon(), flush: flushSave, reopen: name => openArea({ name }) });
 
 $('btnOpen').onclick = async () => {
     const list = $('openList');
@@ -963,6 +965,7 @@ function setArea(a, blank = false, keep = false) {
     if (tool === 'light' && !skyOpen) showLightTool();
     if (!blank) checkSoon();
     if (a.openNotes?.length) say(a.openNotes.join(' '));
+    showRoundTrip(a);
     showMissingModels();
     underlayAreaChanged();
     showInviteButton();

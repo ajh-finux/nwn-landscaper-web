@@ -995,6 +995,8 @@ export class Area {
             created: this.created,
             // (no key for an area made before origins were recorded)
             ...(this.origin && { origin: this.origin }),
+            // (no key for an area that never came back from the toolset: roundtrip.js)
+            ...(this.roundTrip && { roundTrip: this.roundTrip }),
             // (one picture as before: `underlay`; several: `underlays`)
             ...picturesForSave(this.underlays),
             band: this.band?.toJSON(this) ?? null,
@@ -1045,6 +1047,7 @@ export class Area {
         if (o.module) area.module = o.module;
         if (typeof o.created === 'string' && o.created) area.created = o.created;
         if (o.origin && typeof o.origin === 'object' && typeof o.origin.kind === 'string') area.origin = o.origin;
+        if (o.roundTrip && typeof o.roundTrip === 'object' && !Array.isArray(o.roundTrip)) area.roundTrip = o.roundTrip;
         if (Array.isArray(o.things)) area.things = o.things;
         area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
         // (a curve this editor can't keep is left out alone, and said so: never every curve for one; past CURVES_MAX, the first)

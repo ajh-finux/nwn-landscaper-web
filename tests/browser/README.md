@@ -272,6 +272,15 @@ node tests/browser/area-links.js              # area-links-*.png in tests/browse
 `area-links.js` checks Open's origins and Go to linked area: one match, two, the area's edit saved before going, and an area
 made again under its name since the list was read, which isn't opened. It needs an engine with `/api/links?all=1`.
 
+```sh
+node tests/browser/round-trip.js              # rt-*.png in tests/browser/out/
+```
+
+`round-trip.js` exports an area with a road, a plateau and a chest, changes its module as the toolset would (with `nwn_erf` and
+`nwn_gff`), changes the same chest and tag in the editor, imports the module back, checks the editable area opens with the
+toolset's changes and both clashes in the note, takes Keep mine on the tag, exports again (the toolset's waypoint stays), and
+imports the module into a fresh workspace. It needs the game and an engine that brings areas back.
+
 ## Use
 
 Copy `draw-example.js` and change the middle. The shape of a script:

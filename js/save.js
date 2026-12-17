@@ -60,6 +60,10 @@ export function saveSoon() {
         checkSoon();
         return;
     }
+    if (held !== null && a.name === held) {
+        heldChanged = true;
+        return;
+    }
     if (pending && pending !== a) flushSave();
     clearTimeout(saveTimer);
     pending = a;
@@ -143,6 +147,25 @@ export const lastOpen = () => store.get(currentKey());
 
 /** Whether area `a` has a change not yet answered by the engine: its save waiting for its moment, its turn, or the answer. */
 export const unsaved = a => pending === a || sending === a || queued.has(a);
+
+// The area whose autosaves wait while an import runs (its name; null when none do), and whether one was asked for meanwhile.
+let held = null;
+let heldChanged = false;
+
+/** Holds the autosaves of area `name` while an import runs: the engine may merge the toolset's changes into that area, and a
+ *  save sent meanwhile would be refused as older. */
+export function holdSaves(name) {
+    held = name;
+    heldChanged = false;
+}
+
+/** Ends holdSaves. `merged`: the engine wrote the held area (this page opens it again); else a change held back is saved now. */
+export function releaseSaves(merged) {
+    const changed = heldChanged;
+    held = null;
+    heldChanged = false;
+    if (changed && !merged) saveSoon();
+}
 
 /** Writes the waiting autosave now instead of after its moment: before another area opens, and before the page reloads.
  *  Resolves when it is saved (or kept in this browser), after any save before it. */

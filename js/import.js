@@ -9,7 +9,7 @@ import { ask } from './ask.js';
 import { api, engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 import { showError } from './report.js';
-import { flushSave } from './save.js';
+import { flushSave, holdSaves, releaseSaves } from './save.js';
 
 /** What app.js gives this file (initImport): `readOnly()` and `openArea(a, settle)` (see app.js). */
 let ctx = null;
@@ -207,14 +207,32 @@ export function initImport(c) {
         $('importStatus').textContent =
             `Importing ${importChosen.tag || importChosen.area} as ${name}… (reading its tiles and the module's haks takes a little while)`;
         try {
-            const res = await api(
-                `/api/import?area=${encodeURIComponent(importChosen.area)}&name=${encodeURIComponent(name)}${importChosen.upload ? `&upload=${encodeURIComponent(importChosen.upload)}` : ''}`,
-                { method: 'POST' },
-            );
-            const r = await res.json();
-            if (!res.ok) throw new Error(r.error || res.statusText);
+            // (the area open may be the one coming back, whose working copy the engine merges into: nothing of it left to save)
+            await flushSave();
+            // (and holds its saves until the answer: a change made meanwhile is in what the engine merges into)
+            const open = ctx.area()?.name ?? null;
+            holdSaves(open);
+            let r;
+            try {
+                const res = await api(
+                    `/api/import?area=${encodeURIComponent(importChosen.area)}&name=${encodeURIComponent(name)}${importChosen.upload ? `&upload=${encodeURIComponent(importChosen.upload)}` : ''}`,
+                    { method: 'POST' },
+                );
+                r = await res.json();
+                if (!res.ok) throw new Error(r.error || res.statusText);
+            } finally {
+                releaseSaves(!!r?.broughtBack && r.name === open);
+            }
             setImporting(false);
             $('importDialog').close();
+            // An area the Landscaper exported: its editable area opened instead, with the toolset's changes (roundtrip.js).
+            if (r.broughtBack) {
+                await ctx.openArea({ name: r.name });
+                const n = r.changes + r.clashes;
+                return say(
+                    `${importChosen.area} opened as your editable area ${r.name}, with ${n} change${n === 1 ? '' : 's'} from the toolset.${r.notes?.length ? ` Notes: ${r.notes.join(' ')}` : ''}`,
+                );
+            }
             await ctx.openArea({ name });
             say(
                 `Imported ${importChosen.tag || importChosen.area} as ${name}: ${r.standing} tiles with trees or buildings, ${r.objects} objects (placed on export).${r.notes.length ? ` Notes: ${r.notes.join('; ')}` : ''}`,
