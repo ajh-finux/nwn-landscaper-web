@@ -173,12 +173,12 @@ async function send() {
     st.busy = true;
     draw();
     $('cpNote').disabled = true;
-    show('Opening the pull requests (this can take a minute: it uploads the tile files)…', 'work');
+    show('Sending for review (this can take a minute: it uploads the tile files)…', 'work');
     try {
         const note = encodeURIComponent($('cpNote').value.trim());
         const r = await call(`/api/canvas-publish?${q(names)}&note=${note}`, { method: 'POST' });
         notes(warningLines(r.warnings));
-        show('Sent. The review service opened these pull requests:', 'ok');
+        show('Sent. The review service made these for review:', 'ok');
         for (const [label, url] of Object.entries(r.pr_urls ?? {})) {
             if (!/^https:\/\//.test(url ?? '')) continue;
             $('cpLinks').append(el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', textContent: `${label}: ${url}` })));

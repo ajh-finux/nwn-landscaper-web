@@ -84,10 +84,10 @@ async function pubCheck() {
             ctx.me().package
                 ? `This packages ${what}: ${files}${plan.library ? ' (including the shared texture library)' : ''}, in the layout of your module's source, with a MANIFEST.md saying where each goes. It is what your last export built, so export first if you have changed anything.` +
                       (plan.warnings.length ? ` Notes: ${plan.warnings.join('; ')}.` : '')
-                : `This sends ${what}: ${files}${plan.library ? ' (including the shared texture library)' : ''}. It is what your last export built, so export first if you have changed anything. Nothing is merged; ${reviewers} review the pull requests.` +
+                : `This sends ${what}: ${files}${plan.library ? ' (including the shared texture library)' : ''}. It is what your last export built, so export first if you have changed anything. Nothing goes live until ${reviewers} review it.` +
                       (plan.warnings.length ? ` Notes: ${plan.warnings.join('; ')}.` : ''),
         );
-        $('pubGo').textContent = ctx.me().package ? 'Download the package' : 'Open the pull requests';
+        $('pubGo').textContent = ctx.me().package ? 'Download the package' : 'Send for review';
         $('pubNoteRow').hidden = !!ctx.me().package;
         $('pubGo').hidden = errors > 0;
         $('pubNote').disabled = errors > 0;
@@ -198,10 +198,10 @@ export function initPublish(c) {
         }
         $('pubGo').disabled = true;
         $('pubNote').disabled = true;
-        pubShow('Opening the pull requests (this can take a minute: it uploads the tile files)…', 'work');
+        pubShow('Sending for review (this can take a minute: it uploads the tile files)…', 'work');
         try {
             const { pr_urls } = await publishCall(false);
-            pubShow('Done. The review service opened these pull requests:', 'ok');
+            pubShow('Sent. The review service made these for review:', 'ok');
             $('pubGo').hidden = true;
             // One link per repository, under the name the review service gives it (the engine passes its answer on as it is).
             for (const [label, url] of Object.entries(pr_urls ?? {})) {

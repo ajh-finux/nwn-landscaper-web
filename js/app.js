@@ -1031,13 +1031,13 @@ function showButtons() {
     $('btnActivity').hidden = !(me.team && me.admin);
     $('sepFile').hidden = $('btnActivity').hidden;
     $('btnVersion').hidden = !(me.team && me.versions);
-    // Publish opens pull requests through a review service when there is one; without it, it makes a package to download.
+    // Publish sends the export to a review service when there is one (it opens pull requests or drafts); without it, it makes a package to download.
     // (Not in the browser: a package is a module's source files for a team, and the page's export is its download.)
     $('btnPublish').hidden = !((me.team && me.publish) || me.package) || web.on;
     $('btnPublish').querySelector('span').textContent = me.package ? 'Package for your module…' : 'Publish to the team…';
-    // Its dialog says the same: a package to download, or pull requests for the team.
+    // Its dialog says the same: a package to download, or a review for the team.
     $('pubTitle').textContent = me.package ? 'Package for your module' : 'Publish to the team';
-    $('pubGo').textContent = me.package ? 'Download the package' : 'Open the pull requests';
+    $('pubGo').textContent = me.package ? 'Download the package' : 'Send for review';
     $('btnPublish').disabled = away;
     $('btnVersion').disabled = away;
     if (area?.canvas) canvasShown(area);
