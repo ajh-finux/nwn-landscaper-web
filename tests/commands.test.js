@@ -646,7 +646,10 @@ test('a band fill grows the band from the ground near the edge as it is now, as 
     assert.equal(a.band.shaped(a), true, 'left as shaped, so an import’s export sends it');
     a.undo();
     assert.equal(json(a), was, 'undone');
-    assert.throws(() => applyCommand(cave(), { type: 'bandFill' }), /no band/);
+    assert.equal(applyCommand(cave(), { type: 'bandFill' }).band, true, 'a cave has one too');
+    const bare = flat();
+    bare.band = null;
+    assert.throws(() => applyCommand(bare, { type: 'bandFill' }), /no band/);
 });
 
 test('every command type is covered here', () => {

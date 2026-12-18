@@ -33,6 +33,8 @@ export function areaRequest() {
     // With a band, its grids (the area's in their middle): the engine's halo, drawn past the edge in the game. The chasm and the
     // water stay in the area's own samples; the engine moves them into the larger grid.
     // (An import's band left as it came stays out: bandSent.)
+    // (a cave's band follows its open edges while nobody shaped it: Band.follow)
+    if (a.band?.follow(a)) ctx.view?.markBand?.();
     const band = bandSent(a);
     band?.sync(a);
     const extra = new TextEncoder().encode(

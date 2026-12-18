@@ -159,13 +159,12 @@ export function factsOf(area, kept = null) {
         // (whether any water falls: the export's sounds go at their feet)
         falls: fallColumns(area).length > 0,
         // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
-        edgeArea: area.enclosed()
-            ? 0
-            : !area.canvas && !area.band
-              ? 0
-              : area.canvas?.pieces?.length
-                ? area.canvas.pieces.reduce((n, p) => n + bandOf(10 * p.w, 10 * p.h), 0)
-                : bandOf(area.sizeX, area.sizeY),
+        edgeArea:
+            !area.canvas && !area.band
+                ? 0
+                : area.canvas?.pieces?.length
+                  ? area.canvas.pieces.reduce((n, p) => n + bandOf(10 * p.w, 10 * p.h), 0)
+                  : bandOf(area.sizeX, area.sizeY),
         canvas: !!area.canvas,
         import: isImport(area),
         // (an import whose band nobody shaped: its edge tiles kept, the original border past them, unless the scenery is rebuilt)
