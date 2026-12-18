@@ -5,6 +5,12 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.24.0
+
+- The Export dialog has a **Cave ceiling** row for a cave with a roof: on or off, how deep its domes and hollows go (relief,
+  0 to 4 m, 2 by default) and up to three library textures it blends (empty: the walls' rock and rocks like it). The 3D view
+  draws the deeper ceiling as the export builds it, in its first texture.
+
 ## 0.23.0
 
 - **A cave's floor no longer stops in a hard line at an open edge.** A cave or an interior now has a band too, and its export
