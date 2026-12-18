@@ -316,3 +316,53 @@ test("the path check's Use row sets walked deep water's surface row as one undo 
     a.redo();
     assert.equal(S.settingsOf(a).deep_water_surface, 24);
 });
+
+test("the short swimmers' row is the area's when set, else the project's, else none; an area without one saves as before", () => {
+    const a = Area.create('sw', 3, 'flat', 5);
+    a.export = { deep_water: 'swim', deep_water_surface: 24 };
+    assert.equal('deep_water_short_surface' in S.settingsOf(a), false);
+    S.saveSettings(a, S.settingsOf(a));
+    assert.equal('deep_water_short_surface' in a.export || 'short_swim_depths' in a.export, false, 'nothing new saved');
+    a.export = { deep_water: 'swim', deep_water_surface: 24, deep_water_short_surface: 25 };
+    assert.equal(S.settingsOf(a).deep_water_short_surface, 25);
+    for (const bad of [256, -1, 2.5, '25', null]) {
+        a.export = { deep_water: 'swim', deep_water_short_surface: bad };
+        assert.equal('deep_water_short_surface' in S.settingsOf(a), false, String(bad));
+    }
+    // Its depths are kept when the area has them, so saving from the dialog doesn't lose them.
+    a.export = { deep_water: 'swim', deep_water_short_surface: 25, short_swim_depths: [0.5, 1.5] };
+    assert.deepEqual(S.settingsOf(a).short_swim_depths, [0.5, 1.5]);
+    a.export = { deep_water: 'swim', deep_water_short_surface: 25, short_swim_depths: [1.5, 0.5] };
+    assert.equal('short_swim_depths' in S.settingsOf(a), false);
+    S.setProjectShortSurface(25);
+    try {
+        assert.equal(S.settingsOf({}).deep_water_short_surface, 25);
+        assert.equal(S.settingsOf({ export: { deep_water_short_surface: 30 } }).deep_water_short_surface, 30);
+    } finally {
+        S.setProjectShortSurface(null);
+    }
+    assert.equal('deep_water_short_surface' in S.settingsOf({}), false);
+    // The note names both rows the module must walk.
+    a.export = { deep_water: 'swim', deep_water_surface: 24, deep_water_short_surface: 25 };
+    a.waterLevel[0] = a.heights[0] + 2;
+    assert.equal(
+        S.costs(S.factsOf(a), S.settingsOf(a)).deep_water_module,
+        "The module must set Walk = 1 on surfacemat.2da rows 24 and 25 (short swimmers').",
+    );
+});
+
+test("with a short swimmers' row, Walkability shows red from its band's top, or from the deep row's depth", () => {
+    const s = v => ({ ...S.DEFAULTS, deep_water: 'swim', ...v });
+    assert.equal(S.unwalkedDepth(s({ deep_water_surface: 24, deep_water_short_surface: 25 }), new Set([6, 24])), 0.6, 'the band unwalked');
+    assert.equal(
+        S.unwalkedDepth(s({ deep_water_surface: 24, deep_water_short_surface: 25 }), new Set([6, 25])),
+        1.2,
+        'the deep row unwalked',
+    );
+    assert.equal(S.unwalkedDepth(s({ deep_water_surface: 24, deep_water_short_surface: 25 }), new Set([6, 24, 25])), null, 'both walked');
+    assert.equal(
+        S.unwalkedDepth(s({ deep_water_surface: 24, deep_water_short_surface: 25, short_swim_depths: [0.5, 1.5] }), new Set([6, 24])),
+        0.5,
+        "the area's depths",
+    );
+});

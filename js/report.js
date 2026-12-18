@@ -209,7 +209,11 @@ export function settingsLine(s) {
     if (s.tiles === 'rebuild') said.push('every imported tile rebuilt');
     if (s.picture && s.picture !== 512) said.push(`ground pictures ${s.picture} px`);
     if (s.trees === 'baked') said.push('trees baked');
-    const row = Number.isInteger(s.deep_water_surface) && s.deep_water_surface !== 17 ? ` (surface row ${s.deep_water_surface})` : '';
+    const rows = [
+        Number.isInteger(s.deep_water_surface) && s.deep_water_surface !== 17 && `surface row ${s.deep_water_surface}`,
+        Number.isInteger(s.deep_water_short_surface) && `short swimmers' row ${s.deep_water_short_surface}`,
+    ].filter(Boolean);
+    const row = rows.length ? ` (${rows.join(', ')})` : '';
     if (s.deep_water === 'walkable') said.push(`deep water walkable${row}`);
     if (s.deep_water === 'swim') said.push(`deep water walked at swim depth${row}`);
     if (s.fall_sounds === false) said.push('waterfalls silent');

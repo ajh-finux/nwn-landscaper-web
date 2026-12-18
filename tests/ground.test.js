@@ -78,6 +78,10 @@ test('the report names the export settings other than the defaults, and the swit
         'Export settings: deep water walked at swim depth (surface row 24).',
     );
     assert.equal(settingsLine({ ...plain, deep_water_surface: 17 }), null);
+    assert.equal(
+        settingsLine({ ...plain, deep_water: 'swim', deep_water_surface: 24, deep_water_short_surface: 25 }).textContent,
+        "Export settings: deep water walked at swim depth (surface row 24, short swimmers' row 25).",
+    );
     assert.equal(settingsLine({ ...plain, fall_sounds: false }).textContent, 'Export settings: waterfalls silent.');
     assert.equal(
         settingsLine({ ...plain, switches: ['LS_BAKE'] }).textContent,

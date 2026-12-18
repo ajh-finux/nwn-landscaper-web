@@ -1080,6 +1080,7 @@
                         <label><input type="radio" name="exportDeepWater" value="walkable"> Walkable (lake bed)</label>
                         <label><input type="radio" name="exportDeepWater" value="swim"> Swim depth</label>
                         <label id="exportDeepWaterRow" title="The surfacemat.2da row walked deep water is written with: 17 (deep water) unless the module walks another">Surface row <input type="number" id="exportDeepWaterSurface" min="0" max="255" step="1"></label>
+                        <label id="exportDeepWaterShortRow" title="Another surfacemat.2da row for water only short creatures swim, its bed 0.6 to 1.2 m deep, so the module can let tall ones wade there; empty for none">Short swimmers' row <input type="number" id="exportDeepWaterShort" min="0" max="255" step="1" placeholder="none"></label>
                     </div>
                     <p class="note" id="exportDeepWaterNote"></p>
                     <p class="note" id="exportDeepWaterModule"></p>
