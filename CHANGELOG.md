@@ -5,6 +5,22 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.23.0
+
+- **A cave's floor no longer stops in a hard line at an open edge.** A cave or an interior now has a band too, and its export
+  sends it: where a passage or a lake is dug out to the edge, the floor and water run on past it in the game under the
+  ceiling, fading to black, and rock that stands to the edge stays black there. Until you shape it, the band follows the edge
+  as you dig. The export dialog offers **Scenery past the edge** for caves too, built by default
+  ([Export](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/export.md#scenery-past-the-edge)).
+- **The 3D view draws a cave's ceiling**, as the game does since landscaper's ceiling: rock at the roof over the open floor and
+  water, with the same swell and dips and 2.5 m clear of floor and water, on over the band. Its faces look down only, so the
+  usual camera above the roof sees through it to the cave; lowered into the cave, it sees rock overhead
+  ([Caves](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/caves.md#the-ceiling)).
+- The Export dialog has a short swimmers' row beside deep water's surface row: walked water over a bed 0.6 to 1.2 m deep takes
+  it, so a module's swimming can let tall creatures wade where short ones swim. A team server's
+  `LANDSCAPER_DEEP_WATER_SHORT_SURFACE` fills it in. Walkability shows that water red when the module doesn't walk the row, and
+  the note under deep water names both rows. Empty, the export is the same as before.
+
 ## 0.22.0
 
 - **The camera no longer slows to a crawl after a while.** Zooming and panning used to leave the point the view turns round
