@@ -32,9 +32,9 @@ function ramp() {
     return a;
 }
 
-test("a new area has a band, a cave doesn't, and the first fill carries the edge out", () => {
+test('a new area has a band, a cave too, and the first fill carries the edge out', () => {
     assert.ok(Area.create('n1', 3, 'flat').band);
-    assert.equal(Area.create('n2', 3, 'cave').band, null);
+    assert.ok(Area.create('n2', 3, 'cave').band);
     const a = ramp(),
         b = a.band;
     assert.equal(b.n, BAND);

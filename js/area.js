@@ -213,8 +213,8 @@ export class Area {
         this.undoStack = [];
         this.redoStack = [];
         this.undoBase = null;
-        // The band of ground round it (band.js), shown past its edge in the game; null in a cave or an interior, which have no
-        // edge scenery. And its undo base, as undoBase is the area's.
+        // The band of ground round it (band.js), shown past its edge in the game (a cave's past its open edges). And its undo
+        // base, as undoBase is the area's.
         this.band = null;
         this.bandBase = null;
     }
@@ -283,7 +283,7 @@ export class Area {
                 for (let k = 0; k < h.length; k++) h[k] = base + ((h[k] - low) / (high - low)) * amplitude;
             }
         }
-        if (!area.enclosed()) area.band = Band.fill(area);
+        area.band = Band.fill(area);
         return area;
     }
 
@@ -1100,18 +1100,16 @@ export class Area {
         if (o.water) area.water = o.water;
         area.giveWaterIds();
         // (an area saved before bands, or whose band was the untouched first fill, gets its first fill)
-        if (!area.enclosed()) {
-            let band = Band.fromJSON(o.band, area);
-            // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
-            if (band?.legacy && band.same(Band.extruded(area), area)) band = null;
-            if (band?.legacy) {
-                // (to the centimetre first, as the fill is)
-                band.asSaved(area);
-                const fill = Band.fill(area);
-                if (band.same(fill, area)) band = fill;
-            }
-            area.band = band ?? Band.fill(area);
+        let band = Band.fromJSON(o.band, area);
+        // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
+        if (band?.legacy && band.same(Band.extruded(area), area)) band = null;
+        if (band?.legacy) {
+            // (to the centimetre first, as the fill is)
+            band.asSaved(area);
+            const fill = Band.fill(area);
+            if (band.same(fill, area)) band = fill;
         }
+        area.band = band ?? Band.fill(area);
         // (an older save's objects, or a band saved whole, as a save now keeps them)
         area.asSaved();
         area.floodWater();

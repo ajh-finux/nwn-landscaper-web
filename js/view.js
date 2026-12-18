@@ -34,6 +34,7 @@ import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
+import { caveCeiling, fitCeiling } from './ceiling.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -75,6 +76,8 @@ const DIMMED = 0.4;
 // After input the view draws every frame for this long (ms); idle, once in this long.
 const BUSY_MS = 1000;
 const IDLE_MS = 200;
+/** The least time between two makings of a cave's ceiling while the ground changes (ms). */
+const CEILING_MS = 250;
 // What places an object in the view (place), as syncObjects compares it.
 const PLACED = ['x', 'y', 'z', 'bearing', 'scale'];
 // Splat shading, as landscaper bakes it into the NWN tiles: each sample has
@@ -457,6 +460,7 @@ export class View {
                 this.redraw = true;
             } else this.followWindow();
             if (this.bandDirty) this.updateBand();
+            if (this.ceilingDirty && performance.now() - this.ceilingAt > CEILING_MS) this.updateCeiling();
             this.controls.update();
             this.updateFog();
             if (this.objectBatches.update(this.objectGroup)) this.redraw = true;
@@ -619,6 +623,7 @@ export class View {
             this.water,
             this.skirt,
             this.band,
+            this.ceiling,
             this.entranceGroup,
             this.objectGroup,
             this.thingGroup,
@@ -665,6 +670,9 @@ export class View {
         if (area.canvas) this.coarse = new Coarse(this);
         this.buildSkirt();
         this.buildBand();
+        this.ceiling = null;
+        this.ceilingDirty = true;
+        this.ceilingAt = 0;
         this.grid = new THREE.LineSegments(
             new THREE.BufferGeometry(),
             new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }),
@@ -1300,6 +1308,7 @@ export class View {
         this.updateNormals(i0 - REACH, i1 + REACH, j0 - REACH, j1 + REACH);
         this.updateBounds(i0, i1, j0, j1);
         this.updateGrid({ i0, i1, j0, j1 });
+        if (area.enclosed()) this.ceilingDirty = true;
         // (the edge scenery carries the outer rows and columns out: a fifth of a stroke's redraw, for a stroke far from them)
         if (i0 === 0 || j0 === 0 || i1 === n - 1 || j1 === area.ny - 1) {
             this.updateSkirt();
@@ -2436,7 +2445,7 @@ export class View {
         }
         geo.setIndex(index);
         this.skirt = new THREE.Mesh(geo, this.mesh.material);
-        // A cave has no edge scenery.
+        // (the band draws the edge scenery; a cave without one has none)
         this.skirt.visible = !this.area.enclosed() && !this.area.band;
         this.skirt.material.side = THREE.DoubleSide;
         this.skirt.renderOrder = GROUND_ORDER;
@@ -2496,10 +2505,21 @@ export class View {
         band.sync(area);
         const { n, nx, ny, heights: h } = band,
             sy = area.sizeY,
-            pos = this.band.geometry.attributes.position;
+            pos = this.band.geometry.attributes.position,
+            gap = this.band.geometry.attributes.aGap;
+        // A cave's band as the export cuts it: rock down to its ceiling, and void (black) from VOID_BELOW under it up.
+        const cave = area.enclosed() && Number.isFinite(area.roof),
+            fit = cave && area.clearance > 0 ? fitCeiling(h, nx, area.roof, area.clearance) : null;
         for (let j = 0, k = 0; j < ny; j++)
-            for (let i = 0; i < nx; i++, k++) pos.setXYZ(k, (i - n) * SPACING, h[k], sy - (j - n) * SPACING);
+            for (let i = 0; i < nx; i++, k++) {
+                const top = fit ? fit[k] : cave ? area.roof : Infinity,
+                    shown = Math.min(h[k], top);
+                pos.setXYZ(k, (i - n) * SPACING, shown, sy - (j - n) * SPACING);
+                gap.setX(k, cave ? top - shown : 1e9);
+            }
         pos.needsUpdate = true;
+        gap.needsUpdate = true;
+        if (cave) this.ceilingDirty = true;
         const geo = this.band.geometry;
         geo.computeVertexNormals();
         const nor = geo.attributes.normal,
@@ -2510,7 +2530,64 @@ export class View {
         geo.computeBoundingBox();
         this.bandUniforms.uMat.value.needsUpdate = true;
         this.refreshSoft(null);
-        this.band.visible = !area.enclosed();
+    }
+
+    /** A cave's ceiling as the export builds it (ceiling.js): faces looking down only, so the camera above the roof sees
+     *  through it to the cave, as the game's does, and one lowered inside sees rock overhead. Made again a few times a second
+     *  at most while the ground changes. */
+    updateCeiling() {
+        // (a band nobody shaped follows the cave's open edges, as the export sends it: Band.follow)
+        if (this.area.band?.follow(this.area)) this.updateBand();
+        this.ceilingDirty = false;
+        this.ceilingAt = performance.now();
+        if (this.ceiling) {
+            this.scene.remove(this.ceiling);
+            this.ceiling.geometry.dispose();
+        }
+        const area = this.area,
+            c = caveCeiling(area);
+        if (!c) {
+            this.ceiling = null;
+            return;
+        }
+        const sy = area.sizeY,
+            pos = new Float32Array(c.verts.length),
+            uv = new Float32Array((c.verts.length / 3) * 2);
+        for (let v = 0; v < c.verts.length / 3; v++) {
+            const [x, y, z] = [c.verts[3 * v], c.verts[3 * v + 1], c.verts[3 * v + 2]];
+            pos.set([x, z, sy - y], 3 * v);
+            uv.set([x / 4, y / 4], 2 * v);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        geo.setIndex(c.index);
+        geo.computeVertexNormals();
+        const paint = this.ceilingPaint();
+        if (this.ceilingMaterial?.userData.paint !== paint) {
+            this.ceilingMaterial?.dispose();
+            // (one-sided: the library's are drawn from both sides)
+            this.ceilingMaterial = this.libraryMaterial(paint, 0x5a554e).clone();
+            this.ceilingMaterial.side = THREE.FrontSide;
+            this.ceilingMaterial.userData = { paint };
+        }
+        this.ceiling = new THREE.Mesh(geo, this.ceilingMaterial);
+        this.scene.add(this.ceiling);
+        this.redraw = true;
+    }
+
+    /** The ceiling's texture, as the export picks it (painter.rs ceiling_paint): the one painted most on the rock up to the roof. */
+    ceilingPaint() {
+        const area = this.area,
+            h = area.heights,
+            count = new Map();
+        for (let k = 0; k < h.length; k++) {
+            const top = this.fit ? this.fit.ceiling[k] : area.roof;
+            if (Math.min(h[k], top) >= top - VOID_BELOW) count.set(area.materials[k], (count.get(area.materials[k]) ?? 0) + 1);
+        }
+        let most = null;
+        for (const [m, n] of count) if (most === null || n > count.get(most)) most = m;
+        return area.palette[most ?? 0] ?? 'rock';
     }
 
     /** Where the ray from `o` along `d` first meets the band (three.js's frame), or null: marched in half-metre steps over its

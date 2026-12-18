@@ -138,7 +138,7 @@ test("the ground's and the picture size's costs follow the tiles that mix textur
     assert.equal(S.parts({ ...imp, kept: 0 }, BAKED).pictures, BAKED_BYTES, 'changed: rebuilt, so baked');
 });
 
-test('the edge costs its band and the objects on it; a cave has none', () => {
+test("the edge costs its band and the objects on it, a cave's too; an area without one has none", () => {
     const a = Area.create('ee', 4, 'flat', 5, 3);
     a.objects.push({ id: 1, model: 'tree', x: -10, y: 5 }, { id: 2, model: 'tree', x: 70, y: 15 }, { id: 3, model: 'tree', x: 5, y: 5 });
     const f = S.factsOf(a);
@@ -152,6 +152,9 @@ test('the edge costs its band and the objects on it; a cave has none', () => {
     const cave = Area.create('cv', 4, 'flat', 5, 3);
     cave.kind = 'underground';
     cave.roof = 6;
+    assert.equal(S.factsOf(cave).edgeArea, 140 * 50 + 4 * 50 * 50, 'a cave carries its floor on past its open edges');
+    assert.match(S.costs(S.factsOf(cave), BAKED).edge, /^About /);
+    cave.band = null;
     assert.equal(S.factsOf(cave).edgeArea, 0);
     assert.equal(S.costs(S.factsOf(cave), BAKED).edge, null, 'none: hidden');
 });

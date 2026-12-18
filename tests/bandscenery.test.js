@@ -86,7 +86,9 @@ test("past the edge, the ground objects stand on is the band's, and Scatter keep
         b = a.band;
     assert.ok(a.beyond(-1, 5) && !a.beyond(1, 5) && a.beyond(5, a.sizeY + 1));
     assert.ok(a.onGround(-b.offset + 0.5, 5, 0.5) && !a.onGround(-b.offset + 0.4, 5, 0.5));
-    assert.ok(!Area.create('cv', 4, 'cave').onGround(-0.1, 5), 'without a band, only the area');
+    const bare = Area.create('cv', 4, 'flat');
+    bare.band = null;
+    assert.ok(!bare.onGround(-0.1, 5), 'without a band, only the area');
     // A hill west of the area: its ground is read there, with the area's own edge where they meet.
     for (let j = 0; j < b.ny; j++) for (let i = 0; i < 40; i++) b.heights[j * b.nx + i] = 3;
     assert.equal(a.groundAt(-40, 10), 3);
@@ -106,9 +108,10 @@ test('baked scenery may stand anywhere on the band, a placeable only inside the 
     assert.deepEqual(keepPlaced(a, { baked: true }, -60, a.sizeY + 70), [-50, a.sizeY + 50]);
     assert.deepEqual(keepPlaced(a, { baked: false }, -5, 5), [0, 5]);
     assert.deepEqual(keepPlaced(a, { baked: false }, 12, 50), [12, a.sizeY]);
-    // A cave has no band: everything stays inside.
-    const cave = Area.create('cv', 4, 'cave');
-    assert.deepEqual(keepPlaced(cave, { baked: true }, -5, 5), [0, 5]);
+    // Without a band, everything stays inside.
+    const bare = Area.create('cv', 4, 'flat');
+    bare.band = null;
+    assert.deepEqual(keepPlaced(bare, { baked: true }, -5, 5), [0, 5]);
 });
 
 test('carrying the scenery outward copies what stands near the edge, there and alike, and only on firm ground', () => {
@@ -179,7 +182,8 @@ test('carrying does nothing without objects near the edge, or without a band', (
     a.objects.push({ id: 1, model: 'oak', x: 40, y: 40, z: 0, bearing: 0, scale: 1, baked: true });
     assert.ok(40 > REACH);
     assert.deepEqual(carryOutward(a, new Map([['oak', TRUNK]]), seeded(1)), []);
-    const cave = Area.create('cv', 4, 'cave');
-    cave.objects.push({ id: 1, model: 'oak', x: 1, y: 1, z: 0, bearing: 0, scale: 1, baked: true });
-    assert.deepEqual(carryOutward(cave, new Map([['oak', TRUNK]])), []);
+    const bare = Area.create('cv', 4, 'flat');
+    bare.band = null;
+    bare.objects.push({ id: 1, model: 'oak', x: 1, y: 1, z: 0, bearing: 0, scale: 1, baked: true });
+    assert.deepEqual(carryOutward(bare, new Map([['oak', TRUNK]])), []);
 });

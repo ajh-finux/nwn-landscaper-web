@@ -171,6 +171,21 @@ export class Band {
         return !this.first || !this.same(this.first.made, area);
     }
 
+    /** A cave's band nobody shaped follows its edge: filled again (Band.fill, in place) once the edge has changed since its
+     *  fill. A cave starts as solid rock, so its first fill is rock; the floor dug out to an open edge then runs on past it.
+     *  Returns whether it changed. */
+    follow(area) {
+        if (!area.enclosed() || this.shaped(area) || this.untouched(area)) return false;
+        const f = Band.fill(area);
+        if (f.nx !== this.nx || f.ny !== this.ny) return false;
+        this.heights.set(f.heights);
+        this.materials.set(f.materials);
+        this.blend.set(f.blend);
+        this.first = f.first;
+        this.floodWater(area);
+        return true;
+    }
+
     /** Eases the band's heights along the edge: each ring of samples round the area (those as far out as each other) averaged
      *  along itself over more of it the further out (EASE), so steps between neighbouring rows, which grow wherever each row
      *  ran out on its own, become slopes; how the ground rises or falls away from the edge is kept. Returns the band. */
