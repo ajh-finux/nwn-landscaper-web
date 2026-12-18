@@ -5,6 +5,41 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.22.0
+
+- **The camera no longer slows to a crawl after a while.** Zooming and panning used to leave the point the view turns round
+  and zooms toward wherever it drifted, up in the air or deep under the ground, until it sat a metre from the camera: the
+  wheel, a middle-drag and a right-drag then barely moved the view, and only a reload helped. Each turn, move and zoom now
+  starts from the ground at the middle of the view, so the wheel zooms toward what you look at and a drag moves the ground
+  under the pointer by about as much as the pointer moves, however long the session. A right-click whose release a menu took
+  (the Select tool's) or a drag let go outside the window no longer leaves the view ignoring the wheel and every press after
+  it, or turning as the pointer moves with no button held
+  ([Getting started](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/getting-started.md#move-around)).
+- **Undo while sharing live keeps a stream's dry bed as it was.** A stream drawn before dry beds kept walkable ground
+  walkable, removed or changed and put back by a live undo too big to send as a change, came back with the newer dry bed.
+  Ground changed by hand where two streams overlap is now the builder's in both, so taking the top one away never lays the
+  lower one's height back over it.
+- **A coast's sea goes on to the edge, and a coast or a lake may be as large as the area.** A coast's **Width** is now
+  where its floor reaches full depth, not where the sea stops: past it the sea holds that depth on out to the area's
+  edge (and on a canvas to the canvas's), stopping only at other water, a chasm or the line's rounded ends, inside the
+  area and past its edge alike, so it no longer ends in a wall out at sea. Its rounded ends rise smoothly all the way
+  out. A coast saved before keeps the bed it was cut with until it is changed. Draw > Coast no longer says a coast is
+  too long or wide when it runs from one side of the area to the other, or winds: a coast or a lake may cut as much of
+  the area as it holds (a stream keeps its own limit). Undo works for one while sharing live however large it is, and
+  keeps what others changed since. Large beds are saved packed, so an area or canvas with one stays small enough to
+  save, and drawing, saving and opening one is much faster; while a point of a big one is dragged, its dots are a rough
+  look that keeps up, and the exact plan follows when it is let go. A stream drawn over a lake or a coast's sea no
+  longer leaves the ground under it marked as changed by hand after the next edit, which kept a step there when the
+  coast or lake was changed later. Saving one that large needs an engine that takes an area of up to 32 MB and a canvas
+  save of up to 72 MB ([nwn-landscaper#384](https://github.com/plenarius/nwn-landscaper/pull/384)).
+- A wide object, such as a rock formation an import keeps from its tiles, follows the ground under its whole foot (its
+  outline, not the box round it) when a brush, a Draw curve or another height edit moves it, not the ground under its middle
+  alone. Ground raised unevenly under one no longer leaves part of it hanging over a gap: it rises by as little as the ground
+  under it did, and sinks into the ground that rose more. Ground lowered under one side doesn't bury it: it goes down no further
+  than the ground under its middle did. A brush that moves the ground waits a moment for the models standing on it when they
+  are still loading. The AI in a live session moves them the same way, and every editor ends with the same heights
+  ([Shaping the ground](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/terrain.md)).
+
 ## 0.21.0
 
 - **Back from the toolset.** Importing an area the Landscaper exported opens your editable area, with what the toolset changed

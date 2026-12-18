@@ -30,7 +30,7 @@ import { nearest } from './nearest.js';
 import * as dm from './dmath.js';
 
 /** The kinds of curve the Draw tool makes (a stream's are in streams.js, a cliff's in cliffs.js, a forest edge's in forests.js).
- *  Lakes and design lines come later. */
+ *  Lakes and coasts are streams with a `shape` (lakes.js). */
 export const CURVE_KINDS = ['road', 'stream', 'cliff', 'forest-edge', 'waterfall'];
 
 /** What the builder calls a curve (or a curve command) of its kind: "road", "forest edge". */
