@@ -5,6 +5,11 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.25.0
+
+- Publish's button is **Send for review** (it was **Open the pull requests**), and its messages no longer say pull requests: a
+  review service may make drafts instead, and the dialog lists whatever it made.
+
 ## 0.24.0
 
 - The Export dialog has a **Cave ceiling** row for a cave with a roof: on or off, how deep its domes and hollows go (relief,
