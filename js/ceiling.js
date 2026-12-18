@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 // A cave's ceiling as the export builds it (the engine's generator/ceiling.rs): rock at the roof over the open floor and water,
-// its band's too, let down by a slow swell and a few hanging dips, never closer than HEADROOM to what is under it. Its faces look
-// down only, so the view's camera above the roof sees through it, as the game's does.
+// its band's too, let down by its relief (domes and hollows about 20 m across, smaller swells, a few hanging dips, as deep as the
+// area's `ceiling_relief`), never closer than HEADROOM to what is under it, and eased where a face would lean more than 25
+// degrees. Its faces look down only, so the view's camera above the roof sees through it, as the game's does.
 
 import { SPACING, TILE, VOID_BELOW } from './area.js';
 
@@ -12,12 +13,37 @@ export const STEP = 2;
 const CELLS = TILE / STEP;
 /** The relief never brings the ceiling closer than this (m) to the floor or the water under it. */
 export const HEADROOM = 2.5;
-/** How far (m) the swell lets the ceiling down at most, and its size (m). */
-const SWELL = 0.3;
-const SWELL_METRES = 7;
-/** How far (m) a hanging dip lets its vertex down at most, and the share of vertices that have one. */
-const DIP = 0.5;
+/** How deep (m) the domes and hollows go when the area doesn't say, and the most it may say (export_settings.rs). */
+export const CEILING_RELIEF = 2;
+export const CEILING_RELIEF_MOST = 4;
+/** How many textures the ceiling blends at most. */
+export const CEILING_TEXTURES = 3;
+/** The domes' noise lattice (m) and share of the relief; the smaller swells' the same (ceiling.rs). */
+const DOME_METRES = 11;
+const DOME = 0.75;
+const SWELL_METRES = 4.5;
+const SWELL = 0.25;
+/** A hanging dip's depth at most, as a part of the relief, and the share of vertices that have one. */
+const DIP = 0.25;
 const DIP_SHARE = 0.12;
+/** How much the relief changes a metre at most, so no face leans more than 25 degrees. */
+export const SLOPE = 0.329;
+
+/** Export settings `e`'s ceiling relief (m): 0 to CEILING_RELIEF_MOST, else the default. */
+export const reliefOf = e =>
+    typeof e?.ceiling_relief === 'number' && Number.isFinite(e.ceiling_relief)
+        ? Math.min(Math.max(e.ceiling_relief, 0), CEILING_RELIEF_MOST)
+        : CEILING_RELIEF;
+
+/** Export settings `e`'s ceiling textures: up to three library ids, each once (none: the walls' rock and rocks like it). */
+export function texturesOf(e) {
+    const out = [];
+    for (const v of Array.isArray(e?.ceiling_textures) ? e.ceiling_textures : []) {
+        const id = typeof v === 'string' ? v.trim() : '';
+        if (id && !id.startsWith('@import:') && !out.includes(id)) out.push(id);
+    }
+    return out.slice(0, CEILING_TEXTURES);
+}
 
 /** The engine's terrain.rs value_noise: smooth noise in [0, 1) on a unit lattice. */
 export function valueNoise(x, y, seed) {
@@ -46,11 +72,47 @@ export function lattice(i, j, seed) {
     return (h & 0xffff) / 65536;
 }
 
-/** How far the relief lets grid vertex (i, j), at area point (x, y), down from the roof (m). */
-export function drop(i, j, x, y) {
-    const swell = SWELL * valueNoise(x / SWELL_METRES, y / SWELL_METRES, 0xce11),
+/** How far the relief lets grid vertex (i, j), at area point (x, y), down from the roof (m), `relief` the domes' depth. */
+export function drop(i, j, x, y, relief = CEILING_RELIEF) {
+    const dome = Math.min(Math.max((valueNoise(x / DOME_METRES, y / DOME_METRES, 0xce11) - 0.5) * 1.3 + 0.5, 0), 1),
+        swell = valueNoise(x / SWELL_METRES, y / SWELL_METRES, 0xce12),
         h = lattice(i, j, 0x5a1a);
-    return swell + (h < DIP_SHARE ? DIP * (0.5 + (0.5 * h) / DIP_SHARE) : 0);
+    return relief * (DOME * dome + SWELL * swell + (h < DIP_SHARE ? DIP * (0.5 + (0.5 * h) / DIP_SHARE) : 0));
+}
+
+/** The deepest drop of a relief (m). */
+export const deepest = relief => relief * (DOME + SWELL + DIP);
+
+/**
+ * How far the ceiling hangs at each vertex of the tile whose grid starts at (gi, gj), rows from the south: the relief where the
+ * headroom allows it, eased so it changes by SLOPE a metre at most (ceiling.rs eased): the least, over every vertex near enough
+ * to matter, of the drop allowed there plus SLOPE times the distance.
+ */
+function eased(gi, gj, roof, floor, relief) {
+    const n = CELLS + 1;
+    if (!(relief > 0)) return new Array(n * n).fill(0);
+    const reach = Math.ceil(deepest(relief) / SLOPE / STEP) + 2,
+        side = n + 2 * reach,
+        allowed = new Float64Array(side * side);
+    for (let j = 0; j < side; j++)
+        for (let i = 0; i < side; i++) {
+            const a = gi - reach + i,
+                b = gj - reach + j,
+                x = a * STEP,
+                y = b * STEP,
+                r = roof(x, y);
+            allowed[j * side + i] = Math.min(drop(a, b, x, y, relief), r == null ? 0 : Math.max(r - floor(x, y) - HEADROOM, 0));
+        }
+    const out = [];
+    for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+            let least = Infinity;
+            for (let dj = -reach; dj <= reach; dj++)
+                for (let di = -reach; di <= reach; di++)
+                    least = Math.min(least, allowed[(j + reach + dj) * side + i + reach + di] + SLOPE * STEP * Math.hypot(di, dj));
+            out.push(least);
+        }
+    return out;
 }
 
 /**
@@ -58,19 +120,19 @@ export function drop(i, j, x, y) {
  * `floor(x, y)` the ground or water's surface, the higher. Its vertices (x, y, z) and triangles (clockwise from above: facing
  * down); null when it has no face (all rock to the roof).
  */
-export function tileCeiling(tx, ty, roof, floor) {
+export function tileCeiling(tx, ty, roof, floor, relief = CEILING_RELIEF) {
     const n = CELLS + 1,
         gi = tx * CELLS,
         gj = ty * CELLS,
-        verts = [];
+        tops = [];
     for (let j = 0; j < n; j++)
         for (let i = 0; i < n; i++) {
-            const x = (gi + i) * STEP,
-                y = (gj + j) * STEP,
-                r = roof(x, y);
+            const r = roof((gi + i) * STEP, (gj + j) * STEP);
             if (r == null) return null;
-            verts.push([x, y, r - Math.min(drop(gi + i, gj + j, x, y), Math.max(r - floor(x, y) - HEADROOM, 0))]);
+            tops.push(r);
         }
+    const drops = eased(gi, gj, roof, floor, relief),
+        verts = tops.map((r, k) => [(gi + (k % n)) * STEP, (gj + Math.floor(k / n)) * STEP, r - drops[k]]);
     const rock = (x, y) => {
         const r = roof(x, y);
         return r == null || floor(x, y) >= r - VOID_BELOW;
@@ -153,12 +215,13 @@ export function caveCeiling(area) {
             w = g.water?.[k];
         return w === undefined || Number.isNaN(w) ? here : Math.max(w, here);
     };
-    const halo = Math.round((g.n * SPACING) / TILE),
+    const relief = reliefOf(area.export),
+        halo = Math.round((g.n * SPACING) / TILE),
         verts = [],
         index = [];
     for (let ty = -halo; ty < area.tilesY + halo; ty++)
         for (let tx = -halo; tx < area.tiles + halo; tx++) {
-            const c = tileCeiling(tx, ty, roof, floor);
+            const c = tileCeiling(tx, ty, roof, floor, relief);
             if (!c) continue;
             const base = verts.length / 3;
             for (const v of c.verts) verts.push(v[0], v[1], v[2]);

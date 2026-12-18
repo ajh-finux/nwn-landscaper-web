@@ -1093,6 +1093,16 @@
                     </div>
                     <p class="note" id="exportFallSoundsNote"></p>
                 </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName9" id="exportCeilingRow">
+                    <span class="export-name"><span id="exportName9">Cave ceiling</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/caves/#the-ceiling" target="_blank" rel="noopener" title="The ceiling in the handbook" aria-label="The ceiling in the handbook">?</a></span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportCeiling" value="false"> Off</label>
+                        <label><input type="radio" name="exportCeiling" value="true"> On</label>
+                        <label id="exportCeilingReliefRow" title="How deep the ceiling's domes and hollows go, 0 to 4 m; 0 lays it flat under the roof">Relief <small>m</small> <input type="number" id="exportCeilingRelief" min="0" max="4" step="0.5"></label>
+                        <label id="exportCeilingTexturesRow" title="Up to three library textures the ceiling blends, comma-separated; empty: the walls' rock and rocks like it">Textures <input type="text" id="exportCeilingTextures" placeholder="automatic" spellcheck="false"></label>
+                    </div>
+                    <p class="note" id="exportCeilingNote"></p>
+                </div>
             </div>
             <p class="export-total" id="exportTotal" role="status" aria-live="polite"></p>
             <p class="note" id="exportLast"></p>

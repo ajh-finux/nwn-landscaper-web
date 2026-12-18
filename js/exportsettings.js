@@ -9,6 +9,7 @@
 import { mixedTiles, BAKED_BYTES } from './ground.js';
 import { SHALLOW } from './area.js';
 import { fallColumns } from './falls.js';
+import { CEILING_RELIEF, reliefOf, texturesOf } from './ceiling.js';
 
 /** Each setting's default: what an area exports with when it never chose (an import's edge: `original`, IMPORT_EDGE). */
 export const DEFAULTS = Object.freeze({
@@ -21,6 +22,9 @@ export const DEFAULTS = Object.freeze({
     deep_water: 'blocked',
     deep_water_surface: 17,
     fall_sounds: true,
+    ceiling: true,
+    ceiling_relief: CEILING_RELIEF,
+    ceiling_textures: Object.freeze([]),
 });
 /** An import's scenery past the edge when it never chose: the original tileset's own border, as the original area had. */
 export const IMPORT_EDGE = 'original';
@@ -67,6 +71,9 @@ export function settingsOf(area) {
         // (closed deep water never showed its row: it takes the project's when the builder opens it)
         deep_water_surface: surfaceRow(deep === 'blocked' ? null : e.deep_water_surface),
         fall_sounds: e.fall_sounds !== false,
+        ceiling: e.ceiling !== false,
+        ceiling_relief: reliefOf(e),
+        ceiling_textures: texturesOf(e),
         // (the short swimmers' row and its depths only when set, so an area without them saves as before)
         ...shortOf(e),
     };
@@ -186,6 +193,8 @@ export function factsOf(area, kept = null) {
         deep: deepWater(area),
         // (whether any water falls: the export's sounds go at their feet)
         falls: fallColumns(area).length > 0,
+        // (a cave with a roof: the export builds its ceiling)
+        cave: !!area.enclosed?.() && Number.isFinite(area.roof),
         // (a canvas's pieces each have a band: past its outer edge and past the cuts between them; its 10 m tiles)
         edgeArea:
             !area.canvas && !area.band
@@ -335,6 +344,14 @@ export function costs(f, s, last = null) {
         : s.fall_sounds
           ? "The game's waterfall sound at each fall's foot; a sound you place near one stands for it."
           : 'Falls are silent unless you place a sound.';
+    // A cave's ceiling (the engine's ceiling.rs): rock overhead from inside, invisible from above.
+    out.ceiling = !f.cave
+        ? null
+        : !s.ceiling
+          ? 'None: a camera lowered into the cave sees black overhead.'
+          : `${s.ceiling_relief > 0 ? `Domes and hollows up to ${s.ceiling_relief} m deep` : 'Flat under the roof'}, in ${
+                s.ceiling_textures.length ? s.ceiling_textures.join(', ') : "the walls' rock and rocks like it"
+            }; unseen from above.`;
     // The whole hak, from the last export's.
     out.hak = null;
     if (last?.hakBytes > 0 && last.settings) {

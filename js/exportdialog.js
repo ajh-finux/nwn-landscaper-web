@@ -7,6 +7,7 @@
 
 import { $ } from './dom.js';
 import { costs, factsOf, keptOf, lastLine, settingsOf, size, surfaceRow } from './exportsettings.js';
+import { CEILING_RELIEF_MOST, reliefOf, texturesOf } from './ceiling.js';
 
 const GROUPS = {
     ground: 'exportGround',
@@ -17,6 +18,7 @@ const GROUPS = {
     trees: 'exportTrees',
     deep_water: 'exportDeepWater',
     fall_sounds: 'exportFallSounds',
+    ceiling: 'exportCeiling',
 };
 /** Each option's row, hidden where it makes no difference (its note null). */
 const ROWS = {
@@ -28,6 +30,7 @@ const ROWS = {
     trees: 'exportTreesRow',
     deep_water: 'exportDeepWaterOption',
     fall_sounds: 'exportFallSoundsRow',
+    ceiling: 'exportCeilingRow',
 };
 const NOTES = {
     ground: 'exportGroundNote',
@@ -39,6 +42,7 @@ const NOTES = {
     deep_water: 'exportDeepWaterNote',
     deep_water_module: 'exportDeepWaterModule',
     fall_sounds: 'exportFallSoundsNote',
+    ceiling: 'exportCeilingNote',
 };
 
 /** The settings the dialog opened with. */
@@ -49,8 +53,12 @@ function chosen() {
     const s = {};
     for (const [key, name] of Object.entries(GROUPS)) {
         const v = document.querySelector(`[name=${name}]:checked`)?.value;
-        s[key] = key === 'picture' ? Number(v) : key === 'fall_sounds' ? v !== 'false' : v;
+        s[key] = key === 'picture' ? Number(v) : key === 'fall_sounds' || key === 'ceiling' ? v !== 'false' : v;
     }
+    // (empty or not a number: the default relief; the textures a comma-separated list, empty: automatic)
+    const relief = $('exportCeilingRelief').value.trim();
+    s.ceiling_relief = reliefOf({ ceiling_relief: relief === '' ? null : Number(relief) });
+    s.ceiling_textures = texturesOf({ ceiling_textures: $('exportCeilingTextures').value.split(',') });
     s.deep_water_surface = surfaceRow(Number($('exportDeepWaterSurface').value));
     // (empty: no short swimmers' row; the area's depths, which the dialog doesn't show, kept)
     const short = $('exportDeepWaterShort').value.trim();
@@ -64,6 +72,9 @@ function showRow() {
     const blocked = chosen().deep_water === 'blocked';
     $('exportDeepWaterRow').hidden = blocked;
     $('exportDeepWaterShortRow').hidden = blocked;
+    const ceiling = chosen().ceiling;
+    $('exportCeilingReliefRow').hidden = !ceiling;
+    $('exportCeilingTexturesRow').hidden = !ceiling;
 }
 
 /** Shows what settings `s` cost for an area of facts `f` (and the last export, `last`). */
@@ -87,6 +98,9 @@ export function askExportSettings(area) {
         for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === String(s[key]);
     $('exportDeepWaterSurface').value = String(s.deep_water_surface);
     $('exportDeepWaterShort').value = s.deep_water_short_surface == null ? '' : String(s.deep_water_short_surface);
+    $('exportCeilingRelief').value = String(s.ceiling_relief);
+    $('exportCeilingRelief').max = String(CEILING_RELIEF_MOST);
+    $('exportCeilingTextures').value = s.ceiling_textures.join(', ');
     shown = s;
     showRow();
     // (an import: its original border, or the Landscaper's scenery rebuilt in its place)
