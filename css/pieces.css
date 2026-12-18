@@ -66,15 +66,15 @@ body.pieces-mode #tools {
 }
 #piecesPanel h2 {
     margin: 0 0 10px;
-    font-size: 17px;
+    font-size: 1.0625rem;
 }
 #piecesPanel h2 small {
-    font-size: 12px;
+    font-size: 0.75rem;
     font-weight: 400;
 }
 #piecesPanel h3 {
     margin: 4px 0 8px;
-    font-size: 16px;
+    font-size: 1rem;
     color: var(--accent);
 }
 .muted {
@@ -96,7 +96,7 @@ body.pieces-mode #tools {
     border: 1px solid #000;
     border-radius: 6px;
     font: inherit;
-    font-size: 14px;
+    font-size: 0.875rem;
     cursor: pointer;
 }
 .pieces-tools button.active {
@@ -132,7 +132,7 @@ body.pieces-mode #tools {
     border: 1px solid transparent;
     border-radius: 6px;
     font: inherit;
-    font-size: 14px;
+    font-size: 0.875rem;
     text-align: left;
     cursor: pointer;
 }
@@ -151,7 +151,7 @@ body.pieces-mode #tools {
 }
 .piece-row code {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 0.75rem;
     font-weight: 400;
 }
 .piece-row .piece-size {
@@ -161,7 +161,7 @@ body.pieces-mode #tools {
     justify-self: start;
     padding: 0 6px;
     border-radius: 4px;
-    font-size: 11.5px;
+    font-size: 0.71875rem;
     font-weight: 400;
     white-space: nowrap;
     background: var(--panel-2);
@@ -185,7 +185,7 @@ body.pieces-mode #tools {
     grid-template-columns: 112px minmax(0, 1fr);
     gap: 4px 12px;
     margin-bottom: 10px;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .piece-details .kv > :nth-child(odd),
 .pieces-form .kv > :nth-child(odd) {
@@ -193,7 +193,7 @@ body.pieces-mode #tools {
 }
 .piece-details code {
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .pieces-form {
     margin: 0 0 12px;
@@ -251,7 +251,7 @@ body.pieces-mode #tools {
 .move-where {
     margin-left: 16px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .drag-error {
     padding: 8px 12px;
@@ -273,11 +273,11 @@ body.pieces-mode #tools {
     background: rgba(38, 44, 52, 0.96);
     border: 1px solid #000;
     border-radius: 10px;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .open-panel h3 {
     margin: 4px 0 8px;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .open-panel h3 + h3,
 .open-panel .note + h3 {

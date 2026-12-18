@@ -141,6 +141,7 @@
         <div class="menu menu-right" id="menuHelp">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Help</button>
             <div class="menu-list" hidden>
+                <button type="button" class="menu-item" id="btnAppearance"><span>Appearance…</span></button>
                 <a class="menu-item" href="https://landscaper.layonara.com/" target="_blank" rel="noopener">Handbook</a>
                 <button type="button" class="menu-item" id="btnKeys" title="Every shortcut, and the keys you give them (F1)"><span>Keyboard shortcuts…</span><kbd>F1</kbd></button>
                 <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
@@ -152,14 +153,26 @@
         </div>
     </header>
 
-    <nav id="tools">
+    <nav id="tools" aria-label="Editor tools">
         <div id="toolButtons"></div>
+    </nav>
+
+    <button type="button" id="toolButtonsCollapse" aria-controls="tools" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>
+    </button>
+
+    <details id="brushControls" open>
+        <summary>Brush options</summary>
         <div class="slider-group">
-            <div class="slider-head"><label for="brushSize">Brush size</label><output id="sizeOut" for="brushSize"></output></div>
-            <input type="range" id="brushSize" min="0.5" max="50" step="0.5" value="6">
-            <div class="slider-head"><label for="brushStrength" id="strengthLabel">Strength</label><output id="strengthOut" for="brushStrength"></output></div>
-            <input type="range" id="brushStrength" min="0.05" max="1" step="0.05" value="0.5">
-            <div id="softnessGroup" hidden>
+            <div class="brush-option">
+                <div class="slider-head"><label for="brushSize">Brush size</label><output id="sizeOut" for="brushSize"></output></div>
+                <input type="range" id="brushSize" min="0.5" max="50" step="0.5" value="6">
+            </div>
+            <div class="brush-option">
+                <div class="slider-head"><label for="brushStrength" id="strengthLabel">Strength</label><output id="strengthOut" for="brushStrength"></output></div>
+                <input type="range" id="brushStrength" min="0.05" max="1" step="0.05" value="0.5">
+            </div>
+            <div id="softnessGroup" class="brush-option" hidden>
                 <div class="slider-head"><label for="brushSoftness" title="How far the texture fades out towards the brush's rim: 0 paints hard, one texture a point">Softness</label><output id="softnessOut" for="brushSoftness"></output></div>
                 <input type="range" id="brushSoftness" min="0" max="1" step="0.05" value="0.5">
             </div>
@@ -170,7 +183,7 @@
                 <p id="brushPresetStatus" class="note" role="status"></p>
             </div>
         </div>
-    </nav>
+    </details>
 
     <main id="viewport">
         <section id="underlayPanel" class="side-panel" hidden>
@@ -1007,6 +1020,20 @@
             </div>
             <div class="activity-table"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Area</th><th></th><th>Detail</th><th>From</th></tr></thead><tbody id="actRows"></tbody></table></div>
             <div class="dialog-buttons"><button type="submit" value="cancel">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="appearanceDialog" aria-labelledby="appearanceTitle">
+        <form method="dialog">
+            <h2 id="appearanceTitle">Editor appearance</h2>
+            <p class="note">These preferences stay in this browser. They do not change the map.</p>
+            <label>UI scale (%) <input id="editorUiScale" type="number" required min="75" max="150" step="5" value="100"></label>
+            <label>Text size (%) <input id="editorTextSize" type="number" required min="75" max="150" step="5" value="100"></label>
+            <div class="dialog-buttons">
+                <button type="button" id="appearanceDefaults">Defaults</button>
+                <button type="submit" value="cancel" formnovalidate>Cancel</button>
+                <button type="submit" value="apply" class="primary">Apply</button>
+            </div>
         </form>
     </dialog>
 

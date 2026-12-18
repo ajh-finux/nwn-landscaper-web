@@ -7,6 +7,9 @@
 :root {
     /* (the browser's own controls drawn dark: an unticked box, a list's popup, a scroll bar) */
     color-scheme: dark;
+    --editor-ui-scale: 1;
+    --editor-text-scale: 1;
+    font-size: calc(100% * var(--editor-text-scale));
     --bg: #1d2228;
     --panel: #262c34;
     --panel-2: #303844;
@@ -35,7 +38,7 @@ body {
     background: var(--bg);
     color: var(--text);
     font:
-        15px / 1.4 system-ui,
+        0.9375rem / 1.4 system-ui,
         -apple-system,
         "Segoe UI",
         sans-serif;
@@ -44,17 +47,23 @@ body {
 
 body {
     display: grid;
-    grid-template-columns: 160px 1fr;
-    grid-template-rows: 64px 1fr 30px;
-    grid-template-areas: "top top" "tools view" "status status";
+    grid-template-columns: calc(160px * var(--editor-ui-scale)) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto minmax(calc(30px * var(--editor-ui-scale)), auto);
+    grid-template-areas:
+        "top top"
+        "tools view"
+        "tools brush"
+        "status status";
 }
 
 #topbar {
     grid-area: top;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 0 14px;
+    flex-wrap: wrap;
+    gap: calc(6px * var(--editor-ui-scale)) calc(10px * var(--editor-ui-scale));
+    min-height: calc(64px * var(--editor-ui-scale));
+    padding: calc(6px * var(--editor-ui-scale)) calc(14px * var(--editor-ui-scale));
     background: var(--panel);
     border-bottom: 1px solid #000;
 }
@@ -67,7 +76,7 @@ body {
     align-items: baseline;
     column-gap: 0.3em;
     margin-right: 6px;
-    font-size: 18px;
+    font-size: 1.125rem;
     color: var(--muted);
 }
 .brand > span {
@@ -85,7 +94,7 @@ body {
     border: 1px solid var(--accent);
     border-radius: 999px;
     color: var(--accent);
-    font-size: 10px;
+    font-size: 0.625rem;
     line-height: 14px;
     text-decoration: none;
     white-space: nowrap;
@@ -110,8 +119,8 @@ body {
 
 .icon {
     display: inline-block;
-    width: 28px;
-    height: 28px;
+    width: calc(28px * var(--editor-ui-scale));
+    height: calc(28px * var(--editor-ui-scale));
 }
 .icon svg {
     width: 100%;
@@ -199,7 +208,7 @@ button {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 10px;
+    padding: calc(10px * var(--editor-ui-scale));
     background: var(--panel);
     border-right: 1px solid #000;
     overflow-x: hidden;
@@ -218,17 +227,18 @@ button {
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    width: 110px;
+    width: 100%;
+    min-width: 0;
     padding: 5px 4px 4px;
     background: var(--panel-2);
     border: 2px solid transparent;
     border-radius: 12px;
-    font-size: 14px;
+    font-size: 0.875rem;
     line-height: 1.2;
 }
 .tool .icon {
-    width: 36px;
-    height: 36px;
+    width: calc(36px * var(--editor-ui-scale));
+    height: calc(36px * var(--editor-ui-scale));
 }
 .tool:hover {
     background: #3a4452;
@@ -238,9 +248,171 @@ button {
     background: #3d3a30;
     color: #fff;
 }
+#toolButtons .tool {
+    min-height: max(calc(68px * var(--editor-ui-scale)), calc(36px * var(--editor-ui-scale) + 1.7rem));
+    justify-content: center;
+}
+.tool .tool-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-width: 0;
+    gap: 2px;
+}
+.tool .tool-caption-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tool .tool-shortcut {
+    flex: none;
+    padding: 1px 2px;
+    border-radius: 3px;
+    background: #d8e2ed;
+    color: #000;
+    font:
+        700 0.6875rem / 1.15 system-ui,
+        sans-serif;
+}
+.tool.active .tool-shortcut {
+    background: #ffda91;
+}
+/* Move the key badge away from the label when large text needs the whole column. */
+.roomy-tool-labels:not(.toolbar-condensed) #toolButtons .tool {
+    position: relative;
+    padding-top: 0.8rem;
+}
+.roomy-tool-labels #toolButtons .tool-caption {
+    justify-content: center;
+}
+.roomy-tool-labels #toolButtons .tool-shortcut {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+}
+#toolButtons .tool:focus-visible {
+    outline-offset: -3px;
+}
+
+#toolButtonsCollapse {
+    grid-area: view;
+    align-self: center;
+    justify-self: start;
+    z-index: 2;
+    transform: translateX(-50%);
+    width: max(22px, calc(24px * var(--editor-ui-scale)));
+    height: calc(46px * var(--editor-ui-scale));
+    padding: 0;
+}
+#toolButtonsCollapse svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin: auto;
+}
+#toolButtonsCollapse[aria-expanded="false"] svg {
+    transform: scaleX(-1);
+}
+body.pieces-mode #toolButtonsCollapse {
+    display: none;
+}
+body.toolbar-condensed:not(.pieces-mode) {
+    grid-template-columns: max(44px, calc(48px * var(--editor-ui-scale))) minmax(0, 1fr);
+}
+.toolbar-condensed #tools {
+    padding: 4px 2px;
+    scrollbar-width: thin;
+}
+.toolbar-condensed #toolButtons {
+    grid-template-columns: 1fr;
+    gap: 3px;
+}
+.toolbar-condensed #toolButtons .tool {
+    min-height: max(36px, calc(38px * var(--editor-ui-scale)));
+    padding: 3px 0;
+}
+.toolbar-condensed #toolButtons .tool > span:not(.icon) {
+    display: none;
+}
+.toolbar-condensed #toolButtons .tool .icon {
+    width: calc(28px * var(--editor-ui-scale));
+    height: calc(28px * var(--editor-ui-scale));
+}
+
 .tool .key {
-    font-size: 11px;
+    font-size: 0.6875rem;
     color: var(--muted);
+}
+
+/* Brush options have their own row so they never cover a map tool's panel. */
+#brushControls {
+    grid-area: brush;
+    min-width: 0;
+    max-height: min(26vh, 14rem);
+    overflow: auto;
+    padding: 4px 12px;
+    background: var(--panel);
+    border-top: 1px solid #000;
+}
+
+body.pieces-mode #brushControls {
+    display: none;
+}
+
+#brushControls > summary {
+    cursor: pointer;
+    width: fit-content;
+    padding-block: 3px;
+}
+
+#brushControls > .slider-group {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 2px 0 4px;
+}
+
+#brushControls .brush-option:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 12rem;
+    max-width: 18rem;
+}
+
+#brushControls .brush-option .slider-head {
+    align-items: baseline;
+    gap: 6px;
+}
+
+#brushControls .brush-option output {
+    white-space: nowrap;
+}
+
+#brushControls .brush-option input[type="range"] {
+    width: 100%;
+    min-width: 3rem;
+    flex: 1;
+}
+
+#brushControls .brush-presets {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    flex: 1 1 18rem;
+    max-width: 28rem;
+    margin: 0;
+}
+
+#brushControls .brush-presets > select {
+    grid-column: auto;
+    min-width: 0;
+}
+
+#brushControls #brushPresetStatus:empty {
+    display: none;
 }
 
 .slider-group {
@@ -248,7 +420,7 @@ button {
     flex-direction: column;
     gap: 4px;
     padding: 6px 2px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: var(--muted);
 }
 .slider-group .slider-head {
@@ -274,7 +446,7 @@ button {
 .brush-presets .note {
     grid-column: 1 / -1;
     margin: 0;
-    font-size: 12px;
+    font-size: 0.75rem;
     min-height: 1em;
 }
 input[type="range"] {
@@ -369,14 +541,14 @@ input[type="radio"] {
 }
 #compass text {
     font:
-        600 9px system-ui,
+        600 0.5625rem system-ui,
         sans-serif;
     text-anchor: middle;
     dominant-baseline: central;
     fill: var(--muted);
 }
 #compass .compass-n {
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 700;
     fill: var(--accent);
 }
@@ -398,7 +570,7 @@ body:has(> #report:not([hidden])) #compass {
     background: var(--panel);
     border-top: 1px solid #000;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 /* One line always: the help line gives way (cut with an ellipsis); the people and the message keep their width up to a share of
    the bar; who is signed in, with its Back to mine, keeps all of it. (Only the help line shrinks: an item that shrinks by a
@@ -426,7 +598,7 @@ body:has(> #report:not([hidden])) #compass {
 #statusFolder {
     margin-left: -6px;
     padding: 1px 8px;
-    font-size: 12px;
+    font-size: 0.75rem;
 }
 
 #report {
@@ -446,7 +618,7 @@ body:has(> #report:not([hidden])) #compass {
     margin: 0 0 10px;
 }
 #report .big {
-    font-size: 22px;
+    font-size: 1.375rem;
     font-weight: 600;
 }
 #report .good {
@@ -460,13 +632,13 @@ body:has(> #report:not([hidden])) #compass {
 }
 #report .note {
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 #report a {
     color: var(--accent);
 }
 #report code {
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
     word-break: break-all;
 }
@@ -496,7 +668,7 @@ body:has(> #report:not([hidden])) #compass {
     top: 4px;
     background: none;
     border: none;
-    font-size: 22px;
+    font-size: 1.375rem;
     color: var(--muted);
 }
 
@@ -510,7 +682,7 @@ body:has(> #report:not([hidden])) #compass {
    top bar is short of room the title takes two lines, and the version goes beside NWN, above Landscaper. */
 #menuAbout {
     grid-area: version;
-    font-size: 15px;
+    font-size: 0.9375rem;
 }
 @media (max-width: 1500px) {
     .brand {
@@ -528,7 +700,7 @@ body:has(> #report:not([hidden])) #compass {
 }
 .menu-btn.version-btn {
     padding: 1px 4px;
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
     background: transparent;
     border-color: transparent;
@@ -566,6 +738,6 @@ body:has(> #report:not([hidden])) #compass {
 }
 a.menu-item {
     color: var(--text);
-    font-size: 14px;
+    font-size: 0.875rem;
     text-decoration: none;
 }
