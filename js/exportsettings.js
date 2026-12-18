@@ -67,7 +67,21 @@ export function settingsOf(area) {
         // (closed deep water never showed its row: it takes the project's when the builder opens it)
         deep_water_surface: surfaceRow(deep === 'blocked' ? null : e.deep_water_surface),
         fall_sounds: e.fall_sounds !== false,
+        // (the short swimmers' row and its depths only when set, so an area without them saves as before)
+        ...shortOf(e),
     };
+}
+
+/** The bed depths (m) between which walked deep water takes the short swimmers' row: the engine's SHORT_SWIM_DEPTHS. */
+export const SHORT_SWIM_DEPTHS = Object.freeze([0.6, 1.2]);
+const isDepths = d => Array.isArray(d) && d.length === 2 && d.every(Number.isFinite) && d[0] >= 0 && d[0] < d[1] && d[1] <= 100;
+
+/** Export settings `e`'s short swimmers' row (else the project's) and its depths, as keys to spread; none when neither is set. */
+function shortOf(e) {
+    const row = isRow(e.deep_water_short_surface) ? e.deep_water_short_surface : projectShortRow;
+    const out = row == null ? {} : { deep_water_short_surface: row };
+    if (isDepths(e.short_swim_depths)) out.short_swim_depths = [...e.short_swim_depths];
+    return out;
 }
 
 const isRow = v => Number.isInteger(v) && v >= 0 && v <= 255;
@@ -77,6 +91,13 @@ let projectRow = null;
 export function setProjectSurface(v) {
     projectRow = isRow(v) ? v : null;
 }
+/** The project's row for the short swimmers' band (the engine's `LANDSCAPER_DEEP_WATER_SHORT_SURFACE`), else null: none. */
+let projectShortRow = null;
+/** Takes it from /api/me's `deep_water_short_surface`. */
+export function setProjectShortSurface(v) {
+    projectShortRow = isRow(v) ? v : null;
+}
+
 /** A surfacemat.2da row walked deep water may take: a whole number from 0 to 255, else the project's, else deep water's own (17). */
 export const surfaceRow = v => (isRow(v) ? v : (projectRow ?? DEFAULTS.deep_water_surface));
 
@@ -89,7 +110,14 @@ const SWUM = 0.9 - 0.1;
  * they can. Null when nothing is lost so: deep water closed, the row walked, or the rows not known.
  */
 export function unwalkedDepth(s, walked) {
-    if (s.deep_water === 'blocked' || !walked || walked.has(surfaceRow(s.deep_water_surface))) return null;
+    if (s.deep_water === 'blocked' || !walked) return null;
+    const deepWalked = walked.has(surfaceRow(s.deep_water_surface));
+    // (with a short swimmers' row, the bed's depth chooses the row: from its band's top, or from its bottom for the deep row)
+    if (isRow(s.deep_water_short_surface)) {
+        const [from, to] = isDepths(s.short_swim_depths) ? s.short_swim_depths : SHORT_SWIM_DEPTHS;
+        return !walked.has(s.deep_water_short_surface) ? from : deepWalked ? null : to;
+    }
+    if (deepWalked) return null;
     return s.deep_water === 'swim' ? SWUM : SHALLOW;
 }
 
@@ -299,7 +327,9 @@ export function costs(f, s, last = null) {
     out.deep_water_module =
         out.deep_water == null || s.deep_water === 'blocked'
             ? null
-            : `The module must set Walk = 1 on surfacemat.2da row ${surfaceRow(s.deep_water_surface)}.`;
+            : isRow(s.deep_water_short_surface) && s.deep_water_short_surface !== surfaceRow(s.deep_water_surface)
+              ? `The module must set Walk = 1 on surfacemat.2da rows ${surfaceRow(s.deep_water_surface)} and ${s.deep_water_short_surface} (short swimmers').`
+              : `The module must set Walk = 1 on surfacemat.2da row ${surfaceRow(s.deep_water_surface)}.`;
     // Waterfall sounds (the engine's falls.rs sounds): the game's own, so nothing in the hak.
     out.fall_sounds = !f.falls
         ? null

@@ -41,6 +41,9 @@ const NOTES = {
     fall_sounds: 'exportFallSoundsNote',
 };
 
+/** The settings the dialog opened with. */
+let shown = null;
+
 /** The settings the dialog shows. */
 function chosen() {
     const s = {};
@@ -49,12 +52,18 @@ function chosen() {
         s[key] = key === 'picture' ? Number(v) : key === 'fall_sounds' ? v !== 'false' : v;
     }
     s.deep_water_surface = surfaceRow(Number($('exportDeepWaterSurface').value));
+    // (empty: no short swimmers' row; the area's depths, which the dialog doesn't show, kept)
+    const short = $('exportDeepWaterShort').value.trim();
+    if (short !== '' && Number.isInteger(+short) && +short >= 0 && +short <= 255) s.deep_water_short_surface = +short;
+    if (shown?.short_swim_depths) s.short_swim_depths = shown.short_swim_depths;
     return s;
 }
 
 /** The surface row shows only where deep water is walked. */
 function showRow() {
-    $('exportDeepWaterRow').hidden = chosen().deep_water === 'blocked';
+    const blocked = chosen().deep_water === 'blocked';
+    $('exportDeepWaterRow').hidden = blocked;
+    $('exportDeepWaterShortRow').hidden = blocked;
 }
 
 /** Shows what settings `s` cost for an area of facts `f` (and the last export, `last`). */
@@ -77,6 +86,8 @@ export function askExportSettings(area) {
     for (const [key, name] of Object.entries(GROUPS))
         for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === String(s[key]);
     $('exportDeepWaterSurface').value = String(s.deep_water_surface);
+    $('exportDeepWaterShort').value = s.deep_water_short_surface == null ? '' : String(s.deep_water_short_surface);
+    shown = s;
     showRow();
     // (an import: its original border, or the Landscaper's scenery rebuilt in its place)
     $('exportEdgeOriginal').hidden = !f.import;
