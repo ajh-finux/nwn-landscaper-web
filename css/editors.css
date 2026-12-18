@@ -6,7 +6,7 @@
 /* The summary a reviewer will read, shown in the Publish dialog. */
 .review-box {
     margin: 8px 0;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .review-box summary {
     cursor: pointer;
@@ -21,7 +21,7 @@
     background: var(--panel-2);
     border-radius: 6px;
     font:
-        12px / 1.4 ui-monospace,
+        0.75rem / 1.4 ui-monospace,
         monospace;
 }
 
@@ -154,7 +154,7 @@
 }
 .scriptbtns button.small {
     padding: 2px 10px;
-    font-size: 12px;
+    font-size: 0.75rem;
 }
 
 .dlgtree.ro .dlgbar,

@@ -15,7 +15,7 @@
     content: "▾";
     margin-left: 2px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 0.75rem;
 }
 .menu-btn.active {
     border-color: var(--accent);
@@ -71,7 +71,7 @@
     margin-left: auto;
     padding-left: 16px;
     font: inherit;
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
 }
 .menu-item[hidden],
@@ -134,7 +134,7 @@
     padding: 0;
     max-height: 220px;
     overflow: auto;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .finding {
     padding: 4px 8px 4px 10px;
@@ -162,7 +162,7 @@
 }
 .trial h3 {
     margin: 0 0 6px;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .trial-commands {
     list-style: none;
@@ -181,12 +181,12 @@
 }
 .trial-copy {
     padding: 1px 8px;
-    font-size: 12px;
+    font-size: 0.75rem;
 }
 
 .dest-picker {
     margin: 4px 0 8px;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .dest-picker summary {
     cursor: pointer;
@@ -223,7 +223,7 @@
 .fsec > summary {
     cursor: pointer;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 0.75rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     padding: 4px 0;
@@ -240,7 +240,7 @@
     margin: 4px 0 8px;
     max-height: 220px;
     overflow: auto;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .stock-row {
     display: flex;
@@ -258,7 +258,7 @@
 }
 .stock-row .name small {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 0.6875rem;
 }
 .stock-row button {
     padding: 0 8px;
@@ -305,7 +305,7 @@
 .menu-note {
     margin: 2px 6px 6px;
     max-width: 240px;
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
 }
 .menu-row {

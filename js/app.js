@@ -114,6 +114,8 @@ import { emptyText, originText } from './openlist.js';
 import { goRefusal, isTarget } from './arealinks.js';
 import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
 import { canvasShown, initCanvas } from './canvasui.js';
+import { toolbarWindowshade } from './editor-pane.js';
+import { initAppearance } from './appearance.js';
 import { initPieces, piecesShown } from './piecesui.js';
 import { initLive, showLive, checkSoon } from './live.js';
 import { initMissing, showMissing } from './missing.js';
@@ -139,6 +141,7 @@ watchErrors();
 // The desktop app's items and words (help.js) and its updates (update.js), before anything below can stop the page.
 initDesktop();
 initUpdate();
+initAppearance();
 
 // No WebGL 2: say why instead of showing a blank page. The 3D view needs WebGL 2; a browser offering only WebGL 1 (Firefox with
 // it turned off or its driver blocked) passed a WebGL 1 check and then left the page half built.
@@ -170,17 +173,28 @@ let brushSettings = null;
 const locked = () => readOnly || !!share?.blocked() || (!!guest.owner && share?.status === 'off');
 const editor = { area: () => area, tool: () => tool, me: () => me, readOnly: locked, view, goTo: goToArea };
 
-for (const [id, t] of Object.entries(TOOLS)) {
+// Keep the two general-purpose tools at the top in both sidebar widths.
+const toolOrder = ['select', 'draw', ...Object.keys(TOOLS).filter(id => id !== 'select' && id !== 'draw')];
+for (const id of toolOrder) {
+    const t = TOOLS[id];
     const b = document.createElement('button');
     b.className = 'tool';
     b.dataset.tool = id;
     b.title = `${t.hint} (${t.key})`;
+    b.setAttribute('aria-label', t.label);
     const icon = el('span', { className: 'icon' });
     setIcon(icon, id);
-    b.append(icon, el('span', { textContent: t.label }), el('span', { className: 'key', textContent: t.key }));
+    const caption = el(
+        'span',
+        { className: 'tool-caption' },
+        el('span', { className: 'tool-caption-label', textContent: t.label }),
+        el('kbd', { className: 'tool-shortcut', textContent: t.key, ariaHidden: 'true' }),
+    );
+    b.append(icon, caption);
     b.onclick = () => selectTool(id);
     $('toolButtons').appendChild(b);
 }
+toolbarWindowshade(document.body, $('toolButtonsCollapse'));
 
 // Whether the next click on the ground in the Paint tool picks its texture up (see setPicking).
 let picking = false;
