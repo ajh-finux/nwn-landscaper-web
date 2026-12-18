@@ -217,6 +217,9 @@ export function settingsLine(s) {
     if (s.deep_water === 'walkable') said.push(`deep water walkable${row}`);
     if (s.deep_water === 'swim') said.push(`deep water walked at swim depth${row}`);
     if (s.fall_sounds === false) said.push('waterfalls silent');
+    if (s.ceiling === false) said.push('no cave ceiling');
+    else if (typeof s.ceiling_relief === 'number' && s.ceiling_relief !== 2) said.push(`cave ceiling relief ${s.ceiling_relief} m`);
+    if (s.ceiling_textures?.length) said.push(`cave ceiling in ${s.ceiling_textures.join(', ')}`);
     const switches = s.switches?.length ? ` Debugging switches set: ${s.switches.join(', ')}, over the area's choices.` : '';
     if (!said.length && !switches) return null;
     const text = said.length ? `Export settings: ${said.join(', ')}.${switches}` : switches.trim();

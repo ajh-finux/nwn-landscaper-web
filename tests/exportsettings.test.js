@@ -41,6 +41,9 @@ test('an area that never chose exports with the defaults, and saves no settings'
         deep_water: 'blocked',
         deep_water_surface: 17,
         fall_sounds: true,
+        ceiling: true,
+        ceiling_relief: 2,
+        ceiling_textures: [],
     });
     assert.equal('export' in a.toJSON(), false);
     assert.equal('lastExport' in a.toJSON(), false);
@@ -58,6 +61,9 @@ test('the settings are saved with the area and read back', () => {
         deep_water: 'walkable',
         deep_water_surface: 24,
         fall_sounds: false,
+        ceiling: false,
+        ceiling_relief: 0,
+        ceiling_textures: ['rockCave', 'rockSlate'],
     };
     S.saveSettings(a, s);
     a.lastExport = { hakBytes: 1234, seconds: 9.5, settings: { ...s } };
@@ -75,6 +81,9 @@ test('the settings are saved with the area and read back', () => {
         deep_water: 'deep',
         deep_water_surface: 256,
         fall_sounds: 'no',
+        ceiling: 'no',
+        ceiling_relief: '3',
+        ceiling_textures: 'rockCave',
     };
     assert.deepEqual(S.settingsOf(back), S.DEFAULTS);
 });
@@ -365,4 +374,24 @@ test("with a short swimmers' row, Walkability shows red from its band's top, or 
         0.5,
         "the area's depths",
     );
+});
+
+test("a cave's ceiling note says its relief and textures, and shows only for a cave with a roof", () => {
+    const f = {
+        cave: true,
+        edgeArea: 0,
+        deep: false,
+        falls: false,
+        inside: 0,
+        mixed: 0,
+        imported: 0,
+        import: false,
+        tiles: 9,
+        mapBytes: 0,
+    };
+    const s = { ...S.DEFAULTS };
+    assert.match(S.costs(f, s).ceiling, /up to 2 m deep, in the walls' rock and rocks like it/);
+    assert.match(S.costs(f, { ...s, ceiling_relief: 0, ceiling_textures: ['rockCave'] }).ceiling, /^Flat under the roof, in rockCave/);
+    assert.match(S.costs(f, { ...s, ceiling: false }).ceiling, /^None/);
+    assert.equal(S.costs({ ...f, cave: false }, s).ceiling, null);
 });

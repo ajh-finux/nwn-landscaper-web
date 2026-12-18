@@ -34,7 +34,7 @@ import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
-import { caveCeiling, fitCeiling } from './ceiling.js';
+import { caveCeiling, fitCeiling, texturesOf } from './ceiling.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
@@ -2576,11 +2576,14 @@ export class View {
         this.redraw = true;
     }
 
-    /** The ceiling's texture, as the export picks it (painter.rs ceiling_paint): the one painted most on the rock up to the roof. */
+    /** The ceiling's texture, as the export picks its first (painter.rs ceiling_paints): the area's first chosen, else the one
+     *  painted most on the rock up to the roof. (The game blends two more over it.) */
     ceilingPaint() {
         const area = this.area,
             h = area.heights,
-            count = new Map();
+            count = new Map(),
+            chosen = texturesOf(area.export)[0];
+        if (chosen) return chosen;
         for (let k = 0; k < h.length; k++) {
             const top = this.fit ? this.fit.ceiling[k] : area.roof;
             if (Math.min(h[k], top) >= top - VOID_BELOW) count.set(area.materials[k], (count.get(area.materials[k]) ?? 0) + 1);

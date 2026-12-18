@@ -7,7 +7,7 @@ import './browser.js';
 
 const { Area, VOID_BELOW } = await import('../js/area.js');
 const { Band } = await import('../js/band.js');
-const { tileCeiling, caveCeiling, HEADROOM } = await import('../js/ceiling.js');
+const { tileCeiling, caveCeiling, HEADROOM, CEILING_RELIEF_MOST, deepest, reliefOf, texturesOf } = await import('../js/ceiling.js');
 
 const normal = c => {
     const u = [0, 1, 2].map(k => c[1][k] - c[0][k]),
@@ -20,17 +20,32 @@ const faces = g => g.tris.map(t => t.map(v => g.verts[v]));
 
 test('the ceiling looks down, leans 25° at most and keeps its headroom, as the engine builds it', () => {
     const lean = Math.cos((25 * Math.PI) / 180);
-    for (let tx = -2; tx < 10; tx++)
-        for (let ty = -2; ty < 10; ty++)
-            for (const c of faces(
-                tileCeiling(
+    for (const relief of [0, 2, CEILING_RELIEF_MOST]) {
+        let lo = Infinity,
+            hi = -Infinity;
+        for (let tx = -2; tx < 10; tx++)
+            for (let ty = -2; ty < 10; ty++) {
+                const g = tileCeiling(
                     tx,
                     ty,
                     () => 8,
                     () => 0,
-                ),
-            ))
-                assert.ok(normal(c)[2] <= -lean, `${c} leans too far`);
+                    relief,
+                );
+                for (const c of faces(g)) assert.ok(normal(c)[2] <= -lean, `${c} leans too far (${relief} m)`);
+                for (const v of g.verts) [lo, hi] = [Math.min(lo, v[2]), Math.max(hi, v[2])];
+            }
+        // Domes and hollows nearly as deep as the relief; flat without one.
+        assert.ok(hi - lo >= 0.75 * relief && (relief > 0 || hi === lo), `${relief} m: ${lo} to ${hi}`);
+        assert.ok(hi <= 8 && lo >= 8 - deepest(relief) - 1e-9);
+    }
+    // Under a flat roof over ground rising steeply to a ledge, the relief eases off: its headroom and its lean kept.
+    const ramp = x => Math.min(Math.max((x - 20) * 0.6, 0), 5);
+    for (let tx = 0; tx < 5; tx++) {
+        const g = tileCeiling(tx, 1, () => 8, ramp, CEILING_RELIEF_MOST);
+        for (const v of g.verts) assert.ok(v[2] >= Math.min(ramp(v[0]) + HEADROOM, 8) - 1e-9, `${v}`);
+        for (const c of faces(g)) assert.ok(normal(c)[2] <= -lean, `${c}`);
+    }
     const g = tileCeiling(
         3,
         4,
@@ -38,11 +53,9 @@ test('the ceiling looks down, leans 25° at most and keeps its headroom, as the 
         () => 0,
     );
     assert.equal(g.tris.length, 50);
-    assert.ok(g.verts.every(v => v[2] <= 8 && v[2] >= 7.2));
-    assert.ok(
-        g.verts.some(v => v[2] < 7.7),
-        'some vertices hang as dips',
-    );
+    // (the engine's own drops at this tile's first vertices: ceiling.rs, its default relief)
+    const engine = [1.4655118, 1.6226945, 1.6811786, 2.070477, 1.6330223, 1.045816];
+    for (const [k, d] of engine.entries()) assert.ok(Math.abs(8 - g.verts[k][2] - d) < 1e-4, `${k}: ${8 - g.verts[k][2]} for ${d}`);
     // 1 m over the water: no relief; and the headroom over a floor that climbs under the roof.
     assert.ok(
         tileCeiling(
@@ -119,4 +132,17 @@ test('a new cave has a band, all rock as the cave is', () => {
         a.band.heights.every(h => h >= roof - VOID_BELOW),
         'all rock, as the cave',
     );
+});
+
+test("an area's ceiling relief and textures, as the engine reads them", () => {
+    assert.deepEqual(
+        [reliefOf({}), reliefOf({ ceiling_relief: 0 }), reliefOf({ ceiling_relief: 9 }), reliefOf({ ceiling_relief: '1' })],
+        [2, 0, 4, 2],
+    );
+    assert.deepEqual(texturesOf({ ceiling_textures: ['rockCave', ' rockSlate', 'rockCave', '', 3, '@import:x', 'rockRed', 'rock'] }), [
+        'rockCave',
+        'rockSlate',
+        'rockRed',
+    ]);
+    assert.deepEqual(texturesOf(undefined), []);
 });
