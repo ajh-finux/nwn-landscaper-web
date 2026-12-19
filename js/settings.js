@@ -85,7 +85,7 @@ function previewButton(f, select) {
         b.setAttribute('aria-pressed', String(on));
         b.disabled = off;
         b.title = off
-            ? 'Sound is off: turn it on in Show > Sound'
+            ? 'Sound is off: turn it on in Show > Sound previews'
             : on
               ? 'Stop the preview'
               : `Hear ${f.l.toLowerCase()} as the game plays it`;
@@ -111,7 +111,7 @@ export function openSettings(area, template, lists, onSave) {
     const inputs = [];
     let section = null;
     // (Play is off with the editor's sound: say where it is turned on)
-    const mutedNote = el('span', { className: 'note', textContent: ' (sound is off: Show > Sound)' });
+    const mutedNote = el('span', { className: 'note', textContent: ' (sound is off: Show > Sound previews)' });
     const syncMuted = () => {
         mutedNote.hidden = soundPrefs().on;
     };
