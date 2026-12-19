@@ -280,6 +280,10 @@ Unlike the page it has dependencies, pinned in `mcp/package.json` and `mcp/packa
 `npm ci` in `mcp/` installs them, and `node --test 'mcp/test/*.test.js'` runs its tests against a fake engine. It reaches the
 engine through one helper, `request()` in `mcp/engine.js`, which sends the `X-Landscaper` header as `api()` does.
 
+`view_map` returns a revision (area, session and command sequence) with each PNG. Pass it back as `expected_revision` to
+request another view of that same map state; it refuses rather than returning a newer map. `pixel_to_world` gives the east
+and north position of the top-left pixel's centre and the change per column or row, in metres.
+
 ## Credits
 
 Forked from [ergin3d/heightmap-generator](https://github.com/ergin3d/heightmap-generator) (MIT), which supplied the three.js

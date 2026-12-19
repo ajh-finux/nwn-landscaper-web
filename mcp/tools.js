@@ -395,19 +395,36 @@ export const TOOLS = {
             'A top-down picture of the area (or a region) drawn from your copy: ground colours from the textures, shaded by slope ' +
             '(lit from the north-west), water blue by depth, chasms black, objects as dark green dots (orange: real placeables), ' +
             'things as coloured marks (an import’s own objects too; transitions outlined in yellow), and a grid in metres with its ' +
-            'numbers. North is up, east right. Fast: call it often.',
+            'numbers. North is up, east right. Paste its revision as expected_revision to request the same settled map.',
         input: {
             region: region.optional(),
             size: z.number().int().min(64).max(VIEW_MAX).optional().describe(`Longest side in pixels (default ${VIEW_SIZE})`),
             objects: z.boolean().optional(),
             things: z.boolean().optional(),
             grid: z.boolean().optional(),
+            expected_revision: z
+                .object({
+                    area: z.string().regex(AREA_NAME),
+                    session: z.string().min(1).max(128),
+                    seq: z.number().int().nonnegative(),
+                })
+                .strict()
+                .optional(),
         },
         async run(ctx, args) {
             const a = areaOf(ctx);
+            const share = ctx.p.share;
+            const revision = { area: a.name, session: share.session, seq: share.seq };
+            const expected = args.expected_revision;
+            const stale = () => ctx.p.area !== a || share.session !== revision.session || share.seq !== revision.seq || !share.settled();
+            if (expected && (expected.area !== revision.area || expected.session !== revision.session || expected.seq !== revision.seq))
+                throw new Error('map revision changed: call view_map without expected_revision to get the current revision');
+            if (stale()) throw new Error('map is not settled: wait for live edits to settle before viewing it');
             const colour = await ctx.lib.coloursOf(a.palette);
             const originals = args.things === false ? [] : await originalsOf(ctx, a);
+            if (stale()) throw new Error('map revision changed while preparing the view: request a new view');
             const m = drawMap(a, colour, { ...args, originals });
+            const step = 1 / m.scale;
             return answer(
                 {
                     width: m.width,
@@ -415,7 +432,15 @@ export const TOOLS = {
                     region: m.region,
                     pixels_per_m: round(m.scale, 3),
                     grid_m: m.grid,
-                    seq: ctx.p.share.seq,
+                    seq: revision.seq,
+                    revision,
+                    pixel_to_world: {
+                        // The centre of the zero-based top-left pixel, before rounding the printed scale.
+                        east_m: m.region.x0 + step / 2,
+                        north_m: m.region.y1 - step / 2,
+                        east_m_per_column: step,
+                        north_m_per_row: -step,
+                    },
                     orientation: 'north up, east right; grid lines labelled in metres from the south-west corner',
                 },
                 [m.png.toString('base64')],

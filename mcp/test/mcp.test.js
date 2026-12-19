@@ -696,6 +696,53 @@ test('view_map is a PNG of the size asked, of the area or a region', async () =>
     assert.deepEqual([part.width, part.height], [200, 100]);
 });
 
+test('view_map pins a settled revision and gives exact pixel-centre coordinates', async () => {
+    const args = { region: { x0: 10, y0: 11, x1: 29, y1: 25 }, size: 201, grid: false };
+    const first = await call('view_map', args);
+    assert.deepEqual(first.revision, { area: 'town', session: ctx.p.share.session, seq: first.seq });
+    const step = 19 / 201;
+    assert.deepEqual(first.pixel_to_world, {
+        east_m: 10 + step / 2,
+        north_m: 25 - step / 2,
+        east_m_per_column: step,
+        north_m_per_row: -step,
+    });
+    const same = await call('view_map', { ...args, expected_revision: first.revision });
+    assert.equal(same.images[0].data, first.images[0].data);
+    const other = await call('view_map', { ...args, expected_revision: { ...first.revision, session: 'a-different-session' } });
+    assert.ok(other.isError);
+    assert.equal(other.images.length, 0);
+    const moved = await call('stroke', { tool: 'raise', points: [{ x: 13, y: 13 }], radius: 2 });
+    assert.ok(moved.changed);
+    await until(() => ctx.p.share.settled() && human.share.seq === ctx.p.share.seq);
+    const stale = await call('view_map', { ...args, expected_revision: first.revision });
+    assert.match(stale.error, /revision changed/);
+    assert.equal(stale.images.length, 0);
+    const next = await call('view_map', args);
+    assert.equal(next.revision.seq, moved.seq);
+    assert.notEqual(next.images[0].data, first.images[0].data);
+    await call('undo');
+    await until(() => ctx.p.share.settled() && human.share.seq === ctx.p.share.seq);
+});
+
+test('view_map cannot label a frame with a revision that changed while preparing it', async () => {
+    const colour = ctx.lib.coloursOf;
+    const seq = ctx.p.share.seq;
+    ctx.lib.coloursOf = async function (...args) {
+        const result = await colour.apply(this, args);
+        ctx.p.share.seq++;
+        return result;
+    };
+    try {
+        const view = await call('view_map', { size: 64 });
+        assert.match(view.error, /revision changed while preparing/);
+        assert.equal(view.images.length, 0);
+    } finally {
+        ctx.lib.coloursOf = colour;
+        ctx.p.share.seq = seq;
+    }
+});
+
 test('an import’s own objects: its transitions in session_info, where they lead; in inspect_region and on the map', async () => {
     const s = await call('session_info');
     assert.deepEqual(s.counts.originals, { trigger: 1, placeable: 1 });
