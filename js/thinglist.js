@@ -98,7 +98,8 @@ export function rowWindow(count, top, height, spare = 8) {
 /**
  * The list in the page. `ctx`: `panel` (its section), `box` (the scrolled box), `search` (the filter box), `count` (its line),
  * `area()`, `readOnly()`, `shown(kind)` and `setShown(kind, on)` (the Show menu), `choose(ids, at)` (selects `ids`, a list of
- * identities, and brings the camera round `at`, the entry clicked), and `remove(identity)`.
+ * identities, and brings the camera round `at`, the entry clicked), `menu(identity, x, y)` (its right-click menu at x, y)
+ * and `remove(identity)`.
  */
 export function initThingList(ctx) {
     const { box, search } = ctx;
@@ -261,6 +262,13 @@ export function initThingList(ctx) {
         ctx.choose(ids, e);
     }
     box.addEventListener('click', click);
+    box.addEventListener('contextmenu', ev => {
+        const row = ev.target.closest('.thing-list-row');
+        if (!row?.dataset.identity || !entries.some(x => x.identity === row.dataset.identity)) return;
+        ev.preventDefault();
+        anchor = row.dataset.identity;
+        ctx.menu?.(row.dataset.identity, ev.clientX, ev.clientY);
+    });
     box.addEventListener('keydown', ev => {
         if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.thing-list-head')) {
             ev.preventDefault();

@@ -454,6 +454,13 @@ export function initSelectTool(ctx) {
             refresh();
             look(at);
         },
+        // (the menu a right-click on it in the view opens)
+        menu(identity, x, y) {
+            if (pending || gesture) return;
+            const items = menuFor(identity);
+            listed.selection = members;
+            openMenu(x, y, items);
+        },
         remove(identity) {
             const { by } = state();
             const s = by?.get(identity);
@@ -747,7 +754,10 @@ export function initSelectTool(ctx) {
         const { all } = state();
         const outlines = projectedOutlines(view, new Set(all.map(s => s.identity)));
         const [hit] = hitsOf(outlines, shape, [{ x: e.clientX, y: e.clientY }]);
-        if (!hit) return [];
+        return hit ? menuFor(hit) : [];
+    }
+    /** The menu of `hit` (an identity), right-clicked in the view or in the list. */
+    function menuFor(hit) {
         // (a right-click on one outside the selection selects it alone, as a file manager does)
         // (a group's member alone: its menu's Delete takes only it out of the area and the group)
         if (!members.has(hit)) {
