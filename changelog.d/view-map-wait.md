@@ -1,0 +1,1 @@
+- `view_map` waits a moment for live edits to settle before it answers, instead of refusing while they come in.

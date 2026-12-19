@@ -82,6 +82,8 @@ const ease = z
     .describe(
         'Metres it eases in over from the part before, centred on its anchor (0: a step; default: as far as the width changes, 2 at least)',
     );
+/** How long view_map waits for live edits to settle before it says so (ms). */
+const SETTLE_MS = 5000;
 /** Metres from a cliff within which an import's stone ground is its rock, not paving (edit_by_rule). */
 const CLIFF_FOOT = 3;
 /** Paint's soft edges by default: natural ground changes over metres, and the agents' hard edges read as shapes laid on top
@@ -412,14 +414,16 @@ export const TOOLS = {
                 .optional(),
         },
         async run(ctx, args) {
-            const a = areaOf(ctx);
             const share = ctx.p.share;
+            // (a moment for live edits to settle, rather than refusing: a picture between them matches no revision)
+            if (!share.settled()) await ctx.p.until(() => share.settled(), SETTLE_MS);
+            const a = areaOf(ctx);
             const revision = { area: a.name, session: share.session, seq: share.seq };
             const expected = args.expected_revision;
             const stale = () => ctx.p.area !== a || share.session !== revision.session || share.seq !== revision.seq || !share.settled();
             if (expected && (expected.area !== revision.area || expected.session !== revision.session || expected.seq !== revision.seq))
                 throw new Error('map revision changed: call view_map without expected_revision to get the current revision');
-            if (stale()) throw new Error('map is not settled: wait for live edits to settle before viewing it');
+            if (stale()) throw new Error(`map is not settled after ${SETTLE_MS / 1000} s of live edits: try again`);
             const colour = await ctx.lib.coloursOf(a.palette);
             const originals = args.things === false ? [] : await originalsOf(ctx, a);
             if (stale()) throw new Error('map revision changed while preparing the view: request a new view');

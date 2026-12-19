@@ -725,6 +725,22 @@ test('view_map pins a settled revision and gives exact pixel-centre coordinates'
     await until(() => ctx.p.share.settled() && human.share.seq === ctx.p.share.seq);
 });
 
+test('view_map waits a moment for live edits to settle instead of refusing', async () => {
+    const settled = ctx.p.share.settled;
+    let ready = false;
+    ctx.p.share.settled = () => ready && settled.call(ctx.p.share);
+    setTimeout(() => {
+        ready = true;
+    }, 300);
+    try {
+        const view = await call('view_map', { size: 64 });
+        assert.ok(!view.isError, view.error);
+        assert.equal(view.images.length, 1);
+    } finally {
+        ctx.p.share.settled = settled;
+    }
+});
+
 test('view_map cannot label a frame with a revision that changed while preparing it', async () => {
     const colour = ctx.lib.coloursOf;
     const seq = ctx.p.share.seq;
