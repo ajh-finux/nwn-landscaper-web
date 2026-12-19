@@ -84,6 +84,7 @@ export class ThingsTool {
         this.drag = null;
         this.meta = null;
         this.originals = [];
+        this.toolset = [];
         this.selectedKey = null;
         this.results = [];
         this.seq = 0;
@@ -188,6 +189,7 @@ export class ThingsTool {
     async loadOriginals() {
         const a = this.area();
         this.originals = [];
+        this.toolset = [];
         this.selectedKey = null;
         // (another area: nothing of the last one's is being worked on, so no change can carry it into this one)
         this.workOrig = null;
@@ -198,15 +200,19 @@ export class ThingsTool {
         // (this area's links, not the last one's: what its doors lead to is offered and gone to from them)
         if (this.active) this.loadLinks();
         const name = a.name;
-        let list = [];
-        try {
-            const r = await api(`/api/originals?name=${encodeURIComponent(name)}`);
-            if (r.ok) list = (await r.json()).originals ?? [];
-        } catch {
-            /* none */
-        }
+        const read = async (path, field) => {
+            try {
+                const r = await api(`${path}?name=${encodeURIComponent(name)}`);
+                if (r.ok) return (await r.json())[field] ?? [];
+            } catch {
+                /* none */
+            }
+            return [];
+        };
+        const [list, toolset] = await Promise.all([read('/api/originals', 'originals'), read('/api/toolset-objects', 'objects')]);
         if (this.area() !== a) return; // another area was opened meanwhile
         this.originals = list;
+        this.toolset = toolset;
         this.refresh();
         // (the Select tool's list, open meanwhile, takes them in at once)
         this.ctx.originalsLoaded?.();
@@ -231,6 +237,20 @@ export class ThingsTool {
                     outline: m.outline ?? g.outline?.map(([x, y]) => [x + dx, y + dy]),
                 };
             });
+    }
+
+    /** What is drawn besides the editor's own things: the originals, and the objects placed in the toolset since the last export
+     * (shown so they aren't missed; the next export keeps them, and only the toolset edits them). */
+    markers() {
+        return this.toolset.length ? this.ghosts().concat(this.toolset) : this.ghosts();
+    }
+
+    /** Says what toolset object `hit` is, if it is one: it can't be picked or moved here. */
+    toolsetHit(hit) {
+        const t = typeof hit === 'string' && hit.startsWith('toolset:') && this.toolset.find(x => x.key === hit);
+        if (!t) return false;
+        this.ctx.say(`${t.name || t.tag || t.resref} (${t.kind} placed in the toolset): edit it in the toolset; the next export keeps it`);
+        return true;
     }
 
     /** Whether placeable `t` is a tree the Show menu's Trees hides. */
@@ -472,6 +492,7 @@ export class ThingsTool {
             }
         }
         const hit = this.ctx.view.pickThing(e.clientX, e.clientY);
+        if (!this.draft && this.toolsetHit(hit)) return false;
         if (!this.draft && typeof hit === 'string') {
             // One of an imported area's own objects.
             const g = this.ghosts().find(x => x.key === hit);
@@ -641,7 +662,7 @@ export class ThingsTool {
         this.pending = requestAnimationFrame(() => {
             this.pending = 0;
             const a = this.area();
-            if (a && this.active) this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.ghosts(), this.selectedKey);
+            if (a && this.active) this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.markers(), this.selectedKey);
         });
     }
 
@@ -659,6 +680,7 @@ export class ThingsTool {
 
     /** Selects what `hit` names (a thing's id, or an original's key) for editing: its properties open in the panel. */
     pick(hit) {
+        if (this.toolsetHit(hit)) return;
         if (typeof hit === 'string') {
             this.selectedId = null;
             this.selectedKey = hit;
@@ -673,6 +695,7 @@ export class ThingsTool {
 
     /** What a right-click on `hit` can do: [{ label, run }]. */
     menuFor(hit) {
+        if (this.toolsetHit(hit)) return [];
         if (typeof hit === 'string') {
             const g = this.ghosts().find(x => x.key === hit);
             if (!g) return [];
@@ -916,11 +939,11 @@ export class ThingsTool {
         // and placeables as their models), with nothing to grab, no selection, no panel.
         if (!this.active) {
             const shows = t => this.shown.has(t.kind) && !this.hiddenTree(t);
-            this.ctx.view.setThings(a.things.filter(shows), null, null, this.ghosts().filter(shows), null, true);
+            this.ctx.view.setThings(a.things.filter(shows), null, null, this.markers().filter(shows), null, true);
             this.syncHandle();
             return;
         }
-        this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.ghosts(), this.selectedKey);
+        this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.markers(), this.selectedKey);
         this.syncHandle();
         this.renderProps();
         this.renderOriginals();
