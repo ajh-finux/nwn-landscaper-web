@@ -206,6 +206,8 @@ function showStrengthName() {
     $('strengthLabel').title = cover ? 'How much of the ground under the brush the mix covers, in patches' : '';
     // (a mix's soft edge is its panel's: the patches fade in by weight)
     $('softnessGroup').hidden = tool !== 'paint' || mixOn();
+    // (Select has no brush, and Draw's width is its own field)
+    $('brushControls').hidden = tool === 'select' || tool === 'draw';
 }
 
 function selectTool(id) {

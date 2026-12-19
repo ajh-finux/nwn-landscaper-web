@@ -5,7 +5,7 @@ import { store } from './dom.js';
 
 /** The icon artwork shrinks, but the buttons retain an accessible target. */
 export function toolbarWindowshade(body, button, storage = store) {
-    const key = 'finux.toolbar.condensed.v1';
+    const key = 'landscaper.sidebarCollapsed';
     let collapsed = storage.get(key) === 'true';
     function sync() {
         body.classList.toggle('toolbar-condensed', collapsed);

@@ -520,15 +520,13 @@ input[type="color"] {
     white-space: nowrap;
 }
 #toolButtons .tool .icon {
-    width: 32px;
-    height: 32px;
-}
-#toolButtons .tool .key {
-    font-size: 0.625rem;
+    width: calc(32px * var(--editor-ui-scale));
+    height: calc(32px * var(--editor-ui-scale));
 }
 
 /* Dragging across the view must not select the panels' text. */
 #tools,
+#brushControls,
 .side-panel,
 #topbar,
 #status {

@@ -47,7 +47,7 @@ body {
 
 body {
     display: grid;
-    grid-template-columns: calc(160px * var(--editor-ui-scale)) minmax(0, 1fr);
+    grid-template-columns: max(calc(160px * var(--editor-ui-scale)), 10rem) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto minmax(calc(30px * var(--editor-ui-scale)), auto);
     grid-template-areas:
         "top top"
@@ -279,15 +279,16 @@ button {
 .tool.active .tool-shortcut {
     background: #ffda91;
 }
-/* Move the key badge away from the label when large text needs the whole column. */
-.roomy-tool-labels:not(.toolbar-condensed) #toolButtons .tool {
+/* The key badge sits in the corner, so the name has the button's whole width. */
+body:not(.toolbar-condensed) #toolButtons .tool {
     position: relative;
     padding-top: 0.8rem;
+    padding-inline: 0;
 }
-.roomy-tool-labels #toolButtons .tool-caption {
+#toolButtons .tool-caption {
     justify-content: center;
 }
-.roomy-tool-labels #toolButtons .tool-shortcut {
+#toolButtons .tool-shortcut {
     position: absolute;
     top: 2px;
     right: 2px;
@@ -339,11 +340,6 @@ body.toolbar-condensed:not(.pieces-mode) {
 .toolbar-condensed #toolButtons .tool .icon {
     width: calc(28px * var(--editor-ui-scale));
     height: calc(28px * var(--editor-ui-scale));
-}
-
-.tool .key {
-    font-size: 0.6875rem;
-    color: var(--muted);
 }
 
 /* Brush options have their own row so they never cover a map tool's panel. */

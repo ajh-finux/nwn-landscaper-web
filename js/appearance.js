@@ -28,7 +28,6 @@ export function initAppearance() {
         const style = document.documentElement.style;
         style.setProperty('--editor-ui-scale', current.uiScale / 100);
         style.setProperty('--editor-text-scale', current.textSize / 100);
-        document.body.classList.toggle('roomy-tool-labels', current.textSize > current.uiScale * 1.15);
     }
     function show(values) {
         uiScale.value = values.uiScale;
