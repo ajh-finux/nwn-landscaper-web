@@ -5,6 +5,25 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.26.0
+
+- **Select**: right-click an entry in **In the area** for the menu a right-click on it in the view opens: Properties, Delete,
+  Focus, the same model or type, its group.
+- Collapse the left tool sidebar to icons for more map space. Select and Draw stay at the top in both modes.
+- Brush options stays below the map, even when the tool sidebar is collapsed, and makes way for the map in Select and Draw,
+  which have no brush.
+- Set the size of the editor controls and its text separately under Help → Appearance.
+- **Draw**: Apply and Cancel stay at the foot of the panel, so a builder who scrolls down the textures to pick one no longer
+  scrolls back up to apply.
+- **Publish** says first what goes and where, in one line. Updates to the shared files every Landscaper area uses are one
+  highlighted line, and the files already in the haks and not sent again are a quiet line of counts.
+- **Things**: a placed sound has **Play** in its properties, to hear it as the game plays it. The Show menu's toggle is now
+  **Sound previews**, as the editor plays sound only when you press Play.
+- A placed object's **Tag** says at once that it can't have spaces (the game's scripts find the object by it) and offers one
+  that would do, instead of the export refusing it later.
+- `view_map` gives the exact map coordinates for a pixel and can pin a view to the same live map revision.
+- `view_map` waits a moment for live edits to settle before it answers, instead of refusing while they come in.
+
 ## 0.25.0
 
 - Publish's button is **Send for review** (it was **Open the pull requests**), and its messages no longer say pull requests: a

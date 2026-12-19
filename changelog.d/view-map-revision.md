@@ -1,1 +1,0 @@
-- `view_map` gives the exact map coordinates for a pixel and can pin a view to the same live map revision.
