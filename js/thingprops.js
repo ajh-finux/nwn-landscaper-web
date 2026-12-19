@@ -257,6 +257,10 @@ ThingsTool.prototype.loadLists = async function () {
     if (this.active) this.renderProps();
 };
 
+/** What is wrong with a typed tag, or '': the game's scripts find an object by its tag, which has no spaces. */
+export const tagProblem = v =>
+    /\s/.test(v.trim()) ? `No spaces in a tag: scripts find the object by it (${v.trim().replace(/\s+/g, '_')} would do)` : '';
+
 /** The form of a thing's (or, `original`, an imported object's) properties into `box`. */
 ThingsTool.prototype.propsForm = function (box, t, k, original) {
     if (!original) {
@@ -285,17 +289,22 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
         };
         return i;
     };
-    row(
+    const tagIn = row(
         'Tag',
         field(
             'text',
             t.tag ?? '',
             v => {
-                t.tag = v.trim() || undefined;
+                if (!tagProblem(v)) t.tag = v.trim() || undefined;
             },
             { maxLength: 32, placeholder: t.blueprint ? "the blueprint's" : '' },
         ),
     );
+    // (the export refuses a tag with a space: say so while it is typed, not at the export)
+    tagIn.oninput = () => {
+        tagIn.setCustomValidity(tagProblem(tagIn.value));
+        tagIn.reportValidity();
+    };
     row(
         'Name',
         field(
