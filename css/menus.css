@@ -37,6 +37,10 @@
     left: auto;
     right: 0;
 }
+.menu-right .menu-list.menu-flip {
+    left: 0;
+    right: auto;
+}
 .menu-list[hidden] {
     display: none;
 }

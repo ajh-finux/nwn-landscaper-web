@@ -24,6 +24,9 @@ export function initMenus() {
         const open = focus => {
             closeMenus();
             list.hidden = false;
+            // A right-aligned menu whose button the top bar wrapped to the left opens from its button's left instead of off the page.
+            list.classList.remove('menu-flip');
+            if (m.classList.contains('menu-right') && list.getBoundingClientRect().left < 0) list.classList.add('menu-flip');
             btn.classList.add('active');
             btn.setAttribute('aria-expanded', 'true');
             if (focus) menuItems(list)[0]?.focus();
