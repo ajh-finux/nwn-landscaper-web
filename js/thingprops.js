@@ -15,6 +15,8 @@ import { api, json } from './api.js';
 import { edit } from './edits.js';
 import { recordChanges } from './commands.js';
 import { goToButtons, linkedAreas } from './arealinks.js';
+import { el } from './dom.js';
+import { onSound, playPreview, playing, soundPrefs, stopPreview } from './sounds.js';
 
 const BOOLEAN = new Set([
     'HasMapNote',
@@ -257,6 +259,35 @@ ThingsTool.prototype.loadLists = async function () {
     if (this.active) this.renderProps();
 };
 
+/** Play and Stop for a placed sound: its blueprint's first sound, as the game plays it. Every such button follows the one preview
+ *  playing (sounds.js). */
+let heard = false;
+function soundPlay(resref, say) {
+    const key = `thing-sound:${resref}`;
+    const b = el('button', { type: 'button', className: 'small soundplay' });
+    b.dataset.key = key;
+    b.sync = () => {
+        const on = playing() === key,
+            off = !soundPrefs().on;
+        b.textContent = on ? '■ Stop' : '▶ Play';
+        b.setAttribute('aria-pressed', String(on));
+        b.disabled = off;
+        b.title = off ? 'Sound is off: turn it on in Show > Sound previews' : on ? 'Stop it' : 'Hear it as the game plays it';
+    };
+    b.onclick = () =>
+        playing() === key
+            ? stopPreview()
+            : playPreview(key, `/api/thing-sound?resref=${encodeURIComponent(resref)}`, why => say(`${resref} can't be played: ${why}`));
+    if (!heard) {
+        heard = true;
+        onSound(() => {
+            for (const x of document.querySelectorAll('#thingProps button.soundplay')) x.sync();
+        });
+    }
+    b.sync();
+    return b;
+}
+
 /** What is wrong with a typed tag, or '': the game's scripts find an object by its tag, which has no spaces. */
 export const tagProblem = v =>
     /\s/.test(v.trim()) ? `No spaces in a tag: scripts find the object by it (${v.trim().replace(/\s+/g, '_')} would do)` : '';
@@ -267,6 +298,7 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
         const head = document.createElement('h4');
         head.textContent = `${k.label}${t.blueprint ? `: ${t.label ?? t.blueprint}` : ''}`;
         box.appendChild(head);
+        if (k.kind === 'sound' && t.blueprint) box.appendChild(soundPlay(t.blueprint, this.ctx.say));
     }
     const row = (text, input) => {
         const l = document.createElement('label');
@@ -494,6 +526,11 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
 ThingsTool.prototype.renderProps = function () {
     this.drawProps();
     this.lockReadOnly();
+    // (a placed sound's preview stops with its Play button: when another is selected, or none)
+    const box = this.ctx.$('thingProps'),
+        key = playing();
+    if (key?.startsWith('thing-sound:') && (box.hidden || ![...box.querySelectorAll('button.soundplay')].some(b => b.dataset.key === key)))
+        stopPreview();
 };
 
 /** The properties panel: of the selected thing, or of the selected original (an imported area's own object). */
