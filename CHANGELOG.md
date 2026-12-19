@@ -5,6 +5,13 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.27.0
+
+- **Things:** a thing placed from a blueprint shows the blueprint's own value in grey in each box it doesn't change: its
+  scripts, conversation and numbers. A script's button opens the blueprint's script. A box with a value of the thing's own has
+  **Use the blueprint's** beside it, which takes that value out. The empty boxes read as "no scripts", though the export
+  writes the blueprint's.
+
 ## 0.26.0
 
 - **Select**: right-click an entry in **In the area** for the menu a right-click on it in the view opens: Properties, Delete,
