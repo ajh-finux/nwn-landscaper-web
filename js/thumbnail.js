@@ -40,7 +40,13 @@ function rowsBottomFirst() {
 
 /** `scene` seen by `camera`, drawn `size` pixels square on a clear background: a PNG data URL. */
 export function thumbnail(scene, camera, size) {
-    renderer ??= new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    // (The view's card: a context asking for the other could move the view to it on some Macs.)
+    renderer ??= new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+    });
     renderer.setPixelRatio(1);
     bottomFirst ??= rowsBottomFirst();
     renderer.setSize(size, size, false);

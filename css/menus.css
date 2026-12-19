@@ -37,6 +37,10 @@
     left: auto;
     right: 0;
 }
+.menu-right .menu-list.menu-flip {
+    left: 0;
+    right: auto;
+}
 .menu-list[hidden] {
     display: none;
 }
@@ -307,6 +311,10 @@
     max-width: 240px;
     font-size: 0.75rem;
     color: var(--muted);
+}
+/* Help's graphics line when the view draws in software (gpu.js). */
+.menu-note.warn {
+    color: var(--warn);
 }
 .menu-row {
     display: flex;
