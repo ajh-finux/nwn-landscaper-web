@@ -252,6 +252,7 @@ function updatePanels() {
     $('palette').hidden = over || (tool !== 'paint' && tool !== 'draw');
     // (Draw paints with the Paint panel's texture or mix: the panel is Draw's too, with its own box over it)
     $('drawBox').hidden = tool !== 'draw';
+    $('drawButtons').hidden = tool !== 'draw';
     $('paletteTitle').textContent = tool === 'draw' ? 'Draw' : 'Textures';
     $('paintModes').hidden = tool === 'draw';
     $('shapeNote').hidden = tool === 'draw' || !shapeOn();

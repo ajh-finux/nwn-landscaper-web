@@ -637,7 +637,6 @@
                     </div>
                 </div>
                 <label class="check" id="drawOwnRow" hidden><input type="checkbox" id="drawOwn" checked> <span id="drawOwnWhat">Keep its texture or mix</span></label>
-                <div class="row-buttons"><button type="button" id="drawApply" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Take the road away: the ground under it comes back, but where it was painted over (Delete)">Delete road</button></div>
                 <section id="layerBox" class="layer-box" aria-label="Layers">
                     <h4>Layers <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#layers" target="_blank" rel="noopener" title="Layers in the handbook" aria-label="Layers in the handbook">?</a></h4>
                     <label title="New curves go in this layer (yours only)">Draw into <select id="layerActive"><option value="">No layer</option></select></label>
@@ -678,6 +677,7 @@
             <input id="paletteSearch" type="search" placeholder="Search textures…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false">
             <p id="paletteNoMatch" class="note" hidden>No texture matches.</p>
             <div id="paletteBody"></div>
+            <div class="row-buttons" id="drawButtons" hidden><button type="button" id="drawApply" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Take the road away: the ground under it comes back, but where it was painted over (Delete)">Delete road</button></div>
         </section>
         <section id="openPanel" class="open-panel" hidden aria-label="The open piece on the canvas">
             <h3>On the canvas</h3>

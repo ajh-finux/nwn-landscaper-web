@@ -406,6 +406,23 @@ input[type="color"] {
 #drawFields {
     display: flow-root;
 }
+/* Draw's Apply stays at the panel's foot while the textures under the box scroll, so a builder never scrolls back up for it. */
+#drawButtons {
+    position: sticky;
+    bottom: -10px;
+    z-index: 1;
+    margin: 8px -12px -10px;
+    padding: 8px 12px 10px;
+    background: var(--panel);
+    border-top: 1px solid #000;
+}
+#drawButtons[hidden] {
+    display: none;
+}
+/* (with only the box above it, the box's own rule would double the footer's) */
+#palette.draw-stream #drawBox {
+    border-bottom: 0;
+}
 #drawBox {
     margin-bottom: 8px;
     padding-bottom: 8px;
@@ -478,7 +495,7 @@ input[type="color"] {
     margin: 2px 0 0;
 }
 /* (a stream that paints nothing: Draw shows its box alone) */
-#palette.draw-stream > :not(h3, #drawBox) {
+#palette.draw-stream > :not(h3, #drawBox, #drawButtons) {
     display: none;
 }
 .chips button {
