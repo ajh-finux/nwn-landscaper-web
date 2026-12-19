@@ -448,6 +448,12 @@ dialog button.busy:disabled {
 #pubText.ok {
     color: #5cc46a;
 }
+/* What to remember and what isn't sent: quieter than the first line. */
+#publishDialog .pub-sub {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 0.8125rem;
+}
 .progress {
     height: 6px;
     border-radius: 3px;
