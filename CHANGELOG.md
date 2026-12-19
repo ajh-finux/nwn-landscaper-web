@@ -5,6 +5,16 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.27.1
+
+- **Graphics:** Help names the graphics the 3D view draws with. When that is software rendering (the processor drawing in the
+  graphics card's place: slow, and the CPU busy), a notice over the view says so once, with what to do: update the graphics
+  drivers, and on a laptop with two graphics chips set the app or browser to High performance in Windows' Graphics settings.
+  The view now asks for the faster of two graphics chips where the browser lets it choose.
+- **Help:** where the top bar wraps Help to its left end, its menu opens from there instead of off the page.
+- **Things:** the objects placed in the toolset that the next export keeps are drawn too, so they aren't built over or
+  missed. A click on one names it; it is moved and edited in the toolset.
+
 ## 0.27.0
 
 - **Things:** a thing placed from a blueprint shows the blueprint's own value in grey in each box it doesn't change: its
