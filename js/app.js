@@ -122,6 +122,7 @@ import { initMissing, showMissing } from './missing.js';
 import { initExport } from './export.js';
 import { setProjectShortSurface, setProjectSurface, settingsOf } from './exportsettings.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
+import { initGraphics } from './gpu.js';
 import { edit, editsFor } from './edits.js';
 import { initShare, joinIfLive, share } from './shareui.js';
 import { redrawOf } from './share.js';
@@ -158,6 +159,7 @@ try {
     noWebgl(err);
 }
 initCompass(view, $('viewport'));
+initGraphics(view.renderer);
 let area = null;
 // (Report a problem tells the team which area was open.)
 reportContext.areaName = () => area?.name ?? null;

@@ -320,7 +320,12 @@ function underlayMesh() {
 export class View {
     constructor(container) {
         this.container = container;
-        this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: KEEP_BUFFER });
+        // (The fast graphics card on a computer with two, where the browser lets a page choose; on Windows, its Graphics settings.)
+        this.renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            preserveDrawingBuffer: KEEP_BUFFER,
+            powerPreference: 'high-performance',
+        });
         this.renderer.localClippingEnabled = true;
         // Imported tiles' roofs and upper floors: cut away above this height (null: whole).
         this.cut = null;

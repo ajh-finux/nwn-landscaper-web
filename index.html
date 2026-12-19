@@ -146,6 +146,7 @@
                 <button type="button" class="menu-item" id="btnKeys" title="Every shortcut, and the keys you give them (F1)"><span>Keyboard shortcuts…</span><kbd>F1</kbd></button>
                 <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
                 <a class="menu-item" id="helpReport" href="https://landscaper.layonara.com/report/" target="_blank" rel="noopener" title="Tell us what went wrong: the handbook's report page opens with a draft, which you check before it becomes a public issue">Report a problem…</a>
+                <p class="menu-note" id="helpGpu" data-stay hidden></p>
                 <hr class="menu-sep" id="sepHelp" hidden>
                 <button type="button" class="menu-item" id="helpData" hidden title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
                 <button type="button" class="menu-item" id="helpLog" hidden title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
@@ -774,6 +775,12 @@
         <span id="missingTexWhy"></span>
         <button type="button" id="missingTexFix">Add or swap them…</button>
         <button type="button" id="missingTexClose" title="Hide this" aria-label="Hide this">×</button>
+    </div>
+
+    <div id="softGpu" role="status" hidden>
+        <b>No graphics card: software rendering.</b>
+        <span id="softGpuText"></span>
+        <button type="button" id="softGpuClose" title="Hide this" aria-label="Hide this">×</button>
     </div>
 
     <div id="missingModels" role="status" hidden>

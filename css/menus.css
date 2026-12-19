@@ -308,6 +308,10 @@
     font-size: 0.75rem;
     color: var(--muted);
 }
+/* Help's graphics line when the view draws in software (gpu.js). */
+.menu-note.warn {
+    color: var(--warn);
+}
 .menu-row {
     display: flex;
     gap: 6px;
