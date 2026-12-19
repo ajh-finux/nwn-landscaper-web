@@ -38,7 +38,8 @@ export function namePicker(input, { noun, search, isMine, open, create, button =
     if (!button) return row;
 
     const b = el('button', { type: 'button', className: 'small' });
-    const named = () => input.value.trim().toLowerCase();
+    // (an empty box on a thing made from a blueprint names the blueprint's own, shown in grey)
+    const named = () => (input.value.trim() || (input.dataset.bpField ? input.placeholder : '')).toLowerCase();
     // (the label for the name in the box now, not for one typed before it whose answer came later)
     let labelled = 0;
     const sync = async () => {
@@ -52,6 +53,7 @@ export function namePicker(input, { noun, search, isMine, open, create, button =
     };
     sync();
     input.addEventListener('change', sync);
+    input.addEventListener('blueprint', sync);
     const made = name => {
         input.value = name;
         input.dispatchEvent(new Event('change'));

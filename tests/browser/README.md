@@ -221,6 +221,13 @@ its name, then makes the builder's own blueprint from it and checks that wears t
 looks; without them it finds the game's.
 
 ```sh
+NWN_ROOT=<game> node tests/browser/blueprint-values.js [OUT] [RESREF]   # bpvalues-*.png
+```
+
+`blueprint-values.js` places a creature from a blueprint (RESREF, default nw_raven) and checks its properties panel shows the
+blueprint's heartbeat script in grey, stores one typed over it, and takes it out again with **Use the blueprint's**.
+
+```sh
 node tests/browser/objects-follow-ground.js   # follow-*.png in tests/browser/out/
 ```
 
