@@ -28,6 +28,7 @@ import {
     partTexture,
     dressing as entranceDressing,
     curtain as entranceCurtain,
+    darkReach,
 } from './entrance.js';
 import { metresOf, reliefGlsl, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
 import { AmbienceLayer } from './ambienceview.js';
@@ -1213,10 +1214,10 @@ export class View {
         this.groundVersion++;
     }
 
-    /** Entrance `e`'s mouth darkens the shadows round it (entrance.js, darkness): the samples it reaches, as a change of the
+    /** Entrance `e`'s mouth (and a sinkhole's pit) darkens the shadows round it (entrance.js, darkness): the samples it reaches, as a change of the
      *  ground there, baked at the next updateShade. */
     markEntrance(e) {
-        const reach = Math.hypot(e.depth + 1.5, e.width / 2 + 1.5) + SHADE_STEP,
+        const reach = darkReach(e) + SHADE_STEP,
             { nx, ny } = this.area;
         const r = {
             i0: Math.max(0, Math.floor((e.x - reach) / SPACING)),
