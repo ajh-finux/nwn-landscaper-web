@@ -5,6 +5,13 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.27.2
+
+- On a team server, **File, Hand over…** gives the area open to another builder of the team, to finish and publish as theirs:
+  pick them, see what moves (its export, import, hak and module, and the assignment it needs), and confirm. Its owner can,
+  and an admin for anyone's area, also from their read-only view of another workspace
+  ([handbook](https://github.com/plenarius/nwn-landscaper/blob/master/docs/handbook/publish.md#working-as-a-team)).
+
 ## 0.27.1
 
 - **Graphics:** Help names the graphics the 3D view draws with. When that is software rendering (the processor drawing in the
