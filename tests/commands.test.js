@@ -652,6 +652,33 @@ test('a band fill grows the band from the ground near the edge as it is now, as 
     assert.throws(() => applyCommand(bare, { type: 'bandFill' }), /no band/);
 });
 
+test('an entrance changed is carved again from the ground it was carved from, and undo brings back the first', () => {
+    const a = flat();
+    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 5 + (Math.floor(k / a.nx) * 0.625 > 20 ? 6 : 0);
+    const ground = Float32Array.from(a.heights);
+    const e = { x: 20, y: 19, dir: Math.PI / 2, width: 8, depth: 4, floor: 5, id: 1, rock: 'rock', kind: 'cave' };
+    applyCommand(a, { type: 'entranceAdd', entrance: e });
+    assert.equal(typeof a.entrances[0].was, 'string', 'the ground it changed is kept with it');
+    const wide = Float32Array.from(a.heights);
+    // Narrower: what the wide one cut beyond the narrow one's notch is ground again.
+    applyCommand(a, { type: 'entranceSet', id: 1, entrance: { ...a.entrances[0], width: 2.5, kind: 'gate', closure: 'stone' } });
+    assert.equal(a.entrances[0].kind, 'gate');
+    assert.equal(a.entrances[0].id, 1);
+    const side = Math.round(22 / 0.625) * a.nx + Math.round(22.8 / 0.625);
+    assert.notEqual(wide[side], a.heights[side]);
+    // Back to nothing: taken out and the ground put back is the ground as it was.
+    applyCommand(a, { type: 'entranceSet', id: 1, entrance: { ...a.entrances[0], width: 4, kind: 'cave' } });
+    const k0 = Math.round(19 / 0.625) * a.nx + Math.round(20 / 0.625);
+    assert.equal(a.heights[k0], 5);
+    a.undo();
+    assert.equal(a.entrances[0].kind, 'gate');
+    a.undo();
+    assert.equal(a.entrances[0].kind, 'cave');
+    assert.deepEqual(Array.from(a.heights), Array.from(wide));
+    assert.ok(ground.length);
+    assert.throws(() => applyCommand(a, { type: 'entranceSet', id: 1, entrance: { ...a.entrances[0], width: 40 } }), /1 to 16 m in width/);
+});
+
 test('every command type is covered here', () => {
     assert.deepEqual(
         new Set(COMMAND_TYPES),
@@ -666,6 +693,7 @@ test('every command type is covered here', () => {
             // (share.test.js: a live session's undo of a curve too big to carry)
             'curveBack',
             'chasmEdge',
+            'entranceSet',
             'room',
             'ramp',
             'descent',

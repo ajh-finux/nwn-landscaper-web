@@ -561,7 +561,21 @@
         </section>
         <section id="entrancePanel" class="side-panel" hidden>
             <h3>Entrances</h3>
-            <p class="note">Click a slope (or a cave wall) to carve one; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
+            <p class="note">Click a slope (or a cave wall) to carve one; click one to open it; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
+            <div id="entranceForm">
+                <p id="entranceOpen" class="note" hidden></p>
+                <label>Kind<select id="entKind" title="What it is: each kind sets the options below"></select></label>
+                <div id="entSizes" class="chips" role="group" aria-label="Cave sizes"><button type="button" data-size="crawl" title="A crawl hole, 1.4 by 1.2 m">Crawl</button><button type="button" data-size="person" title="A person's height, 2.5 by 2.9 m">Person</button><button type="button" data-size="wagon" title="A wagon's width, 5 by 4 m">Wagon</button><button type="button" data-size="maw" title="A cavern maw, 15 by 9 m">Maw</button></div>
+                <label>Width <small>metres</small><input id="entWidth" type="number" min="1" max="16" step="0.1" value="4"></label>
+                <label>Height <small>metres</small><input id="entHeight" type="number" min="1" max="10" step="0.1" value="2.9"></label>
+                <label>Depth <small>metres</small><input id="entDepth" type="number" min="2" max="10" step="0.5" value="4"></label>
+                <label>Closure<select id="entClosure" title="What closes it: a door's look, or what is across the mouth"></select></label>
+                <label>Approach<select id="entApproach" title="How it is reached"></select></label>
+                <div id="entDressing" class="checks" role="group" aria-label="Dressing"></div>
+                <div id="entTextures" class="bridge-textures" hidden></div>
+                <label>Footsteps<select id="entSurface" title="The floor's walkmesh surface: the sound of feet on it"></select></label>
+                <button id="entClose" type="button" class="small" hidden title="Close it (Escape): the fields then set the next one">Close</button>
+            </div>
             <div id="entranceList"></div>
         </section>
         <section id="palette" class="side-panel" hidden>

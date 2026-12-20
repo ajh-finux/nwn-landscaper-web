@@ -112,7 +112,7 @@ const differ = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
 let partsFor = null;
 
 /** The engine's texture `name` as a picture: `size` its longest side (a thumbnail), else as large as the editor takes. */
-const swatch = (name, size) => `/api/texture/${encodeURIComponent(name)}${size ? `?size=${size}` : ''}`;
+export const swatch = (name, size) => `/api/texture/${encodeURIComponent(name)}${size ? `?size=${size}` : ''}`;
 
 /** The game's and haks' surface textures whose names hold any of `words`, each once: `[{ name, source }]`. */
 async function findTextures(words) {
@@ -135,7 +135,7 @@ let picking = null;
 
 /** Opens the picker of part `part` under its row: the style's own first, then thumbnails of the game's and haks' textures its
  *  words find (bridges.js TEXTURE_PARTS), and a search over them all. A click takes one; Escape or a click elsewhere closes it. */
-function openPicker(row, input, [part, label, own, words]) {
+export function openPicker(row, input, [part, label, own, words, ownNote = "style's"]) {
     const again = picking?.part === part;
     picking?.close();
     if (again) return;
@@ -154,7 +154,7 @@ function openPicker(row, input, [part, label, own, words]) {
             'button',
             { type: 'button', className: 'bridge-picker-tile', title: `${name} (${note})` },
             el('img', { loading: 'lazy', alt: '', src: swatch(name, 64) }),
-            el('span', { textContent: value ? name : `${name} (style's)` }),
+            el('span', { textContent: value ? name : `${name} (${ownNote})` }),
         );
         b.dataset.texture = value;
         if (value === input.value) b.classList.add('chosen');
@@ -175,7 +175,7 @@ function openPicker(row, input, [part, label, own, words]) {
         const list = await findTextures(q ? [q] : words);
         if (mine !== asked) return;
         grid.replaceChildren(
-            ...(q ? [] : [tile(own, 'the style’s own', '')]),
+            ...(q ? [] : [tile(own, `the ${ownNote.replace(/'s$/, '')}’s own`, '')]),
             ...list.filter(t => t.name !== own || q).map(t => tile(t.name, t.source === 'game' ? 'game' : `hak ${t.source}`, t.name)),
         );
         if (!grid.children.length)
@@ -458,6 +458,8 @@ export async function loadBridgeKits() {
     }
 }
 
+/** The game's walkable surfaces (surfacemat.2da rows, `{ row, label }`), as the server lists them for footsteps. */
+export const walkSurfaces = () => surfaces.rows;
 /** surfacemat.2da row `row`'s label, as the server gives it, else its number. */
 const surfaceLabel = row => surfaces.rows.find(s => s.row === row)?.label ?? `row ${row}`;
 

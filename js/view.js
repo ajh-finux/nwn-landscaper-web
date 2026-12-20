@@ -20,7 +20,14 @@ import { REACH, groundNormals } from './normals.js';
 import { fogRange, waterView, workShare } from './atmosphere.js';
 import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
 import { lightTexels, LIGHT_HEIGHT, LIGHT_RADIUS } from './lights.js';
-import { at as entranceAt, groundBehind, scenery as entranceScenery } from './entrance.js';
+import {
+    at as entranceAt,
+    groundBehind,
+    scenery as entranceScenery,
+    partTexture,
+    dressing as entranceDressing,
+    curtain as entranceCurtain,
+} from './entrance.js';
 import { metresOf, reliefGlsl, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
 import { AmbienceLayer } from './ambienceview.js';
 import { SOFT_GLSL, SoftGrid, edgeOf, seed } from './softpaint.js';
@@ -1562,6 +1569,10 @@ export class View {
             });
         }
         this.entranceGroup = new THREE.Group();
+        // (the dressing's models are the model cache's: taken away, never disposed)
+        if (this.dressingGroup) this.scene.remove(this.dressingGroup);
+        this.dressingGroup = new THREE.Group();
+        this.scene.add(this.dressingGroup);
         const area = this.area,
             size = area.sizeY,
             height = (x, y) => area.heightAt(x, y);
@@ -1589,18 +1600,46 @@ export class View {
             this.blackMaterial ??= Object.assign(new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }), {
                 userData: { shared: true },
             });
+            const rock = this.libraryMaterial(e.rock ?? 'rockCliff', 0x77716a);
             this.entranceGroup.add(
                 mesh(sc.top, flat, this.libraryMaterial(hill, 0x5d7a3a)),
-                mesh(sc.rock, tilted, this.libraryMaterial(e.rock ?? 'rockCliff', 0x77716a)),
+                mesh(sc.rock, tilted, rock),
                 mesh(sc.back, flat, this.blackMaterial),
             );
+            // Its built parts, each in its texture (the face in the rock), mapped a texture to 2 m as the export does.
+            const boxed = (x, y, z) => [(x + y) / 2, z / 2];
+            for (const [part, tris] of Object.entries(sc.parts)) {
+                const name = partTexture(e, part);
+                this.entranceGroup.add(mesh(tris, boxed, name ? this.gameTextureMaterial(name, 0x8a857c) : rock));
+            }
+            // Falling water over a mouth closed by it.
+            const sheet = entranceCurtain(e, height);
+            if (sheet.length) {
+                this.fallSheetMaterial ??= Object.assign(
+                    new THREE.MeshBasicMaterial({
+                        color: 0xb8d8ee,
+                        transparent: true,
+                        opacity: 0.55,
+                        side: THREE.DoubleSide,
+                        depthWrite: false,
+                    }),
+                    { userData: { shared: true } },
+                );
+                this.entranceGroup.add(mesh(sheet, flat, this.fallSheetMaterial));
+            }
+            // Its dressing: the stock models it stands round it.
+            for (const o of entranceDressing(e)) this.addDressing(o);
+            const visible =
+                !['open', 'rubble', 'vines', 'water'].includes(e.closure ?? 'open') ||
+                (e.kind && !['cave', 'choked', 'sinkhole', 'seacave', 'waterfall'].includes(e.kind) && e.closure === undefined);
             const door = new THREE.Mesh(
-                new THREE.PlaneGeometry(e.width * 0.8, 2.2),
+                new THREE.PlaneGeometry(Math.min(e.width, 4.5) * 0.9, Math.min(e.height ?? 2.9, 4) * 0.9),
                 new THREE.MeshBasicMaterial({ color: 0xff9a1f, transparent: true, opacity: 0.45, side: THREE.DoubleSide }),
             );
-            const [dx, dy] = entranceAt(e, e.depth - 0.15, 0);
-            door.position.set(dx, e.floor + 1.1, size - dy);
-            door.rotation.y = e.dir + Math.PI / 2;
+            const square = ['gate', 'adit', 'barrow', 'stairwell'].includes(e.kind);
+            const [dx, dy] = entranceAt(e, visible ? (square ? -0.3 + 0.45 : 0.5) : e.depth - 0.15, 0);
+            door.position.set(dx, e.floor + Math.min(e.height ?? 2.9, 4) * 0.45, size - dy);
+            door.rotation.y = e.dir - Math.PI / 2;
             this.entranceGroup.add(door);
         }
         this.scene.add(this.entranceGroup);
@@ -2393,6 +2432,46 @@ export class View {
         // Gold for scenery, blue for a real placeable.
         box.material.color.set(inst.userData.object?.baked === false ? 0x5aa0ff : 0xd8a24a);
         box.visible = true;
+    }
+
+    /** The game's or a hak's texture `name` (the engine's `/api/texture`) as a plain lit material, shared. */
+    gameTextureMaterial(name, fallback) {
+        this.gameMaterials ??= new Map();
+        if (!this.gameMaterials.has(name)) {
+            const material = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+            new THREE.TextureLoader().load(
+                `/api/texture/${encodeURIComponent(name)}`,
+                t => {
+                    t.colorSpace = THREE.SRGBColorSpace;
+                    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                    material.map = t;
+                    material.needsUpdate = true;
+                },
+                undefined,
+                () => material.color.set(fallback),
+            );
+            material.userData.shared = true;
+            this.gameMaterials.set(name, material);
+        }
+        return this.gameMaterials.get(name);
+    }
+
+    /** One of an entrance's dressing models `o` ({ model, x, y, z, bearing, scale }), into the entrance group once it loads. */
+    addDressing(o) {
+        if (!this.models) return;
+        const group = this.dressingGroup;
+        this.models.group(o.model).then(
+            model => {
+                if (this.dressingGroup !== group || !model) return;
+                const inst = model.clone();
+                const z = o.dz === undefined ? o.z : this.area.heightAt(o.x, o.y) + o.dz;
+                inst.position.set(o.x, z, this.area.sizeY - o.y);
+                inst.rotation.y = o.bearing;
+                inst.scale.setScalar(o.scale);
+                group.add(inst);
+            },
+            () => {},
+        );
     }
 
     /** A library texture as a plain lit material (shared; `fallback` colour
