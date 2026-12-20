@@ -9,7 +9,7 @@
 // An entrance's frame: u into the slope along `dir` (radians from east,
 // anticlockwise), v across it, from the middle of the mouth on the floor.
 
-import { SPACING, toBase64, fromBase64 } from './area.js';
+import { SPACING, TILE, toBase64, fromBase64 } from './area.js';
 import * as dm from './dmath.js';
 
 /** The kinds of entrance, in the picker's order: each a preset of its opening's size and the shared options (landscaper's
@@ -102,6 +102,10 @@ const FACE_WIDTH = 0.7;
 const RAMP = 0.5;
 // Open ground before the mouth kept in the notch's tile (fitInTile).
 const APPROACH = 3;
+// How far beside a ramp standing over the ground its sides may slope 1:1 down to it (m).
+const RAMP_SIDE = 2.5;
+// How far from a tile's edge the outcrop stays when it stands lower than the floor before the mouth (m): two walkmesh samples.
+const EDGE_CLEAR = 1.5;
 
 /** Area coordinates (metres) of the point `u` m into entrance `e` along its direction and `v` m across it. */
 export function at(e, u, v) {
@@ -226,6 +230,12 @@ export function carve(area, e, rock, earth) {
         area.blend[k] = 0;
         area.paintLog?.add(k);
     };
+    // Whether ground `av` m across and further than its 1 m blend beside a ramp's foot lies under the ramp's 1:1 side: filled up to
+    // it, so the side meets the ground (a ramp standing 2 m over a slope's foot, its side a 1 m blend, ended in a cliff that walled
+    // it in to the tile's edge, where the game's path nodes leave out ground whose only way out crosses it).
+    const foot = steps ? APRON - (steps - 1) * STEP_TREAD : APRON,
+        base = steps ? e.floor - e.rise : e.floor;
+    const under = (u, av, k) => u < foot && av <= ramp + RAMP_SIDE && h[k] < base - RAMP * (foot - u) - (av - ramp);
     for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
             const k = j * n + i;
@@ -274,11 +284,9 @@ export function carve(area, e, rock, earth) {
             } else if (gate && av <= front + GATE_CLEAR && u >= APRON && u < r.u0) {
                 // The level ground before a gate's carved face.
                 h[k] = e.floor;
-            } else if (!stair && e.approach !== 'spiral' && av <= ramp + 1 && u < APRON) {
+            } else if (!stair && e.approach !== 'spiral' && u < APRON && (av <= ramp + 1 || under(u, av, k))) {
                 // A ramp to the apron (or the foot of the steps), cut or filled, gentle enough to walk (and blended out at its
                 // sides).
-                const foot = steps ? APRON - (steps - 1) * STEP_TREAD : APRON,
-                    base = steps ? e.floor - e.rise : e.floor;
                 if (u >= foot) {
                     // (beside the steps: the ground the rise lower, sloping up to the apron's level)
                     const t = (u - foot) / (APRON - foot);
@@ -310,8 +318,14 @@ export function carve(area, e, rock, earth) {
                 // steep (one compact obstacle for the game's pathfinding).
                 // A barrow's is a grassy mound, painted only on its cut faces.
                 const target = e.floor + outcrop(e, r, u, v, roof, slope);
-                // (none round a sinkhole's room: the ground over it is its roof, and a rim raised round it read as a frame)
-                if (e.approach !== 'spiral' && target > h[k] + 0.05) {
+                // (none round a sinkhole's room: the ground over it is its roof, and a rim raised round it read as a frame; none
+                // before the mouth under its floor near a tile's edge: down a slope its sides ran on beside the ramp to within a
+                // metre of the edge, too narrow a strip for the game's path nodes, and the ramp's only way out crossed the edge)
+                // (the edges across the ramp's way: its sides beside it are the hill's own)
+                const c = (Math.abs(dm.cos(e.dir)) > Math.abs(dm.sin(e.dir)) ? i : j) * SPACING,
+                    edge = Math.min(c % TILE, TILE - (c % TILE));
+                const below = u < r.u0 && edge < EDGE_CLEAR && target < e.floor && !barrow;
+                if (e.approach !== 'spiral' && !below && target > h[k] + 0.05) {
                     h[k] = target;
                     if (!barrow) paint(k);
                 }
