@@ -108,10 +108,12 @@ import {
     unsaved,
     rememberOpen,
     deleteListed,
+    gone,
 } from './save.js';
 import { guest } from './guest.js';
 import { emptyText, originText } from './openlist.js';
 import { goRefusal, isTarget } from './arealinks.js';
+import { initHandover, showHandoverButton } from './handover.js';
 import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
 import { canvasShown, initCanvas } from './canvasui.js';
 import { toolbarWindowshade } from './editor-pane.js';
@@ -988,6 +990,7 @@ function setArea(a, blank = false, keep = false) {
     showMissingModels();
     underlayAreaChanged();
     showInviteButton();
+    showHandoverButton();
 }
 
 // Who is signed in (on a team server) and whose workspace is shown: your own,
@@ -1047,6 +1050,7 @@ function showButtons() {
     // (a new area from a model: only for those who may make areas here, on an engine that has the route)
     $('btnNewModel').hidden = !modelImportShown(me, { engineUp: engine.up, readOnly, guest: !!guest.owner, web: web.on });
     showInviteButton();
+    showHandoverButton();
     $('btnActivity').hidden = !(me.team && me.admin);
     $('sepFile').hidden = $('btnActivity').hidden;
     $('btnVersion').hidden = !(me.team && me.versions);
@@ -1105,6 +1109,7 @@ initSave({
     live: a => !!share?.has(a),
 });
 initInvites({ area: () => area, me: () => me });
+initHandover({ area: () => area, me: () => me, flushSave, gone });
 initCanvas({ ...editor, setArea, flushSave, saveSoon: () => saveSoon() });
 initPieces({ ...editor, flushSave, saveSoon: () => saveSoon() });
 

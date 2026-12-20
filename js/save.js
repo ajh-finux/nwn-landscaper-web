@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // Autosave (each change, a moment later, to the engine's disk, or this browser when that fails), areas left in this browser
-// moved to disk at start or when opened, opening an area in turn with the saves, Save a version (into the team's history), and
-// Delete area.
+// moved to disk at start or when opened, opening an area in turn with the saves, Save a version (into the team's history),
+// Delete area, and forgetting an area handed over to another builder.
 
 import { Area } from './area.js';
 import { api, engine, failure, json } from './api.js';
@@ -570,6 +570,13 @@ async function deleteOpenArea() {
         say(`Deleted ${a.name}.`);
         return true;
     }
+    const next = await openAnother(a);
+    say(`Deleted ${a.name}${next ? `; opened ${next} in its place` : ''}.`);
+    return true;
+}
+
+/** Opens the newest area other than `a` in its place, or a blank one when there is none: the name opened, or null. */
+async function openAnother(a) {
     let next = null;
     try {
         const res = await api('/api/areas');
@@ -579,8 +586,21 @@ async function deleteOpenArea() {
     }
     if (next) await ctx.open(next.name);
     else ctx.blank();
-    say(`Deleted ${a.name}${next ? `; opened ${next.name} in its place` : ''}.`);
-    return true;
+    return next?.name ?? null;
+}
+
+/** Area `a` left this workspace (handed over to another builder, handover.js): a change still waiting for its moment is
+ *  dropped, as are its copy in this browser and what this page knew of it, and when it is open another opens in its place. */
+export async function gone(a) {
+    if (pending === a) {
+        clearTimeout(saveTimer);
+        pending = null;
+    }
+    dropCopy(a.name);
+    engineVersion.delete(a.name);
+    engineSaved.delete(a.name);
+    if (lastOpen() === a.name) store.remove(currentKey());
+    if (ctx.area() === a) await openAnother(a);
 }
 
 /**
