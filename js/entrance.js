@@ -9,7 +9,7 @@
 // An entrance's frame: u into the slope along `dir` (radians from east,
 // anticlockwise), v across it, from the middle of the mouth on the floor.
 
-import { SPACING, toBase64, fromBase64 } from './area.js';
+import { SPACING, TILE, toBase64, fromBase64 } from './area.js';
 import * as dm from './dmath.js';
 
 /** The kinds of entrance, in the picker's order: each a preset of its opening's size and the shared options (landscaper's
@@ -28,8 +28,8 @@ export const KINDS = {
     },
     adit: { label: 'Mine adit', width: 3, height: 2.6, depth: 4, closure: 'open', approach: 'level', dressing: ['rails', 'spoil'] },
     barrow: { label: 'Barrow', width: 2, height: 2.2, depth: 3, closure: 'stone', approach: 'level', dressing: ['stones', 'skulls'] },
-    stairwell: { label: 'Stairwell down', width: 2.4, height: 2.4, depth: 2.5, closure: 'wood', approach: 'down', dressing: [] },
-    sinkhole: { label: 'Sinkhole', width: 3, height: 2.9, depth: 1.5, closure: 'open', approach: 'spiral', dressing: [] },
+    stairwell: { label: 'Stairwell down', width: 1.6, height: 1.8, depth: 1.5, closure: 'wood', approach: 'down', dressing: [] },
+    sinkhole: { label: 'Sinkhole', width: 2.5, height: 1.9, depth: 1.5, closure: 'open', approach: 'spiral', dressing: [] },
     seacave: { label: 'Sea cave', height: 2.9, depth: 4, closure: 'open', approach: 'level', dressing: ['moss'] },
     waterfall: { label: 'Behind a waterfall', height: 2.9, depth: 4, closure: 'water', approach: 'level', dressing: [] },
 };
@@ -67,8 +67,18 @@ export const STEP_RISE = 0.3,
     STAIR_TREAD = 0.45,
     APRON = -1.5,
     FACE = -0.3;
-/** A sinkhole's radius (m). */
-export const SINK_RADIUS = 3;
+/** How tall a stock door's model is over the floor it stands on (m): about 3 m (landscaper's DOOR_TOP). */
+const DOOR_TOP = 3.05;
+/** The closures that are a door (landscaper's `Closure::door`), and those of them nothing is seen through. */
+const DOOR_CLOSURES = ['wood', 'iron', 'stone', 'double', 'portcullis', 'bars'],
+    SOLID_DOORS = ['wood', 'iron', 'stone', 'double'];
+/** A sinkhole's pit's radius (m): 0.7 of its mouth's width, so a wider sinkhole has a wider pit (landscaper's `sink_radius`). */
+export const sinkRadius = e => Math.min(6, Math.max(1.2, 0.7 * e.width));
+/** The lane a sinkhole or a stair down leaves clear beside it in its tile (m): through the strips round one in the tile's
+ *  middle, a crossing cost the game's in-tile search up to 19 times its limit. */
+const LANE = 3.2;
+/** The steepest a sinkhole's way down slopes (rise a metre): walkable. */
+const SINK_SLOPE = 0.95;
 /** The paint of the slope down a sinkhole's pit: earth, walked (rock is not), darker than the grass round it. */
 export const SINK_EARTH = 'dirt';
 /** Whether entrance `e` is a sinkhole's pit, whose slope takes SINK_EARTH. */
@@ -102,6 +112,10 @@ const FACE_WIDTH = 0.7;
 const RAMP = 0.5;
 // Open ground before the mouth kept in the notch's tile (fitInTile).
 const APPROACH = 3;
+// How far beside a ramp standing over the ground its sides may slope 1:1 down to it (m).
+const RAMP_SIDE = 2.5;
+// How far from a tile's edge the outcrop stays when it stands lower than the floor before the mouth (m): two walkmesh samples.
+const EDGE_CLEAR = 1.5;
 
 /** Area coordinates (metres) of the point `u` m into entrance `e` along its direction and `v` m across it. */
 export function at(e, u, v) {
@@ -156,8 +170,9 @@ function outcrop(e, r, u, v, roof = ROOF, slope = MOUND_SLOPE) {
     return d <= 0 ? roof : roof - slope * d;
 }
 
-/** Where a sinkhole's way down starts (u): a cut through its far rim, so its wall drops upright all round. */
-const SINK_START = -2 * SINK_RADIUS - 0.5;
+/** Where a sinkhole's way down starts (u): a cut through its far rim, so its wall drops upright all round, as far out as its
+ *  slope needs to stay walkable. */
+const sinkStart = e => APRON - Math.max(2 * sinkRadius(e) - 1, (e.rise ?? 0) / SINK_SLOPE);
 
 /** A sinkhole's rim's radius at angle `a` round its middle (0: towards the mouth): ragged, and wider on the mouth's side, so the
  *  pit's wall runs into the mouth's sides (no ground left between the two, under the roof's front edge). */
@@ -165,12 +180,16 @@ function sinkRim(e, a) {
     const s = seed(e),
         m = dm.sq(Math.max(0, dm.cos(a)));
     const ragged = 0.07 * dm.sin(3 * a + s) + 0.05 * dm.sin(5 * a + 2 * s) + 0.03 * dm.sin(9 * a + 3 * s);
-    return SINK_RADIUS * (0.9 + ragged * (1 - m)) + 0.5 * m;
+    return sinkRadius(e) * (0.9 + ragged * (1 - m)) + 0.5 * m;
 }
+
+/** Whether (u, v) is in the cut through a sinkhole's far rim where its way down starts. */
+const sinkCut = (e, u, v) => u < -sinkRadius(e) && u >= sinkStart(e) && Math.abs(v) <= 1.4 + 0.15 * dm.sin(2.1 * u + seed(e));
 
 /** How far (m) (u, v) in a sinkhole's pit is inside its rim. */
 function pitRim(e, u, v) {
-    return sinkRim(e, dm.atan2(v, u + SINK_RADIUS)) - dm.hypot(u + SINK_RADIUS, v);
+    const r = sinkRadius(e);
+    return sinkRim(e, dm.atan2(v, u + r)) - dm.hypot(u + r, v);
 }
 
 /** The height over the floor of a sinkhole's ground at (u, v) in front of its mouth (the pit's middle at u = -SINK_RADIUS), or
@@ -178,10 +197,11 @@ function pitRim(e, u, v) {
  *  down to the mouth (a ledge round its wall, or a ramp with the floor beside it, is a winding path the game's in-tile search
  *  gives up on). */
 function pit(e, u, v) {
-    const cut = u < -SINK_RADIUS && u >= SINK_START && Math.abs(v) <= 1.4 + 0.15 * dm.sin(2.1 * u + seed(e));
+    const start = sinkStart(e),
+        cut = sinkCut(e, u, v);
     // (not past the lip: under the roof the room is its own cut, no wider than the roof)
     if (u > LIP || (!cut && pitRim(e, u, v) < 0)) return null;
-    return e.rise * Math.min(1, Math.max(0, (APRON - u) / (APRON - SINK_START)));
+    return e.rise * Math.min(1, Math.max(0, (APRON - u) / (APRON - start)));
 }
 
 /**
@@ -214,7 +234,7 @@ export function carve(area, e, rock, earth) {
     };
     const roof = roofOf(e),
         slope = barrow ? 1 : MOUND_SLOPE;
-    const back = e.approach === 'spiral' ? 2 * SINK_RADIUS + 1 : stair ? -stairStart + 2 : steps ? 2 + steps * STEP_TREAD : 0;
+    const back = e.approach === 'spiral' ? -sinkStart(e) + 1 : stair ? -stairStart + 2 : steps ? 2 + steps * STEP_TREAD : 0;
     const reach = dm.hypot(e.depth + WALL + back, r.v) + roof / slope + 1 + (barrow ? 2.2 * roof : 0);
     const i0 = Math.max(0, Math.floor((e.x - reach) / SPACING)),
         i1 = Math.min(n - 1, Math.ceil((e.x + reach) / SPACING));
@@ -226,6 +246,12 @@ export function carve(area, e, rock, earth) {
         area.blend[k] = 0;
         area.paintLog?.add(k);
     };
+    // Whether ground `av` m across and further than its 1 m blend beside a ramp's foot lies under the ramp's 1:1 side: filled up to
+    // it, so the side meets the ground (a ramp standing 2 m over a slope's foot, its side a 1 m blend, ended in a cliff that walled
+    // it in to the tile's edge, where the game's path nodes leave out ground whose only way out crosses it).
+    const foot = steps ? APRON - (steps - 1) * STEP_TREAD : APRON,
+        base = steps ? e.floor - e.rise : e.floor;
+    const under = (u, av, k) => u < foot && av <= ramp + RAMP_SIDE && h[k] < base - RAMP * (foot - u) - (av - ramp);
     for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
             const k = j * n + i;
@@ -240,7 +266,7 @@ export function carve(area, e, rock, earth) {
                 paint(k, av > 1.3 || u >= APRON ? rock : earth);
                 continue;
             }
-            if (e.approach === 'spiral' && u < LIP && pitRim(e, u, v) > -1.1 * SPACING && !(u < -2 * SINK_RADIUS && av < 2.2)) {
+            if (e.approach === 'spiral' && u < LIP && pitRim(e, u, v) > -1.1 * SPACING && !(u < -2 * sinkRadius(e) && av < 2.2)) {
                 // (the ground a sample round its rim rock too, so its wall is rock to the top, not blended into the grass; not where
                 // its way down starts)
                 paint(k);
@@ -257,6 +283,19 @@ export function carve(area, e, rock, earth) {
                 // Beside a gate's steps, before its face: the ground falling with the flight, so the hill's steep rock stands
                 // nowhere in front of the face.
                 h[k] = e.floor - e.rise * Math.min(1, (APRON - u) / ((steps - 1) * STEP_TREAD));
+            } else if (
+                gate &&
+                steps &&
+                av > front + GATE_CLEAR &&
+                av <= front + GATE_CLEAR + RAMP_SIDE &&
+                u < APRON &&
+                u >= APRON - (steps - 1) * STEP_TREAD
+            ) {
+                // (and its side sloping 1:1 to the ground beside it: cut off by a cliff there, the ground before the face's end was
+                // a pocket in the next tile, its only ways in through other tiles, and the game's route search ran out of tries)
+                const t = e.floor - e.rise * Math.min(1, (APRON - u) / ((steps - 1) * STEP_TREAD)),
+                    side = av - front - GATE_CLEAR;
+                h[k] = Math.min(Math.max(h[k], t - side), t + side);
             } else if (stair && av <= half + 0.3 + SPACING && u >= APRON && u < FACE + 0.3) {
                 // (the landing before a stair's door, out under its walls: else the rock beside it slopes up inside them)
                 h[k] = e.floor;
@@ -274,11 +313,9 @@ export function carve(area, e, rock, earth) {
             } else if (gate && av <= front + GATE_CLEAR && u >= APRON && u < r.u0) {
                 // The level ground before a gate's carved face.
                 h[k] = e.floor;
-            } else if (!stair && e.approach !== 'spiral' && av <= ramp + 1 && u < APRON) {
+            } else if (!stair && e.approach !== 'spiral' && u < APRON && (av <= ramp + 1 || under(u, av, k))) {
                 // A ramp to the apron (or the foot of the steps), cut or filled, gentle enough to walk (and blended out at its
                 // sides).
-                const foot = steps ? APRON - (steps - 1) * STEP_TREAD : APRON,
-                    base = steps ? e.floor - e.rise : e.floor;
                 if (u >= foot) {
                     // (beside the steps: the ground the rise lower, sloping up to the apron's level)
                     const t = (u - foot) / (APRON - foot);
@@ -310,8 +347,15 @@ export function carve(area, e, rock, earth) {
                 // steep (one compact obstacle for the game's pathfinding).
                 // A barrow's is a grassy mound, painted only on its cut faces.
                 const target = e.floor + outcrop(e, r, u, v, roof, slope);
-                // (none round a sinkhole's room: the ground over it is its roof, and a rim raised round it read as a frame)
-                if (e.approach !== 'spiral' && target > h[k] + 0.05) {
+                // (none round a sinkhole's or a stair's room: the ground over it is its roof, and a rim raised round it read as a
+                // frame, and walled in the lane behind it; none
+                // before the mouth under its floor near a tile's edge: down a slope its sides ran on beside the ramp to within a
+                // metre of the edge, too narrow a strip for the game's path nodes, and the ramp's only way out crossed the edge)
+                // (the edges across the ramp's way: its sides beside it are the hill's own)
+                const c = (Math.abs(dm.cos(e.dir)) > Math.abs(dm.sin(e.dir)) ? i : j) * SPACING,
+                    edge = Math.min(c % TILE, TILE - (c % TILE));
+                const below = u < r.u0 && edge < EDGE_CLEAR && target < e.floor && !barrow;
+                if (e.approach !== 'spiral' && !stair && !below && target > h[k] + 0.05) {
                     h[k] = target;
                     if (!barrow) paint(k);
                 }
@@ -333,21 +377,23 @@ export function carve(area, e, rock, earth) {
 export function fitInTile(e, tile = 10, sizeX = Infinity, sizeY = sizeX) {
     const sink = e.approach === 'spiral',
         margin = 0.4,
-        half = sink ? SINK_RADIUS : e.width / 2 + 0.3;
+        half = sink ? sinkRadius(e) : e.width / 2 + 0.3;
     // The notch and 3 m of ground before it: in the same tile, the notch is
     // part of that ground's region and the game routes into it like any
     // recess. (Alone in a tile with the slope above, it gets no crossing:
     // routes from afar found no way in.) A stair down's whole flight with it: its walls leave it no other way out of the tile.
-    // (its top tread may lie over the tile's edge: it is shallow enough to join the ground beside it)
-    // A sinkhole's whole pit too, in the middle of the tile: the game can't route from a pit in one tile to a mouth in the
-    // next, and routes across the tile go round it.
+    // (its top tread may lie over the tile's edge: it is shallow enough to join the ground beside it; and a sinkhole's way down's
+    // first half metre)
+    // A sinkhole's whole pit too, in the middle of the tile along its way (the game can't route from a pit in one tile to a
+    // mouth in the next). Both off the tile's middle across their way, leaving a lane at least LANE wide on one side for
+    // routes across.
     const down = e.approach === 'down',
         before = sink
-            ? -SINK_START + 0.3
+            ? -sinkStart(e) - 0.5
             : down
               ? Math.max(APPROACH, -APRON + (Math.round((e.rise ?? 0) / STEP_RISE) - 1) * STAIR_TREAD)
               : APPROACH,
-        behind = down || sink ? e.depth + WALL : e.depth + 0.3;
+        behind = down || sink ? e.depth + FACE_WIDTH : e.depth + 0.3;
     const corners = [
         [-before, -half],
         [-before, half],
@@ -363,27 +409,75 @@ export function fitInTile(e, tile = 10, sizeX = Infinity, sizeY = sizeX) {
         for (const t of new Set([lo, (lo + hi) / 2, hi].map(p => Math.min(Math.max(Math.floor(p / tile), 0), tiles - 1)))) {
             const a = t * tile + margin,
                 b = (t + 1) * tile - margin;
-            const s = sink || hi - lo > b - a ? (a + b) / 2 - (lo + hi) / 2 : lo < a ? a - lo : hi > b ? b - hi : 0;
+            const s = sink || down || hi - lo > b - a ? (a + b) / 2 - (lo + hi) / 2 : lo < a ? a - lo : hi > b ? b - hi : 0;
             if (best === null || Math.abs(s) < Math.abs(best)) best = s;
         }
         return best;
     };
     const along = size => Math.max(1, Math.floor(size / tile));
-    const dx = shift(Math.min(...xs), Math.max(...xs), along(sizeX)),
+    let dx = shift(Math.min(...xs), Math.max(...xs), along(sizeX)),
         dy = shift(Math.min(...ys), Math.max(...ys), along(sizeY));
+    if (sink || down) {
+        // (along its way, its start against the tile's edge, so the far end leaves a lane too)
+        const end = Math.max(0, (tile - 2 * margin - (before + behind)) / 2);
+        dx -= dm.cos(e.dir) * end;
+        dy -= dm.sin(e.dir) * end;
+        // (a pit and the rock painted round its rim, as wide as it is at most, or a stair's walls and the ground cut beside
+        // them; towards its right, -v)
+        const lane = tile / 2 - (sink ? 1.05 * sinkRadius(e) + 0.7 : e.width / 2 + 1.6),
+            off = Math.max(0, Math.min(LANE - lane, tile / 2 - LANE / 2));
+        dx += dm.sin(e.dir) * off;
+        dy -= dm.cos(e.dir) * off;
+    }
     e.x += dx;
     e.y += dy;
     return dm.hypot(dx, dy);
 }
 
-/** How much darker the shadow map is at (x, y) inside an entrance (landscaper's darkness). */
-export function darkness(entrances, x, y) {
+/** How far out from a sinkhole's rim its rock is shaded (m). */
+const RIM_SHADE = 0.9;
+const smoothstep = (a, b, t) => {
+    const s = Math.min(1, Math.max(0, (t - a) / (b - a)));
+    return s * s * (3 - 2 * s);
+};
+
+/** How much darker the shadow map is at (u, v) (height `z`) round and in a sinkhole's pit: the slope down it darker the deeper it
+ *  is, and its wall shaded rock from the rim down into the dark, with its rim (landscaper's `sink_darkness`). */
+function sinkDarkness(e, u, v, z) {
+    const depth = z === undefined ? 0 : Math.min(1, Math.max(0, (e.floor + e.rise - z) / Math.max(1, e.rise)));
+    let f = pit(e, u, v) !== null ? 1 - 0.7 * dm.pow(depth, 0.7) : 1;
+    if (!sinkCut(e, u, v) && u <= LIP) {
+        // (the shadow map is read from above, so an upright wall's whole height takes the few texels inside the rim)
+        const r = pitRim(e, u, v),
+            wall = smoothstep(-RIM_SHADE, 0, r) * (1 - smoothstep(0.7, 1.3, r)),
+            shaded = 0.4 - 0.25 * dm.pow(depth, 0.6);
+        f = Math.min(f, 1 - wall * (1 - shaded));
+    }
+    return f;
+}
+
+/** How far (m) from entrance `e`'s mouth its darkness reaches: round the mouth, and over a sinkhole's whole pit. */
+export function darkReach(e) {
+    e = full(e);
+    const mouth = dm.hypot(e.depth + 1.5, e.width / 2 + 1.5);
+    return e.approach === 'spiral' ? Math.max(mouth, dm.hypot(-sinkStart(e), sinkRadius(e) + 0.5) + RIM_SHADE) : mouth;
+}
+
+/** How much darker the shadow map is at (x, y) (ground height `z`) inside an entrance: the mouth already in shade, the back
+ *  darker still, a sinkhole's pit darker with depth (landscaper's `darkness`). 1 outside. */
+export function darkness(entrances, x, y, z) {
     let f = 1;
-    for (const e of entrances) {
+    for (const e0 of entrances) {
+        const e = full(e0);
         const [u, v] = local(e, x, y);
+        if (e.approach === 'spiral' && u < 0) f = Math.min(f, sinkDarkness(e, u, v, z));
         if (u < -1 || u > e.depth + 1.5 || Math.abs(v) > e.width / 2 + 1.5) continue;
-        const s = Math.min(1, Math.max(0, (u + 0.8) / 1.2));
-        const inside = 1 - 0.45 * s * s * (3 - 2 * s) - 0.25 * Math.min(1, Math.max(0, u / e.depth));
+        // (what stands over the roof, the hood's top and the ground of a mound or hill over it, is out in the light)
+        // (and a stair's roof behind its shut door: the map is read from above, so the roof took its room's dark)
+        if (z !== undefined && z > e.floor + under(e, Math.max(0, u), Math.min(e.width / 2, Math.max(-e.width / 2, v))) + 0.35) continue;
+        if (e.approach === 'down' && u > FACE + 0.4 && SOLID_DOORS.includes(e.closure)) continue;
+        // (falling off with depth to near the dark back's black, not a lit room ending at a black wall)
+        const inside = 1 - 0.45 * smoothstep(-0.8, 0.4, u) - 0.45 * dm.pow(Math.min(1, Math.max(0, u / e.depth)), 0.8);
         f = Math.min(f, inside);
     }
     return f;
@@ -466,7 +560,7 @@ export function top(e, u, v, height) {
             ? facadeTop(e)
             : e.kind === 'barrow'
               ? Math.max(under(e, u0, across(t)) + THICK, mound(t))
-              : e.kind === 'sinkhole'
+              : e.kind === 'sinkhole' || e.kind === 'stairwell'
                 ? Math.max(e.rise, under(e, u0, across(t)) + 0.3)
                 : under(e, u0, across(t)) + THICK + thicker;
     const back = t => ground(e.depth + READ_OUT, across(t));
@@ -692,6 +786,20 @@ function frame(e, out, height) {
         across(part('walls'), FACE, [-(wall + 0.45), -hw], [-0.4, top]);
         across(part('walls'), FACE, [hw, wall + 0.45], [-0.4, top]);
         across(part('walls'), FACE, [-hw, hw], [h, top]);
+        // The copings carried on round the room's roof, and the roof stone (bare, it read as a dark slab over the door): within
+        // the walls' line, so the ground beside stays as it is (entrance.rs the same).
+        const back = e.depth + 0.3;
+        for (const s of [-1, 1]) {
+            const va = s * (wall - 0.1),
+                vb = s * (wall + 0.55);
+            cuboid(part('walls'), [FACE + 0.3, Math.min(va, vb), e.rise - 0.3], [back, Math.max(va, vb), top + 0.18]);
+        }
+        cuboid(part('walls'), [back - 0.65, -(wall + 0.55), e.rise - 0.3], [back, wall + 0.55, top + 0.18]);
+        cuboid(part('walls'), [FACE + 0.3, -(wall - 0.1), e.rise - 0.3], [back - 0.65, wall - 0.1, top + 0.08]);
+        // (a stock door is about 3 m tall: over a shallower stair its top came through the roof, so a stone head over it)
+        if (DOOR_CLOSURES.includes(e.closure) && DOOR_TOP + 0.15 > top + 0.18) {
+            cuboid(part('walls'), [FACE - 0.1, -(wall + 0.55), e.rise - 0.3], [FACE + 0.75, wall + 0.55, DOOR_TOP + 0.15]);
+        }
     }
     if (e.closure === 'water') {
         // The rock lip the water pours over: a ragged ledge of blocks across it, their tops 5 cm under its brink (entrance.rs
@@ -766,7 +874,7 @@ export function dressing(e) {
             p('plc_rock03', APRON - 0.9, -(hw + 1.3), 0, 1.3, 1, false);
         } else if (d === 'rope') {
             // (down the pit's wall beside the mouth, where it is deepest: the 6 m rope from the floor to the rim, 0.3 m in from it)
-            let v = 2 * SINK_RADIUS;
+            let v = 2 * sinkRadius(e);
             while (v > 0 && pitRim(e, APRON, v) < 0.3) v -= 0.05;
             p('px2_d03', APRON, v, 0, 0, Math.max(0.3, (e.rise || 4) / 6), false);
         }
@@ -842,10 +950,11 @@ export function plan(area, p, dir, o = {}) {
     };
     if (e.approach === 'spiral') {
         // (the mouth in the pit's wall; the pit's floor its depth under the ground)
-        [e.x, e.y] = at(e, SINK_RADIUS, 0);
+        [e.x, e.y] = at(e, sinkRadius(e), 0);
     }
-    // (a stair down's rise first: its flight is fitted in the tile with it)
-    if (e.approach === 'down') e.rise = Math.ceil((e.height + 0.6) / STEP_RISE) * STEP_RISE;
+    // (a stair down's rise first: its flight is fitted in the tile with it; a sinkhole's sets how far out its way down starts)
+    if (e.approach === 'down') e.rise = Math.ceil((e.height + 0.6) / STEP_RISE - 1e-6) * STEP_RISE;
+    if (e.approach === 'spiral') e.rise = Math.max(3, e.height + 1.1);
     const moved = fitInTile(e, 10, area.sizeX, area.sizeY);
     const ground = area.heightAt(e.x, e.y);
     e.floor = ground;
@@ -858,8 +967,7 @@ export function plan(area, p, dir, o = {}) {
         // Under the ground at the stair's head, by its height and a roof.
         e.floor = area.heightAt(...at(e, APRON - (e.rise / STEP_RISE) * STAIR_TREAD - 0.5, 0)) - e.rise;
     } else if (e.approach === 'spiral') {
-        e.rise = Math.max(4, e.height + 1.1);
-        e.floor = area.heightAt(...at(e, -SINK_RADIUS, 0)) - e.rise;
+        e.floor = area.heightAt(...at(e, -sinkRadius(e), 0)) - e.rise;
     }
     if (kind === 'seacave') {
         // At the water's edge: the floor 0.2 m over the highest water under the mouth.

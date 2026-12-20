@@ -22,11 +22,13 @@ import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
 import { lightTexels, LIGHT_HEIGHT, LIGHT_RADIUS } from './lights.js';
 import {
     at as entranceAt,
+    local as entranceLocal,
     groundBehind,
     scenery as entranceScenery,
     partTexture,
     dressing as entranceDressing,
     curtain as entranceCurtain,
+    darkReach,
 } from './entrance.js';
 import { metresOf, reliefGlsl, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
 import { AmbienceLayer } from './ambienceview.js';
@@ -767,7 +769,7 @@ export class View {
     }
 
     /** The ground's material; `uniforms`: the band's (its own paint grid and origin, the rest the area's). */
-    splatMaterial(uniforms = this.uniforms) {
+    splatMaterial(uniforms = this.uniforms, shadeBehind = false) {
         const material = new THREE.MeshLambertMaterial({ vertexColors: true });
         material.onBeforeCompile = shader => {
             Object.assign(shader.uniforms, uniforms);
@@ -782,11 +784,15 @@ export class View {
                     '#include <common>',
                     `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
                 )
-                .replace('#include <color_fragment>', `#include <color_fragment>${SPLAT_FRAGMENT}${SHADE_FRAGMENT}`)
+                .replace(
+                    '#include <color_fragment>',
+                    // (shadeBehind: the shade read where the paint is, aShift away: a sinkhole's roof, as the engine draws it)
+                    `#include <color_fragment>${SPLAT_FRAGMENT}${shadeBehind ? SHADE_FRAGMENT.replaceAll('vArea', 'vPaint') : SHADE_FRAGMENT}`,
+                )
                 .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${RELIEF_FRAGMENT}`)
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
         };
-        material.customProgramCacheKey = () => 'landscaper-splat';
+        material.customProgramCacheKey = () => (shadeBehind ? 'landscaper-splat-behind' : 'landscaper-splat');
         return material;
     }
 
@@ -1208,10 +1214,10 @@ export class View {
         this.groundVersion++;
     }
 
-    /** Entrance `e`'s mouth darkens the shadows round it (entrance.js, darkness): the samples it reaches, as a change of the
+    /** Entrance `e`'s mouth (and a sinkhole's pit) darkens the shadows round it (entrance.js, darkness): the samples it reaches, as a change of the
      *  ground there, baked at the next updateShade. */
     markEntrance(e) {
-        const reach = Math.hypot(e.depth + 1.5, e.width / 2 + 1.5) + SHADE_STEP,
+        const reach = darkReach(e) + SHADE_STEP,
             { nx, ny } = this.area;
         const r = {
             i0: Math.max(0, Math.floor((e.x - reach) / SPACING)),
@@ -1602,7 +1608,9 @@ export class View {
             });
             const rock = this.libraryMaterial(e.rock ?? 'rockCliff', 0x77716a);
             this.entranceGroup.add(
-                mesh(sc.top, flat, this.libraryMaterial(hill, 0x5d7a3a)),
+                e.kind === 'sinkhole' && !area.enclosed()
+                    ? this.sinkholeRoof(e, sc.top)
+                    : mesh(sc.top, flat, this.libraryMaterial(hill, 0x5d7a3a)),
                 mesh(sc.rock, tilted, rock),
                 mesh(sc.back, flat, this.blackMaterial),
             );
@@ -1643,6 +1651,96 @@ export class View {
             this.entranceGroup.add(door);
         }
         this.scene.add(this.entranceGroup);
+    }
+
+    /** A sinkhole's roof over its mouth as the game draws it (landscaper tile.rs): the ground, by the ground's own material and
+     *  normals, its paint and shade read at the open ground a metre behind the mouth (under the roof the shade is the mouth's
+     *  dark). `tris`: its triangles, area metres. */
+    sinkholeRoof(e, tris) {
+        const area = this.area,
+            { nx, ny } = area,
+            n = tris.length / 3;
+        const xs = [],
+            ys = [];
+        for (let k = 0; k < tris.length; k += 3) {
+            xs.push(tris[k]);
+            ys.push(tris[k + 1]);
+        }
+        const i0 = Math.max(0, Math.floor(Math.min(...xs) / SPACING) - 1),
+            i1 = Math.min(nx - 1, Math.ceil(Math.max(...xs) / SPACING) + 1),
+            j0 = Math.max(0, Math.floor(Math.min(...ys) / SPACING) - 1),
+            j1 = Math.min(ny - 1, Math.ceil(Math.max(...ys) / SPACING) + 1);
+        const normals = new Map();
+        groundNormals(
+            (i, j) => this.drawn[j * nx + i],
+            nx,
+            ny,
+            SPACING,
+            i0,
+            i1,
+            j0,
+            j1,
+            (i, j, nn) => normals.set(j * nx + i, nn),
+        );
+        // (between the samples' normals, as the heightmap gives the engine's)
+        const normalAt = (x, y) => {
+            const fx = Math.min(Math.max(x / SPACING, i0), i1 - 1e-3),
+                fy = Math.min(Math.max(y / SPACING, j0), j1 - 1e-3);
+            const i = Math.floor(fx),
+                j = Math.floor(fy),
+                tx = fx - i,
+                ty = fy - j;
+            const c = [0, 1, 2].map(k => {
+                const at = (a, b) => normals.get((j + b) * nx + i + a)[k];
+                return (at(0, 0) * (1 - tx) + at(1, 0) * tx) * (1 - ty) + (at(0, 1) * (1 - tx) + at(1, 1) * tx) * ty;
+            });
+            const len = Math.hypot(...c);
+            return c.map(v => v / len);
+        };
+        const pos = new Float32Array(n * 3),
+            nor = new Float32Array(n * 3),
+            up = new Float32Array(n),
+            shift = new Float32Array(n * 2),
+            col = new Float32Array(n * 3).fill(0.6);
+        const ground = this.mesh.geometry.attributes.color,
+            size = area.sizeY;
+        for (let t = 0; t < n; t += 3) {
+            // (each triangle turned to face up)
+            const p = [0, 1, 2].map(k => tris.slice((t + k) * 3, (t + k) * 3 + 3));
+            const cross = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+            const order = cross >= 0 ? [0, 1, 2] : [0, 2, 1];
+            order.forEach((o, k) => {
+                const [x, y, z] = p[o],
+                    v = t + k;
+                pos.set([x, z, size - y], v * 3);
+                const g = normalAt(x, y);
+                nor.set([g[0], g[2], -g[1]], v * 3);
+                up[v] = g[2];
+                const [, w] = entranceLocal(e, x, y),
+                    [bx, by] = entranceAt(e, e.depth + 1, w);
+                shift.set([x - bx, y - by], v * 2);
+                // (untextured, the ground's colour there)
+                const bi = Math.round(bx / SPACING),
+                    bj = Math.round(by / SPACING);
+                if (this.inWindow(bi, bi, bj, bj)) {
+                    const g0 = this.vertex(bi, bj);
+                    col.set([ground.getX(g0), ground.getY(g0), ground.getZ(g0)], v * 3);
+                }
+            });
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        geo.setAttribute('aShift', new THREE.BufferAttribute(shift, 2));
+        geo.setAttribute('aUp', new THREE.BufferAttribute(up, 1));
+        geo.setAttribute('aGap', new THREE.BufferAttribute(new Float32Array(n).fill(1e9), 1));
+        geo.setAttribute('aDeep', new THREE.BufferAttribute(new Float32Array(n), 1));
+        geo.setAttribute('aWall', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+        this.roofMaterial ??= Object.assign(this.splatMaterial(this.uniforms, true), { userData: { shared: true } });
+        const m = new THREE.Mesh(geo, this.roofMaterial);
+        m.receiveShadow = true;
+        return m;
     }
 
     /** The area's bridges as the engine models them (its bridge.rs, `GET /api/bridge`): deck, rails and posts or arch, casting
