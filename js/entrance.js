@@ -267,6 +267,19 @@ export function carve(area, e, rock, earth) {
                 // Beside a gate's steps, before its face: the ground falling with the flight, so the hill's steep rock stands
                 // nowhere in front of the face.
                 h[k] = e.floor - e.rise * Math.min(1, (APRON - u) / ((steps - 1) * STEP_TREAD));
+            } else if (
+                gate &&
+                steps &&
+                av > front + GATE_CLEAR &&
+                av <= front + GATE_CLEAR + RAMP_SIDE &&
+                u < APRON &&
+                u >= APRON - (steps - 1) * STEP_TREAD
+            ) {
+                // (and its side sloping 1:1 to the ground beside it: cut off by a cliff there, the ground before the face's end was
+                // a pocket in the next tile, its only ways in through other tiles, and the game's route search ran out of tries)
+                const t = e.floor - e.rise * Math.min(1, (APRON - u) / ((steps - 1) * STEP_TREAD)),
+                    side = av - front - GATE_CLEAR;
+                h[k] = Math.min(Math.max(h[k], t - side), t + side);
             } else if (stair && av <= half + 0.3 + SPACING && u >= APRON && u < FACE + 0.3) {
                 // (the landing before a stair's door, out under its walls: else the rock beside it slopes up inside them)
                 h[k] = e.floor;
