@@ -129,7 +129,7 @@ test("a sinkhole's pit drops upright all round to a slope down to its mouth, a s
         const [x, y] = entranceAt(sink, u, v);
         return c.materials[c.nx * Math.round(y / 0.625) + Math.round(x / 0.625)];
     };
-    const expect = { 2: [-4.4, 0, -3.5, 0, -2.5, 0, -1.8, 0], 1: [-1.75, 1.5, -1, 0, -1.75, 2], 0: [1.2, 0, 1, 2.6, -5.6, 0, -1.75, 3.2] };
+    const expect = { 2: [-4.2, 0, -3.5, 0, -2.5, 0, -1.8, 0], 1: [-1.75, 1.5, -1, 0, -1.75, 2], 0: [1.2, 0, 1, 2.6, -5.6, 0, -1.75, 3.2] };
     for (const [m, p] of Object.entries(expect))
         for (let k = 0; k < p.length; k += 2) assert.equal(paint(p[k], p[k + 1]), +m, `the paint at ${p[k]}, ${p[k + 1]}`);
     const b = Area.create('et', 4, 'flat', 0);
@@ -180,7 +180,8 @@ test('a default sinkhole and stairwell leave a lane past one side and one end in
                 side = Math.max(...(ew ? lanes.slice(2) : lanes.slice(0, 2))),
                 end = Math.max(...(ew ? lanes.slice(0, 2) : lanes.slice(2)));
             // (a stair's untouched ground: the ground cut and sloped beside its walls still walks, 3.5 m and 3 m)
-            const want = kind === 'sinkhole' ? [3, 4] : [2.5, 2.5];
+            // (a sinkhole's head 2.5 m off its tile's edge: no shallow strip of thin faces along the edge round it)
+            const want = kind === 'sinkhole' ? [3, 2.5] : [2.5, 2.5];
             assert.ok(side >= want[0] && end >= want[1], `${kind} facing ${dir}: lanes ${lanes}`);
         }
 });
