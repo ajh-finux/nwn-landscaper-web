@@ -35,8 +35,16 @@ export const viewing = { user: null };
 
 /** The requests other than GETs that change nothing in a workspace: going back to one's own, checking paths, an admin
  *  inviting others to the area on show (or revoking that), which changes the team's invites, not the workspace, and reporting a
- *  problem. */
-const CHANGE_NOTHING = new Set(['/api/view-as', '/api/check', '/api/canvas-check', '/api/invites', '/api/invites/revoke', '/api/report']);
+ *  problem. Also an admin handing the area on show over, which names its owner rather than going by the workspace on show. */
+const CHANGE_NOTHING = new Set([
+    '/api/view-as',
+    '/api/check',
+    '/api/canvas-check',
+    '/api/invites',
+    '/api/invites/revoke',
+    '/api/areas/handover',
+    '/api/report',
+]);
 
 /** What a tool that needs the engine says when it isn't there. */
 export const NEEDS_ENGINE = IN_APP

@@ -60,6 +60,7 @@
                 <button type="button" class="menu-item" id="btnVersion" hidden title="Keep this version of the area in the team's history (autosave doesn't)"><span>Save version</span></button>
                 <button type="button" class="menu-item" id="btnDelete" title="Delete the area open: it leaves your areas, and its last copy is kept to bring back"><span>Delete area…</span></button>
                 <button type="button" class="menu-item" id="btnInvite" hidden title="Let other team users edit the area open with you, live, in your workspace"><span>Invite…</span></button>
+                <button type="button" class="menu-item" id="btnHandover" hidden title="Give the area open to another builder of the team, to finish and publish as theirs"><span>Hand over…</span></button>
                 <hr class="menu-sep" id="sepAreaFile" hidden>
                 <button type="button" class="menu-item" id="btnDownloadArea" hidden title="Save the area open as a file on your computer: the browser's storage is no backup"><span>Download area</span></button>
                 <button type="button" class="menu-item" id="btnOpenFile" hidden title="Open an area from a file you downloaded"><span>Open area from a file…</span></button>
@@ -931,6 +932,20 @@
             <h3>Invited</h3>
             <div id="inviteList" class="invite-list"></div>
             <div class="dialog-buttons"><button type="submit" value="cancel">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="handoverDialog" aria-labelledby="handoverTitle">
+        <form method="dialog">
+            <h2 id="handoverTitle">Hand over</h2>
+            <p class="note" id="handoverNote"></p>
+            <div class="invite-add">
+                <label>Team user <input type="text" id="handoverUser" list="handoverPeople" autocomplete="off" placeholder="their sign-in name" spellcheck="false"></label>
+                <datalist id="handoverPeople"></datalist>
+                <button type="button" id="handoverGo">Next…</button>
+            </div>
+            <p class="note bad" id="handoverError" hidden></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Cancel</button></div>
         </form>
     </dialog>
 
