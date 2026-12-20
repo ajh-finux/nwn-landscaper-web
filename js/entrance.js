@@ -67,6 +67,11 @@ export const STEP_RISE = 0.3,
     STAIR_TREAD = 0.45,
     APRON = -1.5,
     FACE = -0.3;
+/** How tall a stock door's model is over the floor it stands on (m): about 3 m (landscaper's DOOR_TOP). */
+const DOOR_TOP = 3.05;
+/** The closures that are a door (landscaper's `Closure::door`), and those of them nothing is seen through. */
+const DOOR_CLOSURES = ['wood', 'iron', 'stone', 'double', 'portcullis', 'bars'],
+    SOLID_DOORS = ['wood', 'iron', 'stone', 'double'];
 /** A sinkhole's pit's radius (m): 0.7 of its mouth's width, so a wider sinkhole has a wider pit (landscaper's `sink_radius`). */
 export const sinkRadius = e => Math.min(6, Math.max(1.2, 0.7 * e.width));
 /** The lane a sinkhole or a stair down leaves clear beside it in its tile (m): through the strips round one in the tile's
@@ -468,7 +473,9 @@ export function darkness(entrances, x, y, z) {
         if (e.approach === 'spiral' && u < 0) f = Math.min(f, sinkDarkness(e, u, v, z));
         if (u < -1 || u > e.depth + 1.5 || Math.abs(v) > e.width / 2 + 1.5) continue;
         // (what stands over the roof, the hood's top and the ground of a mound or hill over it, is out in the light)
+        // (and a stair's roof behind its shut door: the map is read from above, so the roof took its room's dark)
         if (z !== undefined && z > e.floor + under(e, Math.max(0, u), Math.min(e.width / 2, Math.max(-e.width / 2, v))) + 0.35) continue;
+        if (e.approach === 'down' && u > FACE + 0.4 && SOLID_DOORS.includes(e.closure)) continue;
         // (falling off with depth to near the dark back's black, not a lit room ending at a black wall)
         const inside = 1 - 0.45 * smoothstep(-0.8, 0.4, u) - 0.45 * dm.pow(Math.min(1, Math.max(0, u / e.depth)), 0.8);
         f = Math.min(f, inside);
@@ -553,7 +560,7 @@ export function top(e, u, v, height) {
             ? facadeTop(e)
             : e.kind === 'barrow'
               ? Math.max(under(e, u0, across(t)) + THICK, mound(t))
-              : e.kind === 'sinkhole'
+              : e.kind === 'sinkhole' || e.kind === 'stairwell'
                 ? Math.max(e.rise, under(e, u0, across(t)) + 0.3)
                 : under(e, u0, across(t)) + THICK + thicker;
     const back = t => ground(e.depth + READ_OUT, across(t));
@@ -779,6 +786,20 @@ function frame(e, out, height) {
         across(part('walls'), FACE, [-(wall + 0.45), -hw], [-0.4, top]);
         across(part('walls'), FACE, [hw, wall + 0.45], [-0.4, top]);
         across(part('walls'), FACE, [-hw, hw], [h, top]);
+        // The copings carried on round the room's roof, and the roof stone (bare, it read as a dark slab over the door): within
+        // the walls' line, so the ground beside stays as it is (entrance.rs the same).
+        const back = e.depth + 0.3;
+        for (const s of [-1, 1]) {
+            const va = s * (wall - 0.1),
+                vb = s * (wall + 0.55);
+            cuboid(part('walls'), [FACE + 0.3, Math.min(va, vb), e.rise - 0.3], [back, Math.max(va, vb), top + 0.18]);
+        }
+        cuboid(part('walls'), [back - 0.65, -(wall + 0.55), e.rise - 0.3], [back, wall + 0.55, top + 0.18]);
+        cuboid(part('walls'), [FACE + 0.3, -(wall - 0.1), e.rise - 0.3], [back - 0.65, wall - 0.1, top + 0.08]);
+        // (a stock door is about 3 m tall: over a shallower stair its top came through the roof, so a stone head over it)
+        if (DOOR_CLOSURES.includes(e.closure) && DOOR_TOP + 0.15 > top + 0.18) {
+            cuboid(part('walls'), [FACE - 0.1, -(wall + 0.55), e.rise - 0.3], [FACE + 0.75, wall + 0.55, DOOR_TOP + 0.15]);
+        }
     }
     if (e.closure === 'water') {
         // The rock lip the water pours over: a ragged ledge of blocks across it, their tops 5 cm under its brink (entrance.rs

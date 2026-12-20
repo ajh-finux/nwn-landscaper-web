@@ -61,7 +61,9 @@ test("each kind's shape and dressing are landscaper's", () => {
         signature({ ...base, kind: 'adit', width: 3 }),
         'timbers:60,rails:130 rock:208 sum:63010 | plc_rock03@17.00,33.10,-0.10 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00',
     );
-    assert.equal(signature({ ...base, kind: 'stairwell', width: 2.4, depth: 2.5, rise: 3 }), 'steps:100,walls:116 rock:116 sum:49610 | ');
+    assert.equal(signature({ ...base, kind: 'stairwell', width: 2.4, depth: 2.5, rise: 3 }), 'steps:100,walls:156 rock:116 sum:56170 | ');
+    // (a stair as a new one is, its stock door taller than its roof: a stone head over it)
+    assert.equal(signature({ ...base, kind: 'stairwell', width: 1.6, depth: 1.5, rise: 2.4 }), 'steps:80,walls:150 rock:72 sum:45440 | ');
     assert.equal(signature({ ...base, kind: 'choked', closure: 'vines' }), 'vines:76 rock:220 sum:47150 | ');
     // (a waterfall's rock lip, a sinkhole's rope inside its rim)
     assert.equal(signature({ ...base, kind: 'waterfall' }), ' rock:340 sum:54400 | ');
@@ -193,4 +195,17 @@ test("the preview darkens a sinkhole's pit with depth, as the game does", () => 
     };
     // (the slope down darker the deeper it goes; the ground past its start as it is)
     assert.ok(at(-6) === 1 && at(-4) > at(-3) && at(-3) > at(-2), `${[-6, -4, -3, -2].map(at)}`);
+});
+
+test("a stair's roof behind its shut door is not darkened as its room is (landscaper's roofed)", () => {
+    const a = Area.create('ed', 3, 'flat', 0);
+    const e = plan(a, { x: 15, y: 15 }, Math.PI / 2, { kind: 'stairwell' }).entrance;
+    carve(a, e, 1, 2);
+    const at = (u, o = e) => {
+        const [x, y] = entranceAt(o, u, 0);
+        return darkness([o], x, y, a.heightAt(x, y));
+    };
+    // (the map is read from above: over the room the ground is its floor; in front of the door the mouth is in shade)
+    assert.ok(at(1) === 1 && at(-0.2) < 1, `${[at(1), at(-0.2)]}`);
+    assert.ok(at(1, { ...e, closure: 'bars' }) < 1);
 });

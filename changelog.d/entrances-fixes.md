@@ -7,3 +7,5 @@
   3 m deep, and a stairwell 1.6 by 1.8 m, eight steps down. A stairwell has no rock rim round its room. The 3D view darkens a
   sinkhole's pit, its wall and its rim's rock as the game does, the slope down it darker the deeper it goes. Needs the engine
   with the same sizes.
+- The 3D view draws a stairwell's stone roof, its coping and the stone head over its door as the game does, its roof lit
+  behind a shut door. Needs the engine with the same.
