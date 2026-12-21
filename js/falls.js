@@ -157,7 +157,11 @@ export function march(t, start, dir, top, height) {
                     flight = null;
                 }
             } else {
-                if (g + OFF_ROCK > z + BANK) return null;
+                // (a rise it can't climb holds it back; a cave's hood standing out of the rock it runs down, it runs over)
+                if (g + OFF_ROCK > z + BANK) {
+                    if (!t.hood?.(x, y)) return null;
+                    z = g + OFF_ROCK;
+                }
                 z = floor(d, z);
                 const ahead = t.ground(...at(d + STEP));
                 if (ahead < g - STEP * 0.5) {
