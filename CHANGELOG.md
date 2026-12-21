@@ -5,6 +5,39 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.28.0
+
+- The Entrance tool has kinds: a cave mouth (with Crawl, Person, Wagon and Maw sizes), a choked cave, a great carved gate, a
+  mine adit, a barrow, a stairwell down, a sinkhole, a sea cave and a cave behind a waterfall. Width, height, depth, closure
+  (open, a door of wood, iron or stone, a great double door, a portcullis, bars, rubble, vines, a waterfall), approach,
+  dressing, each built part's texture (the Bridge tool's picker) and the floor's footsteps are fields in its panel. Click an
+  entrance to open it: a change applies at once and carves it again, one Ctrl+Z each, shared in a live session.
+- The map marks an entrance whose door the game can't walk to. A new entrance's ramp is at least 2.4 m wide with walkable
+  sides, a barrow's mound is walkable all over, a stair down's treads are shorter so it fits in a tile with its room, and a
+  sinkhole is 6 m across, its floor one slope from the far rim down to its mouth, the whole of it in one tile, so the game
+  can walk to each. An entrance's stock pieces stand on the ground where they are.
+- A gate's carve keeps level ground across its whole carved face and a sample behind it, and lets the ground beside its
+  steps fall with them (and 1.5 m past the face's ends), so no slope of the hill stands in front of the face; a stairwell's
+  landing reaches under its walls; a sinkhole's pit reaches its mouth (no straight notch walls in it), the slope down it
+  painted earth (walked) and its wall and a sample round its rim rock; a maw's walls are painted rock.
+- A stairwell's ground runs under its treads as one even slope, so it no longer shows over them, and slopes down beside the
+  stair's head so the game still walks into it. A sinkhole is a ragged pit whose wall drops upright all round, its floor a
+  slope from a cut through the far rim down to the mouth, with no rock rim round its mouth's room and no rope unless one is
+  asked for. A gate's face has dressed-stone wing walls past its ends; a waterfall's water pours over a rock lip.
+- A crawl hole carved into a steep slope can be walked into: its ramp's sides slope down to the ground beside it, and the
+  outcrop's rock keeps off the tile's edge beside it. The ground beside a gate's steps slopes to the ground past it instead
+  of ending in a cliff a route round the gate couldn't get past. The 3D view draws a sinkhole's roof as the ground round it,
+  in its paint and its light, as the game does, not as a plain grass slab.
+- A new sinkhole and stairwell are smaller and sit in a corner of their tile, leaving a clear lane beside them and past their
+  end for routes across it: a sinkhole's mouth 2.5 by 1.9 m, its pit 1.4 times the mouth's width across (about 3.5 m) and
+  3 m deep, and a stairwell 1.6 by 1.8 m, eight steps down. A stairwell has no rock rim round its room. The 3D view darkens a
+  sinkhole's pit, its wall and its rim's rock as the game does, the slope down it darker the deeper it goes. Needs the engine
+  with the same sizes.
+- The 3D view draws a stairwell's stone roof, its coping and the stone head over its door as the game does, its roof lit
+  behind a shut door. Needs the engine with the same.
+- A new sinkhole's way down starts 2.5 m in from its tile's edge, where the tile has room, not at the edge: routes across
+  its tile cost the game's pathfinding less than half as much, and none fails.
+
 ## 0.27.2
 
 - On a team server, **File, Hand over…** gives the area open to another builder of the team, to finish and publish as theirs:
