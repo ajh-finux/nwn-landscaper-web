@@ -10,6 +10,7 @@
 
 import { SPACING } from './area.js';
 import * as dm from './dmath.js';
+import { hoodTop } from './entrance.js';
 
 /** A drop shorter than this (m) between two waters is a step in a stream, not a fall. */
 export const MIN_DROP = 1.0;
@@ -56,14 +57,21 @@ function found(t, i, j, step, top) {
 }
 
 /** The ground and the water's surface (null: dry) at area point (x, y) of `area`, as the engine reads them (past the edge the
- *  band's, its halo, as far as it reaches), and the metres between its samples. */
+ *  band's, its halo, as far as it reaches; a cave's hood rock), and the metres between its samples. */
 export function terrainOf(area) {
     const n = area.nx,
         ny = area.ny,
-        band = area.band;
+        band = area.band,
+        height = (x, y) => area.heightAt(x, y),
+        entrances = area.entrances ?? [];
     return {
         spacing: SPACING,
-        ground: (x, y) => area.groundAt(x, y),
+        ground: (x, y) => {
+            const g = area.groundAt(x, y),
+                hood = entrances.length ? hoodTop(entrances, x, y, height) : null;
+            return hood === null ? g : Math.max(g, hood);
+        },
+        hood: (x, y) => entrances.length > 0 && hoodTop(entrances, x, y, height) !== null,
         water: (x, y) => {
             const i = Math.round(x / SPACING),
                 j = Math.round(y / SPACING);
@@ -149,14 +157,19 @@ export function march(t, start, dir, top, height) {
                     flight = null;
                 }
             } else {
-                if (g + OFF_ROCK > z + BANK) return null;
+                // (a rise it can't climb holds it back; a cave's hood standing out of the rock it runs down, it runs over)
+                if (g + OFF_ROCK > z + BANK) {
+                    if (!t.hood?.(x, y)) return null;
+                    z = g + OFF_ROCK;
+                }
                 z = floor(d, z);
                 const ahead = t.ground(...at(d + STEP));
                 if (ahead < g - STEP * 0.5) {
                     const lead = (Math.max(0, (t.ground(...at(d - STEP)) - g) / STEP) * LIP_SPEED * LIP_SPEED) / 9.8;
                     flight = [d - lead, z + 4.9 * dm.sq(lead / LIP_SPEED)];
                 }
-                if (Math.abs(ahead - g) < LAND_LEVEL * STEP) {
+                // (a cave's hood is no ground to land on: the water runs on over it and off its lip)
+                if (Math.abs(ahead - g) < LAND_LEVEL * STEP && !t.hood?.(x, y)) {
                     ledge += STEP;
                     levelRun += STEP;
                 } else levelRun = 0;
