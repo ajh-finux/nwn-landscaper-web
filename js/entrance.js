@@ -116,6 +116,8 @@ const APPROACH = 3;
 const RAMP_SIDE = 2.5;
 // How far from a tile's edge the outcrop stays when it stands lower than the floor before the mouth (m): two walkmesh samples.
 const EDGE_CLEAR = 1.5;
+// How far from its tile's edge a sinkhole's way down starts, where the tile has room (m): the ground round its head broad.
+const SINK_HEAD_CLEAR = 2.5;
 
 /** Area coordinates (metres) of the point `u` m into entrance `e` along its direction and `v` m across it. */
 export function at(e, u, v) {
@@ -418,10 +420,13 @@ export function fitInTile(e, tile = 10, sizeX = Infinity, sizeY = sizeX) {
     let dx = shift(Math.min(...xs), Math.max(...xs), along(sizeX)),
         dy = shift(Math.min(...ys), Math.max(...ys), along(sizeY));
     if (sink || down) {
-        // (along its way, its start against the tile's edge, so the far end leaves a lane too)
-        const end = Math.max(0, (tile - 2 * margin - (before + behind)) / 2);
-        dx -= dm.cos(e.dir) * end;
-        dy -= dm.sin(e.dir) * end;
+        // (along its way, its start against the tile's edge, so the far end leaves a lane too; a sinkhole's head SINK_HEAD_CLEAR
+        // off it where the tile has room: across the edge, its head was a shallow strip of thin faces the in-tile search walked)
+        const end = Math.max(0, (tile - 2 * margin - (before + behind)) / 2),
+            clear = end - (SINK_HEAD_CLEAR + 0.5 - margin),
+            back = sink && clear >= -end ? clear : end;
+        dx -= dm.cos(e.dir) * back;
+        dy -= dm.sin(e.dir) * back;
         // (a pit and the rock painted round its rim, as wide as it is at most, or a stair's walls and the ground cut beside
         // them; towards its right, -v)
         const lane = tile / 2 - (sink ? 1.05 * sinkRadius(e) + 0.7 : e.width / 2 + 1.6),
