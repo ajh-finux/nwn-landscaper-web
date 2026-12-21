@@ -5,6 +5,10 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.28.1
+
+- **No change to the editor.** The engine's 0.28.1 sends a team server's reports to the team.
+
 ## 0.28.0
 
 - The Entrance tool has kinds: a cave mouth (with Crawl, Person, Wagon and Maw sizes), a choked cave, a great carved gate, a
