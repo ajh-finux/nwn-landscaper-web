@@ -123,6 +123,7 @@ export function entranceDown(e, p) {
         if (!hit) return;
         edit(a, { type: 'entranceRemove', id: hit.id });
         ctx.view.updateEntrances();
+        if (a.curves.some(c => c.featureKind === 'waterfall')) ctx.view.updateFalls();
         showEntrances();
         ctx.view.markEntrance(hit);
         ctx.view.updateShade();
@@ -157,7 +158,12 @@ export function entranceDown(e, p) {
         dir = Math.atan2(a.sizeY - c.z - p.y, c.x - p.x) + Math.PI;
     }
     // Its kind, size and options from the panel; inside one tile, for the game's pathfinding; the floor where it lands.
-    const { entrance: ent, moved } = plan(a, p, dir, f);
+    const { entrance: ent, moved, refused } = plan(a, p, dir, f);
+    ctx.view.setFitMarks(refused?.fits ?? []);
+    if (refused) {
+        say(refusal(refused.fits));
+        return;
+    }
     if (f.textures) ent.textures = f.textures;
     if (Number.isInteger(f.surface)) ent.surface = f.surface;
     // Its id is the counter's, which the edit moves past it (and undo leaves there), so the id is never given again.
@@ -175,6 +181,14 @@ export function entranceDown(e, p) {
     saveSoon();
 }
 
+/** The note when a cave can't be placed: it would cross a tile's edge, and where along the wall it fits (`fits`, plan's). */
+export function refusal(fits) {
+    const where = fits.map(({ s }) => `${Math.abs(s).toFixed(1)} m to the ${s > 0 ? 'left' : 'right'}`).join(' or ');
+    return where
+        ? `This cave would cross a tile's edge here. Along this wall it fits ${where} (marked green).`
+        : "This cave would cross a tile's edge here, and nowhere within 12 m along this wall is it in one tile. A shallower cave fits more of a wall.";
+}
+
 /** The view after an entrance edit's result `r`. */
 function shown(r) {
     const a = ctx.area();
@@ -182,6 +196,8 @@ function shown(r) {
     if (r.objects) ctx.view.syncObjects();
     ctx.view.syncPalette();
     if (a.water.length) showWater(r.wet);
+    // (a drawn fall runs over a cave's hood: again after a cave is cut or taken out)
+    else if (a.curves.some(c => c.featureKind === 'waterfall')) ctx.view.updateFalls();
     ctx.view.updateEntrances();
     if (r.was) ctx.view.markEntrance(r.was);
     if (r.entrance) ctx.view.markEntrance(r.entrance);
@@ -329,7 +345,7 @@ function changed() {
     if (Number.isInteger(f.surface)) next.surface = f.surface;
     else delete next.surface;
     if (f.approach !== was.approach || f.height !== was.height) {
-        const { entrance: p } = plan(a, { x: e.x, y: e.y }, e.dir, { ...f });
+        const { entrance: p } = plan(a, { x: e.x, y: e.y }, e.dir, { ...f, fixed: true });
         next.floor = f.approach === 'level' ? Math.max(e.floor, p.floor) : p.floor;
         if (p.rise !== undefined) next.rise = p.rise;
         else delete next.rise;

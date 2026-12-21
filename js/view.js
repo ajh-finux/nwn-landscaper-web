@@ -3534,6 +3534,26 @@ export class View {
         this.updateObjectShadows();
     }
 
+    /** The Entrance tool's green pillars where along a wall a refused cave fits in one tile (`[{ x, y }]`; empty: none). */
+    setFitMarks(points) {
+        if (this.fitMarks) {
+            this.scene.remove(this.fitMarks);
+            this.fitMarks.traverse(c => {
+                c.geometry?.dispose();
+                c.material?.dispose?.();
+            });
+            this.fitMarks = null;
+        }
+        if (!points.length || !this.area) return;
+        this.fitMarks = new THREE.Group();
+        for (const { x, y } of points) {
+            const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 4, 12), new THREE.MeshBasicMaterial({ color: 0x33cc55 }));
+            pillar.position.set(x, this.area.heightAt(x, y) + 2, this.area.sizeY - y);
+            this.fitMarks.add(pillar);
+        }
+        this.scene.add(this.fitMarks);
+    }
+
     /** Shows or hides the markers (they stay, and update, either way). */
     setShowMarkers(on) {
         this.showMarkers = on;

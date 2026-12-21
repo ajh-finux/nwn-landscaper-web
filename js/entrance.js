@@ -254,6 +254,8 @@ export function carve(area, e, rock, earth) {
     const foot = steps ? APRON - (steps - 1) * STEP_TREAD : APRON,
         base = steps ? e.floor - e.rise : e.floor;
     const under = (u, av, k) => u < foot && av <= ramp + RAMP_SIDE && h[k] < base - RAMP * (foot - u) - (av - ramp);
+    // (under water: no earth ramp filled out into it, and the apron over it rock, a ledge)
+    const wet = k => area.surfaceLevel?.[k] > h[k];
     for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
             const k = j * n + i;
@@ -310,8 +312,9 @@ export function carve(area, e, rock, earth) {
             ) {
                 // The floor, and a level apron before the mouth. A wide mouth's floor and apron are rock: a cave, not a lawn. (A
                 // sinkhole's room cut a sample inside its roof's edges, so its cut walls slope down under the roof, not round it.)
+                const ledge = u < 0 && wet(k);
                 h[k] = e.floor;
-                if (e.width > 10) paint(k);
+                if (e.width > 10 || ledge) paint(k);
             } else if (gate && av <= front + GATE_CLEAR && u >= APRON && u < r.u0) {
                 // The level ground before a gate's carved face.
                 h[k] = e.floor;
@@ -331,7 +334,7 @@ export function carve(area, e, rock, earth) {
                 // (its sides walkable, 1:1, so the ramp joins the ground beside it: a causeway with steep sides is an island the
                 // game's path nodes don't reach)
                 const slack = RAMP * d + side;
-                h[k] = Math.min(Math.max(h[k], base - slack), base + slack);
+                h[k] = Math.min(wet(k) ? h[k] : Math.max(h[k], base - slack), base + slack);
             } else if (stair && u < APRON) {
                 // Beside a stair: the ground as it is, but beside its top 1.5 m sloping down with it, a riser and a half a sample
                 // out, so the stair joins the ground beside it in its own tile. (Walled in, it was a dead end whose one way out
@@ -582,6 +585,20 @@ export function top(e, u, v, height) {
         t * right(s) -
         ((1 - s) * (1 - t) * p00 + (1 - s) * t * p01 + s * (1 - t) * p10 + s * t * p11);
     return Math.max(coons, under(e, u, v) + THICK);
+}
+
+/** The top of an entrance's hood at area point (x, y), the highest where hoods overlap, or null where none is: rock falling
+ *  water runs over, so a fall drawn over a cave lands before its mouth, not inside it (landscaper's `hood_top`). `height`: the
+ *  ground. */
+export function hoodTop(entrances, x, y, height) {
+    let best = null;
+    for (const e of entrances ?? []) {
+        const [u, v] = local(e, x, y);
+        if (u > e.depth || Math.abs(v) > e.width / 2 + side(e) || u < lip(e, v)) continue;
+        const z = e.floor + top(e, u, v, height);
+        if (best === null || z > best) best = z;
+    }
+    return best;
 }
 
 /** The scenery's triangles in area metres: { top, rock, back, parts: { part: triangles } }, each a flat
@@ -960,7 +977,28 @@ export function plan(area, p, dir, o = {}) {
     // (a stair down's rise first: its flight is fitted in the tile with it; a sinkhole's sets how far out its way down starts)
     if (e.approach === 'down') e.rise = Math.ceil((e.height + 0.6) / STEP_RISE - 1e-6) * STEP_RISE;
     if (e.approach === 'spiral') e.rise = Math.max(3, e.height + 1.1);
-    const moved = fitInTile(e, 10, area.sizeX, area.sizeY);
+    // A mouth cut into a wall: at the wall's foot, its floor the ground there, never moved into the wall or out of it to fit a
+    // tile; slid along the wall a metre at most to keep the cave in one tile, else refused (with where along the wall it fits).
+    // (in the wall's tile, the game routes to the door when only the cave fits: its approach may cross the edge)
+    const wall = o.fixed || e.approach !== 'level' ? null : wallFoot(area, e);
+    let moved = 0,
+        refused = null;
+    if (wall) {
+        const slid = slide(area, e, SLIDE);
+        if (slid) {
+            moved = dm.hypot(slid.x - p.x, slid.y - p.y);
+            Object.assign(e, slid.e);
+            e.floor = slid.foot.z;
+            if (slid.foot.level !== null && (kind === 'waterfall' || kind === 'seacave')) e.floor = slid.foot.level + 0.2;
+            return { entrance: e, moved, refused };
+        }
+        const [x, y] = at(e, wall.u, 0);
+        refused = { x, y, fits: fitsAlong(area, e) };
+        [e.x, e.y] = [x, y];
+        e.floor = wall.z;
+        return { entrance: e, moved, refused };
+    }
+    if (!o.fixed) moved = fitInTile(e, 10, area.sizeX, area.sizeY);
     const ground = area.heightAt(e.x, e.y);
     e.floor = ground;
     if (e.approach === 'steps') {
@@ -979,7 +1017,112 @@ export function plan(area, p, dir, o = {}) {
         const levels = (area.water ?? []).map(w => w.level).filter(l => Number.isFinite(l) && l <= ground + 0.5 && l > ground - 4);
         if (levels.length) e.floor = Math.max(...levels) + 0.2;
     }
-    return { entrance: e, moved };
+    return { entrance: e, moved, refused };
+}
+
+/** Ground steeper than this (rise a metre) is a wall an entrance is cut into. */
+const WALL_SLOPE = 1;
+/** How far in from a click before a wall its foot is looked for, and out from a click on it (m), in steps of FOOT_STEP. */
+const FOOT_IN = 6,
+    FOOT_OUT = 10,
+    FOOT_STEP = 0.125;
+/** How far (m) at most a mouth slides along its wall to keep its cave in one tile. */
+export const SLIDE = 1;
+
+/** The water's surface at area point (x, y), or null where it is dry. */
+function waterAt(area, x, y) {
+    const l = area.surfaceLevel;
+    if (!l) return null;
+    const i = Math.round(x / SPACING),
+        j = Math.round(y / SPACING);
+    if (i < 0 || j < 0 || i >= area.nx || j >= area.ny) return null;
+    const w = l[j * area.nx + i];
+    return Number.isNaN(w) || w <= area.heights[j * area.nx + i] ? null : w;
+}
+
+/**
+ * The foot of the wall entrance `e` faces into, along its way from its mouth: `{ u, z, level }` (the ground's height at it, and
+ * the water's within a metre before it, else null), or null where no wall stands within FOOT_IN m. From a click on the wall, out
+ * down it to where it stops (or to the water's edge); from a click before it, in to where it starts.
+ */
+export function wallFoot(area, e) {
+    const g = u => area.heightAt(...at(e, u, 0)),
+        steep = u => (g(u + 0.3) - g(u - 0.3)) / 0.6 > WALL_SLOPE,
+        wet = u => waterAt(area, ...at(e, u, 0)) !== null,
+        inside = u => {
+            const [x, y] = at(e, u, 0);
+            return x >= 0 && y >= 0 && x <= area.sizeX && y <= area.sizeY;
+        };
+    let u = 0;
+    if (!steep(0)) {
+        while (u < FOOT_IN && !steep(u)) u += FOOT_STEP;
+        if (u >= FOOT_IN) return null;
+    }
+    while (u > -FOOT_OUT && steep(u) && !wet(u - FOOT_STEP) && inside(u - FOOT_STEP)) u -= FOOT_STEP;
+    // (from where it stops, in to where the wall has risen 0.3 m over it: its foot)
+    const z = g(u);
+    while (u < FOOT_IN && g(u + FOOT_STEP) <= z + 0.3) u += FOOT_STEP;
+    let level = null;
+    for (let d = 0; d <= 1 && level === null; d += FOOT_STEP) level = waterAt(area, ...at(e, u - d, 0));
+    return { u, z, level };
+}
+
+/** Whether entrance `e`'s cave, its mouth to its back wall and its sides, lies in one 10 m tile of an area `sizeX` by `sizeY`. */
+export function caveFits(e, sizeX = Infinity, sizeY = sizeX, tile = 10) {
+    const half = e.width / 2 + 0.3,
+        margin = 0.4;
+    const c = [
+        [-0.1, -half],
+        [-0.1, half],
+        [e.depth + 0.3, -half],
+        [e.depth + 0.3, half],
+    ].map(([u, v]) => at(e, u, v));
+    const fits = (lo, hi, size) => {
+        if (lo - margin < 0 || hi + margin > size) return false;
+        return hi + margin <= (Math.floor((lo - margin) / tile) + 1) * tile;
+    };
+    return (
+        fits(Math.min(...c.map(p => p[0])), Math.max(...c.map(p => p[0])), sizeX) &&
+        fits(Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[1])), sizeY)
+    );
+}
+
+/** Entrance `e` from its click slid `s` m along its wall (to its left, facing it) and set at the wall's foot there: `{ e, foot }`,
+ *  or null with no wall there. */
+function along(area, e, s) {
+    const c = dm.cos(e.dir),
+        sn = dm.sin(e.dir);
+    const moved = { ...e, x: e.x - sn * s, y: e.y + c * s };
+    const foot = wallFoot(area, moved);
+    if (!foot) return null;
+    [moved.x, moved.y] = at(moved, foot.u, 0);
+    return { e: moved, foot };
+}
+
+/** The least slide along its wall (at most `most` m) at whose foot entrance `e`'s cave fits in one tile: `{ e, foot, x, y }`, or
+ *  null. */
+function slide(area, e, most) {
+    for (let k = 0; k <= Math.round(most / 0.05); k++)
+        for (const s of k ? [k * 0.05, -k * 0.05] : [0]) {
+            const r = along(area, e, s);
+            if (r && caveFits(r.e, area.sizeX, area.sizeY)) return { ...r, x: r.e.x, y: r.e.y };
+        }
+    return null;
+}
+
+/** Where along its wall within 12 m each side entrance `e`'s cave would fit: the nearest spot each way, `[{ x, y, s }]` (s: metres
+ *  to its left, facing the wall). */
+export function fitsAlong(area, e) {
+    const out = [];
+    for (const sign of [1, -1])
+        for (let s = 0.25; s <= 12; s += 0.25) {
+            const r = along(area, e, sign * s);
+            if (r && caveFits(r.e, area.sizeX, area.sizeY)) {
+                out.push({ x: r.e.x, y: r.e.y, s: sign * s });
+                break;
+            }
+        }
+    return out;
 }
 
 /** The parts an entrance is built of: `[part, label, stock texture (null: its rock), words its likely textures' names hold]`
