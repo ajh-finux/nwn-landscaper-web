@@ -978,22 +978,28 @@ export function plan(area, p, dir, o = {}) {
     if (e.approach === 'down') e.rise = Math.ceil((e.height + 0.6) / STEP_RISE - 1e-6) * STEP_RISE;
     if (e.approach === 'spiral') e.rise = Math.max(3, e.height + 1.1);
     // A mouth cut into a wall: at the wall's foot, its floor the ground there, never moved into the wall or out of it to fit a
-    // tile; slid along the wall a metre at most to keep the cave in one tile, else refused (with where along the wall it fits).
-    // (in the wall's tile, the game routes to the door when only the cave fits: its approach may cross the edge)
+    // tile; slid along the wall a metre at most to keep the cave in one tile, else made shallower (to 2 m), else refused (with
+    // where along the wall it fits). (in the wall's tile, the game routes to the door when only the cave fits: its approach may
+    // cross the edge)
     const wall = o.fixed || e.approach !== 'level' ? null : wallFoot(area, e);
     let moved = 0,
         refused = null;
     if (wall) {
-        const slid = slide(area, e, SLIDE);
+        const asked = e.depth;
+        let slid = slide(area, e, SLIDE);
+        // (a cave across a tile's edge along its way is reached, but the game's search through its mouth to the edge can cost
+        // several times its limit: shallower, it stays in one tile)
+        for (let d = e.depth - SHALLOWER; !slid && d >= RANGES.depth[0] - 1e-6; d -= SHALLOWER)
+            slid = slide(area, { ...e, depth: d }, SLIDE);
         if (slid) {
             moved = dm.hypot(slid.x - p.x, slid.y - p.y);
             Object.assign(e, slid.e);
             e.floor = slid.foot.z;
             if (slid.foot.level !== null && (kind === 'waterfall' || kind === 'seacave')) e.floor = slid.foot.level + 0.2;
-            return { entrance: e, moved, refused };
+            return { entrance: e, moved, refused, asked: e.depth < asked - 1e-6 ? asked : null };
         }
         const [x, y] = at(e, wall.u, 0);
-        refused = { x, y, fits: fitsAlong(area, e) };
+        refused = { x, y, fits: fitsAlong(area, { ...e, depth: RANGES.depth[0] }) };
         [e.x, e.y] = [x, y];
         e.floor = wall.z;
         return { entrance: e, moved, refused };
@@ -1028,6 +1034,8 @@ const FOOT_IN = 6,
     FOOT_STEP = 0.125;
 /** How far (m) at most a mouth slides along its wall to keep its cave in one tile. */
 export const SLIDE = 1;
+/** The step (m) a cave that fits no tile at its depth is made shallower by, to the least depth. */
+const SHALLOWER = 0.25;
 
 /** The water's surface at area point (x, y), or null where it is dry. */
 function waterAt(area, x, y) {

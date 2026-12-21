@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // A cave cut into a wall (issue #436): its mouth at the wall's foot, its floor the ground there (over the water at a pool's
-// edge, with no earth ramp out into it), never moved into the wall or out of it to fit a tile, slid along it a metre at most
-// or refused; a fall drawn over it runs over its hood and lands before its mouth (falls.rs's test: the same cliff).
+// edge, with no earth ramp out into it), never moved into the wall or out of it to fit a tile, slid along it a metre at most,
+// made shallower (to 2 m) or refused; a fall drawn over it runs over its hood and lands before its mouth (falls.rs's test: the same cliff).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,12 +57,18 @@ test('a waterfall cave at a pool sits 0.2 m over its water, with no earth ramp o
     );
 });
 
-test('a cave is never moved into its wall or out of it to fit a tile: slid along it a metre at most, else refused', () => {
+test('a cave is never moved into its wall or out of it to fit a tile: slid along it a metre at most, else shallower, else refused', () => {
     // (a straight wall facing west: its foot's x sets whether the cave fits a tile; sliding along it changes nothing there)
-    let placed = 0;
+    let placed = 0,
+        shallower = 0;
     for (let foot = 20; foot < 30; foot += 0.5) {
         const a = cliff(foot);
-        const { entrance: e, refused, moved } = plan(a, { x: foot - 0.4, y: 25 }, 0, { kind: 'cave', size: 'person' });
+        const { entrance: e, refused, moved, asked } = plan(a, { x: foot - 0.4, y: 25 }, 0, { kind: 'cave', size: 'person' });
+        if (asked) {
+            assert.equal(asked, 4, `foot ${foot}`);
+            assert.ok(e.depth >= 2 && e.depth < 4, `foot ${foot}: ${e.depth} m deep`);
+            shallower++;
+        } else if (!refused) assert.equal(e.depth, 4, `foot ${foot}`);
         assert.ok(e.x > foot - 0.45 && e.x <= foot + 0.05, `foot ${foot}: the mouth at ${e.x}`);
         assert.ok(moved <= SLIDE + 0.5, `foot ${foot}: moved ${moved}`);
         if (refused) {
@@ -73,7 +79,9 @@ test('a cave is never moved into its wall or out of it to fit a tile: slid along
             placed++;
         }
     }
-    assert.ok(placed >= 9, `${placed} of 20 placed`);
+    // (at full depth only with its mouth 0.5 to 1.3 m into a tile; 2 m deep, to 3.3 m)
+    assert.equal(placed, 13, `${placed} of 20 placed`);
+    assert.equal(shallower, 4);
     // (on a tile's edge across its way: slid along the wall, or refused with where it fits)
     const a = cliff(22.5);
     const onEdge = plan(a, { x: 22.3, y: 30 }, 0, { kind: 'cave', size: 'person' });

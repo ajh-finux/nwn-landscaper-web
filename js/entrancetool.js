@@ -158,7 +158,7 @@ export function entranceDown(e, p) {
         dir = Math.atan2(a.sizeY - c.z - p.y, c.x - p.x) + Math.PI;
     }
     // Its kind, size and options from the panel; inside one tile, for the game's pathfinding; the floor where it lands.
-    const { entrance: ent, moved, refused } = plan(a, p, dir, f);
+    const { entrance: ent, moved, refused, asked } = plan(a, p, dir, f);
     ctx.view.setFitMarks(refused?.fits ?? []);
     if (refused) {
         say(refusal(refused.fits));
@@ -176,6 +176,7 @@ export function entranceDown(e, p) {
     say(
         `Entrance ${ent.id} (${KINDS[ent.kind].label.toLowerCase()}): its door will be tagged ${a.doorTag(ent)}` +
             (moved > 0.05 ? ` (moved ${moved.toFixed(1)} m to sit inside one tile)` : '') +
+            (asked ? `, ${ent.depth.toFixed(2).replace(/0$/, '')} m deep, not ${asked} m, to sit inside one tile` : '') +
             (ent.rock && !r.painted ? `. Its rock isn't painted: this area has 255 textures, the most it can.` : ''),
     );
     saveSoon();
@@ -186,7 +187,7 @@ export function refusal(fits) {
     const where = fits.map(({ s }) => `${Math.abs(s).toFixed(1)} m to the ${s > 0 ? 'left' : 'right'}`).join(' or ');
     return where
         ? `This cave would cross a tile's edge here. Along this wall it fits ${where} (marked green).`
-        : "This cave would cross a tile's edge here, and nowhere within 12 m along this wall is it in one tile. A shallower cave fits more of a wall.";
+        : "This cave would cross a tile's edge here, and nowhere within 12 m along this wall is it in one tile, even 2 m deep.";
 }
 
 /** The view after an entrance edit's result `r`. */
