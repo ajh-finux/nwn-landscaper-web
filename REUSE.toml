@@ -16,6 +16,7 @@ path = [
     "**/*.yml",
     "**/.gitignore",
     ".lycheeignore",
+    ".gitleaksignore",
     ".editorconfig",
     ".vale.ini",
     ".vale/**",

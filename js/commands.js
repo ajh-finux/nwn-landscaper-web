@@ -44,6 +44,7 @@ import { checkForest, drawForest, removeForest, forestsOwning, followTrees } fro
 import { waterfallRecord } from './waterfalls.js';
 import { carveKept, uncarve, checkEntrance, paintsEarth, SINK_EARTH } from './entrance.js';
 import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
+import { checkWall, wallRecord, WALLS_MAX } from './walls.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
 import { pointsOnBase, firmUnder, standing, followFrom, addBases, cleanBases } from './footing.js';
@@ -221,6 +222,7 @@ export const counters = area => ({
     entrances: area.entranceNextId,
     curves: area.nextCurveId,
     bridges: area.nextBridgeId,
+    walls: area.nextWallId,
 });
 
 /** Puts the counters back to `c` (counters()). */
@@ -230,6 +232,7 @@ export function setCounters(area, c) {
     area.entranceNextId = c.entrances;
     if (c.curves !== undefined) area.nextCurveId = c.curves;
     if (c.bridges !== undefined) area.nextBridgeId = c.bridges;
+    if (c.walls !== undefined) area.nextWallId = c.walls;
 }
 
 /** What run `run`, applied last, changed, as a live session's undo of it carries it (revert.js), or null when nothing it
@@ -730,6 +733,31 @@ const HANDLERS = {
             const b = area.bridges.find(x => x.id === cmd.id) ?? null;
             area.bridges = area.bridges.filter(x => x !== b);
             return { bridge: b };
+        },
+    },
+    /** `{ wall: { id?, points, closed?, height, style, cap?, seed } }` (walls.js): a new wall (no id), or wall `id` changed or
+     *  moved. The engine lays it on the ground as that is. */
+    wall: {
+        check(area, cmd) {
+            checkWall(cmd.wall);
+            const id = cmd.wall.id;
+            if (id != null && !area.walls.some(w => w.id === id)) throw new Error(`there is no wall ${id}: it was taken away`);
+            if (id == null && area.walls.length >= WALLS_MAX) throw new Error(`an area holds ${WALLS_MAX} walls at most`);
+        },
+        apply(area, cmd) {
+            const k = cmd.wall.id == null ? -1 : area.walls.findIndex(w => w.id === cmd.wall.id);
+            const w = wallRecord({ ...cmd.wall, id: k >= 0 ? cmd.wall.id : area.nextWallId++ });
+            if (k >= 0) area.walls[k] = w;
+            else area.walls.push(w);
+            return { wall: w };
+        },
+    },
+    /** `{ id }`: takes wall `id` away. */
+    wallRemove: {
+        apply(area, cmd) {
+            const w = area.walls.find(x => x.id === cmd.id) ?? null;
+            area.walls = area.walls.filter(x => x !== w);
+            return { wall: w };
         },
     },
     /** `{ i, j, level }`: a body of water filling the hollow round sample (i, j) up to `level`; a drag changes its level. */

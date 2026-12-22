@@ -57,6 +57,7 @@ export function areaRequest() {
             falls: fallsForExport(a),
             // (Draw > Bridge, as saved; none for an area without them)
             bridges: a.bridges.length ? a.bridges : undefined,
+            walls: a.walls.length ? a.walls : undefined,
             // (as saved, none when never chosen: the engine reads an older area's ground and download from its atmosphere)
             export: a.export ?? undefined,
             // (in the JSON, not after the paint: an engine from before the layer reads all that follows the paint as JSON)

@@ -36,6 +36,7 @@ import {
     isKit,
     TEXTURE_NAME,
 } from '../js/bridges.js';
+import { WALL_CAPS, WALL_HEIGHT_DEFAULT, WALL_HEIGHT_MAX, WALL_HEIGHT_MIN, WALL_POINTS_MAX, WALL_STYLES, wallRecord } from '../js/walls.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { request } from './engine.js';
@@ -192,6 +193,7 @@ function edited(a, r) {
     if (out.plan?.error) v.error ??= out.plan.error;
     if (out.kept) v.kept = `${out.kept} part(s) others changed since stay as they left them`;
     if (out.bridge) v.bridge = out.bridge;
+    if (out.wall) v.wall = out.wall;
     return v;
 }
 
@@ -346,6 +348,7 @@ export const TOOLS = {
                         anchors: c.anchors,
                     })),
                 bridges: a.bridges.map(b => ({ ...b })),
+                walls: a.walls.map(w => ({ ...w })),
                 streams: a.curves
                     .filter(c => c.featureKind === 'stream' && !c.shape)
                     .map(c => ({
@@ -1025,6 +1028,56 @@ export const TOOLS = {
         async run(ctx, { id }) {
             if (!areaOf(ctx).bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
             return editing(ctx, { type: 'bridgeRemove', id });
+        },
+    },
+    draw_wall: {
+        title: 'Build a dry-stone wall',
+        description:
+            'Builds a dry-stone field wall through `points` (its middle, in order, in a smooth curve; 0.5 m apart at least, 400 m at ' +
+            'most in all), as the Draw tool’s Wall does; `closed` joins the last to the first (a fold, a garden). `style`: `coursed`, ' +
+            'squared stones in rows under a coping (`cap` broad or pointed), or `rough`, weathered rubble with loose stones along an ' +
+            'uneven top, for old field walls; rough ones are about half the download. It follows the ground and blocks walking all ' +
+            'along, so leave gaps (two walls with 3 m or more between their ends) where paths go through, and run check_paths after. ' +
+            'It can’t cross itself or bend tighter than it is thick. With `id` (session_info’s walls), that wall is changed: what ' +
+            'you leave out stays. remove_wall takes it away.',
+        input: {
+            points: z.array(point).min(2).max(WALL_POINTS_MAX).optional().describe('Needed for a new wall'),
+            closed: z.boolean().optional(),
+            height: z
+                .number()
+                .min(WALL_HEIGHT_MIN)
+                .max(WALL_HEIGHT_MAX)
+                .optional()
+                .describe('Metres out of the ground (0.6 to 1.8, default 1.2)'),
+            style: z.enum(WALL_STYLES).optional().describe('Default coursed'),
+            cap: z.enum(WALL_CAPS).optional().describe('A coursed wall’s coping (default broad)'),
+            seed: z.number().int().min(0).max(0xffffffff).optional().describe('Another number lays other stones'),
+            id: z.number().int().min(1).optional().describe('A wall to change or move'),
+        },
+        async run(ctx, { points, id, ...given }) {
+            const a = areaOf(ctx),
+                was = id === undefined ? null : a.walls.find(w => w.id === id);
+            if (id !== undefined && !was) throw new Error(`no wall ${id}`);
+            if (!points && !was) throw new Error('a new wall needs its points');
+            onArea(a, points ?? []);
+            const wall = wallRecord({
+                height: WALL_HEIGHT_DEFAULT,
+                style: 'coursed',
+                seed: a.nextWallId,
+                ...was,
+                ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)),
+                points: points ? points.map(p => [p.x, p.y]) : was.points,
+            });
+            return editing(ctx, { type: 'wall', wall });
+        },
+    },
+    remove_wall: {
+        title: 'Remove a wall',
+        description: 'Takes dry-stone wall `id` (session_info’s walls) away; the ground under it is as it was.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            if (!areaOf(ctx).walls.some(w => w.id === id)) throw new Error(`no wall ${id}`);
+            return editing(ctx, { type: 'wallRemove', id });
         },
     },
     draw_cliff: {

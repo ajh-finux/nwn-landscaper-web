@@ -108,6 +108,8 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'draw_bridge',
         'find_game_textures',
         'remove_bridge',
+        'draw_wall',
+        'remove_wall',
         'draw_cliff',
         'remove_cliff',
         'draw_forest_edge',
@@ -280,6 +282,25 @@ test('draw_stream cuts a stream for everyone, and remove_stream gives the ground
     assert.equal((await call('remove_stream', { id: s.id })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(human.share.area.textureAt(18, 20), grass);
+});
+
+test('draw_wall builds a wall for everyone, changes only what it is given by id, and remove_wall takes it away', async () => {
+    const points = [
+        { x: 5, y: 5 },
+        { x: 14, y: 8 },
+        { x: 25, y: 5 },
+    ];
+    const r = await call('draw_wall', { points, style: 'rough', height: 0.9 });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    await human.settled?.();
+    const id = r.wall.id;
+    assert.equal((await call('session_info')).walls.find(w => w.id === id).style, 'rough');
+    const c = await call('draw_wall', { id, height: 1.5 });
+    assert.deepEqual([c.wall.style, c.wall.height, c.wall.points], ['rough', 1.5, points.map(p => [p.x, p.y])]);
+    assert.match((await call('draw_wall', { height: 1 })).error, /needs its points/);
+    assert.match((await call('draw_wall', { points: [...points, { x: 15, y: 0.5 }, { x: 10, y: 12 }] })).error, /cross itself|too tight/);
+    assert.equal((await call('remove_wall', { id })).changed, true);
+    assert.match((await call('remove_wall', { id })).error, /no wall/);
 });
 
 test('draw_bridge builds a bridge for everyone, changes it by id, and remove_bridge takes it away', async () => {

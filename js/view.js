@@ -42,6 +42,7 @@ import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
+import { wallQuery } from './walls.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
 import { caveCeiling, fitCeiling, texturesOf } from './ceiling.js';
@@ -707,6 +708,7 @@ export class View {
         this.updateEntrances();
         this.updateObjects();
         this.updateBridges();
+        this.updateWalls();
         this.updateAmbience();
         this.updateLights();
         this.frame();
@@ -826,6 +828,9 @@ export class View {
         const r = this.shadeDirty,
             baked = this.uniforms.uShade.value;
         this.shadeDirty = null;
+        // (the ground moved: what stands on it is built on it again, asked for only where it is other ground)
+        if (r && this.area.bridges.length) this.updateBridges();
+        if (r && this.area.walls.length) this.updateWalls();
         if (!all && !r) return;
         if (!all && baked?.image.data && r) {
             shadeChanged(this.area, this.area.shadow, baked.image.data, {
@@ -1749,41 +1754,62 @@ export class View {
 
     /** The area's bridges as the engine models them (its bridge.rs, `GET /api/bridge`): deck, rails and posts or arch, casting
      *  shadows as baked objects do. Each model is asked for once for a bridge and the ground under it, and kept while wanted. */
-    async updateBridges() {
+    updateBridges() {
+        return this.updateBuilt('bridge', this.area?.bridges, bridgeQuery);
+    }
+
+    /** The area's dry-stone walls as the engine lays them (its wall.rs, `GET /api/wall`), on the ground as it is now. */
+    updateWalls() {
+        return this.updateBuilt('wall', this.area?.walls, wallQuery);
+    }
+
+    /** Shows `list`, the area's bridges or walls (`kind`), each as the model the engine answers `query(area, item)` with: kept in
+     *  `<kind>Group`, what it refused in `<kind>Errors` (its reasons by id). */
+    async updateBuilt(kind, list, query) {
         const area = this.area;
         if (!area) return;
-        this.bridgeModels ??= new Map();
-        if (!this.bridgeGroup) {
-            this.bridgeGroup = new THREE.Group();
-            this.scene.add(this.bridgeGroup);
+        this[`${kind}Models`] ??= new Map();
+        const models = this[`${kind}Models`],
+            asking = `${kind}Ask`;
+        if (!this[`${kind}Group`]) {
+            this[`${kind}Group`] = new THREE.Group();
+            this.scene.add(this[`${kind}Group`]);
         }
-        this.bridgeAsk = (this.bridgeAsk ?? 0) + 1;
-        const ask = this.bridgeAsk;
-        const queries = area.bridges.map(b => bridgeQuery(area, b));
+        const group = this[`${kind}Group`];
+        this[asking] = (this[asking] ?? 0) + 1;
+        const ask = this[asking],
+            ids = list.map(b => b.id),
+            queries = list.map(b => query(area, b));
         for (const q of queries)
-            if (!this.bridgeModels.has(q))
-                this.bridgeModels.set(
+            if (!models.has(q))
+                models.set(
                     q,
                     api(q)
-                        .then(r => (r.ok ? r.json() : null))
-                        .then(f => (f ? this.bridgeMesh(f) : null))
+                        .then(async r =>
+                            r.ok
+                                ? this.builtMesh(await r.json(), kind)
+                                : { error: (await r.json().catch(() => null))?.error ?? 'no answer' },
+                        )
                         .catch(() => null),
                 );
-        const groups = await Promise.all(queries.map(q => this.bridgeModels.get(q)));
-        if (ask !== this.bridgeAsk || area !== this.area) return;
-        this.bridgeGroup.clear();
-        // (each model knows its bridge, for pickBridge)
-        groups.forEach((g, k) => {
-            if (!g) return;
-            g.userData.bridge = area.bridges[k].id;
-            this.bridgeGroup.add(g);
+        const built = await Promise.all(queries.map(q => models.get(q)));
+        if (ask !== this[asking] || area !== this.area) return;
+        group.clear();
+        const errors = new Map();
+        this[`${kind}Errors`] = errors;
+        // (each model knows what it is of, for pickBuilt)
+        built.forEach((g, k) => {
+            if (g?.error) errors.set(ids[k], g.error);
+            if (!g?.isObject3D) return;
+            g.userData[kind] = ids[k];
+            group.add(g);
         });
-        // (models no bridge has any more are freed)
-        for (const [q, p] of this.bridgeModels)
+        // (models nothing has any more are freed)
+        for (const [q, p] of models)
             if (!queries.includes(q)) {
-                this.bridgeModels.delete(q);
+                models.delete(q);
                 p.then(g =>
-                    g?.traverse(m => {
+                    g?.traverse?.(m => {
                         if (!m.isMesh) return;
                         m.geometry.dispose();
                         m.material.dispose();
@@ -1793,9 +1819,9 @@ export class View {
         this.renderer.shadowMap.needsUpdate = true;
     }
 
-    /** A bridge's model (the engine's, in area metres, as /api/model gives a model) as a group in the view, its textures the
-     *  game's through the model library. */
-    bridgeMesh(f) {
+    /** A bridge's or wall's model (the engine's, in area metres, as /api/model gives a model) as a group in the view, its textures
+     *  the game's through the model library. A wall's comes with its normals, its stones being shaded round. */
+    builtMesh(f, kind) {
         const g = new THREE.Group(),
             size = this.area.sizeY;
         for (const [texture, first, count] of f.groups) {
@@ -1809,9 +1835,17 @@ export class View {
             const geo = new THREE.BufferGeometry();
             geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
             geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-            geo.computeVertexNormals();
-            const map = this.models?.texture(texture);
-            const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : 0x8a6a4a }));
+            if (f.normals?.length === f.positions.length) {
+                const normal = new Float32Array(count * 9);
+                for (let k = 0; k < count * 3; k++) {
+                    const [x, y, z] = f.normals[first * 3 + k];
+                    normal.set([x, z, -y], k * 3);
+                }
+                geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+            } else geo.computeVertexNormals();
+            const map = this.models?.texture(texture),
+                plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a;
+            const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : plain }));
             m.castShadow = m.receiveShadow = true;
             g.add(m);
         }
@@ -2481,20 +2515,31 @@ export class View {
         return hit ? thing(hit) : null;
     }
 
-    /** The bridge whose model is under the pointer: `{ id, x, y, z }`, its id and where the pointer meets it (area metres, `z` the
-     *  height there), or null. Ground in front of the model hides it. */
+    /** The bridge whose model is under the pointer (pickBuilt), or null. */
     pickBridge(clientX, clientY) {
-        if (!this.bridgeGroup?.children.length || !this.area) return null;
+        return this.pickBuilt('bridge', clientX, clientY);
+    }
+
+    /** The wall whose model is under the pointer (pickBuilt), or null. */
+    pickWall(clientX, clientY) {
+        return this.pickBuilt('wall', clientX, clientY);
+    }
+
+    /** What of `kind` (updateBuilt) has its model under the pointer: `{ id, x, y, z }`, its id and where the pointer meets it (area
+     *  metres, `z` the height there), or null. Ground in front of the model hides it. */
+    pickBuilt(kind, clientX, clientY) {
+        const group = this[`${kind}Group`];
+        if (!group?.children.length || !this.area) return null;
         this.aim(clientX, clientY);
-        const hit = this.raycaster.intersectObjects(this.bridgeGroup.children, true)[0];
+        const hit = this.raycaster.intersectObjects(group.children, true)[0];
         if (!hit) return null;
         const { origin, direction } = this.raycaster.ray,
             ground = this.groundHit(origin, direction);
         if (ground && ground.distanceTo(origin) < hit.distance - 0.05) return null;
         let n = hit.object;
-        while (n && n.userData.bridge == null) n = n.parent;
+        while (n && n.userData[kind] == null) n = n.parent;
         if (!n) return null;
-        return { id: n.userData.bridge, x: hit.point.x, y: this.area.sizeY - hit.point.z, z: hit.point.y };
+        return { id: n.userData[kind], x: hit.point.x, y: this.area.sizeY - hit.point.z, z: hit.point.y };
     }
 
     /** The corner of the selected outline under the pointer: { id, index }, or null. */

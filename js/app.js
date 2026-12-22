@@ -1134,6 +1134,7 @@ function refreshAll() {
     view.updateEntrances();
     view.syncObjects();
     view.updateBridges();
+    view.updateWalls();
     view.updateShade(change.shadow);
     view.updateWater();
     view.syncPalette();
