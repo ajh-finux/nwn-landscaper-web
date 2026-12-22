@@ -1,0 +1,466 @@
+diff --git a/index.html b/index.html
+index 65bcdd2..f58de48 100644
+--- a/index.html
++++ b/index.html
+@@ -760,6 +760,7 @@
+                                 <details class="editor-box" id="wallConstructionBox"><summary>Construction<button type="button" class="pane-help-button" popovertarget="wallConstructionBoxHelp" aria-label="Construction help" title="Construction help">?</button></summary><div class="editor-box-body">
+                                     <div id="wallShapeSlot"></div>
+                                     <label>Exposed wall height <select id="dryStoneHeight"><option value="2">2 ft</option><option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option></select></label>
++                                    <label>Corner radius (m) <input id="dryStoneCornerRadius" type="number" min="0" step="any" value="0"></label>
+                                     <label>Top stones <select id="dryStoneCoping"><option value="broad">Broad caps</option><option value="thin-pointed">Thin pointed caps</option></select></label>
+                                     <div class="range-stack"><div id="wallPrecisionSlot"></div></div>
+                                     <div class="range-stack">
+@@ -767,7 +768,7 @@
+                                         <div class="range-row"><label for="dryStoneOvergrowth">Overgrowth</label><output id="dryStoneOvergrowthNumber" for="dryStoneOvergrowth" aria-live="off"></output><input id="dryStoneOvergrowth" type="range" aria-describedby="dryStoneOvergrowthHint" min="0" max="100" step="1"><span class="range-help" tabindex="0" aria-label="About Overgrowth" aria-describedby="dryStoneOvergrowthHint"><span aria-hidden="true">?</span><span id="dryStoneOvergrowthHint" class="range-tip" role="tooltip">Weeds at the foot of the wall, independent of its condition.</span></span></div>
+                                     </div>
+                                     <label>Seed <input id="dryStoneSeed" type="number" min="0" max="4294967295" step="1"></label>
+-                                </div></details><div id="wallConstructionBoxHelp" class="pane-help" popover aria-label="Construction help"><p>Adjust the wall here. Angled walls keep straight legs with fitted 1.5 m radius corners. Add optional fixtures from Features.</p></div>
++                                </div></details><div id="wallConstructionBoxHelp" class="pane-help" popover aria-label="Construction help"><p>Adjust the wall here. Set corner radius to zero for sharp bends, or enter a distance in metres to round them. Add optional fixtures from Features.</p></div>
+                                 <details class="editor-box" id="wallFeaturesBox"><summary>Features<button type="button" class="pane-help-button" popovertarget="wallFeaturesBoxHelp" aria-label="Features help" title="Features help">?</button></summary><div class="editor-box-body">
+ 
+                                     <div id="dryStoneAccessoryTiles" class="feature-palette" role="group" aria-label="Wall features"></div>
+diff --git a/js/authoring-tools.js b/js/authoring-tools.js
+index 2293185..32b1cd0 100644
+--- a/js/authoring-tools.js
++++ b/js/authoring-tools.js
+@@ -453,7 +453,7 @@ export function prepareLayerEdit(doc, c) {
+     if (clearShapePreset && (closed || !palisade || profile.cedarRail !== true))
+         throw new Error('Only an open Cedar fence can clear its shape preset.');
+     const shapePreset = validatedCurvePreset(clearShapePreset ? undefined : q.shapePreset ?? old?.shapePreset, closed);
+-    if (profile.dryStone) dryStoneShapeGuide(anchors, closed, shapePreset);
++    if (profile.dryStone) dryStoneShapeGuide(anchors, closed, shapePreset, profile.dryStone.cornerRadius);
+     const record = {
+         ...(old ?? {}),
+         id: q.id,
+diff --git a/js/dry-stone-mitres.js b/js/dry-stone-mitres.js
+new file mode 100644
+index 0000000..a1474b9
+--- /dev/null
++++ b/js/dry-stone-mitres.js
+@@ -0,0 +1,81 @@
++// SPDX-License-Identifier: MIT
++// Classic worker helper. The straight E04 fitter supplies both faces, backing
++// and coping. The two end sections meet on the same angle-bisecting plane.
++function dryStoneMitres(spec) {
++    const points = spec.points.slice();
++    const direction = (a,b) => {
++        const x = b[0]-a[0], y = b[1]-a[1], length = Math.hypot(x,y);
++        return {x:x/length,y:y/length,length};
++    };
++    const turn = (a,b) => Math.atan2(a.x*b.y-a.y*b.x, a.x*b.x+a.y*b.y);
++    // Starting-node subdivision does not introduce a new stone course.
++    for (let i=points.length-1; i>=0; i--) {
++        if (!spec.closed && (i===0 || i===points.length-1)) continue;
++        const n=points.length, p=points[i];
++        if (Math.abs(turn(direction(points[(i+n-1)%n],p),direction(p,points[(i+1)%n])))<1e-8) points.splice(i,1);
++    }
++    const count=spec.closed ? points.length : points.length-1;
++    const guide=spec.closed ? spec.pathPoints.slice(0,-1) : spec.pathPoints;
++    const stations=points.map(([x,y]) => guide.findIndex(p=>p[0]===x && p[1]===y));
++    if (stations.includes(-1)) throw new Error('A sharp wall joint is missing from its sampled guide.');
++    const legs=points.slice(0,count).map((a,i) => {
++        const b=points[(i+1)%points.length];
++        const from=stations[i], to=stations[(i+1)%points.length];
++        const samples=to>from ? guide.slice(from,to+1) : guide.slice(from).concat(guide.slice(0,to+1));
++        // These samples are collinear. A 10 cm fit interval still places
++        // backing columns every 40 cm, closer than the 62.5 cm terrain grid.
++        // Keep the full-resolution shared guide for picking and serialization.
++        const fitSamples=samples.filter((_,index)=>index%4===0 || index===samples.length-1);
++        return {a,b,samples:fitSamples,...direction(a,b)};
++    });
++    for (const [i,leg] of legs.entries()) {
++        const prev=legs[(i+count-1)%count], next=legs[(i+1)%count];
++        leg.start=spec.closed || i>0 ? Math.tan(turn(prev,leg)/2) : 0;
++        leg.end=spec.closed || i<count-1 ? -Math.tan(turn(leg,next)/2) : 0;
++        // Reserve enough run to form each mitre without folding the inner face.
++        leg.startRun=Math.abs(leg.start)*solver.W0;
++        leg.endRun=Math.abs(leg.end)*solver.W0;
++        if (leg.startRun+leg.endRun>leg.length)
++            throw new Error('This leg is too short for its masonry joints. Lengthen it or reduce the turn.');
++    }
++    return legs;
++}
++
++function fitDryStoneLeg(build,spec,leg,terrainAt) {
++    const {a,b,x,y,length,start,end,startRun,endRun}=leg;
++    function mitre(px,py) {
++        const dx=px-a[0],dy=py-a[1], station=dx*x+dy*y, across=dy*x-dx*y;
++        const startWeight=startRun ? Math.max(0,1-Math.max(0,station)/startRun) : 0;
++        const endWeight=endRun ? Math.max(0,1-Math.max(0,length-station)/endRun) : 0;
++        // A stock end cap projects slightly past its end. Seat an internal
++        // cap on its joint plane before moving that plane to the mitre.
++        const cap = start && station<0 ? -station : end && station>length ? length-station : 0;
++        const shift=cap+across*(start*startWeight+end*endWeight);
++        return [px+shift*x,py+shift*y];
++    }
++    const middle=[(a[0]+b[0])/2,(a[1]+b[1])/2];
++    const result=build({...spec,points:[a,middle,b],closed:false,pathPoints:leg.samples,heightAnchor:a},
++        (px,py)=>terrainAt(...mitre(px,py)));
++    if (result.status!=='preview-ready') return result;
++    const data=result.wallMesh.data;
++    for (let t=0;t<data.length;t+=30) {
++        let changed=false;
++        for (let k=t;k<t+30;k+=10) {
++            const [px,py]=mitre(data[k],data[k+1]);
++            changed ||= px!==data[k] || py!==data[k+1];
++            data[k]=px; data[k+1]=py;
++        }
++        if (!changed) continue;
++        const ax=data[t+10]-data[t],ay=data[t+11]-data[t+1],az=data[t+12]-data[t+2];
++        const bx=data[t+20]-data[t],by=data[t+21]-data[t+1],bz=data[t+22]-data[t+2];
++        const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx,n=Math.hypot(nx,ny,nz);
++        if (n) for (let k=t;k<t+30;k+=10) {data[k+3]=nx/n;data[k+4]=ny/n;data[k+5]=nz/n;}
++    }
++    for (const stone of result.instances) {
++        const [px,py,z]=stone.origin;
++        stone.origin=[...mitre(px,py),z];
++    }
++    // Discard E04's auxiliary prototype/core buffers before fitting the next leg.
++    const {status,findings,metrics,wallMesh,instances}=result;
++    return {status,findings,metrics,wallMesh,instances};
++}
+diff --git a/js/dry-stone-profile.js b/js/dry-stone-profile.js
+index b60c857..0516b0c 100644
+--- a/js/dry-stone-profile.js
++++ b/js/dry-stone-profile.js
+@@ -2,13 +2,15 @@
+ import { dryStoneGateSettings } from './dry-stone-gate-insert.js';
+ import { attachedWallFeatures, validateWallFeatures } from './dry-stone-features.js';
+ import { dryStoneFeaturePlacement } from './wall-accessories.js';
+-import { dryStoneShapeGuide } from './dry-stone-shapes.js';
++import { DRY_STONE_CORNER_RADIUS, dryStoneShapeGuide } from './dry-stone-shapes.js';
++import { validateDryStoneGuide } from './dry-stone-path.js';
+ import { degradationAmounts } from './dry-stone-weather.js';
+-export const DRY_STONE = Object.freeze({ version: 'finux-wall-e04.1', exposedHeightFt: 4, sloppyBuilding: 12, deterioration: 0, seed: 4217, copingStyle: 'broad', degradationModel: 'weather-first', overgrowth: 0 });
++export const DRY_STONE = Object.freeze({ version: 'finux-wall-e04.1', exposedHeightFt: 4, sloppyBuilding: 12, deterioration: 0, seed: 4217, copingStyle: 'broad', degradationModel: 'weather-first', overgrowth: 0, cornerRadius: 0 });
+ export function dryStoneSettings(input) {
+     if (!input || typeof input !== 'object' || Array.isArray(input) ||
+         Object.keys(input).some(k => !Object.hasOwn(DRY_STONE, k) && !['gate','features'].includes(k))) throw new Error('Invalid dry-stone settings.');
+-    const p = { ...DRY_STONE, ...(input.deterioration>0 && input.degradationModel===undefined && {degradationModel:'legacy-structure'}), ...input };
++    const p = { ...DRY_STONE, cornerRadius: DRY_STONE_CORNER_RADIUS, ...(input.deterioration>0 && input.degradationModel===undefined && {degradationModel:'legacy-structure'}), ...input };
++    if (!Number.isFinite(p.cornerRadius) || p.cornerRadius < 0) throw new Error('Invalid dry-stone corner radius.');
+     if (p.version !== DRY_STONE.version || ![2, 3, 4, 6].includes(p.exposedHeightFt) || ![p.sloppyBuilding, p.deterioration, p.overgrowth].every(n => Number.isFinite(n) && n >= 0 && n <= 100) ||
+         !['weather-first','legacy-structure'].includes(p.degradationModel) || !['broad', 'thin-pointed'].includes(p.copingStyle) || !Number.isInteger(p.seed) || p.seed < 0 || p.seed > 4294967295) throw new Error('Invalid dry-stone settings.');
+     if (input.gate !== undefined && input.features !== undefined) throw new Error('Use one wall feature representation.');
+@@ -24,7 +26,9 @@ export function dryStoneRequest(area, points, closed, profile, featureId, spacin
+         throw new Error(closed ? 'A closed dry-stone wall needs 3–20 points.' : 'An open dry-stone wall needs 2–20 points.');
+     const settings = dryStoneSettings(profile);
+     const insertion = attachedWallFeatures(settings).length ? dryStoneFeaturePlacement(area,{anchors:points,closed,profile:{dryStone:settings}}) : null;
+-    const guide = insertion ? null : dryStoneShapeGuide(points, closed, shapePreset);
++    const guide = insertion ? null : dryStoneShapeGuide(points, closed, shapePreset, settings.cornerRadius);
++    const sharp = guide && settings.cornerRadius === 0 && shapePreset !== 'circle';
++    if (sharp) validateDryStoneGuide({ samples: guide.map(([x,y]) => ({x,y})), closed });
+     // E04 requires three samples. For an ordinary straight open course,
+     // interpolate a midpoint for the solver only; never add a saved anchor.
+     if (points.length === 2) {
+@@ -46,6 +50,7 @@ export function dryStoneRequest(area, points, closed, profile, featureId, spacin
+     const spec = { schema: 'finux.dry-stone-wall/v1', featureId,
+         points: points.map(({x,y}) => [x-origin[0],y-origin[1]]), closed, heightAnchor: [0,0],
+         // A plain wall has no rigid gate sill to impose an absolute grade.
++        ...(sharp && { sharpJoints: true }),
+         followTerrain: !insertion, ...settings, deterioration:structural,
+         ...(guide?{pathPoints:guide.map(([x,y])=>[x-origin[0],y-origin[1]])}:{}) };
+     const local=p=>[p.x-origin[0],p.y-origin[1]];
+diff --git a/js/dry-stone-shapes.js b/js/dry-stone-shapes.js
+index 6ef1894..c7f61c3 100644
+--- a/js/dry-stone-shapes.js
++++ b/js/dry-stone-shapes.js
+@@ -15,6 +15,12 @@ const angled = new Set(['open-polyline', 'open-rectangle', 'rectangle', 'square'
+ export const dryStoneAngledShape = shape => angled.has(shape);
+ export const dryStoneUsesGuide = (shape, count) => shape === 'circle' || (angled.has(shape) && !(shape === 'open-polyline' && count === 2));
+ export const DRY_STONE_CORNER_RADIUS = 1.5; // E04 rigid stone fit, not a stock mitred joint.
++// A grip on the centre of a side controls just its perpendicular dimension.
++export function rectangleAxisScale(offset, motion, size, limit, minSize) {
++    if (Math.abs(offset) < 1e-6) return 1;
++    return Math.max(Math.min(1, minSize / size), Math.min(limit, 1 + motion / offset));
++}
++
+ const STEP = .025, MAX_SAMPLES = 16000;
+ const steps = length => Math.ceil(length/STEP-1e-9);
+ const add = (a,b) => [a[0]+b[0],a[1]+b[1]], sub = (a,b) => [a[0]-b[0],a[1]-b[1]], mul = (a,n) => [a[0]*n,a[1]*n];
+@@ -23,19 +29,20 @@ const left = a => [-a[1],a[0]], dot = (a,b) => a[0]*b[0]+a[1]*b[1];
+ const length = (a,b) => norm(sub(a,b));
+ 
+ /** Build the real fitted centreline in world metres, not new saved anchors.
+- * Every straight leg remains straight. A fixed-radius tangent circular arc
++ * Every straight leg remains straight. An optional tangent circular arc
+  * joins consecutive legs; impossible short legs or reversals fail closed.
+  * A separate exact circle avoids the old Catmull-Rom four-node approximation.
+  * Legacy shapes deliberately return null and keep the original E04 path. */
+-export function dryStoneShapeGuide(anchors, closed, shape) {
++export function dryStoneShapeGuide(anchors, closed, shape, radius = 0, editorSamples = false) {
+     if (!dryStoneUsesGuide(shape, anchors.length)) return null;
+     const pts = anchors.map(({x,y}) => [x,y]);
+     if (pts.length < (closed ? 3 : 2) || pts.length > 20 || pts.some(p=>!p.every(Number.isFinite)))
+         throw new Error('Draw a complete dry-stone shape with no more than 20 anchors.');
+     const out = [];
+-    const push = p => {
++    let segment = 0;
++    const push = (p,t=0) => {
+         if (out.length >= MAX_SAMPLES) throw new Error('This wall exceeds the preview mesh budget. Split it into courses.');
+-        out.push(p);
++        out.push(editorSamples ? {x:p[0], y:p[1], segment, t} : p);
+     };
+     if (shape === 'circle') {
+         if (!closed || pts.length < 4) throw new Error('A dry-stone circle needs at least four points.');
+@@ -52,14 +59,15 @@ export function dryStoneShapeGuide(anchors, closed, shape) {
+         const theta=Math.atan2(pts[0][1]-cy,pts[0][0]-cx), n=steps(2*Math.PI*r);
+         if (n+1>MAX_SAMPLES) throw new Error('This wall exceeds the preview mesh budget. Split it into courses.');
+         for(let j=0;j<n;j++) push([cx+r*Math.cos(theta+2*Math.PI*j/n),cy+r*Math.sin(theta+2*Math.PI*j/n)]);
+-        push(out[0].slice());
++        push([cx+r*Math.cos(theta),cy+r*Math.sin(theta)],1);
+         return out;
+     }
+     const minimum = { rectangle: 4, square: 4, triangle: 3, pentagon: 5, hexagon: 6, octagon: 8 }[shape];
+     if (minimum && (!closed || pts.length < minimum)) throw new Error(`This closed wall needs at least ${minimum} points.`);
+     if (shape==='open-rectangle' && pts.length!==4) throw new Error('An open rectangle needs four corners.');
+     if (shape==='open-zigzag' && pts.length<3) throw new Error('An angular curve needs at least three points.');
+-    const radius=DRY_STONE_CORNER_RADIUS, corners=pts.map((p,i)=>{
++    if (!Number.isFinite(radius) || radius < 0) throw new Error('Corner radius must be a nonnegative distance.');
++    const corners=pts.map((p,i)=>{
+         if(!closed && (i===0||i===pts.length-1)) return {start:p,end:p,trim:0,arc:[p]};
+         const prev=pts[(i+pts.length-1)%pts.length], next=pts[(i+1)%pts.length];
+         if(length(prev,p)<.04||length(p,next)<.04) throw new Error('Coincident dry-stone control points.');
+@@ -67,9 +75,11 @@ export function dryStoneShapeGuide(anchors, closed, shape) {
+         const angle=Math.atan2(v[0]*w[1]-v[1]*w[0],dot(v,w));
+         if(Math.abs(angle)<1e-8) return {start:p,end:p,trim:0,arc:[p]};
+         if(Math.abs(angle)>=Math.PI-1e-6) throw new Error('A dry-stone corner cannot reverse onto itself.');
++        if (radius === 0) return {start:p,end:p,trim:0,arc:[p]};
+         const trim=radius*Math.tan(Math.abs(angle)/2), start=sub(p,mul(v,trim)),end=add(p,mul(w,trim));
+         const centre=add(start,mul(left(v),Math.sign(angle)*radius)), theta=Math.atan2(start[1]-centre[1],start[0]-centre[0]);
+         const n=Math.max(2,steps(Math.abs(angle)*radius));
++        if (!Number.isFinite(trim) || n >= MAX_SAMPLES) throw new Error('Corner radius exceeds the available wall length.');
+         const arc=Array.from({length:n+1},(_,j)=>j===0?start:j===n?end:add(centre,mul([Math.cos(theta+angle*j/n),Math.sin(theta+angle*j/n)],radius)));
+         return {start,end,trim,arc};
+     });
+@@ -77,13 +87,14 @@ export function dryStoneShapeGuide(anchors, closed, shape) {
+     for(let i=0;i<count;i++){
+         const k=(i+1)%pts.length;
+         if(length(pts[i],pts[k])-corners[i].trim-corners[k].trim<.04)
+-            throw new Error('Wall legs are too short for the fitted 1.5 m radius corners. Lengthen the legs or reduce the turn.');
++            throw new Error(`Wall legs are too short for the selected ${radius} m corner radius.`);
+     }
+     for(const p of corners[0].arc) push(p);
+     for(let i=0;i<count;i++){
++        segment=i;
+         const k=(i+1)%pts.length, a=corners[i].end,b=corners[k].start,n=steps(length(a,b));
+-        for(let j=1;j<n;j++) push(add(a,mul(sub(b,a),j/n)));
+-        for(const p of k===0?[out[0].slice()]:corners[k].arc) push(p);
++        for(let j=1;j<n;j++) push(add(a,mul(sub(b,a),j/n)),j/n);
++        for(const p of k===0?[corners[0].start]:corners[k].arc) push(p,1);
+     }
+     return out;
+ }
+diff --git a/js/dry-stone-worker.js b/js/dry-stone-worker.js
+index ca098c7..e0aafc9 100644
+--- a/js/dry-stone-worker.js
++++ b/js/dry-stone-worker.js
+@@ -11,6 +11,7 @@ globalThis.require = path => {
+ importScripts('../vendor/dry-stone-e04/landscaper_adapter.js');
+ const build = globalThis.module.exports.buildWall;
+ importScripts('./dry-stone-clearance.js');
++importScripts('./dry-stone-mitres.js');
+ function sampleTerrain({ nx,ny,spacing,lowX,lowY,sizeX,sizeY,values }, x,y) {
+     if (x < 0 || y < 0 || x > sizeX || y > sizeY) return NaN;
+     const fx = x/spacing-lowX, fy = y/spacing-lowY;
+@@ -24,13 +25,15 @@ function sampleTerrain({ nx,ny,spacing,lowX,lowY,sizeX,sizeY,values }, x,y) {
+ self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgrowth, courses, openings }}) => {
+     try {
+         const at=(x,y)=>sampleTerrain(terrain,x+origin[0],y+origin[1]);
+-        const results=(courses??[spec]).map(part=>build(part,at));
++        const legs = spec.sharpJoints && !courses ? dryStoneMitres(spec) : null;
++        const results = legs ? legs.map(leg => fitDryStoneLeg(build, spec, leg, at)) : (courses??[spec]).map(part=>build(part,at));
+         const fail=results.find(r=>r.status!=='preview-ready');
+         if(fail){self.postMessage({requestId,status:fail.status,findings:fail.findings});return;}
+         const {status}=results[0];
+         const findings=results.flatMap(r=>r.findings);
+         const metrics={...results[0].metrics,lengthM:results.reduce((n,r)=>n+r.metrics.lengthM,0),
+-            units:results.reduce((n,r)=>n+r.metrics.units,0)};
++            units:results.reduce((n,r)=>n+r.metrics.units,0),
++            overlapPairs:results.reduce((n,r)=>n+r.metrics.overlapPairs,0)};
+         const vertices=results.length===1?results[0].wallMesh.data:
+             new Float32Array(results.reduce((n,r)=>n+r.wallMesh.data.length,0));
+         const instances=[];
+@@ -41,11 +44,12 @@ self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgro
+         for(const [index,r] of results.entries()){
+             if(results.length>1)vertices.set(r.wallMesh.data,offset);
+             for(const x of r.instances)instances.push({...x,first:x.first+offset/10});
+-            const part=(courses??[spec])[index];
+-            courseSpans.push({first:offset/10,count:r.wallMesh.data.length/10,
++            const part=courses?.[index] ?? spec;
++            if (!legs) courseSpans.push({first:offset/10,count:r.wallMesh.data.length/10,
+                 points:!courses && part.pathPoints ? (part.closed ? part.pathPoints.slice(0,-1) : part.pathPoints) : part.points,featureId:part.featureId});
+             offset+=r.wallMesh.data.length;
+         }
++        if (legs) courseSpans.push({first:0, count:offset/10, points:spec.closed ? spec.pathPoints.slice(0,-1) : spec.pathPoints, featureId:spec.featureId});
+         dryStoneVerifyOpenings(vertices,openings);
+         const ground=vertices && (appearance>0 || overgrowth>0) ? new Float32Array(vertices.length/10) : null;
+         if(ground)for(let i=0,j=0;i<vertices.length;i+=10,j++)ground[j]=sampleTerrain(terrain,vertices[i]+origin[0],vertices[i+1]+origin[1]);
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 92fbea9..82c3881 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -4,7 +4,7 @@ import { attachedWallFeatures, withWallFeatures, wallFeatureGroupIds, hasWallFea
+ import { wallAccessory, dryStoneGateChoices, dryStoneFeaturePlacement } from './wall-accessories.js';
+ import { paneWindowshade } from './editor-pane.js';
+ import { wallDefaults } from './wall-defaults.js';
+-import { DRY_STONE_SHAPES, dryStoneAngledShape } from './dry-stone-shapes.js';
++import { DRY_STONE_SHAPES, dryStoneAngledShape, dryStoneShapeGuide, rectangleAxisScale } from './dry-stone-shapes.js';
+ // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+ // SPDX-License-Identifier: MIT
+ import { barrierProgress, beforeBarrierWork } from './barrier-progress.js';
+@@ -1254,7 +1254,7 @@ export function paintCurveEditor(ctx, submit) {
+                 say(err.message);
+             }
+         };
+-    const wallInputs = { exposedHeightFt: $('dryStoneHeight'), copingStyle: $('dryStoneCoping'),
++    const wallInputs = { cornerRadius: $('dryStoneCornerRadius'), exposedHeightFt: $('dryStoneHeight'), copingStyle: $('dryStoneCoping'),
+         deterioration: $('dryStoneDamage'), overgrowth: $('dryStoneOvergrowth'), seed: $('dryStoneSeed') };
+     let pendingWallId = null, wallRequestId = 0, wallSignature = '', wallScope = null, wallArea = null, wallWorker = null, wallTimer = null,
+         wallMesh = null, wallTexture = null, weedTexture = null, wallWeeds = null, mossTexture = null, wallMoss = null, wallStatus = '', wallReady = false, wallFitTerrain = null, wallFitWater = null, wallFitChasm = null;
+@@ -1818,6 +1818,7 @@ export function paintCurveEditor(ctx, submit) {
+                 $('dryStoneGateHint').textContent=(armedWallFeature ? 'Click near the wall guide to place ' + wallAccessory(armedWallFeature).label + '. ' : '')+(gate&&length?`${(gate.fraction*length).toFixed(2)} m from the first point. `:'')+
+                     `${features.length} attached feature${features.length===1?'':'s'}.`;
+                 wallStation.disabled=!wallGate.value;
++                $('dryStoneCornerRadius').parentElement.hidden = !!features.length || !dryStoneAngledShape(shapeKind);
+                 for (const [key,input] of Object.entries(wallInputs)) input.value = String(dryStoneProfile()[key]);
+                 $('dryStoneWeatherNumber').textContent = dryStoneProfile().deterioration + '%';
+                 $('dryStoneOvergrowthNumber').textContent = dryStoneProfile().overgrowth + '%';
+@@ -1980,7 +1981,7 @@ export function paintCurveEditor(ctx, submit) {
+                 : zigzag() ? 'Click the two baseline ends. Set the turn and lead-in above. '
+                 : generated() ? 'Click opposite bounding corners, then drag a node to resize the preset. '
+                 : 'Click points to draw an open or closed smooth wall. ') +
+-                'Angled shapes keep straight legs with fitted 1.5 m radius corner transitions; sharp masonry mitres are not yet supported. Apply saves the fitted wall and its attached native gate, if any.';
++                'Set corner radius to 0 for sharp bends. Hold Shift while resizing a rectangle to lock its proportions. Apply saves the fitted wall and its attached native gate, if any.';
+             if (waterfallDesign()) {
+                 $('paintCurveHeading').textContent = id ? 'Waterfall · saved lip' : 'Waterfall · preview';
+                 help.textContent = guidance + 'The cyan line is the lip; blue lines preview the drop. Height 0 follows the ground. Apply saves only waterfall metadata, not terrain or paint.';
+@@ -3116,7 +3117,14 @@ export function paintCurveEditor(ctx, submit) {
+             }
+         }
+         if(dryStoneProfile()&&anchors.length>=minimum()){
+-            try{path=dryStonePath(anchors,closed()).samples;}catch(error){valid=false;say(error.message);}
++            try {
++                const profile = dryStoneProfile();
++                const guide = !hasWallFeatures(profile) && dryStoneShapeGuide(anchors,closed(),shapeKind,profile.cornerRadius,true);
++                if (guide) path=guide;
++                else if (shapeKind==='open-polyline' && anchors.length===2 && !hasWallFeatures(profile))
++                    path=anchors.map((p,t)=>({...p,segment:0,t}));
++                else path=dryStonePath(anchors,closed()).samples;
++            } catch(error) { valid=false;say(error.message); }
+         }
+         if (path.length > 1) draw(path, valid ? (featureColors[design?.featureKind] ?? 0x64e9ed) : 0xff6666);
+         targets.push(...anchors.map((p, index) => ({ ...p, index, part: 'anchor' })));
+@@ -3680,6 +3688,8 @@ export function paintCurveEditor(ctx, submit) {
+                     t0 = p.segment === prev.segment ? prev.t : 0;
+                 best = d;
+                 hit = { part: 'line', index: p.segment, t: t0 + f * (p.t - t0), lo: t0, hi: p.t };
++                if (dryStoneProfile() && !hasWallFeatures(dryStoneProfile()) && (dryStoneAngledShape(shapeKind) || shapeKind==='circle'))
++                    hit.point = { x:prev.x+f*(p.x-prev.x), y:prev.y+f*(p.y-prev.y) };
+             }
+             start = end;
+         }
+@@ -3690,6 +3700,7 @@ export function paintCurveEditor(ctx, submit) {
+     function insertionHit(e) {
+         const hit = nearest(e, true);
+         if (!hit) return null;
++        if (hit.point && dryStoneAngledShape(shapeKind)) return hit.t>0.001 && hit.t<0.999 ? hit : null;
+         const rect = canvas.getBoundingClientRect(),
+             mouse = new THREE.Vector2(e.clientX, e.clientY);
+         const point = t => curvePoint(anchors, hit.index, t, closed());
+@@ -3977,7 +3988,7 @@ export function paintCurveEditor(ctx, submit) {
+             if (appended) fitDraft({ start: drag.startAnchors, part: 'append', index: selected, gateBaseline: drag.gateBaseline });
+         }
+         if (hit && generated() && anchors.length >= minimum()) {
+-            const resize = beginUniformResize(hit, p);
++            const resize = beginPresetResize(hit, p);
+             if (!resize) {
+                 drag = null;
+                 redraw();
+@@ -4006,29 +4017,29 @@ export function paintCurveEditor(ctx, submit) {
+         redraw();
+         return true;
+     }
+-    function beginUniformResize(hit, point) {
++    function beginPresetResize(hit, point) {
+         const points = path.length ? path : anchors;
+         const left = Math.min(...points.map(q => q.x));
+         const right = Math.max(...points.map(q => q.x));
+         const bottom = Math.min(...points.map(q => q.y));
+         const top = Math.max(...points.map(q => q.y));
+         const centre = { x: (left + right) / 2, y: (bottom + top) / 2 };
+-        const grip = hit.part === 'line' ? curvePoint(anchors, hit.index, hit.t, closed()) : hit;
++        const grip = hit.point ?? (hit.part === 'line' ? curvePoint(anchors, hit.index, hit.t, closed()) : hit);
+         const dx = grip.x - centre.x;
+         const dy = grip.y - centre.y;
+         const radiusSquared = dx * dx + dy * dy;
+         if (radiusSquared < 1e-8) return null;
+         const a = sheet();
+-        const maxScale = Math.min(
+-            centre.x / (centre.x - left),
+-            (a.sizeX - centre.x) / (right - centre.x),
+-            centre.y / (centre.y - bottom),
++        const maxScaleX = Math.min(centre.x / (centre.x - left),
++            (a.sizeX - centre.x) / (right - centre.x));
++        const maxScaleY = Math.min(centre.y / (centre.y - bottom),
+             (a.sizeY - centre.y) / (top - centre.y),
+         );
++        const maxScale = Math.min(maxScaleX, maxScaleY);
+         const minSpan = Math.min(right - left, top - bottom);
+         if (minSpan <= 0 || maxScale <= 0) return null;
+         const minScale = Math.min(1, maxScale, SPACING / minSpan);
+-        return { centre, dx, dy, radiusSquared, minScale, maxScale, point };
++        return { centre, dx, dy, radiusSquared, minScale, maxScale, point, maxScaleX, maxScaleY, width: right - left, height: top - bottom };
+     }
+     function doubleClick(e) {
+         if (!enabled || !editing() || e.altKey || ctx.picking()) return false;
+@@ -4155,13 +4166,19 @@ export function paintCurveEditor(ctx, submit) {
+             const { centre, dx, dy, radiusSquared, minScale, maxScale, point } = drag.resize;
+             const projected = 1 + ((p.x - point.x) * dx + (p.y - point.y) * dy) / radiusSquared;
+             const scale = Math.max(minScale, Math.min(maxScale, projected));
++            let sx = scale, sy = scale;
++            if (dryStoneProfile() && ['rectangle', 'open-rectangle'].includes(shapeKind) && !e.shiftKey) {
++                const { maxScaleX, maxScaleY, width, height } = drag.resize;
++                sx = rectangleAxisScale(dx, p.x - point.x, width, maxScaleX, SPACING);
++                sy = rectangleAxisScale(dy, p.y - point.y, height, maxScaleY, SPACING);
++            }
+             for (const q of anchors) {
+-                q.x = centre.x + (q.x - centre.x) * scale;
+-                q.y = centre.y + (q.y - centre.y) * scale;
++                q.x = centre.x + (q.x - centre.x) * sx;
++                q.y = centre.y + (q.y - centre.y) * sy;
+                 for (const handle of [q.incoming, q.outgoing]) {
+                     if (!handle) continue;
+-                    handle.x *= scale;
+-                    handle.y *= scale;
++                    handle.x *= sx;
++                    handle.y *= sy;
+                 }
+             }
+             if (zigzag()) anchors = zigzagOutline(anchors[0], anchors.at(-1));
+diff --git a/js/saved-wall-previews.js b/js/saved-wall-previews.js
+index 358d202..7911aab 100644
+--- a/js/saved-wall-previews.js
++++ b/js/saved-wall-previews.js
+@@ -64,7 +64,7 @@ export function savedWallPreviews(scene,{makeWorker=()=>new Worker(new URL('./dr
+         const entry=[...entries.values()].find(e=>!e.mesh&&!e.error&&!(e.id===selected&&covered));
+         if(!entry){status();return;}
+         let worker,req;
+-        try{req=dryStoneRequest(area,entry.record.anchors,!!entry.record.closed,entry.record.profile.dryStone,entry.id,SPACING);worker=makeWorker();}
++        try{req=dryStoneRequest(area,entry.record.anchors,!!entry.record.closed,entry.record.profile.dryStone,entry.id,SPACING,entry.record.shapePreset);worker=makeWorker();}
+         catch(err){entry.error=err.message;status();queueMicrotask(pump);return;}
+         const job={entry,worker,area,requestId:++serial,timer:null};active=job;
+         function finish(result,error){
+diff --git a/js/wall-defaults.js b/js/wall-defaults.js
+index 28b8995..db26ceb 100644
+--- a/js/wall-defaults.js
++++ b/js/wall-defaults.js
+@@ -13,7 +13,7 @@ export function wallDefaults(storage = store) {
+     const validate = value => {
+         if (!value || !DRY_STONE_SHAPES.some(([shape]) => shape === value.shape) || !['', 'wall-taper'].includes(value.termination))
+             throw new Error('Invalid wall defaults.');
+-        const profile = dryStoneSettings(value.profile);
++        const profile = dryStoneSettings({ cornerRadius: 0, ...value.profile });
+         delete profile.gate;
+         delete profile.features;
+         return { shape: value.shape, termination: value.termination, profile };

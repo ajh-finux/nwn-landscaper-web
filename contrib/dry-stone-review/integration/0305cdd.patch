@@ -1,0 +1,59 @@
+diff --git a/js/dry-stone-loop-break.js b/js/dry-stone-loop-break.js
+new file mode 100644
+index 0000000..c35ec9e
+--- /dev/null
++++ b/js/dry-stone-loop-break.js
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: MIT
++import { attachedWallFeatures, featurePolicy, withWallFeatures } from './dry-stone-features.js';
++import { dryStonePath, validateDryStoneGuide } from './dry-stone-path.js';
++
++const MIN_LEG = .04;
++const point = ({ x, y }) => ({ x, y });
++const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
++
++// Draft only: two independent handles start at the same point. Neither end is
++// capped, and no masonry length is removed. The caller must resolve the mouths
++// of the junction in the preview before attempting to fit or save the run.
++export function previewDryStoneLoopBreak(record, picked) {
++    const { anchors, closed, shapePreset } = record;
++    const profile = record.profile?.dryStone;
++    if (!profile || !closed || !['square', 'rectangle'].includes(shapePreset) ||
++        anchors?.length !== 4 || profile.cornerRadius !== 0)
++        throw new Error('Choose a sharp closed square or rectangle.');
++    if (![picked?.x, picked?.y].every(Number.isFinite)) throw new Error('Choose a point on the wall.');
++    const guide = dryStonePath(anchors, true, shapePreset, 0);
++    validateDryStoneGuide(guide);
++    const hit = guide.project(picked);
++    if (hit.distance > .75) throw new Error('Choose a point closer to the wall guide.');
++    let station = hit.station, atCorner = false, i = 0, traversed = 0;
++    for (; i < anchors.length; i++) {
++        const leg = distance(anchors[i], anchors[(i + 1) % anchors.length]);
++        if (station <= traversed + leg + 1e-7) {
++            if (station - traversed < MIN_LEG) { station = traversed; atCorner = true; }
++            else if (traversed + leg - station < MIN_LEG) {
++                station = traversed + leg;
++                i = (i + 1) % anchors.length;
++                atCorner = true;
++            }
++            break;
++        }
++        traversed += leg;
++    }
++    if (i >= anchors.length) throw new Error('The wall station could not be resolved.');
++    const cut = atCorner ? point(anchors[i]) : guide.at(station);
++    const count = atCorner ? anchors.length - 1 : anchors.length;
++    const next = [point(cut), ...Array.from({ length: count }, (_, k) => point(anchors[(i + k + 1) % anchors.length])), point(cut)];
++    const features = attachedWallFeatures(profile).map(feature => {
++        const offset = ((feature.fraction * guide.length - station) % guide.length + guide.length) % guide.length;
++        const { halfLength, minCourse } = featurePolicy(feature.choice);
++        if (Math.min(offset, guide.length - offset) < halfLength + minCourse - 1e-7)
++            throw new Error('The break would touch an existing opening or leave too little masonry beside it.');
++        return { ...feature, fraction: offset / guide.length };
++    });
++    return {
++        anchors: next, closed: false, shapePreset: 'open-polyline',
++        profile: { ...record.profile, dryStone: withWallFeatures(profile, features) },
++        cut: point(cut), ends: [0, next.length - 1], needsJunctionFit: true,
++    };
++}

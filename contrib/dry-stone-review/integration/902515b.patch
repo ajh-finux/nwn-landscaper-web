@@ -1,0 +1,186 @@
+diff --git a/js/dry-stone-native.js b/js/dry-stone-native.js
+index c3a34b8..23b7d67 100644
+--- a/js/dry-stone-native.js
++++ b/js/dry-stone-native.js
+@@ -4,7 +4,7 @@ import { dryStoneRequest } from './dry-stone-profile.js';
+ import { verifyDryStoneGate } from './wall-accessories.js';
+ 
+ export const savedDryStone = area => area.paintCurves?.filter(c => c.profile?.dryStone) ?? [];
+-const limit = 5 << 20; // Reserve room for terrain and other data in the 8 MiB request.
++const limit = 40 << 20; // Aggregate decoded geometry; engine export routes allow 64 MiB including base64 and terrain.
+ 
+ function fitWall(spec) {
+     return new Promise((resolve, reject) => {
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index a4d23d9..e09e474 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -1290,12 +1290,18 @@ export function paintCurveEditor(ctx, submit) {
+         };
+     const wallInputs = { exposedHeightFt: $('dryStoneHeight'), copingStyle: $('dryStoneCoping'),
+         deterioration: $('dryStoneDamage'), overgrowth: $('dryStoneOvergrowth'), seed: $('dryStoneSeed') };
+-    let wallRequestId = 0, wallSignature = '', wallScope = null, wallWorker = null,
++    let wallRequestId = 0, wallSignature = '', wallScope = null, wallArea = null, wallWorker = null, wallTimer = null,
+         wallMesh = null, wallTexture = null, weedTexture = null, wallWeeds = null, mossTexture = null, wallMoss = null, wallStatus = '', wallReady = false;
++    function stopWallWorker() {
++        clearTimeout(wallTimer);
++        wallTimer = null;
++        wallWorker?.terminate();
++        wallWorker = null;
++    }
+     function clearDryStone() {
+         wallRequestId++;
+-        wallWorker?.terminate();
+-        wallWorker = wallScope = wallMesh = null;
++        stopWallWorker();
++        wallArea = wallScope = wallMesh = null;
+         wallSignature = wallStatus = '';
+         wallReady = false;
+     }
+@@ -1369,12 +1375,24 @@ export function paintCurveEditor(ctx, submit) {
+         if (!dryStoneProfile()) return;
+         const status = $('dryStoneStatus');
+         if (drag) {
++            // A result for an earlier guide must not be lost while its
++            // signature remains marked in flight. Cancel once at gesture
++            // start and request the final draft only after release.
++            if (wallWorker) {
++                ++wallRequestId;
++                stopWallWorker();
++                wallSignature = '';
++                wallReady = false;
++            }
+             status.textContent = drag.part === 'dry-stone-gate' && drag.error
+                 ? drag.error + ' Release to restore the previous position.'
+                 : 'Release to check the new fit.';
+             return;
+         }
+         if (anchors.length < minimum()) {
++            ++wallRequestId;
++            stopWallWorker();
++            wallSignature = '';
+             const required = minimum();
+             status.textContent = anchors.length + ' of ' + required + ' points placed. ' +
+                 (anchors.length ? 'Click ' + (required - anchors.length === 1 ? 'one more point' : (required - anchors.length) + ' more points') + ' to fit the wall.'
+@@ -1383,10 +1401,11 @@ export function paintCurveEditor(ctx, submit) {
+             return;
+         }
+         const scope = id ?? (draftId ??= crypto.randomUUID());
+-        if (wallScope !== scope) {
++        if (wallScope !== scope || wallArea !== a) {
+             removeWallMesh();
+             clearDryStone();
+             wallScope = scope;
++            wallArea = a;
+         }
+         const signature = draftSignature();
+         if (signature === wallSignature) {
+@@ -1397,8 +1416,7 @@ export function paintCurveEditor(ctx, submit) {
+         wallReady = false;
+         wallStatus = status.textContent = 'Checking terrain and fitting rigid stones…';
+         const thisRequest = ++wallRequestId;
+-        wallWorker?.terminate();
+-        wallWorker = null;
++        stopWallWorker();
+         // A failed fit from a completed marker drag must not leave a new
+         // station behind. Only restore this exact draft, never a later edit.
+         const rejectGateDrop = message => {
+@@ -1412,11 +1430,21 @@ export function paintCurveEditor(ctx, submit) {
+         try {
+             const req = dryStoneRequest(a, anchors, closed(), dryStoneProfile(), scope, SPACING);
+             const worker = wallWorker = new Worker(new URL('./dry-stone-worker.js', import.meta.url));
++            // Always retire the active worker, even if the draft changed.
++            // Otherwise a discarded result can leave wallSignature claiming
++            // a fit is pending forever, including after a cancelled gesture.
++            const finish = () => {
++                if (worker !== wallWorker || thisRequest !== wallRequestId) return false;
++                stopWallWorker();
++                if (a === sheet() && signature === draftSignature() && !drag) return true;
++                wallReady = false;
++                wallSignature = '';
++                if (dryStoneProfile()) redraw();
++                else refreshDelete();
++                return false;
++            };
+             const accept = (result, failure) => {
+-                if (worker !== wallWorker || thisRequest !== wallRequestId || a !== sheet() || signature !== draftSignature())
+-                    return;
+-                wallWorker.terminate();
+-                wallWorker = null;
++                if (!finish()) return;
+                 if (result?.status === 'preview-ready' && result.vertices) {
+                     const vertices = result.vertices, positions = new Float32Array(vertices.length * 3 / 10);
+                     for (let i=0,j=0;i<vertices.length;i+=10,j+=3) {
+@@ -1449,16 +1477,18 @@ export function paintCurveEditor(ctx, submit) {
+                 refreshDelete();
+             };
+             const loseWorker = message => {
+-                if (worker !== wallWorker || thisRequest !== wallRequestId || a !== sheet() || signature !== draftSignature()) return;
+-                worker.terminate();
+-                wallWorker = null;
++                if (!finish()) return;
+                 wallReady = false;
+                 if (rejectGateDrop(message)) { redraw(); return; }
+                 wallStatus = status.textContent = message + (wallMesh ? ' Previous valid preview retained.' : '');
+                 refreshDelete();
+             };
+             worker.onmessage = ({data}) => {
+-                if (data.requestId !== thisRequest) return;
++                if (worker !== wallWorker || thisRequest !== wallRequestId) return;
++                if (data?.requestId !== thisRequest) {
++                    loseWorker('The dry-stone preview worker returned an unexpected request.');
++                    return;
++                }
+                 try { accept(data); }
+                 catch (err) {
+                     if (thisRequest !== wallRequestId || a !== sheet() || signature !== draftSignature()) return;
+@@ -1471,9 +1501,13 @@ export function paintCurveEditor(ctx, submit) {
+             };
+             worker.onerror = () => loseWorker('Could not start the dry-stone preview worker.');
+             worker.onmessageerror = () => loseWorker('The dry-stone preview worker returned unreadable data.');
++            // Match native export's existing finite worker budget. A hung
++            // or silently lost worker must never hold Apply indefinitely.
++            wallTimer = setTimeout(() => loseWorker('Dry-stone preview fitting timed out.'), 90000);
+             worker.postMessage({requestId:thisRequest,...req});
+         } catch (error) {
+-            if (rejectGateDrop(error.message)) fitDryStone(a);
++            stopWallWorker();
++            if (rejectGateDrop(error.message)) { redraw(); return; }
+             else wallStatus = status.textContent = error.message + (wallMesh ? ' Previous valid preview retained.' : '');
+         }
+         refreshDelete();
+@@ -1785,7 +1819,7 @@ export function paintCurveEditor(ctx, submit) {
+             })[constructionType()] : modularKit()?.label ?? (cedarDesign() ? 'Cedar rail fence' : stoneBarrier() ? 'Stone palisade' : monolithMode() ? 'Megalith' :
+                 palisadeDesign() ? 'Wooden palisade' : drawChoice(design?.featureKind)?.label ?? 'Custom design');
+             $('paintCurveHeading').textContent = design
+-                ? label + (generates ? (savedGeneration() ? ' · generated' : id ? ' · saved design' : ' · preview') : ' · design only')
++                ? label + (dryStoneProfile() ? '' : generates ? (savedGeneration() ? ' · generated' : id ? ' · saved design' : ' · preview') : ' · design only')
+                 : drawMode() === 'shape'
+                   ? 'Draw shape'
+                   : 'Road / closed shape';
+@@ -3017,7 +3051,7 @@ export function paintCurveEditor(ctx, submit) {
+             list.append(
+                 el('option', {
+                     value: c.id,
+-                    textContent: c.authoringOnly ? `${label} · ${c.generation ? 'generated' : 'design only'}` : `${label} · ${c.texture}`,
++                    textContent: c.profile?.dryStone ? label : c.authoringOnly ? `${label} · ${c.generation ? 'generated' : 'design only'}` : `${label} · ${c.texture}`,
+                 }),
+             );
+         }
+@@ -3669,15 +3703,7 @@ export function paintCurveEditor(ctx, submit) {
+             endInsertion();
+             const [first, last] = anchors;
+             const dx = last.x - first.x, dy = last.y - first.y;
+-            // A pending fit may otherwise finish against a different draft
+-            // and leave its old signature stranded after a cancelled drag.
+-            if (wallWorker) {
+-                ++wallRequestId;
+-                wallWorker.terminate();
+-                wallWorker = null;
+-                wallSignature = '';
+-                wallReady = false;
+-            }
++            // redraw() cancels an outstanding fit for any dry-stone gesture.
+             drag = {
+                 pointerId: e.pointerId, part: 'dry-stone-gate', before: capturePalisadeGesture(true),
+                 x: e.clientX, y: e.clientY, startPoint: { ...p },

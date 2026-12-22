@@ -1,0 +1,160 @@
+diff --git a/js/dry-stone-mitres.js b/js/dry-stone-mitres.js
+index a1474b9..e19a2e7 100644
+--- a/js/dry-stone-mitres.js
++++ b/js/dry-stone-mitres.js
+@@ -15,20 +15,13 @@ function dryStoneMitres(spec) {
+         if (Math.abs(turn(direction(points[(i+n-1)%n],p),direction(p,points[(i+1)%n])))<1e-8) points.splice(i,1);
+     }
+     const count=spec.closed ? points.length : points.length-1;
+-    const guide=spec.closed ? spec.pathPoints.slice(0,-1) : spec.pathPoints;
+-    const stations=points.map(([x,y]) => guide.findIndex(p=>p[0]===x && p[1]===y));
+-    if (stations.includes(-1)) throw new Error('A sharp wall joint is missing from its sampled guide.');
+     const legs=points.slice(0,count).map((a,i) => {
+         const b=points[(i+1)%points.length];
+-        const from=stations[i], to=stations[(i+1)%points.length];
+-        const samples=to>from ? guide.slice(from,to+1) : guide.slice(from).concat(guide.slice(0,to+1));
+-        // These samples are collinear. A 10 cm fit interval still places
+-        // backing columns every 40 cm, closer than the 62.5 cm terrain grid.
+-        // Keep the full-resolution shared guide for picking and serialization.
+-        const fitSamples=samples.filter((_,index)=>index%4===0 || index===samples.length-1);
+-        return {a,b,samples:fitSamples,...direction(a,b)};
++        return {a,...direction(a,b)};
+     });
++    for (const leg of legs) leg.span=Math.round(leg.length*1e8)/1e8;
+     for (const [i,leg] of legs.entries()) {
++        leg.reuse=legs.slice(i+1).some(next=>next.span===leg.span);
+         const prev=legs[(i+count-1)%count], next=legs[(i+1)%count];
+         leg.start=spec.closed || i>0 ? Math.tan(turn(prev,leg)/2) : 0;
+         leg.end=spec.closed || i<count-1 ? -Math.tan(turn(leg,next)/2) : 0;
+@@ -38,26 +31,56 @@ function dryStoneMitres(spec) {
+         if (leg.startRun+leg.endRun>leg.length)
+             throw new Error('This leg is too short for its masonry joints. Lengthen it or reduce the turn.');
+     }
++    const envelopes=legs.map(leg=>{
++        const half=solver.W0/2;
++        const corners=[[0,half],[leg.length,half],[leg.length,-half],[0,-half]]
++            .map(([station,across])=>legPosition(leg,station,across));
++        return [0,1].flatMap(z=>corners.map(p=>[...p,z]));
++    });
++    for (let i=0;i<count;i++) for (let j=i+2;j<count;j++) {
++        if (spec.closed && i===0 && j===count-1) continue;
++        if (solver.convexOverlap(envelopes[i],envelopes[j]))
++            throw new Error('Separate the overlapping dry-stone legs.');
++    }
+     return legs;
+ }
+ 
+-function fitDryStoneLeg(build,spec,leg,terrainAt) {
+-    const {a,b,x,y,length,start,end,startRun,endRun}=leg;
+-    function mitre(px,py) {
+-        const dx=px-a[0],dy=py-a[1], station=dx*x+dy*y, across=dy*x-dx*y;
+-        const startWeight=startRun ? Math.max(0,1-Math.max(0,station)/startRun) : 0;
+-        const endWeight=endRun ? Math.max(0,1-Math.max(0,length-station)/endRun) : 0;
+-        // A stock end cap projects slightly past its end. Seat an internal
+-        // cap on its joint plane before moving that plane to the mitre.
+-        const cap = start && station<0 ? -station : end && station>length ? length-station : 0;
+-        const shift=cap+across*(start*startWeight+end*endWeight);
+-        return [px+shift*x,py+shift*y];
++function legPosition(leg,station,across) {
++    const {a,x,y,length,start,end,startRun,endRun}=leg;
++    const startWeight=startRun ? Math.max(0,1-Math.max(0,station)/startRun) : 0;
++    const endWeight=endRun ? Math.max(0,1-Math.max(0,length-station)/endRun) : 0;
++    // Seat the projecting stock end cap on its internal joint plane.
++    const cap = start && station<0 ? -station : end && station>length ? length-station : 0;
++    const shift=cap+across*(start*startWeight+end*endWeight);
++    return [a[0]+(station+shift)*x-across*y, a[1]+(station+shift)*y+across*x];
++}
++
++function fitDryStoneLeg(spec,leg,terrainAt,cache) {
++    const {x,y,span}=leg;
++    const mitre=(u,v)=>legPosition(leg,u,v);
++    // Fit each distinct straight span once per wall, before ground placement.
++    // Quantization only removes floating-point noise from equal polygon sides.
++    let template=cache.get(span);
++    if (!template) {
++        const count=Math.ceil(span/.1);
++        const pathPoints=Array.from({length:count+1},(_,i)=>[span*i/count,0]);
++        const result=build({...spec,points:[[0,0],[span/2,0],[span,0]],heightAnchor:[0,0],closed:false,pathPoints},()=>0);
++        if (result.status!=='preview-ready') return result;
++        const {status,findings,metrics,wallMesh,instances,core}=result;
++        template={status,findings,metrics,wallMesh,instances,coreRanges:core.map(({first,count})=>({first,count}))};
++        if (leg.reuse) cache.set(span,template);
++    }
++    if (!leg.reuse) cache.delete(span);
++    const data=leg.reuse ? template.wallMesh.data.slice() : template.wallMesh.data;
++    const instances=template.instances.slice();
++    let low=Infinity,high=-Infinity;
++    function sample(u,v) {
++        const z=terrainAt(...mitre(u,v));
++        if (!Number.isFinite(z)) throw new Error('Wall footprint leaves surveyed terrain.');
++        low=Math.min(low,z); high=Math.max(high,z);
++        return z;
+     }
+-    const middle=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+-    const result=build({...spec,points:[a,middle,b],closed:false,pathPoints:leg.samples,heightAnchor:a},
+-        (px,py)=>terrainAt(...mitre(px,py)));
+-    if (result.status!=='preview-ready') return result;
+-    const data=result.wallMesh.data;
++    placeTerrain({data,instances,coreRanges:template.coreRanges},sample,0);
+     for (let t=0;t<data.length;t+=30) {
+         let changed=false;
+         for (let k=t;k<t+30;k+=10) {
+@@ -71,11 +94,15 @@ function fitDryStoneLeg(build,spec,leg,terrainAt) {
+         const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx,n=Math.hypot(nx,ny,nz);
+         if (n) for (let k=t;k<t+30;k+=10) {data[k+3]=nx/n;data[k+4]=ny/n;data[k+5]=nz/n;}
+     }
+-    for (const stone of result.instances) {
++    for (const stone of instances) {
+         const [px,py,z]=stone.origin;
+         stone.origin=[...mitre(px,py),z];
++        stone.yawRad+=Math.atan2(y,x);
+     }
+-    // Discard E04's auxiliary prototype/core buffers before fitting the next leg.
+-    const {status,findings,metrics,wallMesh,instances}=result;
+-    return {status,findings,metrics,wallMesh,instances};
++    const datum=sample(0,0), metrics={...template.metrics,
++        baseZ:template.metrics.baseZ+datum,crestZ:template.metrics.crestZ+datum,
++        terrainMinZ:low,terrainMaxZ:high,terrainFollow:high!==low};
++    const findings=template.findings.slice();
++    if (high!==low) findings.push({code:'TERRAIN_FOLLOW',message:'Wall follows the ground. Check footing at abrupt grade changes.'});
++    return {status:template.status,findings,metrics,wallMesh:{data},instances};
+ }
+diff --git a/js/dry-stone-worker.js b/js/dry-stone-worker.js
+index e0aafc9..830c6d7 100644
+--- a/js/dry-stone-worker.js
++++ b/js/dry-stone-worker.js
+@@ -9,7 +9,7 @@ globalThis.require = path => {
+     return solver;
+ };
+ importScripts('../vendor/dry-stone-e04/landscaper_adapter.js');
+-const build = globalThis.module.exports.buildWall;
++const {buildWall:build,placeMeshOnTerrain:placeTerrain} = globalThis.module.exports;
+ importScripts('./dry-stone-clearance.js');
+ importScripts('./dry-stone-mitres.js');
+ function sampleTerrain({ nx,ny,spacing,lowX,lowY,sizeX,sizeY,values }, x,y) {
+@@ -26,14 +26,24 @@ self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgro
+     try {
+         const at=(x,y)=>sampleTerrain(terrain,x+origin[0],y+origin[1]);
+         const legs = spec.sharpJoints && !courses ? dryStoneMitres(spec) : null;
+-        const results = legs ? legs.map(leg => fitDryStoneLeg(build, spec, leg, at)) : (courses??[spec]).map(part=>build(part,at));
++        const cache = new Map();
++        const results = legs ? legs.map(leg => fitDryStoneLeg(spec, leg, at, cache)) : (courses??[spec]).map(part=>build(part,at));
+         const fail=results.find(r=>r.status!=='preview-ready');
+         if(fail){self.postMessage({requestId,status:fail.status,findings:fail.findings});return;}
+         const {status}=results[0];
+         const findings=results.flatMap(r=>r.findings);
++        if (legs) {
++            for (let i=findings.length-1;i>0;i--)
++                if (findings.slice(0,i).some(f=>f.code===findings[i].code && f.message===findings[i].message)) findings.splice(i,1);
++        }
+         const metrics={...results[0].metrics,lengthM:results.reduce((n,r)=>n+r.metrics.lengthM,0),
+             units:results.reduce((n,r)=>n+r.metrics.units,0),
+             overlapPairs:results.reduce((n,r)=>n+r.metrics.overlapPairs,0)};
++        if (legs) {
++            metrics.terrainFollow=results.some(r=>r.metrics.terrainFollow);
++            metrics.terrainMinZ=Math.min(...results.map(r=>r.metrics.terrainMinZ));
++            metrics.terrainMaxZ=Math.max(...results.map(r=>r.metrics.terrainMaxZ));
++        }
+         const vertices=results.length===1?results[0].wallMesh.data:
+             new Float32Array(results.reduce((n,r)=>n+r.wallMesh.data.length,0));
+         const instances=[];

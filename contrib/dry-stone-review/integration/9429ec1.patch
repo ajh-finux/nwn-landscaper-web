@@ -1,0 +1,309 @@
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 7bafaa9..a4d23d9 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -1365,11 +1365,13 @@ export function paintCurveEditor(ctx, submit) {
+         wallMoss=new THREE.Mesh(geometry,softenMossBoundaries(new THREE.MeshBasicMaterial({map:mossTexture,alphaTest:.44,vertexColors:true,side:THREE.DoubleSide})));
+         view.scene.add(wallMoss);
+     }
+-    function fitDryStone(a) {
++    function fitDryStone(a, gateDrop = null) {
+         if (!dryStoneProfile()) return;
+         const status = $('dryStoneStatus');
+         if (drag) {
+-            status.textContent = 'Release to check the new fit.';
++            status.textContent = drag.part === 'dry-stone-gate' && drag.error
++                ? drag.error + ' Release to restore the previous position.'
++                : 'Release to check the new fit.';
+             return;
+         }
+         if (anchors.length < minimum()) {
+@@ -1397,6 +1399,16 @@ export function paintCurveEditor(ctx, submit) {
+         const thisRequest = ++wallRequestId;
+         wallWorker?.terminate();
+         wallWorker = null;
++        // A failed fit from a completed marker drag must not leave a new
++        // station behind. Only restore this exact draft, never a later edit.
++        const rejectGateDrop = message => {
++            if (gateDrop?.part !== 'dry-stone-gate' || !gateDrop.moved || drag || pending ||
++                a !== sheet() || thisRequest !== wallRequestId || signature !== draftSignature() ||
++                gateDrop.startFraction === dryStoneProfile().gate?.fraction) return false;
++            design.profile.dryStone = gateDrop.before.design.profile.dryStone;
++            say(message + ' Gate position unchanged.');
++            return true;
++        };
+         try {
+             const req = dryStoneRequest(a, anchors, closed(), dryStoneProfile(), scope, SPACING);
+             const worker = wallWorker = new Worker(new URL('./dry-stone-worker.js', import.meta.url));
+@@ -1429,8 +1441,9 @@ export function paintCurveEditor(ctx, submit) {
+                         (p.deterioration||p.overgrowth ? ' · Weathering/overgrowth cannot be exported yet.' : ' · Native masonry export requires a compatible engine.');
+                     wallReady = true;
+                 } else {
+-                    wallStatus = (result?.findings?.[0]?.message ?? failure ?? 'The wall could not fit.') +
+-                        (wallMesh ? ' Previous valid preview retained.' : '');
++                    const message = result?.findings?.[0]?.message ?? failure ?? 'The wall could not fit.';
++                    if (rejectGateDrop(message)) { redraw(); return; }
++                    wallStatus = message + (wallMesh ? ' Previous valid preview retained.' : '');
+                 }
+                 status.textContent = wallStatus;
+                 refreshDelete();
+@@ -1440,6 +1453,7 @@ export function paintCurveEditor(ctx, submit) {
+                 worker.terminate();
+                 wallWorker = null;
+                 wallReady = false;
++                if (rejectGateDrop(message)) { redraw(); return; }
+                 wallStatus = status.textContent = message + (wallMesh ? ' Previous valid preview retained.' : '');
+                 refreshDelete();
+             };
+@@ -1449,7 +1463,9 @@ export function paintCurveEditor(ctx, submit) {
+                 catch (err) {
+                     if (thisRequest !== wallRequestId || a !== sheet() || signature !== draftSignature()) return;
+                     wallReady = false;
+-                    wallStatus = status.textContent = 'Could not render the wall preview: ' + err.message;
++                    const message = 'Could not render the wall preview: ' + err.message;
++                    if (rejectGateDrop(message)) { redraw(); return; }
++                    wallStatus = status.textContent = message;
+                     refreshDelete();
+                 }
+             };
+@@ -1457,7 +1473,8 @@ export function paintCurveEditor(ctx, submit) {
+             worker.onmessageerror = () => loseWorker('The dry-stone preview worker returned unreadable data.');
+             worker.postMessage({requestId:thisRequest,...req});
+         } catch (error) {
+-            wallStatus = status.textContent = error.message + (wallMesh ? ' Previous valid preview retained.' : '');
++            if (rejectGateDrop(error.message)) fitDryStone(a);
++            else wallStatus = status.textContent = error.message + (wallMesh ? ' Previous valid preview retained.' : '');
+         }
+         refreshDelete();
+     }
+@@ -1665,11 +1682,12 @@ export function paintCurveEditor(ctx, submit) {
+             if ($('dryStoneProgress')) $('dryStoneProgress').hidden = !dryStoneProfile() || !wallWorker;
+             if (dryStoneProfile()) {
+                 wallGate.value=dryStoneProfile().gate?.choice??'';
+-                if(wallStation!==document.activeElement)wallStation.value=String(Number(((dryStoneProfile().gate?.fraction??.5)*100).toPrecision(15)));
++                if (drag?.part === 'dry-stone-gate' || wallStation !== document.activeElement)
++                    wallStation.value = String(Number(((dryStoneProfile().gate?.fraction ?? .5) * 100).toPrecision(15)));
+                 const gate=dryStoneProfile().gate;
+                 const length=anchors.length===2?Math.hypot(anchors[1].x-anchors[0].x,anchors[1].y-anchors[0].y):0;
+                 $('dryStoneGateHint').textContent=(gate&&length?`${(gate.fraction*length).toFixed(2)} m from the first point. `:'')+
+-                    'Straight, level 4-ft stock only. Apply saves the opening and native frame and door together. Export requires a compatible engine.';
++                    'Drag the gold gate centre along the wall. Red means the proposed fit is invalid. Straight, level 4-ft stock only. Apply saves the opening and native frame and door together. Export requires a compatible engine.';
+                 wallStation.disabled=!wallGate.value;
+                 for (const [key,input] of Object.entries(wallInputs)) input.value = String(dryStoneProfile()[key]);
+                 $('dryStoneWeatherNumber').textContent = dryStoneProfile().deterioration + '%';
+@@ -1828,7 +1846,7 @@ export function paintCurveEditor(ctx, submit) {
+                                   : designMaterial() === null
+                                     ? 'Design only: No paint selected. '
+                                     : 'Apply paints native ground. ') + terrainHelp);
+-            if (dryStoneProfile()) help.textContent = 'Click start and end for an open wall; add points to shape it. A closed wall needs at least three points. For a gate, use a straight level four-foot stock wall and choose its position. Apply saves the wall and attached native gate together.';
++            if (dryStoneProfile()) help.textContent = 'Click start and end for an open wall; add points to shape it. A closed wall needs at least three points. For a gate, use a straight level four-foot stock wall and drag its centre along the guide or enter its position. Apply saves the wall and attached native gate together.';
+             if (waterfallDesign()) {
+                 $('paintCurveHeading').textContent = id ? 'Waterfall · saved lip' : 'Waterfall · preview';
+                 help.textContent = guidance + 'The cyan line is the lip; blue lines preview the drop. Height 0 follows the ground. Apply saves only waterfall metadata, not terrain or paint.';
+@@ -2668,10 +2686,33 @@ export function paintCurveEditor(ctx, submit) {
+         if (status.textContent !== reason) status.textContent = reason;
+         status.hidden = !reason;
+     }
+-    function redraw() {
++    function drawDryStoneGateMarker(area, dirty) {
++        const profile = dryStoneProfile();
++        if (!profile?.gate || closed() || anchors.length !== 2) return;
++        const [first, last] = anchors, dx = last.x - first.x, dy = last.y - first.y;
++        if (!(Math.hypot(dx, dy) > 0)) return;
++        const gesture = drag?.part === 'dry-stone-gate' ? drag : null;
++        const fraction = gesture?.fraction ?? profile.gate.fraction;
++        const centre = { x: first.x + dx * fraction, y: first.y + dy * fraction };
++        let color = 0xf5ca61;
++        try {
++            if (gesture?.error) throw new Error(gesture.error);
++            const plan = dryStoneGatePlacement(area, { anchors, closed: closed(), profile: { dryStone: profile } });
++            if (dirty) {
++                const c = Math.cos(plan.bearing), s = Math.sin(plan.bearing);
++                const at = (x, y) => ({ x: plan.centre.x + c*x - s*y, y: plan.centre.y + s*x + c*y });
++                const [x0,y0,x1,y1] = wallAccessory(plan.choice).bounds;
++                draw(plan.gap, color, 10);
++                draw([at(x0,y0),at(x1,y0),at(x1,y1),at(x0,y1),at(x0,y0)], color);
++            }
++        } catch { color = 0xff6666; }
++        draw([centre], color, 16);
++        targets.push({ ...centre, part: 'dry-stone-gate' });
++    }
++    function redraw(gateDrop = null) {
+         clearPreview(false);
+         refreshDelete();
+-        if (dryStoneProfile()) fitDryStone(sheet());
++        if (dryStoneProfile()) fitDryStone(sheet(), gateDrop);
+         if (legacyCedarGuide) {
+             const area = sheet();
+             view.setCurveThingSuppression?.(area, []);
+@@ -2734,19 +2775,10 @@ export function paintCurveEditor(ctx, submit) {
+         if (!design && (!closed() || anchors.length < 3)) view.clearCurveFillPreview?.();
+         const dirty = !id || draftSignature() !== (observedOwnFlight() ? auto.flight.intent.signature : loadedDraft);
+         let suppressed = [];
+-        if(dryStoneProfile()&&dirty) {
+-            // Draft-only schematic. The saved native models return on cancel;
+-            // the gate choice and exact station are applied in the wall command.
+-            suppressed=(a.groups.find(g=>g.id===dryStoneGateGroupId(id))?.members??[]).map(key=>Number(key.slice(6)));
+-            if(dryStoneProfile().gate&&anchors.length===2)try {
+-                const plan=dryStoneGatePlacement(a,{anchors,closed:closed(),profile:{dryStone:dryStoneProfile()}});
+-                const color=0xf5ca61, c=Math.cos(plan.bearing), s=Math.sin(plan.bearing);
+-                const at=(x,y)=>({x:plan.centre.x+c*x-s*y,y:plan.centre.y+s*x+c*y});
+-                const [x0,y0,x1,y1]=wallAccessory(plan.choice).bounds;
+-                draw([...plan.gap],color,10);
+-                draw([at(x0,y0),at(x1,y0),at(x1,y1),at(x0,y1),at(x0,y0)],color);
+-                draw([plan.centre],color,16);
+-            } catch { /* Fit status explains the invalid draft. */ }
++        if (dryStoneProfile() && dirty) {
++            // The saved native models return on cancel; the draft gate and its
++            // masonry are committed together only by Apply.
++            suppressed = (a.groups.find(g => g.id === dryStoneGateGroupId(id))?.members ?? []).map(key => Number(key.slice(6)));
+         }
+         if (modularProfile()) {
+             const status = $('modularBarrierStatus');
+@@ -2954,6 +2986,9 @@ export function paintCurveEditor(ctx, submit) {
+             }
+             draw([p], 0x64e9ed, 10);
+         }
++        // Draw last so the gate centre stays visible even at a zoom where a
++        // wall node and the marker overlap. It is also a hit target on a clean saved wall.
++        drawDryStoneGateMarker(a, dirty);
+         if (cullPreview) draw(cullPreview.result.removed.map(index => anchors[index]), 0xffb74a, 14);
+         view.scene.add(group);
+         if (palisadeDesign()) refreshDelete();
+@@ -3425,6 +3460,11 @@ export function paintCurveEditor(ctx, submit) {
+     function nearest(e, lineOnly = false) {
+         const rect = canvas.getBoundingClientRect(),
+             mouse = new THREE.Vector2(e.clientX, e.clientY);
++        // A gate marker must win over a nearby wall node or its line.
++        if (!lineOnly) {
++            const gate = targets.find(t => t.part === 'dry-stone-gate' && screen(t, rect).distanceTo(mouse) < 11);
++            if (gate) return gate;
++        }
+         let hit = null,
+             best = 11;
+         for (const t of lineOnly ? [] : targets) {
+@@ -3561,8 +3601,8 @@ export function paintCurveEditor(ctx, submit) {
+         if (woodenDesign()) fitDraft({ start: anchors, part: 'append', index: selected, gateBaseline });
+         redraw();
+     }
+-    function capturePalisadeGesture(wholeAngularCedar = false) {
+-        return (wholeAngularCedar || autoSaved() || modularProfile())
++    function capturePalisadeGesture(force = false) {
++        return (force || autoSaved() || modularProfile())
+             ? {
+                   anchors: structuredClone(anchors),
+                   design: structuredClone(design),
+@@ -3596,8 +3636,10 @@ export function paintCurveEditor(ctx, submit) {
+         if (legacyCedarGuide) return true;
+         if (pending || layerBlocked() || ctx.readOnly?.() || (ctx.connected && !ctx.connected())) return true;
+         if (constructionPreview()) { say(finishConstruction); return true; }
++        if (drag?.part === 'dry-stone-gate') return true;
+         const before = capturePalisadeGesture();
+-        if (inserting) {
++        const gateHit = dryStoneProfile()?.gate && nearest(e)?.part === 'dry-stone-gate';
++        if (inserting && !gateHit) {
+             canvas.tabIndex = -1;
+             canvas.focus({ preventScroll: true });
+             const blocked = insertionBlock();
+@@ -3622,6 +3664,28 @@ export function paintCurveEditor(ctx, submit) {
+             return true;
+         }
+         const hit = nearest(e);
++        if (hit?.part === 'dry-stone-gate') {
++            if (drag || (id && savedRecord(id)?.version !== base)) return true;
++            endInsertion();
++            const [first, last] = anchors;
++            const dx = last.x - first.x, dy = last.y - first.y;
++            // A pending fit may otherwise finish against a different draft
++            // and leave its old signature stranded after a cancelled drag.
++            if (wallWorker) {
++                ++wallRequestId;
++                wallWorker.terminate();
++                wallWorker = null;
++                wallSignature = '';
++                wallReady = false;
++            }
++            drag = {
++                pointerId: e.pointerId, part: 'dry-stone-gate', before: capturePalisadeGesture(true),
++                x: e.clientX, y: e.clientY, startPoint: { ...p },
++                startFraction: dryStoneProfile().gate.fraction, dx, dy,
++            };
++            redraw();
++            return true;
++        }
+         if (hit?.part === 'gate' && palisadeDesign()) {
+             selectedGateId = hit.gateId;
+             drag = {
+@@ -3766,6 +3830,7 @@ export function paintCurveEditor(ctx, submit) {
+     }
+     function doubleClick(e) {
+         if (!enabled || !editing() || e.altKey || ctx.picking()) return false;
++        if (nearest(e)?.part === 'dry-stone-gate') return true;
+         if (insertionBlock()) return false;
+         const hit = insertionHit(e);
+         if (!hit) return false;
+@@ -3803,6 +3868,31 @@ export function paintCurveEditor(ctx, submit) {
+             redraw();
+             return true;
+         }
++        if (drag.part === 'dry-stone-gate') {
++            if (!p) {
++                drag.error = 'Keep the gate on the wall inside this area.';
++                redraw();
++                return true;
++            }
++            if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 1 && !drag.moved && !drag.error) return true;
++            drag.moved = true;
++            // Qualified dry-stone walls are straight two-point courses. Use
++            // the signed component of the pointer delta along the fixed guide,
++            // not the cursor's XY or cubic parameter; preserve the grab offset.
++            const { dx, dy, startPoint, startFraction } = drag;
++            const fraction = startFraction + ((p.x - startPoint.x)*dx + (p.y - startPoint.y)*dy) / (dx*dx + dy*dy);
++            drag.fraction = Math.max(0, Math.min(1, fraction));
++            try {
++                const profile = dryStoneSettings({ ...dryStoneProfile(), gate: { choice: dryStoneProfile().gate.choice, fraction } });
++                dryStoneGatePlacement(sheet(), { anchors, closed: closed(), profile: { dryStone: profile } });
++                design.profile.dryStone = profile;
++                drag.error = '';
++            } catch (error) {
++                drag.error = error.message;
++            }
++            redraw();
++            return true;
++        }
+         if (!p || (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 1 && !drag.moved)) return true;
+         if (endpointModular() && ['modular-start', 'anchor'].includes(drag.part)) {
+             if (drag.part === 'modular-start' && Math.hypot(p.x - drag.origin.x, p.y - drag.origin.y) < 0.15) return true;
+@@ -4268,7 +4358,8 @@ export function paintCurveEditor(ctx, submit) {
+             // the Select spine/native marker; clicking any other object stays Select.
+             if (!this.active || !id || !palisadeDesign() || pending) return false;
+             const part = nearest(e)?.part;
+-            return part === 'anchor' || part === 'incoming' || part === 'outgoing';
++            if (inserting) return part === 'dry-stone-gate';
++            return part === 'dry-stone-gate' || part === 'anchor' || part === 'incoming' || part === 'outgoing';
+         },
+         hit(e) {
+             return enabled && editing() && (!!pending || auto.awaiting || inserting || extendFrom !== null || !!nearest(e));
+@@ -4301,7 +4392,8 @@ export function paintCurveEditor(ctx, submit) {
+                 else redraw();
+                 return;
+             }
+-            if (finished?.before && e && e.type !== 'pointerup') {
++            const rejectedGate = finished?.part === 'dry-stone-gate' && finished.error;
++            if (finished?.before && ((e && e.type !== 'pointerup') || rejectedGate)) {
+                 ({
+                     anchors,
+                     design,
+@@ -4315,10 +4407,11 @@ export function paintCurveEditor(ctx, submit) {
+                 } = finished.before);
+                 showProfile();
+                 redraw();
++                if (rejectedGate && e?.type === 'pointerup') say(rejectedGate + ' Gate position unchanged.');
+                 return;
+             }
+             refreshDelete();
+-            if (finished && dryStoneProfile()) redraw();
++            if (finished && dryStoneProfile()) redraw(finished);
+             else if (finished) settlePalisade();
+         },
+         reset() {

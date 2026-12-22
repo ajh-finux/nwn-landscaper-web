@@ -1,0 +1,186 @@
+diff --git a/index.html b/index.html
+index f58de48..34877de 100644
+--- a/index.html
++++ b/index.html
+@@ -760,6 +760,8 @@
+                                 <details class="editor-box" id="wallConstructionBox"><summary>Construction<button type="button" class="pane-help-button" popovertarget="wallConstructionBoxHelp" aria-label="Construction help" title="Construction help">?</button></summary><div class="editor-box-body">
+                                     <div id="wallShapeSlot"></div>
+                                     <label>Exposed wall height <select id="dryStoneHeight"><option value="2">2 ft</option><option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option></select></label>
++                                    <label id="dryStoneAspectField"><input id="dryStoneAspect" type="checkbox"> Constrain aspect ratio</label>
++                                    <label id="dryStoneRoundedField"><input id="dryStoneRounded" type="checkbox"> Rounded corners</label>
+                                     <label>Corner radius (m) <input id="dryStoneCornerRadius" type="number" min="0" step="any" value="0"></label>
+                                     <label>Top stones <select id="dryStoneCoping"><option value="broad">Broad caps</option><option value="thin-pointed">Thin pointed caps</option></select></label>
+                                     <div class="range-stack"><div id="wallPrecisionSlot"></div></div>
+@@ -768,7 +770,7 @@
+                                         <div class="range-row"><label for="dryStoneOvergrowth">Overgrowth</label><output id="dryStoneOvergrowthNumber" for="dryStoneOvergrowth" aria-live="off"></output><input id="dryStoneOvergrowth" type="range" aria-describedby="dryStoneOvergrowthHint" min="0" max="100" step="1"><span class="range-help" tabindex="0" aria-label="About Overgrowth" aria-describedby="dryStoneOvergrowthHint"><span aria-hidden="true">?</span><span id="dryStoneOvergrowthHint" class="range-tip" role="tooltip">Weeds at the foot of the wall, independent of its condition.</span></span></div>
+                                     </div>
+                                     <label>Seed <input id="dryStoneSeed" type="number" min="0" max="4294967295" step="1"></label>
+-                                </div></details><div id="wallConstructionBoxHelp" class="pane-help" popover aria-label="Construction help"><p>Adjust the wall here. Set corner radius to zero for sharp bends, or enter a distance in metres to round them. Add optional fixtures from Features.</p></div>
++                                </div></details><div id="wallConstructionBoxHelp" class="pane-help" popover aria-label="Construction help"><p>Adjust the wall here. Enable Rounded corners to set a radius in metres. Add optional fixtures from Features.</p></div>
+                                 <details class="editor-box" id="wallFeaturesBox"><summary>Features<button type="button" class="pane-help-button" popovertarget="wallFeaturesBoxHelp" aria-label="Features help" title="Features help">?</button></summary><div class="editor-box-body">
+ 
+                                     <div id="dryStoneAccessoryTiles" class="feature-palette" role="group" aria-label="Wall features"></div>
+diff --git a/js/dry-stone-profile.js b/js/dry-stone-profile.js
+index 0516b0c..3e73eb3 100644
+--- a/js/dry-stone-profile.js
++++ b/js/dry-stone-profile.js
+@@ -2,14 +2,14 @@
+ import { dryStoneGateSettings } from './dry-stone-gate-insert.js';
+ import { attachedWallFeatures, validateWallFeatures } from './dry-stone-features.js';
+ import { dryStoneFeaturePlacement } from './wall-accessories.js';
+-import { DRY_STONE_CORNER_RADIUS, dryStoneShapeGuide } from './dry-stone-shapes.js';
++import { DRY_STONE_CORNER_RADIUS, dryStoneAngledShape, dryStoneShapeGuide } from './dry-stone-shapes.js';
+ import { validateDryStoneGuide } from './dry-stone-path.js';
+ import { degradationAmounts } from './dry-stone-weather.js';
+ export const DRY_STONE = Object.freeze({ version: 'finux-wall-e04.1', exposedHeightFt: 4, sloppyBuilding: 12, deterioration: 0, seed: 4217, copingStyle: 'broad', degradationModel: 'weather-first', overgrowth: 0, cornerRadius: 0 });
+-export function dryStoneSettings(input) {
++export function dryStoneSettings(input, defaultRadius = DRY_STONE_CORNER_RADIUS) {
+     if (!input || typeof input !== 'object' || Array.isArray(input) ||
+         Object.keys(input).some(k => !Object.hasOwn(DRY_STONE, k) && !['gate','features'].includes(k))) throw new Error('Invalid dry-stone settings.');
+-    const p = { ...DRY_STONE, cornerRadius: DRY_STONE_CORNER_RADIUS, ...(input.deterioration>0 && input.degradationModel===undefined && {degradationModel:'legacy-structure'}), ...input };
++    const p = { ...DRY_STONE, cornerRadius: defaultRadius, ...(input.deterioration>0 && input.degradationModel===undefined && {degradationModel:'legacy-structure'}), ...input };
+     if (!Number.isFinite(p.cornerRadius) || p.cornerRadius < 0) throw new Error('Invalid dry-stone corner radius.');
+     if (p.version !== DRY_STONE.version || ![2, 3, 4, 6].includes(p.exposedHeightFt) || ![p.sloppyBuilding, p.deterioration, p.overgrowth].every(n => Number.isFinite(n) && n >= 0 && n <= 100) ||
+         !['weather-first','legacy-structure'].includes(p.degradationModel) || !['broad', 'thin-pointed'].includes(p.copingStyle) || !Number.isInteger(p.seed) || p.seed < 0 || p.seed > 4294967295) throw new Error('Invalid dry-stone settings.');
+@@ -27,7 +27,7 @@ export function dryStoneRequest(area, points, closed, profile, featureId, spacin
+     const settings = dryStoneSettings(profile);
+     const insertion = attachedWallFeatures(settings).length ? dryStoneFeaturePlacement(area,{anchors:points,closed,profile:{dryStone:settings}}) : null;
+     const guide = insertion ? null : dryStoneShapeGuide(points, closed, shapePreset, settings.cornerRadius);
+-    const sharp = guide && settings.cornerRadius === 0 && shapePreset !== 'circle';
++    const sharp = guide && settings.cornerRadius === 0 && dryStoneAngledShape(shapePreset);
+     if (sharp) validateDryStoneGuide({ samples: guide.map(([x,y]) => ({x,y})), closed });
+     // E04 requires three samples. For an ordinary straight open course,
+     // interpolate a midpoint for the solver only; never add a saved anchor.
+diff --git a/js/dry-stone-shapes.js b/js/dry-stone-shapes.js
+index c7f61c3..d617d0b 100644
+--- a/js/dry-stone-shapes.js
++++ b/js/dry-stone-shapes.js
+@@ -1,19 +1,21 @@
+ // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+ // SPDX-License-Identifier: MIT
+ 
++import { sampleCurve } from './paint-curve.js';
++
+ // The same shape families as the Woven wattle tool, except its stock-specific
+ // spline ID is represented by the existing Dry-stone open spline. Preserve
+ // the historical spline/freeform fit exactly, including saved gate courses.
+ export const DRY_STONE_SHAPES = Object.freeze([
+     ['road', 'Open spline'], ['open-polyline', 'Open angled run'],
+     ['open-rectangle', 'Open rectangle'], ['rectangle', 'Rectangle'],
+-    ['square', 'Square'], ['circle', 'Circle'], ['triangle', 'Triangle'],
++    ['square', 'Square'], ['squircle', 'Squircle'], ['circle', 'Circle'], ['triangle', 'Triangle'],
+     ['pentagon', 'Pentagon'], ['hexagon', 'Hexagon'], ['octagon', 'Octagon'],
+     ['open-zigzag', 'Angular curve'], ['freeform', 'Closed freeform'],
+ ].map(entry => Object.freeze(entry)));
+ const angled = new Set(['open-polyline', 'open-rectangle', 'rectangle', 'square', 'triangle', 'pentagon', 'hexagon', 'octagon', 'open-zigzag']);
+ export const dryStoneAngledShape = shape => angled.has(shape);
+-export const dryStoneUsesGuide = (shape, count) => shape === 'circle' || (angled.has(shape) && !(shape === 'open-polyline' && count === 2));
++export const dryStoneUsesGuide = (shape, count) => shape === 'squircle' || shape === 'circle' || (angled.has(shape) && !(shape === 'open-polyline' && count === 2));
+ export const DRY_STONE_CORNER_RADIUS = 1.5; // E04 rigid stone fit, not a stock mitred joint.
+ // A grip on the centre of a side controls just its perpendicular dimension.
+ export function rectangleAxisScale(offset, motion, size, limit, minSize) {
+@@ -38,6 +40,12 @@ export function dryStoneShapeGuide(anchors, closed, shape, radius = 0, editorSam
+     const pts = anchors.map(({x,y}) => [x,y]);
+     if (pts.length < (closed ? 3 : 2) || pts.length > 20 || pts.some(p=>!p.every(Number.isFinite)))
+         throw new Error('Draw a complete dry-stone shape with no more than 20 anchors.');
++    if (shape === 'squircle') {
++        if (!closed || pts.length < 4) throw new Error('A squircle needs four or more closed anchors.');
++        const samples=sampleCurve(anchors,STEP,null,true);
++        if (samples.length>MAX_SAMPLES) throw new Error('This wall exceeds the preview mesh budget. Split it into courses.');
++        return editorSamples ? samples : samples.map(({x,y})=>[x,y]);
++    }
+     const out = [];
+     let segment = 0;
+     const push = (p,t=0) => {
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 82c3881..6ee9873 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -4,7 +4,7 @@ import { attachedWallFeatures, withWallFeatures, wallFeatureGroupIds, hasWallFea
+ import { wallAccessory, dryStoneGateChoices, dryStoneFeaturePlacement } from './wall-accessories.js';
+ import { paneWindowshade } from './editor-pane.js';
+ import { wallDefaults } from './wall-defaults.js';
+-import { DRY_STONE_SHAPES, dryStoneAngledShape, dryStoneShapeGuide, rectangleAxisScale } from './dry-stone-shapes.js';
++import { DRY_STONE_SHAPES, dryStoneAngledShape, DRY_STONE_CORNER_RADIUS, dryStoneShapeGuide, rectangleAxisScale } from './dry-stone-shapes.js';
+ // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+ // SPDX-License-Identifier: MIT
+ import { barrierProgress, beforeBarrierWork } from './barrier-progress.js';
+@@ -1518,6 +1518,12 @@ export function paintCurveEditor(ctx, submit) {
+         }
+         redraw();
+     };
++    let lastCornerRadius = DRY_STONE_CORNER_RADIUS;
++    $('dryStoneRounded').onchange = () => {
++        if (!dryStoneProfile()) return;
++        wallInputs.cornerRadius.value = $('dryStoneRounded').checked ? lastCornerRadius : 0;
++        wallInputs.cornerRadius.onchange();
++    };
+     const wallGate=$('dryStoneAttachedGate'), wallStation=$('dryStoneAttachedStation'), wallFeatureList=$('dryStoneAttachedFeatures');
+     let selectedWallFeatureId = '', armedWallFeatureId = '', featureListSignature = '';
+     const currentWallFeatures = () => attachedWallFeatures(dryStoneProfile());
+@@ -1818,7 +1824,13 @@ export function paintCurveEditor(ctx, submit) {
+                 $('dryStoneGateHint').textContent=(armedWallFeature ? 'Click near the wall guide to place ' + wallAccessory(armedWallFeature).label + '. ' : '')+(gate&&length?`${(gate.fraction*length).toFixed(2)} m from the first point. `:'')+
+                     `${features.length} attached feature${features.length===1?'':'s'}.`;
+                 wallStation.disabled=!wallGate.value;
+-                $('dryStoneCornerRadius').parentElement.hidden = !!features.length || !dryStoneAngledShape(shapeKind);
++                const angled = !features.length && dryStoneAngledShape(shapeKind);
++                const rounded = dryStoneProfile().cornerRadius > 0;
++                if (rounded) lastCornerRadius = dryStoneProfile().cornerRadius;
++                $('dryStoneRounded').checked = rounded;
++                $('dryStoneRoundedField').hidden = !angled;
++                $('dryStoneAspectField').hidden = !['rectangle','open-rectangle'].includes(shapeKind);
++                wallInputs.cornerRadius.parentElement.hidden = !angled || !rounded;
+                 for (const [key,input] of Object.entries(wallInputs)) input.value = String(dryStoneProfile()[key]);
+                 $('dryStoneWeatherNumber').textContent = dryStoneProfile().deterioration + '%';
+                 $('dryStoneOvergrowthNumber').textContent = dryStoneProfile().overgrowth + '%';
+@@ -1981,7 +1993,7 @@ export function paintCurveEditor(ctx, submit) {
+                 : zigzag() ? 'Click the two baseline ends. Set the turn and lead-in above. '
+                 : generated() ? 'Click opposite bounding corners, then drag a node to resize the preset. '
+                 : 'Click points to draw an open or closed smooth wall. ') +
+-                'Set corner radius to 0 for sharp bends. Hold Shift while resizing a rectangle to lock its proportions. Apply saves the fitted wall and its attached native gate, if any.';
++                'Enable Rounded corners to set a radius. Constrain aspect ratio or hold Shift to keep proportions while resizing. Apply saves the fitted wall and its attached native gate, if any.';
+             if (waterfallDesign()) {
+                 $('paintCurveHeading').textContent = id ? 'Waterfall · saved lip' : 'Waterfall · preview';
+                 help.textContent = guidance + 'The cyan line is the lip; blue lines preview the drop. Height 0 follows the ground. Apply saves only waterfall metadata, not terrain or paint.';
+@@ -2086,7 +2098,7 @@ export function paintCurveEditor(ctx, submit) {
+                 wallStation.disabled=wallGate.disabled||!currentWallFeature();
+                 $('dryStoneFeatureRemove').disabled = wallStation.disabled;
+                 ctx.syncWallFeatures?.({ armed: armedWallFeature, attached: currentWallFeatures().map(f=>f.choice), disabled: wallGate.disabled });
+-                for (const input of Object.values(wallInputs)) input.disabled = disabled || !!drag;
++                for (const input of [...Object.values(wallInputs), $('dryStoneRounded'), $('dryStoneAspect')]) input.disabled = disabled || !!drag;
+             }
+             if (waterfallDesign()) $('paintCurveApply').disabled = disabled || !!drag || inserting || anchors.length < minimum();
+             const apply = $('paintCurveApply');
+@@ -2714,6 +2726,10 @@ export function paintCurveEditor(ctx, submit) {
+             const snap = difference => Math.sign(difference) * Math.max(min, Math.round(Math.abs(difference) / unit)) * unit;
+             second = { x: first.x + snap(second.x - first.x), y: first.y + snap(second.y - first.y) };
+         }
++        if (dryStoneProfile() && ['rectangle','open-rectangle'].includes(shapeKind) && $('dryStoneAspect').checked) {
++            const dx=second.x-first.x, dy=second.y-first.y, side=Math.min(Math.abs(dx),Math.abs(dy));
++            second={x:first.x+Math.sign(dx)*side,y:first.y+Math.sign(dy)*side};
++        }
+         if (dryStoneProfile() && Number(counts[shapeKind]) > limit()) throw new Error(`Maximum ${limit()} anchors for dry-stone walls.`);
+         const outline = generateShape(shapeKind, first, second, counts[shapeKind]);
+         return regularModular() ? fitRegularStockPolygon(modularProfile(), outline) : outline;
+@@ -4167,7 +4183,7 @@ export function paintCurveEditor(ctx, submit) {
+             const projected = 1 + ((p.x - point.x) * dx + (p.y - point.y) * dy) / radiusSquared;
+             const scale = Math.max(minScale, Math.min(maxScale, projected));
+             let sx = scale, sy = scale;
+-            if (dryStoneProfile() && ['rectangle', 'open-rectangle'].includes(shapeKind) && !e.shiftKey) {
++            if (dryStoneProfile() && ['rectangle', 'open-rectangle'].includes(shapeKind) && !$('dryStoneAspect').checked && !e.shiftKey) {
+                 const { maxScaleX, maxScaleY, width, height } = drag.resize;
+                 sx = rectangleAxisScale(dx, p.x - point.x, width, maxScaleX, SPACING);
+                 sy = rectangleAxisScale(dy, p.y - point.y, height, maxScaleY, SPACING);
+diff --git a/js/wall-defaults.js b/js/wall-defaults.js
+index db26ceb..91c8915 100644
+--- a/js/wall-defaults.js
++++ b/js/wall-defaults.js
+@@ -13,7 +13,7 @@ export function wallDefaults(storage = store) {
+     const validate = value => {
+         if (!value || !DRY_STONE_SHAPES.some(([shape]) => shape === value.shape) || !['', 'wall-taper'].includes(value.termination))
+             throw new Error('Invalid wall defaults.');
+-        const profile = dryStoneSettings({ cornerRadius: 0, ...value.profile });
++        const profile = dryStoneSettings(value.profile, 0);
+         delete profile.gate;
+         delete profile.features;
+         return { shape: value.shape, termination: value.termination, profile };

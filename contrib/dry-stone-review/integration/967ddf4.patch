@@ -1,0 +1,536 @@
+diff --git a/index.html b/index.html
+index 34877de..8d3214c 100644
+--- a/index.html
++++ b/index.html
+@@ -784,7 +784,7 @@
+                                     </div>
+                                     <button type="button" id="dryStoneFeatureCancel" hidden>Cancel placement</button>
+                                     <p id="dryStoneGateHint" class="note" role="status"></p>
+-                                </div></details><div id="wallFeaturesBoxHelp" class="pane-help" popover aria-label="Features help"><p>Choose a feature and then click in the viewport. Hover over a tile to see its model. Apply saves the preview. Select a marker or list entry to edit an attached feature. The tapered end is placed separately.</p></div>
++                                </div></details><div id="wallFeaturesBoxHelp" class="pane-help" popover aria-label="Features help"><p>Choose a feature and then click in the viewport. Hover over a tile to see its model. Apply saves the preview. Select a marker or list entry to edit an attached feature. Gates, the open arch and the squeeze stile replace a section of this wall.</p></div>
+                             </div>
+                             <div id="cedarRailControls" hidden>
+                                 <div id="cedarPrecisionSlot" class="range-stack"></div>
+diff --git a/js/app.js b/js/app.js
+index e59ef9e..195c504 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -16,7 +16,7 @@ import { localToolBlocked, identityEditable } from './authoring-tools.js';
+ import { initMainLayers } from './layer-images.js';
+ import { CanvasDocument } from './canvas-document.js';
+ import { initLeanCapability, setCedarPitchCapability } from './lean-capability.js';
+-import { wallAccessory, wallAccessoryChoices, WALL_FLANK } from './wall-accessories.js';
++import { wallAccessory, checkWallFeatureModels, wallAccessoryChoices } from './wall-accessories.js';
+ import { shared } from './canvas-state.js';
+ import { bindings, textFocus } from './keybindings.js';
+ import { initKeybindingSettings } from './keybindings-ui.js';
+@@ -220,25 +220,6 @@ let drawRequestSerial = 0;
+ // The existing host-validated canvas session remains the sole active editing transport.
+ const locked = () => readOnly || shared.active || !!guest.owner;
+ 
+-async function placeWallAccessory(id) {
+-    const target = area, spec = wallAccessory(id);
+-    const canPlace = () => target && area === target && !target.canvas && !target.enclosed() &&
+-        !thingsTool.ctx.readOnly() && shared.canStartDraw?.() && !currentStroke() && !moving();
+-    if (!spec || !canPlace()) throw new Error('Wall accessories need a writable outdoor area with no pending edit.');
+-    const request = ++drawRequestSerial;
+-    const available = async part => {
+-        const response = await api('/api/blueprint-model?kind=' + part.kind + '&resref=' + encodeURIComponent(part.ref));
+-        return response.ok && (await response.json()).model === part.ref;
+-    };
+-    const found = await Promise.all(spec.parts.map(available));
+-    if (found.includes(false))
+-        throw new Error('This area does not have the matching 4-ft Wall test stock (' +
+-            spec.parts.filter((_,i) => !found[i]).map(p => p.ref).join(', ') + ').');
+-    const flanksAvailable = spec.supportsFlanks === true && await available(WALL_FLANK);
+-    if (request !== drawRequestSerial || !canPlace() || !selectTool('things')) return false;
+-    return thingsTool.armWallAccessory(id, flanksAvailable);
+-}
+-
+ // One reusable palette; placement is a catalogue policy, not a user-facing mode.
+ const wallAccessoryTiles = $('dryStoneAccessoryTiles');
+ const wallAccessoryStatus = $('dryStoneAccessoryStatus');
+@@ -254,7 +235,7 @@ const wallFeatures = featurePalette({
+     entries: wallAccessoryChoices.map(([id, label, icon]) => {
+         const spec = wallAccessory(id), spline = featurePolicy(id)?.native === true;
+         return { id, label, icon, shortLabel: accessoryTileNames[id], note: spec.note,
+-            placement: spline ? 'spline' : 'ground', instruction: spline ? 'Click to arm, then click near the wall guide.' : 'Click to place separately on level ground.' };
++            placement: spline ? 'spline' : 'unavailable', instruction: spline ? 'Click to arm, then click near the wall guide.' : `${spec.label} has no supported wall attachment yet.` };
+     }),
+     async preview(entry, wanted) {
+         const parts = wallAccessory(entry.id).parts;
+@@ -270,13 +251,8 @@ const wallFeatures = featurePalette({
+             const requestedArea = area;
+             notifyPlacement(`Checking models for ${entry.label}…`, 'working');
+             try {
+-                const parts = wallAccessory(entry.id).parts;
+-                const names = await Promise.all(parts.map(part => blueprintModel(part.kind, part.ref)));
++                await checkWallFeatureModels([entry.id]);
+                 if (requestedArea !== area) { notifyPlacement(); return; }
+-                if (names.some((name, i) => name !== parts[i].ref)) {
+-                    notifyPlacement(`${entry.label} is unavailable: this workspace is missing its game assets.`, 'blocked');
+-                    return;
+-                }
+                 if (!shared.armWallFeature?.(entry.id) && $('editorPlacementNotice').dataset.state === 'working')
+                     notifyPlacement('Choose an editable wall with at least two points first.', 'blocked');
+             } catch (error) {
+@@ -284,16 +260,7 @@ const wallFeatures = featurePalette({
+             } finally { wallAccessoryPending = false; }
+             return;
+         }
+-        wallAccessoryPending = true;
+-        wallAccessoryTiles.setAttribute('aria-busy', 'true');
+-        try {
+-            if (!shared.canStartDraw?.()) throw new Error('Apply or cancel the current wall edit before placing a separate accessory.');
+-            if (!await placeWallAccessory(entry.id)) throw new Error('Could not open placement. Select the accessory again.');
+-        } catch (error) { notifyPlacement(error.message, 'blocked'); }
+-        finally {
+-            wallAccessoryPending = false;
+-            wallAccessoryTiles.setAttribute('aria-busy', 'false');
+-        }
++        notifyPlacement(entry.instruction, 'blocked');
+     },
+ });
+ const selectOptions = selectionPanel($('selectionPanel'), $('selectionClose'), $('selectionReopen'));
+diff --git a/js/dry-stone-features.js b/js/dry-stone-features.js
+index 7c3ac5c..be8e3b0 100644
+--- a/js/dry-stone-features.js
++++ b/js/dry-stone-features.js
+@@ -10,8 +10,8 @@ export const WALL_FEATURE_PLACEMENT = Object.freeze({
+     'wall-taper':pending('endpoint','terminate',{length:1.56}),
+     'wall-round-end':pending('endpoint','cap'), 'wall-stepped-end':pending('endpoint','replace'),
+     'wall-square-pillar':pending('endpoint','terminate'), 'wall-boulder-end':pending('endpoint','terminate'),
+-    'wall-squeeze':pending('intermediate','replace'), 'wall-ladder':pending('intermediate','overlay'),
+-    'wall-steps':pending('intermediate','overlay'), 'wall-open-arch':pending('intermediate','replace'),
++    'wall-squeeze':Object.freeze({...gate,halfLength:.559,clearHalf:.187}), 'wall-ladder':pending('intermediate','overlay'),
++    'wall-steps':pending('intermediate','overlay'), 'wall-open-arch':gate,
+     'wall-collapse':pending('intermediate-or-endpoint','replace',{variableLength:true}),
+ });
+ export const featurePolicy = choice=>Object.hasOwn(WALL_FEATURE_PLACEMENT,choice)?WALL_FEATURE_PLACEMENT[choice]:null;
+@@ -37,7 +37,7 @@ export function withWallFeatures(profile, features){
+     }else if(validated.length)next.features=validated;
+     return next;
+ }
+-export function wallFeatureGroupId(wallId,featureId='legacy'){
+-    return 'dry-stone-gate-'+wallId+(featureId==='legacy'?'':'-'+featureId);
++export function wallFeatureGroupId(wallId,featureId='legacy',choice){
++    return ((choice==='wall-squeeze'||choice==='wall-open-arch')?'dry-stone-fitting-':'dry-stone-gate-')+wallId+(featureId==='legacy'?'':'-'+featureId);
+ }
+-export const wallFeatureGroupIds = record=>attachedWallFeatures(record?.profile?.dryStone).map(f=>wallFeatureGroupId(record.id,f.id));
++export const wallFeatureGroupIds = record=>attachedWallFeatures(record?.profile?.dryStone).map(f=>wallFeatureGroupId(record.id,f.id,f.choice));
+diff --git a/js/dry-stone-gate-insert.js b/js/dry-stone-gate-insert.js
+index 28faeb9..1c9b25b 100644
+--- a/js/dry-stone-gate-insert.js
++++ b/js/dry-stone-gate-insert.js
+@@ -47,7 +47,7 @@ function gatePlan(path,{choice,fraction},surface){
+     return {choice,fraction,centre,bearing:Math.atan2(axis.y,axis.x),grade,relief,gap,lower,upper};
+ }
+ export function planDryStoneGateInsertion(record,feature,surface){
+-    const path=dryStonePath(record.anchors,record.closed),plan=gatePlan(path,feature,surface);
++    const path=dryStonePath(record.anchors,record.closed,record.shapePreset,record.profile.cornerRadius),plan=gatePlan(path,feature,surface);
+     const courses=planDryStoneFeatures({...record,profile:{...record.profile,gate:{choice:feature.choice,fraction:feature.fraction},features:undefined}},surface).courses;
+     return {...plan,courses};
+ }
+@@ -56,7 +56,7 @@ export function planDryStoneGateInsertion(record,feature,surface){
+ export function planDryStoneFeatures(record,surface){
+     const features=attachedWallFeatures(record.profile);
+     if(!features.length)return {features:[],courses:[record.anchors]};
+-    const path=dryStonePath(record.anchors,record.closed),{length,closed}=path;
++    const path=dryStonePath(record.anchors,record.closed,record.shapePreset,record.profile.cornerRadius),{length,closed}=path;
+     if(path.samples.length>2)validateDryStoneGuide(path);
+     const plans=features.map(f=>({...gatePlan(path,f,surface),id:f.id})).sort((a,b)=>a.lower-b.lower);
+     const courses=[],courseGates=[];
+diff --git a/js/dry-stone-native.js b/js/dry-stone-native.js
+index 3e1ea00..c9ecbf1 100644
+--- a/js/dry-stone-native.js
++++ b/js/dry-stone-native.js
+@@ -3,19 +3,15 @@ import { hasWallFeatures, attachedWallFeatures, featurePolicy } from './dry-ston
+ import { SPACING } from './area.js';
+ import { dryStoneUsesGuide } from './dry-stone-shapes.js';
+ import { dryStoneRequest } from './dry-stone-profile.js';
+-import { verifyDryStoneGate, dryStoneFeaturePlacement } from './wall-accessories.js';
++import { verifyDryStoneGate } from './wall-accessories.js';
+ 
+-export function dryStoneNativeRestriction(record,area){
++export function dryStoneNativeRestriction(record){
+     const p=record.profile.dryStone;
+     if(p.overgrowth>0||p.deterioration>0)return 'Dry-stone weathering and overgrowth are not supported by this exporter yet.';
+     if(!hasWallFeatures(p))return '';
+     if(record.closed||record.anchors.length!==2)return 'Curved and closed walls with gates are editable previews only until native course and collision validation is qualified.';
+     if(attachedWallFeatures(p).some(f=>p.exposedHeightFt!==featurePolicy(f.choice).nativeWallHeightFt))
+         return 'Non-stock gate/wall heights are editable previews only; native frame-to-masonry transitions need qualification.';
+-    if(area){const {features}=dryStoneFeaturePlacement(area,record);
+-        const uneven=features.find(f=>f.relief>featurePolicy(f.choice).levelTolerance);
+-        if(uneven)return `The gate footprint needs level ground for native export (up to ${Math.round(uneven.relief*100)} cm from its centre grade). The editable preview was kept.`;
+-        if(features.some(f=>Math.abs(f.grade-features[0].grade)>.001))return 'Gates at different grades are editable previews only until stepped masonry junctions are qualified.';}
+     return '';
+ }
+ export const savedDryStone = area => area.paintCurves?.filter(c => c.profile?.dryStone) ?? [];
+diff --git a/js/dry-stone-path.js b/js/dry-stone-path.js
+index 79ce8ce..9576d62 100644
+--- a/js/dry-stone-path.js
++++ b/js/dry-stone-path.js
+@@ -1,15 +1,18 @@
+ // SPDX-License-Identifier: MIT
+ // Match the pinned E04 Catmull-Rom sampling, then use its actual arc length.
+ // A two-anchor wall remains exactly linear for legacy pose/packet compatibility.
++import { dryStoneShapeGuide, DRY_STONE_CORNER_RADIUS } from './dry-stone-shapes.js';
+ const distance=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
+ const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+-export function dryStonePath(anchors,closed=false){
++export function dryStonePath(anchors,closed=false,shapePreset,radius=DRY_STONE_CORNER_RADIUS){
+     const n=anchors.length;
+     if(n<(closed?3:2)||n>20||anchors.some(p=>![p.x,p.y].every(Number.isFinite)))throw new Error('Draw a valid wall guide first.');
+     const get=i=>anchors[closed?(i+n)%n:Math.max(0,Math.min(n-1,i))];
+     const samples=[], stations=[];
+     const push=p=>{if(samples.length&&distance(samples.at(-1),p)<1e-9)return;stations.push(samples.length?stations.at(-1)+distance(samples.at(-1),p):0);samples.push(p);};
+-    if(!closed&&n===2){push({...anchors[0]});push({...anchors[1]});}
++    const shaped=dryStoneShapeGuide(anchors,closed,shapePreset,radius,true);
++    if(shaped) shaped.forEach(push);
++    else if(!closed&&n===2){push({...anchors[0],segment:0,t:0});push({...anchors[1],segment:0,t:1});}
+     else{
+         for(let i=0;i<(closed?n:n-1);i++){
+             const a=get(i-1),b=get(i),c=get(i+1),d=get(i+2),span=distance(b,c);
+@@ -19,10 +22,10 @@ export function dryStonePath(anchors,closed=false){
+             for(let k=0;k<steps;k++){
+                 const t=k/steps,t2=t*t,t3=t2*t;
+                 const coord=j=>.5*(2*b[j]+(-a[j]+c[j])*t+(2*a[j]-5*b[j]+4*c[j]-d[j])*t2+(-a[j]+3*b[j]-3*c[j]+d[j])*t3);
+-                push({x:coord('x'),y:coord('y')});
++                push({x:coord('x'),y:coord('y'),segment:k===0 && i>0?i-1:i,t:k===0 && i>0?1:t});
+             }
+         }
+-        push({...get(closed?0:n-1)});
++        push({...get(closed?0:n-1),segment:closed?n-1:n-2,t:1});
+     }
+     const length=stations.at(-1);
+     if(!(length>0.04))throw new Error('Wall guide has no usable length.');
+diff --git a/js/dry-stone-profile.js b/js/dry-stone-profile.js
+index 3e73eb3..6701034 100644
+--- a/js/dry-stone-profile.js
++++ b/js/dry-stone-profile.js
+@@ -25,10 +25,10 @@ export function dryStoneRequest(area, points, closed, profile, featureId, spacin
+     if (points.length < (closed ? 3 : 2) || points.length > 20)
+         throw new Error(closed ? 'A closed dry-stone wall needs 3–20 points.' : 'An open dry-stone wall needs 2–20 points.');
+     const settings = dryStoneSettings(profile);
+-    const insertion = attachedWallFeatures(settings).length ? dryStoneFeaturePlacement(area,{anchors:points,closed,profile:{dryStone:settings}}) : null;
++    const insertion = attachedWallFeatures(settings).length ? dryStoneFeaturePlacement(area,{anchors:points,closed,shapePreset,profile:{dryStone:settings}}) : null;
+     const guide = insertion ? null : dryStoneShapeGuide(points, closed, shapePreset, settings.cornerRadius);
+-    const sharp = guide && settings.cornerRadius === 0 && dryStoneAngledShape(shapePreset);
+-    if (sharp) validateDryStoneGuide({ samples: guide.map(([x,y]) => ({x,y})), closed });
++    const sharp = (guide || insertion) && settings.cornerRadius === 0 && dryStoneAngledShape(shapePreset);
++    if (sharp && guide) validateDryStoneGuide({ samples: guide.map(([x,y]) => ({x,y})), closed });
+     // E04 requires three samples. For an ordinary straight open course,
+     // interpolate a midpoint for the solver only; never add a saved anchor.
+     if (points.length === 2) {
+@@ -49,23 +49,18 @@ export function dryStoneRequest(area, points, closed, profile, featureId, spacin
+     const {appearance,structural}=degradationAmounts(settings.deterioration,settings.degradationModel);
+     const spec = { schema: 'finux.dry-stone-wall/v1', featureId,
+         points: points.map(({x,y}) => [x-origin[0],y-origin[1]]), closed, heightAnchor: [0,0],
+-        // A plain wall has no rigid gate sill to impose an absolute grade.
+         ...(sharp && { sharpJoints: true }),
+-        followTerrain: !insertion, ...settings, deterioration:structural,
++        followTerrain: true, ...settings, deterioration:structural,
+         ...(guide?{pathPoints:guide.map(([x,y])=>[x-origin[0],y-origin[1]])}:{}) };
+     const local=p=>[p.x-origin[0],p.y-origin[1]];
+     const courses=insertion?.courses.map((path,i)=>{
+         const a=path[0],b=path.at(-1),mid=path.length>2?path[Math.floor(path.length/2)]:{x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+-        const [left,right]=insertion.courseGates[i].map(id=>insertion.features.find(f=>f.id===id));
+-        // Keep a constant crest for each fitted course, referenced to the
+-        // adjacent gate grade (average if two gate grades differ). E04's
+-        // burial/exposed-height checks still govern actual terrain feasibility.
+-        const grade=left&&right?(left.grade+right.grade)/2:(left??right).grade;
++        const [left]=insertion.courseGates[i];
+         return {...spec,featureId:featureId+':part'+i,closed:false,
+-            crestDatum:grade+settings.exposedHeightFt*.3048,
+-            points:[local(a),local(mid),local(b)],
++            heightAnchor:local(left ? path[0] : path.at(-1)),
++            points:sharp ? path.map(local) : [local(a),local(mid),local(b)],
+             ...(insertion.path.samples.length>2?{pathPoints:path.map(local)}:{})};
+     });
+     const openings=insertion?.features.map(f=>({centre:local(f.centre),bearing:f.bearing,half:f.clearHalf,back:f.bounds[1],front:f.bounds[3]}));
+-    return { spec, terrain, origin, appearance, overgrowth:settings.overgrowth/100, ...(courses?{courses,openings}: {}) };
++    return { spec, terrain, origin, appearance, overgrowth:settings.overgrowth/100, ...(courses?{courses,openings,featureRelief:Math.max(...insertion.features.map(f=>f.relief))}: {}) };
+ }
+diff --git a/js/dry-stone-worker.js b/js/dry-stone-worker.js
+index 830c6d7..7f0f995 100644
+--- a/js/dry-stone-worker.js
++++ b/js/dry-stone-worker.js
+@@ -25,21 +25,30 @@ function sampleTerrain({ nx,ny,spacing,lowX,lowY,sizeX,sizeY,values }, x,y) {
+ self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgrowth, courses, openings }}) => {
+     try {
+         const at=(x,y)=>sampleTerrain(terrain,x+origin[0],y+origin[1]);
+-        const legs = spec.sharpJoints && !courses ? dryStoneMitres(spec) : null;
+-        const cache = new Map();
+-        const results = legs ? legs.map(leg => fitDryStoneLeg(spec, leg, at, cache)) : (courses??[spec]).map(part=>build(part,at));
++        const parts=courses ?? [spec];
++        const results=[], courseSpans=[];
++        let spanOffset=0;
++        for (const part of parts) {
++            const cache=new Map();
++            const fitted=part.sharpJoints ? dryStoneMitres(part).map(leg=>fitDryStoneLeg(part,leg,at,cache)) : [build(part,at)];
++            results.push(...fitted);
++            const count=fitted.reduce((sum,r)=>sum+(r.wallMesh?.data?.length ?? 0)/10,0);
++            const guide=part.pathPoints ?? part.points;
++            courseSpans.push({first:spanOffset,count,points:part.closed && part.pathPoints ? guide.slice(0,-1) : guide,featureId:part.featureId});
++            spanOffset+=count;
++        }
+         const fail=results.find(r=>r.status!=='preview-ready');
+         if(fail){self.postMessage({requestId,status:fail.status,findings:fail.findings});return;}
+         const {status}=results[0];
+         const findings=results.flatMap(r=>r.findings);
+-        if (legs) {
++        if (spec.sharpJoints) {
+             for (let i=findings.length-1;i>0;i--)
+                 if (findings.slice(0,i).some(f=>f.code===findings[i].code && f.message===findings[i].message)) findings.splice(i,1);
+         }
+         const metrics={...results[0].metrics,lengthM:results.reduce((n,r)=>n+r.metrics.lengthM,0),
+             units:results.reduce((n,r)=>n+r.metrics.units,0),
+             overlapPairs:results.reduce((n,r)=>n+r.metrics.overlapPairs,0)};
+-        if (legs) {
++        if (spec.sharpJoints) {
+             metrics.terrainFollow=results.some(r=>r.metrics.terrainFollow);
+             metrics.terrainMinZ=Math.min(...results.map(r=>r.metrics.terrainMinZ));
+             metrics.terrainMaxZ=Math.max(...results.map(r=>r.metrics.terrainMaxZ));
+@@ -49,17 +58,12 @@ self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgro
+         const instances=[];
+         // Partition exactly where the solver produced separate courses. Do not infer
+         // a partition from triangle positions or bridge the gate opening.
+-        const courseSpans=[];
+         let offset=0;
+-        for(const [index,r] of results.entries()){
++        for(const r of results){
+             if(results.length>1)vertices.set(r.wallMesh.data,offset);
+             for(const x of r.instances)instances.push({...x,first:x.first+offset/10});
+-            const part=courses?.[index] ?? spec;
+-            if (!legs) courseSpans.push({first:offset/10,count:r.wallMesh.data.length/10,
+-                points:!courses && part.pathPoints ? (part.closed ? part.pathPoints.slice(0,-1) : part.pathPoints) : part.points,featureId:part.featureId});
+             offset+=r.wallMesh.data.length;
+         }
+-        if (legs) courseSpans.push({first:0, count:offset/10, points:spec.closed ? spec.pathPoints.slice(0,-1) : spec.pathPoints, featureId:spec.featureId});
+         dryStoneVerifyOpenings(vertices,openings);
+         const ground=vertices && (appearance>0 || overgrowth>0) ? new Float32Array(vertices.length/10) : null;
+         if(ground)for(let i=0,j=0;i<vertices.length;i+=10,j++)ground[j]=sampleTerrain(terrain,vertices[i]+origin[0],vertices[i+1]+origin[1]);
+diff --git a/js/groups.js b/js/groups.js
+index 9f47f14..6dd0d7f 100644
+--- a/js/groups.js
++++ b/js/groups.js
+@@ -15,6 +15,7 @@
+ // (deleted here, or by someone else in a live session) leaves its group, and a group of fewer than two is no group. So every
+ // editor that applies the same commands holds the same groups, and undo brings back a group with the members it brings back.
+ 
++import { minimumSavedGroupSize } from './persistent-groups.js';
+ import { readBarrierRun } from './barrier-run.js';
+ 
+ /** The most members a group holds (the Select tool's most). */
+@@ -51,7 +52,7 @@ export function readGroups(value) {
+         if (typeof name !== 'string' || !name.trim() || name.length > 120 || /[\r\n]/.test(name)) continue;
+         if (!Array.isArray(g.members)) continue;
+         const members = [...new Set(g.members.filter(isIdentity))].filter(m => !taken.has(m)).slice(0, GROUP_MAX);
+-        if (members.length < 2) continue;
++        if (members.length < minimumSavedGroupSize(g.id)) continue;
+         for (const m of members) taken.add(m);
+         ids.add(g.id);
+         const barrier = readBarrierRun(g.barrier);
+@@ -98,7 +99,7 @@ export function tidy(area) {
+         const pinned = !!area.groupPolicy || !!g.barrier || !!area.authoringLayers || !!area.paintCurves?.length;
+         const members = g.members.filter(m => (pinned || there(m)) && !taken.has(m));
+         for (const m of members) taken.add(m);
+-        if (members.length < 2) {
++        if (members.length < minimumSavedGroupSize(g.id)) {
+             changed = true;
+             continue;
+         }
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 6ee9873..186a7f4 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -1,7 +1,7 @@
+ import { dryStonePath } from './dry-stone-path.js';
+ import { dryStoneNativeRestriction } from './dry-stone-native.js';
+ import { attachedWallFeatures, withWallFeatures, wallFeatureGroupIds, hasWallFeatures } from './dry-stone-features.js';
+-import { wallAccessory, dryStoneGateChoices, dryStoneFeaturePlacement } from './wall-accessories.js';
++import { wallAccessory, checkWallFeatureModels, dryStoneGateChoices, dryStoneFeaturePlacement } from './wall-accessories.js';
+ import { paneWindowshade } from './editor-pane.js';
+ import { wallDefaults } from './wall-defaults.js';
+ import { DRY_STONE_SHAPES, dryStoneAngledShape, DRY_STONE_CORNER_RADIUS, dryStoneShapeGuide, rectangleAxisScale } from './dry-stone-shapes.js';
+@@ -1454,9 +1454,11 @@ export function paintCurveEditor(ctx, submit) {
+                     ctx.selectSavedWall?.(id,!!id);
+                     addDryStoneMoss(buildDryStoneMoss({vertices,instances:result.instances,ground:result.ground,appearance:req.appearance,seed:req.spec.seed}),req,a);
+                     const p=dryStoneProfile();
+-                    const restriction=dryStoneNativeRestriction({anchors,closed:closed(),profile:{dryStone:p}},a);
++                    const restriction=dryStoneNativeRestriction({anchors,closed:closed(),profile:{dryStone:p}});
++                    const relief = req.featureRelief ?? 0;
+                     wallStatus = `Fit ready · ${result.metrics.lengthM.toFixed(2)} m · ${result.metrics.units} pieces` +
+                         (result.metrics.terrainFollow ? ' · Follows ground. Check joints at abrupt grade changes.' : '') +
++                        (relief > .001 ? ` · Rigid feature spans ${Math.round(relief*100)} cm of grade variation; inspect its footing.` : '') +
+                         (p.deterioration||p.overgrowth ? ' · Weathering/overgrowth cannot be exported yet.' : restriction ? ' · '+restriction : ' · Native masonry export requires a compatible engine.');
+                     wallReady = true;
+                     if (gateDrop?.moved && draftSignature() !== loadedDraft)
+@@ -1539,7 +1541,7 @@ export function paintCurveEditor(ctx, submit) {
+         return dryStoneSettings(withWallFeatures(profile,next));
+     }
+     function validateFeatureProfile(profile){
+-        if(hasWallFeatures(profile))dryStoneFeaturePlacement(sheet(),{anchors,closed:closed(),profile:{dryStone:profile}});
++        if(hasWallFeatures(profile))dryStoneFeaturePlacement(sheet(),{anchors,closed:closed(),shapePreset:shapeKind,profile:{dryStone:profile}});
+         return profile;
+     }
+     function selectWallFeature(featureId){ selectedWallFeatureId=featureId; stationDraft=false; redraw(); }
+@@ -1567,7 +1569,7 @@ export function paintCurveEditor(ctx, submit) {
+     function armWallFeature(choice) {
+         if (!dryStoneProfile() || !dryStoneGateChoices.some(([key]) => key === choice) || pending || drag || ctx.readOnly?.() || layerBlocked() || (ctx.connected && !ctx.connected())) return false;
+         if (anchors.length < minimum()) { say('Draw the wall guide before placing an attached gate.'); return false; }
+-        try { dryStonePath(anchors,closed()); } catch (error) { say(error.message); return false; }
++        try { dryStonePath(anchors,closed(),shapeKind,dryStoneProfile().cornerRadius); } catch (error) { say(error.message); return false; }
+         if (armedWallFeature === choice) return cancelWallFeature();
+         endInsertion();
+         moving = false;
+@@ -1581,7 +1583,7 @@ export function paintCurveEditor(ctx, submit) {
+     }
+     function featureCandidate(e, p) {
+         if (!p || !armedWallFeature || anchors.length<minimum()) throw new Error('Click near the wall guide.');
+-        const guide=dryStonePath(anchors,closed()),{fraction,point:projected}=guide.project(p);
++        const guide=dryStonePath(anchors,closed(),shapeKind,dryStoneProfile().cornerRadius),{fraction,point:projected}=guide.project(p);
+         // Use arc length and the same sampled guide as the masonry fitter.
+         if ((!closed()&&(fraction<=0||fraction>=1)) ||
+             screen(projected, canvas.getBoundingClientRect()).distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 12)
+@@ -1819,7 +1821,7 @@ export function paintCurveEditor(ctx, submit) {
+                 const gate=active;
+                 $('dryStoneFeatureEdit').hidden = !gate;
+                 $('dryStoneFeatureCancel').hidden = !armedWallFeature;
+-                let length=0;try{length=dryStonePath(anchors,closed()).length;}catch{}
++                let length=0;try{length=dryStonePath(anchors,closed(),shapeKind,dryStoneProfile().cornerRadius).length;}catch{}
+                 wallStation.min=closed()?'0':'0.01';
+                 $('dryStoneGateHint').textContent=(armedWallFeature ? 'Click near the wall guide to place ' + wallAccessory(armedWallFeature).label + '. ' : '')+(gate&&length?`${(gate.fraction*length).toFixed(2)} m from the first point. `:'')+
+                     `${features.length} attached feature${features.length===1?'':'s'}.`;
+@@ -2848,9 +2850,9 @@ export function paintCurveEditor(ctx, submit) {
+     function drawDryStoneGateMarker(area, dirty) {
+         const profile = dryStoneProfile(), features=attachedWallFeatures(profile);
+         if (!features.length || anchors.length<minimum()) return;
+-        let guide;try{guide=dryStonePath(anchors,closed());}catch{return;}
++        let guide;try{guide=dryStonePath(anchors,closed(),shapeKind,dryStoneProfile().cornerRadius);}catch{return;}
+         let plan;
+-        try{plan=dryStoneFeaturePlacement(area,{anchors,closed:closed(),profile:{dryStone:profile}});}catch{}
++        try{plan=dryStoneFeaturePlacement(area,{anchors,closed:closed(),shapePreset:shapeKind,profile:{dryStone:profile}});}catch{}
+         for(const f of features){
+             const gesture=drag?.part==='dry-stone-gate'&&drag.featureId===f.id?drag:null;
+             const fraction=gesture?.fraction??f.fraction,centre=guide.at(fraction*guide.length);
+@@ -3135,11 +3137,7 @@ export function paintCurveEditor(ctx, submit) {
+         if(dryStoneProfile()&&anchors.length>=minimum()){
+             try {
+                 const profile = dryStoneProfile();
+-                const guide = !hasWallFeatures(profile) && dryStoneShapeGuide(anchors,closed(),shapeKind,profile.cornerRadius,true);
+-                if (guide) path=guide;
+-                else if (shapeKind==='open-polyline' && anchors.length===2 && !hasWallFeatures(profile))
+-                    path=anchors.map((p,t)=>({...p,segment:0,t}));
+-                else path=dryStonePath(anchors,closed()).samples;
++                path=dryStonePath(anchors,closed(),shapeKind,profile.cornerRadius).samples;
+             } catch(error) { valid=false;say(error.message); }
+         }
+         if (path.length > 1) draw(path, valid ? (featureColors[design?.featureKind] ?? 0x64e9ed) : 0xff6666);
+@@ -3901,7 +3899,7 @@ export function paintCurveEditor(ctx, submit) {
+             if (drag || (id && savedRecord(id)?.version !== base)) return true;
+             endInsertion();
+             selectedWallFeatureId=hit.featureId;
+-            const guide=dryStonePath(anchors,closed());
++            const guide=dryStonePath(anchors,closed(),shapeKind,dryStoneProfile().cornerRadius);
+             // Keep the pointer's grab offset in arc-length space.
+             drag = {
+                 pointerId: e.pointerId, part: 'dry-stone-gate', before: capturePalisadeGesture(true),
+@@ -4415,11 +4413,7 @@ export function paintCurveEditor(ctx, submit) {
+             const wallInserts=attachedWallFeatures(savedDesign?.profile.dryStone);
+             if(wallInserts.length){
+                 work?.phase('Checking the attached gate models…');
+-                const parts=[...new Map(wallInserts.flatMap(f=>wallAccessory(f.choice).parts).map(p=>[p.ref,p])).values()];
+-                for(const part of parts) {
+-                    const response=await api('/api/blueprint-model?kind='+part.kind+'&resref='+encodeURIComponent(part.ref));
+-                    if(!response.ok||(await response.json()).model!==part.ref)throw new Error('This build is missing the attached gate model '+part.ref+'.');
+-                }
++                await checkWallFeatureModels(wallInserts.map(f => f.choice));
+                 verifyCurrentDraft();
+             }
+             const modular = savedDesign?.profile.modularBarrier;
+diff --git a/js/wall-accessories.js b/js/wall-accessories.js
+index 386d267..5a5dcdf 100644
+--- a/js/wall-accessories.js
++++ b/js/wall-accessories.js
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: MIT
++import { api } from './api.js';
+ import { SPACING } from './area.js';
+ import { planDryStoneFeatures } from './dry-stone-gate-insert.js';
+ import { featurePolicy, attachedWallFeatures, wallFeatureGroupId, wallFeatureGroupIds } from './dry-stone-features.js';
+@@ -20,7 +21,7 @@ export const WALL_ACCESSORIES = Object.freeze({
+     'wall-taper': visual('Tapered end', 'wall-taper', prop('fx_dst_taper02', 17333), [0, -.34, 1.56, .34],
+         'A 1.56 m descending end, tapering along the drawn direction. Visual only; no wall is attached.'),
+     'wall-squeeze': visual('Squeeze stile', 'wall-squeeze', prop('fx_dst_squeeze', 17331), [-.559, -.46, .559, .46],
+-        'Visual only. The narrowest measured gap is 0.374 m; creature clearance is not verified.'),
++        'Cuts a 1.118 m opening for the stile. The narrowest gap between its stones is 0.374 m; creature clearance is unverified.'),
+     'wall-ladder': visual('Timber ladder stile', 'wall-ladder', prop('fx_dst_timber', 17334), [-.437, -1.258, .437, 1.258],
+         'Visual only. Native climbing and traversal are not supported; intact wall not added.'),
+     'wall-steps': visual('Stone step stile', 'wall-steps', prop('fx_dst_stonestep', 17332), [-.744, -1.053, .744, 1.051],
+@@ -31,7 +32,7 @@ export const WALL_ACCESSORIES = Object.freeze({
+     'wall-arch-timber': gate('Arched timber gate', 'wall-gate-arch-wood', arch, leaf('fx_dwga_ad', 3212), .375),
+     'wall-arch-iron': gate('Arched iron gate', 'wall-gate-arch-iron', arch, leaf('fx_dwga_ai', 3213), .375),
+     'wall-open-arch': { label: 'Open stone arch', icon: 'wall-open-arch', parts: [arch], bounds: [-1.40, -.44, 1.40, .45], use: 'frame',
+-        note: 'Masonry frame without a door. No automatic attachment to a wall.' },
++        note: 'Replaces a wall section with a native stone arch and an open passage.' },
+ });
+ const refByBlueprint = new Map([...Object.values(WALL_ACCESSORIES).flatMap(spec => spec.parts), WALL_FLANK].map(part => [part.ref, part]));
+ export const isWallAccessoryBlueprint = ref => refByBlueprint.has(ref);
+@@ -40,6 +41,20 @@ export function wallAccessory(id) {
+     return Object.hasOwn(WALL_ACCESSORIES, id) ? WALL_ACCESSORIES[id] : null;
+ }
+ 
++// Check the active workspace afresh for placement and Apply. Thumbnail lookup
++// is cached and cannot distinguish an unavailable workspace from missing stock.
++export async function checkWallFeatureModels(choices) {
++    const parts = new Map();
++    for (const choice of choices)
++        for (const part of wallAccessory(choice).parts) parts.set(part.ref, part);
++    await Promise.all([...parts.values()].map(async ({kind, ref}) => {
++        const response = await api('/api/blueprint-model?kind=' + kind + '&resref=' + encodeURIComponent(ref));
++        if (!response.ok) throw new Error(`Cannot resolve ${kind} ${ref} in this workspace (HTTP ${response.status}).`);
++        const {model} = await response.json();
++        if (model !== ref) throw new Error(`${ref} resolves to ${model || 'no model'}; this attachment requires the measured ${ref} model.`);
++    }));
++}
++
+ export function wallAccessoryFootprint(spec, flanks = false) {
+     const [x0, y0, x1, y1] = spec.bounds;
+     // Fitted flanks are a matched pair only. These bounds enclose the
+@@ -65,7 +80,7 @@ export function wallAccessoryPlacement(area, id, x, y, bearing, flanks = false,
+         if (p.x < 0 || p.y < 0 || p.x > area.sizeX || p.y > area.sizeY)
+             throw new Error('The accessory, swing or matching wall exceeds the area boundary.');
+         const sample = area.floorAt(p.x,p.y);
+-        if (!area.firmAt(p.x,p.y) || !Number.isFinite(sample))
++        if ((!allowUneven && !area.firmAt(p.x,p.y)) || !Number.isFinite(sample))
+             throw new Error('The accessory and its approaches need firm, surveyed terrain.');
+         relief = Math.max(relief, Math.abs(sample-grade));
+         if (!allowUneven && relief > tolerance)
+@@ -114,7 +129,7 @@ export { wallFeatureGroupIds };
+ 
+ export function dryStoneFeaturePlacement(area, record) {
+     const profile=record.profile.dryStone;
+-    const plan=planDryStoneFeatures({anchors:record.anchors,closed:record.closed,profile},(x,y)=>area.floorAt(x,y));
++    const plan=planDryStoneFeatures({...record,profile},(x,y)=>area.floorAt(x,y));
+     const features=plan.features.map(f=>({...f,...wallAccessoryPlacement(area,f.choice,f.centre.x,f.centre.y,f.bearing,false,true),
+         bounds:wallAccessory(f.choice).bounds,clearHalf:featurePolicy(f.choice).clearHalf}));
+     // Adjacent stations alone cannot detect a swing that overlaps another
+@@ -136,7 +151,7 @@ export function dryStoneGatePlacement(area, record) {
+     return {...plan.features[0],courses:plan.courses};
+ }
+ function ownedFeature(area, record, feature) {
+-    const matches=area.groups.filter(g=>g.id===wallFeatureGroupId(record.id,feature.id));
++    const matches=area.groups.filter(g=>g.id===wallFeatureGroupId(record.id,feature.id,feature.choice));
+     if(matches.length!==1)throw new Error('The saved gate group and wall no longer agree.');
+     const group=matches[0],owned=group.members.map(key=>area.things.find(t=>'thing:'+t.id===key));
+     const parts=wallAccessory(feature.choice)?.parts;
+@@ -183,7 +198,7 @@ export function prepareDryStoneGateAttachment(doc,old,record){
+             if(tags.has(tag))throw new Error('A gate tag is already in use.');tags.add(tag);
+             return {id,tag,kind:piece.kind,blueprint:piece.ref,x:piece.x,y:piece.y,bearing:piece.bearing,vars:[],fields:{}};
+         });
+-        members.push(...parts);groups.push({id:wallFeatureGroupId(record.id,f.id),name:wallAccessory(f.choice).label+' · attached gate',members:parts.map(t=>'thing:'+t.id)});
++        members.push(...parts);groups.push({id:wallFeatureGroupId(record.id,f.id,f.choice),name:wallAccessory(f.choice).label+' · attached wall feature',members:parts.map(t=>'thing:'+t.id)});
+     }
+     return {owned,members,apply(){
+         const byId=new Map(members.map(t=>[t.id,t]));

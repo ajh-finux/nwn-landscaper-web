@@ -1,0 +1,111 @@
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 186a7f4..b4182b2 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -3,6 +3,7 @@ import { dryStoneNativeRestriction } from './dry-stone-native.js';
+ import { attachedWallFeatures, withWallFeatures, wallFeatureGroupIds, hasWallFeatures } from './dry-stone-features.js';
+ import { wallAccessory, checkWallFeatureModels, dryStoneGateChoices, dryStoneFeaturePlacement } from './wall-accessories.js';
+ import { paneWindowshade } from './editor-pane.js';
++import { buildWallDraftModels } from './wall-draft-models.js';
+ import { wallDefaults } from './wall-defaults.js';
+ import { DRY_STONE_SHAPES, dryStoneAngledShape, DRY_STONE_CORNER_RADIUS, dryStoneShapeGuide, rectangleAxisScale } from './dry-stone-shapes.js';
+ // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+@@ -1257,7 +1258,7 @@ export function paintCurveEditor(ctx, submit) {
+     const wallInputs = { cornerRadius: $('dryStoneCornerRadius'), exposedHeightFt: $('dryStoneHeight'), copingStyle: $('dryStoneCoping'),
+         deterioration: $('dryStoneDamage'), overgrowth: $('dryStoneOvergrowth'), seed: $('dryStoneSeed') };
+     let pendingWallId = null, wallRequestId = 0, wallSignature = '', wallScope = null, wallArea = null, wallWorker = null, wallTimer = null,
+-        wallMesh = null, wallTexture = null, weedTexture = null, wallWeeds = null, mossTexture = null, wallMoss = null, wallStatus = '', wallReady = false, wallFitTerrain = null, wallFitWater = null, wallFitChasm = null;
++        wallMesh = null, wallGateModels = null, wallTexture = null, weedTexture = null, wallWeeds = null, mossTexture = null, wallMoss = null, wallStatus = '', wallReady = false, wallFitTerrain = null, wallFitWater = null, wallFitChasm = null;
+     function stopWallWorker() {
+         clearTimeout(wallTimer);
+         wallTimer = null;
+@@ -1272,7 +1273,12 @@ export function paintCurveEditor(ctx, submit) {
+         wallFitTerrain=wallFitWater=wallFitChasm=null;
+         wallReady = false;
+     }
++    function removeWallGateModels() {
++        wallGateModels?.removeFromParent();
++        wallGateModels = null;
++    }
+     function removeWallMesh() {
++        removeWallGateModels();
+         if(wallMoss){
+             wallMoss.removeFromParent(); wallMoss.geometry.dispose(); wallMoss.material.dispose(); wallMoss=null;
+         }
+@@ -1460,11 +1466,34 @@ export function paintCurveEditor(ctx, submit) {
+                         (result.metrics.terrainFollow ? ' · Follows ground. Check joints at abrupt grade changes.' : '') +
+                         (relief > .001 ? ` · Rigid feature spans ${Math.round(relief*100)} cm of grade variation; inspect its footing.` : '') +
+                         (p.deterioration||p.overgrowth ? ' · Weathering/overgrowth cannot be exported yet.' : restriction ? ' · '+restriction : ' · Native masonry export requires a compatible engine.');
+-                    wallReady = true;
+-                    if (gateDrop?.moved && draftSignature() !== loadedDraft)
+-                        ctx.notifyPlacement?.('Preview placed. Click Apply to save the change.' +
+-                            (restriction ? ' ' + restriction : ''), 'ready');
+-                    retainSavedWall();
++                    const reportReady = () => {
++                        wallReady = true;
++                        if (gateDrop?.moved && draftSignature() !== loadedDraft)
++                            ctx.notifyPlacement?.('Preview placed. Click Apply to save the change.' +
++                                (restriction ? ' ' + restriction : ''), 'ready');
++                        retainSavedWall();
++                    };
++                    if (hasWallFeatures(p) && signature !== loadedDraft) {
++                        status.textContent = 'Loading fitted wall features…';
++                        const fittedStatus = wallStatus;
++                        wallStatus = status.textContent;
++                        const plan = dryStoneFeaturePlacement(a,{anchors,closed:closed(),shapePreset:shapeKind,profile:{dryStone:p}});
++                        const current = () => thisRequest === wallRequestId && a === sheet() && signature === draftSignature();
++                        buildWallDraftModels(view.models, a, plan.features).then(models => {
++                            if (!current()) return;
++                            removeWallGateModels();
++                            wallGateModels = models;
++                            view.scene.add(models);
++                            wallStatus = status.textContent = fittedStatus;
++                            reportReady();
++                            refreshDelete();
++                        }, err => {
++                            if (!current()) return;
++                            wallStatus = status.textContent = err.message;
++                            placementMessage(err.message, 'blocked');
++                            refreshDelete();
++                        });
++                    } else reportReady();
+                 } else {
+                     const message = result?.findings?.[0]?.message ?? failure ?? 'The wall could not fit.';
+                     if (rejectGateDrop(message)) { redraw(); return; }
+@@ -4441,6 +4470,7 @@ export function paintCurveEditor(ctx, submit) {
+                     id = saved;
+                     base = unchanged ? base : version;
+                     loadedDraft = signature;
++                    removeWallGateModels();
+                     wallScope = saved;
+                     moving = false;
+                     retry = null;
+diff --git a/js/wall-draft-models.js b/js/wall-draft-models.js
+new file mode 100644
+index 0000000..1b9c475
+--- /dev/null
++++ b/js/wall-draft-models.js
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: MIT
++import * as THREE from 'three';
++import { blueprintModel } from './preview.js';
++
++// Participant-local models only. They use the exact same pieces and poses as
++// Apply but do not allocate IDs, add Things, or touch the map/undo history.
++export async function buildWallDraftModels(cache, area, fitted, resolve = blueprintModel) {
++    const parts = fitted.flatMap(f => f.pieces.map(p => ({...p, grade: f.grade})));
++    const models = await Promise.all(parts.map(async p => {
++        const name = await resolve(p.kind, p.ref);
++        if (name !== p.ref) throw new Error('Could not load the exact wall feature model: ' + p.ref + '.');
++        const source = await cache?.group(name);
++        if (!source?.children.length) throw new Error('Could not render wall feature: ' + p.ref + '.');
++        const copy = source.clone(true);
++        copy.position.set(p.x, p.grade, area.sizeY - p.y);
++        copy.rotation.set(0, p.bearing, 0);
++        return copy;
++    }));
++    const group = new THREE.Group();
++    group.name = 'Draft dry-stone wall features';
++    group.add(...models);
++    return group;
++}

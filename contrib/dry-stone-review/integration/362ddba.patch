@@ -1,0 +1,155 @@
+diff --git a/index.html b/index.html
+index 243b02f..0487963 100644
+--- a/index.html
++++ b/index.html
+@@ -922,6 +922,7 @@
+                                         <label>Attached features <select id="dryStoneAttachedFeatures" aria-label="Select attached feature"></select></label>
+                                         <label>Selected feature type <select id="dryStoneAttachedGate"><option value="">None</option></select></label>
+                                         <div class="range-row"><label for="dryStoneAttachedStation">Position along wall</label><output id="dryStoneAttachedStationOut" for="dryStoneAttachedStation" aria-live="off"></output><input type="range" id="dryStoneAttachedStation" min="0.01" max="99.99" step="any" value="50" aria-describedby="dryStoneAttachedStationHelp"><span class="range-help" tabindex="0" aria-label="About Position along wall" aria-describedby="dryStoneAttachedStationHelp"><span aria-hidden="true">?</span><span id="dryStoneAttachedStationHelp" class="range-tip" role="tooltip">Fraction of the wall from its first point. Fit checks still apply.</span></span></div>
++                                        <label id="dryStoneSwingRow" hidden><input type="checkbox" id="dryStoneFlipSwing"> Reverse gate swing</label>
+                                         <button type="button" id="dryStoneFeatureRemove">Remove selected feature</button>
+                                     </div>
+                                     <button type="button" id="dryStoneFeatureCancel" hidden>Cancel placement</button>
+diff --git a/js/dry-stone-features.js b/js/dry-stone-features.js
+index be8e3b0..a8974c8 100644
+--- a/js/dry-stone-features.js
++++ b/js/dry-stone-features.js
+@@ -15,17 +15,19 @@ export const WALL_FEATURE_PLACEMENT = Object.freeze({
+     'wall-collapse':pending('intermediate-or-endpoint','replace',{variableLength:true}),
+ });
+ export const featurePolicy = choice=>Object.hasOwn(WALL_FEATURE_PLACEMENT,choice)?WALL_FEATURE_PLACEMENT[choice]:null;
++export const canFlipSwing = choice => choice === 'wall-field' || choice === 'wall-garden';
++export const validSwing = f => !Object.hasOwn(f,'flipSwing') || (canFlipSwing(f.choice) && typeof f.flipSwing === 'boolean');
+ export const attachedWallFeatures = profile=>profile?.features??(profile?.gate?[{id:'legacy',...profile.gate}]:[]);
+ export const hasWallFeatures = profile=>attachedWallFeatures(profile).length>0;
+ export function validateWallFeatures(features){
+     if(!Array.isArray(features))throw new Error('Invalid wall feature collection.');
+     const seen=new Set();
+     return features.map(f=>{
+-        if(!f||typeof f!=='object'||Array.isArray(f)||Object.keys(f).some(k=>!['id','choice','fraction'].includes(k))||
++        if(!f||typeof f!=='object'||Array.isArray(f)||Object.keys(f).some(k=>!['id','choice','fraction','flipSwing'].includes(k))||!validSwing(f)||
+             typeof f.id!=='string'||!/^([a-zA-Z0-9_-]{1,16})$/.test(f.id)||seen.has(f.id)||
+             !featurePolicy(f.choice)?.native||!Number.isFinite(f.fraction)||f.fraction<0||f.fraction>=1)
+             throw new Error('Invalid or unqualified attached wall feature.');
+-        seen.add(f.id);return {id:f.id,choice:f.choice,fraction:f.fraction};
++        seen.add(f.id);return {id:f.id,choice:f.choice,fraction:f.fraction,...(f.flipSwing?{flipSwing:true}:{})};
+     });
+ }
+ export function withWallFeatures(profile, features){
+@@ -33,7 +35,7 @@ export function withWallFeatures(profile, features){
+     const validated=validateWallFeatures(features);
+     // Preserve the original group ID and wire format for a legacy single gate.
+     if(validated.length===1&&validated[0].id==='legacy') {
+-        const {choice,fraction}=validated[0];next.gate={choice,fraction};
++        const {id,...gate}=validated[0];next.gate=gate;
+     }else if(validated.length)next.features=validated;
+     return next;
+ }
+diff --git a/js/dry-stone-gate-insert.js b/js/dry-stone-gate-insert.js
+index 1c9b25b..bd0f9ae 100644
+--- a/js/dry-stone-gate-insert.js
++++ b/js/dry-stone-gate-insert.js
+@@ -1,18 +1,20 @@
+ // SPDX-License-Identifier: MIT
+ // The rigid gate uses a local seat; the rest of the wall retains its authored arc.
+-import { featurePolicy, attachedWallFeatures } from './dry-stone-features.js';
++import { featurePolicy, attachedWallFeatures, validSwing } from './dry-stone-features.js';
+ import { dryStonePath, validateDryStoneGuide } from './dry-stone-path.js';
+ const delta=(a,b)=>({x:b.x-a.x,y:b.y-a.y});
+ const norm=v=>Math.hypot(v.x,v.y);
+ const dot=(a,b)=>a.x*b.x+a.y*b.y;
+ export function dryStoneGateSettings(gate) {
+     if(!gate||typeof gate!=='object'||Array.isArray(gate)||
+-        Object.keys(gate).some(k=>!['choice','fraction'].includes(k))||!featurePolicy(gate.choice)?.native||
++        Object.keys(gate).some(k=>!['choice','fraction','flipSwing'].includes(k))||!validSwing(gate)||!featurePolicy(gate.choice)?.native||
+         !Number.isFinite(gate.fraction)||gate.fraction<0||gate.fraction>=1)
+         throw new Error('Choose a gate and a station on the wall.');
+-    return {choice:gate.choice,fraction:gate.fraction};
++    return {choice:gate.choice,fraction:gate.fraction,...(gate.flipSwing?{flipSwing:true}:{})};
+ }
+-function gatePlan(path,{choice,fraction},surface){
++function gatePlan(path,feature,surface){
++    if(!validSwing(feature))throw new Error('Invalid swing for this gate.');
++    const {choice,fraction,flipSwing}=feature;
+     const policy=featurePolicy(choice);
+     if(!policy?.native||policy.location!=='intermediate'||!Number.isFinite(fraction)||fraction<0||fraction>=1)
+         throw new Error('Choose a gate and a station on the wall.');
+@@ -44,11 +46,13 @@ function gatePlan(path,{choice,fraction},surface){
+         if(!Number.isFinite(z)) throw new Error('Part of the gate footprint has no surveyed terrain.');
+         relief=Math.max(relief,Math.abs(grade-z));
+     }
+-    return {choice,fraction,centre,bearing:Math.atan2(axis.y,axis.x),grade,relief,gap,lower,upper};
++    // Keep gap and course trimming in guide order, even for a reversed assembly.
++    const bearing=flipSwing?Math.atan2(-axis.y,-axis.x):Math.atan2(axis.y,axis.x);
++    return {choice,fraction,centre,bearing,grade,relief,gap,lower,upper};
+ }
+ export function planDryStoneGateInsertion(record,feature,surface){
+     const path=dryStonePath(record.anchors,record.closed,record.shapePreset,record.profile.cornerRadius),plan=gatePlan(path,feature,surface);
+-    const courses=planDryStoneFeatures({...record,profile:{...record.profile,gate:{choice:feature.choice,fraction:feature.fraction},features:undefined}},surface).courses;
++    const courses=planDryStoneFeatures({...record,profile:{...record.profile,gate:feature,features:undefined}},surface).courses;
+     return {...plan,courses};
+ }
+ // Preserve authoring order/IDs; sort only physical intervals. Closed walls
+@@ -70,7 +74,8 @@ export function planDryStoneFeatures(record,surface){
+         if(path.samples.length>2){
+             const trim=(end,gate,sign)=>{
+                 if(!gate)return;
+-                const axis={x:Math.cos(gate.bearing),y:Math.sin(gate.bearing)};
++                const chord=delta(...gate.gap),length=norm(chord);
++                const axis={x:chord.x/length,y:chord.y/length};
+                 while(pts.length>2){const i=end?pts.length-2:1,root=end?pts.at(-1):pts[0];
+                     if(sign*dot(delta(root,pts[i]),axis)>.08)break;pts.splice(i,1);}
+             };
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 18361cf..c99fa46 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -1,6 +1,6 @@
+ import { dryStonePath } from './dry-stone-path.js';
+ import { dryStoneNativeRestriction } from './dry-stone-native.js';
+-import { attachedWallFeatures, withWallFeatures, wallFeatureGroupIds, hasWallFeatures } from './dry-stone-features.js';
++import { canFlipSwing, attachedWallFeatures, withWallFeatures, wallFeatureGroupIds, hasWallFeatures } from './dry-stone-features.js';
+ import { wallAccessory, checkWallFeatureModels, dryStoneGateChoices, dryStoneFeaturePlacement } from './wall-accessories.js';
+ import { paneWindowshade } from './editor-pane.js';
+ import { buildWallDraftModels } from './wall-draft-models.js';
+@@ -1775,6 +1775,7 @@ export function paintCurveEditor(ctx, submit) {
+         if(choice){
+             const feature={id:featureId,choice,fraction};
+             const i=features.findIndex(f=>f.id===featureId);
++            if(features[i]?.flipSwing && canFlipSwing(choice))feature.flipSwing=true;
+             if(i<0)next.push(feature);else next.splice(i,0,feature);
+         }
+         return dryStoneSettings(withWallFeatures(profile,next));
+@@ -1942,6 +1943,15 @@ export function paintCurveEditor(ctx, submit) {
+         }
+     };
+     wallGate.onchange=wallStation.onchange=updateWallGate;
++    const swing=$('dryStoneFlipSwing');
++    swing.onchange=()=>{
++        const active=currentWallFeature();
++        if(!canFlipSwing(active?.choice)||swing.disabled||pending||drag||ctx.readOnly?.()||layerBlocked()||(ctx.connected&&!ctx.connected()))return;
++        try {
++            const next=currentWallFeatures().map(f=>f.id===active.id?{...f,flipSwing:swing.checked}:f);
++            updateWallFeatureProfile(validateFeatureProfile(withWallFeatures(dryStoneProfile(),next)),active.id);
++        } catch(error){say(error.message);redraw();}
++    };
+     wallStation.oninput = () => { stationDraft = true; stationReadout(); };
+     wallStation.onblur = () => { stationDraft = false; refreshDelete(); };
+     $('dryStoneShapeCancel').onclick = $('dryStoneFeatureCancel').onclick = cancelWallFeature;
+@@ -2153,6 +2163,8 @@ export function paintCurveEditor(ctx, submit) {
+                 stationReadout();
+                 const gate=active;
+                 $('dryStoneFeatureEdit').hidden = !gate;
++                $('dryStoneSwingRow').hidden = !canFlipSwing(gate?.choice);
++                swing.checked = !!gate?.flipSwing;
+                 const fittingArmed = isWallFitting(armedWallFeature);
+                 $('dryStoneShapeCancel').hidden = !fittingArmed;
+                 $('dryStoneFeatureCancel').hidden = !armedWallFeature || fittingArmed;
+@@ -2446,6 +2458,7 @@ export function paintCurveEditor(ctx, submit) {
+                     $('dryStoneStatus').textContent || 'Draw the wall to check its fit.';
+                 wallGate.disabled=disabled||!!drag||!!roundedBreak;
+                 wallFeatureList.disabled=wallGate.disabled;
++                swing.disabled=wallGate.disabled||!canFlipSwing(currentWallFeature()?.choice);
+                 wallStation.disabled=wallGate.disabled||!currentWallFeature();
+                 $('dryStoneFeatureRemove').disabled = wallStation.disabled;
+                 for(const {button} of terminalButtons)button.disabled=wallGate.disabled;

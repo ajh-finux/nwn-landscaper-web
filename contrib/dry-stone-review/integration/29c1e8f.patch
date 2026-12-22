@@ -1,0 +1,463 @@
+diff --git a/index.html b/index.html
+index 1957b24..61d90de 100644
+--- a/index.html
++++ b/index.html
+@@ -350,6 +350,13 @@
+             <h3>Things</h3>
+             <div class="chips" id="thingKinds"></div>
+             <p class="note" id="thingHint"></p>
++            <div id="wallAccessoryPlacement" hidden>
++                <strong id="wallAccessoryName"></strong>
++                <p class="note" id="wallAccessoryNote"></p>
++                <label id="wallAccessoryFlanksRow" hidden><input type="checkbox" id="wallAccessoryFlanks"> Include measured 4-ft native wall sections</label>
++                <p class="note" id="wallAccessoryExtent"></p>
++                <button type="button" id="wallAccessoryCancel">Cancel accessory placement</button>
++            </div>
+             <div id="thingPick" hidden>
+                 <input id="thingSearch" type="search" placeholder="Search by name or resref…" autocomplete="off">
+                 <div id="thingResults" class="bplist"></div>
+diff --git a/js/app.js b/js/app.js
+index 2749e1c..a26fbb3 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -12,6 +12,7 @@ import { localToolBlocked, identityEditable } from './authoring-tools.js';
+ import { initMainLayers } from './layer-images.js';
+ import { CanvasDocument } from './canvas-document.js';
+ import { initLeanCapability } from './lean-capability.js';
++import { wallAccessory, WALL_FLANK } from './wall-accessories.js';
+ import { shared } from './canvas-state.js';
+ import { bindings, textFocus } from './keybindings.js';
+ import { initKeybindingSettings } from './keybindings-ui.js';
+@@ -209,6 +210,24 @@ const toolbox = createToolbox({
+             thingsTool.armPlaceable(ref, name);
+             return true;
+         },
++        async placeWallAccessory(id) {
++            const target = area, spec = wallAccessory(id);
++            const canPlace = () => target && area === target && !target.canvas && !target.enclosed() &&
++                !thingsTool.ctx.readOnly() && shared.canStartDraw?.() && !currentStroke() && !moving();
++            if (!spec || !canPlace()) throw new Error('Wall accessories need a writable outdoor area with no pending edit.');
++            const request = ++drawRequestSerial;
++            const available = async part => {
++                const response = await api('/api/blueprint-model?kind=' + part.kind + '&resref=' + encodeURIComponent(part.ref));
++                return response.ok && (await response.json()).model === part.ref;
++            };
++            const found = await Promise.all(spec.parts.map(available));
++            if (found.includes(false))
++                throw new Error('This area does not have the matching 4-ft Wall test stock (' +
++                    spec.parts.filter((_,i) => !found[i]).map(p => p.ref).join(', ') + ').');
++            const flanksAvailable = spec.supportsFlanks === true && await available(WALL_FLANK);
++            if (request !== drawRequestSerial || !canPlace() || !selectTool('things')) return false;
++            return thingsTool.armWallAccessory(id, flanksAvailable);
++        },
+         async choose(kind, barrierType) {
+             if (!mainLayers || !shared.canStartDraw) throw new Error('The Draw editor is not ready. Try again.');
+             if (!shared.canStartDraw() || currentStroke() || moving())
+@@ -336,6 +355,13 @@ const thingsTool = new ThingsTool({
+     view,
+     readOnly: () => locked() || localToolBlocked(area, 'things'),
+     saveSoon: () => saveSoon(),
++    submitWallAccessory(target, command) {
++        if (target !== area || locked() || localToolBlocked(area, 'things'))
++            throw new Error('The Wall accessory target changed or the layer is locked.');
++        const result = new CanvasDocument(area, thingsTool.originals).apply(command);
++        if (result.changed) refreshAll();
++        return result;
++    },
+     say,
+     goTo: goToArea,
+ });
+diff --git a/js/barrier-sections.js b/js/barrier-sections.js
+index e06f530..f02e592 100644
+--- a/js/barrier-sections.js
++++ b/js/barrier-sections.js
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ 
++import { wallAccessoryChoices } from './wall-accessories.js';
++
+ // Whole review assemblies use their authored pivots. The Wattle kit is
+ // available here as individual pieces for manual placement at its sockets.
+ const pickets = [
+@@ -47,5 +49,9 @@ export const BARRIER_GROUPS = [
+         styles: [['cedar', 'Cedar rail fence', 'barrier-fence'], ['wattle', 'Woven Wattle', 'barrier-wattle']],
+         sections: [['Wattle assembled sample', [['fx_wtref240', 'Wattle 2.4 m assembled sample']]], ['Wattle components', wattle]],
+     },
+-    { label: 'Wall', icon: 'barrier-wall', styles: [['dry-stone', 'Dry-stone field wall', 'barrier-wall']], sections: [] },
++    {
++        label: 'Wall', icon: 'barrier-wall',
++        styles: [['dry-stone', 'Draw dry-stone wall (plain ends)', 'barrier-wall']],
++        accessories: wallAccessoryChoices, sections: [],
++    },
+ ];
+diff --git a/js/canvas-document.js b/js/canvas-document.js
+index 4f727f8..9e0da25 100644
+--- a/js/canvas-document.js
++++ b/js/canvas-document.js
+@@ -177,6 +177,7 @@ export class CanvasDocument {
+         const fillRelated =
+             !!c.curve?.fill ||
+             !!c.monolithCircle ||
++            !!c.wallAccessory ||
+             c.curve?.featureKind === 'palisade' ||
+             before.curves.some(curve => curve.fill || curve.generation) ||
+             (c.type === 'redo' && a.redoStack.at(-1)?.meta?.paintCurves?.some(curve => curve.fill || curve.generation)) ||
+diff --git a/js/canvas-edits.js b/js/canvas-edits.js
+index 2c38397..cef87d7 100644
+--- a/js/canvas-edits.js
++++ b/js/canvas-edits.js
+@@ -12,6 +12,7 @@ import { prepareRoadConversion } from './road-conversion.js';
+ import { TILE, setWalkTop } from './area.js';
+ import { preparePull } from './reshape.js';
+ import { prepareMonolithCircle } from './monolith-circle.js';
++import { prepareWallAccessory } from './wall-accessories.js';
+ import { StrokePaint } from './blend.js';
+ import { pickWeighted } from './commands.js';
+ import { streamWater } from './streams.js';
+@@ -130,6 +131,7 @@ function guardLeanVars(doc, next, before = {}) {
+         throw new Error('Authored lean requires the qualified native rotation and restore contract');
+ }
+ export function prepareEdit(doc, c) {
++    if (c.type === 'create' && c.kind === 'thing' && Object.hasOwn(c, 'wallAccessory')) return prepareWallAccessory(doc, c);
+     if (c.type === 'create' && c.kind === 'thing' && c.monolithCircle) return prepareMonolithCircle(doc, c.monolithCircle);
+     if (c.type === 'shapePaint') throw new Error('Immediate polygon fill is local-only; use Draw Shape in a shared session');
+     const a = doc.area;
+diff --git a/js/icons.js b/js/icons.js
+index 82a686b..ccd6fe4 100644
+--- a/js/icons.js
++++ b/js/icons.js
+@@ -29,6 +29,16 @@ export const ICONS = {
+     'barrier-wall': svg(
+         '<path d="M5 10 H43 V39 H5 Z M5 20 H43 M5 30 H43 M17 10 V20 M31 10 V20 M12 20 V30 M26 20 V30 M37 20 V30 M19 30 V39 M33 30 V39"/>',
+     ),
++    'wall-taper': svg('<path d="M5 37V12h13v7h9v7h8v6h8v5z M5 24h20 M16 24v13 M26 31v6"/>'),
++    'wall-squeeze': svg('<path d="M4 9h13v8H4z M31 26h13v8H31z M4 22h13v8H4z M31 13h13v8H31z M24 5v36m-5-6 5 6 5-6"/>'),
++    'wall-ladder': svg('<path d="M9 42 17 8m22 34L31 8 M17 10h14 M15 19h18 M13 28h22 M11 37h26"/>'),
++    'wall-steps': svg('<path d="M4 39h8v-8h7v-8h10v8h7v8h8 M20 19v-8h8v8 M4 43h40"/>'),
++    'wall-gate-wood': svg('<path d="M6 42V8 M42 42V8 M7 14h34v21H7z M9 34l29-19 M9 24h30"/>'),
++    'wall-gate-picket': svg('<path d="M5 42V8 M43 42V8 M12 36V15l3-4 3 4v21 M22 36V15l3-4 3 4v21 M32 36V15l3-4 3 4v21 M6 21h36 M6 32h36"/>'),
++    'wall-gate-iron': svg('<path d="M4 8h7v34H4z M37 8h7v34h-7z M11 18h26 M11 34h26 M17 12v26 M24 12v26 M31 12v26"/>'),
++    'wall-gate-arch-wood': svg('<path d="M6 43V22a18 18 0 0136 0v21 M12 43V22a12 12 0 0124 0v21z M12 40l24-19 M24 12v30"/>'),
++    'wall-gate-arch-iron': svg('<path d="M6 43V22a18 18 0 0136 0v21 M12 43V22a12 12 0 0124 0v21z M19 44V13 M24 44V10 M29 44V13 M12 34h24"/>'),
++    'wall-open-arch': svg('<path d="M6 43V22a18 18 0 0136 0v21h-6V22a12 12 0 00-24 0v21z M6 26h6 M36 26h6 M9 12l5 4 M39 12l-5 4"/>'),
+     'draw-lake': svg(
+         '<path d="M3 27 C2 22 8 18 15 17 C23 16 23 12 31 13 C36 14 37 18 41 19 C47 21 47 27 41 31 C37 34 30 33 24 35 C16 38 13 34 8 33 C5 32 4 30 3 27 Z" fill="currentColor" fill-opacity=".2"/>' +
+             '<path d="M12 26 Q17 23 23 25 T36 23 M20 30 Q24 28 29 29"/>',
+diff --git a/js/things.js b/js/things.js
+index 829cf93..2b182c8 100644
+--- a/js/things.js
++++ b/js/things.js
+@@ -10,6 +10,7 @@ import { identityEditable, forgetLocalAssignment } from './authoring-tools.js';
+ import { bindings } from './keybindings.js';
+ import { shared } from './canvas-state.js';
+ import { groupFor } from './persistent-groups.js';
++import { isWallAccessoryBlueprint, wallAccessory, wallAccessoryPlacement } from './wall-accessories.js';
+ import { monolithGroupId } from './monolith-circle.js';
+ import { THING_COLOURS, css } from './thingcolours.js';
+ import { blueprintModel, creaturePreview, itemPreview, modelPreview } from './preview.js';
+@@ -83,6 +84,7 @@ export class ThingsTool {
+         this.blueprint = null;
+         this.selectedId = null;
+         this.draft = null;
++        this.wallPlacement = null;
+         this.drag = null;
+         this.meta = null;
+         this.originals = [];
+@@ -132,6 +134,13 @@ export class ThingsTool {
+         };
+         $('thingDelete').onclick = () => this.remove(this.selected());
+         $('thingFinish').onclick = () => this.finishDraft();
++        $('wallAccessoryCancel').onclick = () => this.cancelWallAccessory();
++        $('wallAccessoryFlanks').onchange = () => {
++            if (this.wallPlacement) {
++                this.wallPlacement.flanks = $('wallAccessoryFlanks').checked;
++                this.showWallAccessory();
++            }
++        };
+         $('inspectorClose').onclick = () => this.deselect();
+         this.arm(KINDS[0], false);
+     }
+@@ -182,6 +191,7 @@ export class ThingsTool {
+ 
+     /** An imported area's own objects (the server reads them from the kept original). */
+     async loadOriginals() {
++        this.resetWallAccessory();
+         const a = this.area();
+         this.originals = [];
+         this.selectedKey = null;
+@@ -330,6 +340,7 @@ export class ThingsTool {
+     }
+ 
+     hide() {
++        this.resetWallAccessory();
+         this.transformer.cancel();
+         this.active = false;
+         this.ctx.onActive?.();
+@@ -346,6 +357,7 @@ export class ThingsTool {
+     }
+ 
+     arm(k, now = true) {
++        this.resetWallAccessory();
+         this.armed = k;
+         this.draft = null;
+         this.redrawing = null;
+@@ -375,6 +387,71 @@ export class ThingsTool {
+         this.refresh();
+     }
+ 
++    resetWallAccessory() {
++        this.wallPlacement = null;
++        this.ctx.$('wallAccessoryPlacement').hidden = true;
++    }
++
++    armWallAccessory(id, flanksAvailable) {
++        const spec = wallAccessory(id);
++        if (!spec) return false;
++        this.deselect();
++        this.arm(KINDS.find(k => k.id === 'placeable'), false);
++        this.wallPlacement = { id, area: this.area(), flanksAvailable, flanks: false, first: null };
++        // Prevent an old blueprint-search response from overriding the tool.
++        this.seq++;
++        this.ctx.$('thingPick').hidden = true;
++        this.showWallAccessory();
++        this.refresh();
++        return true;
++    }
++
++    showWallAccessory() {
++        const p = this.wallPlacement, spec = wallAccessory(p.id), { $ } = this.ctx;
++        $('wallAccessoryPlacement').hidden = false;
++        $('wallAccessoryName').textContent = spec.label + ' · 4-ft level test stock';
++        $('wallAccessoryNote').textContent = spec.note;
++        $('wallAccessoryFlanksRow').hidden = !p.flanksAvailable;
++        $('wallAccessoryFlanks').checked = p.flanks;
++        $('wallAccessoryExtent').textContent = p.flanks ?
++            'Places this gate and two fitted 4.8 m native wall sections as one group.' :
++            'Standalone accessory only. No E04 design wall or adjacent native wall is placed.';
++        $('thingHint').textContent = p.first ?
++            'Click in the direction along the wall, or press Enter for east. Escape cancels.' :
++            'Click the centre on level ground. For a tapered end, click its high end first.';
++    }
++
++    cancelWallAccessory() {
++        if (!this.wallPlacement) return false;
++        this.arm(KINDS.find(k => k.id === 'placeable'), false);
++        this.refresh();
++        this.ctx.say('Wall accessory placement cancelled. Nothing was added.');
++        return true;
++    }
++
++    placeWallAccessory(bearing) {
++        const p = this.wallPlacement;
++        if (!p?.first || p.area !== this.area() || this.ctx.readOnly()) return false;
++        try {
++            const { x, y } = p.first;
++            wallAccessoryPlacement(p.area, p.id, x, y, bearing, p.flanks);
++            const result = this.ctx.submitWallAccessory(p.area, { type: 'create', kind: 'thing',
++                wallAccessory: { id: 'wallqa-' + crypto.randomUUID(), choice: p.id, x, y, bearing, flanks: p.flanks } });
++            const label = wallAccessory(p.id).label;
++            this.arm(KINDS.find(k => k.id === 'placeable'), false);
++            this.select(result.object?.id ?? null);
++            this.ctx.say(label + ' placed. ' + (p.flanks ? 'Gate and matching walls are one saved group.' :
++                'No adjacent wall was added.'));
++            return true;
++        } catch (err) {
++            this.ctx.say(err.message + ' Click a new centre or press Escape.');
++            p.first = null;
++            this.showWallAccessory();
++            this.refresh();
++            return false;
++        }
++    }
++
+     async search() {
+         const k = this.armed;
+         if (!k.blueprint) {
+@@ -457,6 +534,19 @@ export class ThingsTool {
+     /** A press on the terrain at `p` ({x, y}); true if it started something that follows the mouse. */
+     down(e, p) {
+         const area = this.area();
++        if (this.wallPlacement) {
++            const w = this.wallPlacement;
++            if (!w.first) {
++                w.first = { x: p.x, y: p.y };
++                this.showWallAccessory();
++                this.refresh();
++            } else {
++                const dx = p.x - w.first.x, dy = p.y - w.first.y;
++                if (Math.hypot(dx, dy) < .15) this.ctx.say('Click farther away to set the bearing, or press Enter for east.');
++                else this.placeWallAccessory(Math.atan2(dy, dx));
++            }
++            return false;
++        }
+         // The corners of the selected outline: drag one, Shift+click takes it out; Alt+click on an edge adds one.
+         if (!this.draft) {
+             const c = this.outlineOf();
+@@ -780,6 +870,13 @@ export class ThingsTool {
+ 
+     /** Keys: true when handled. */
+     key(e) {
++        if (this.wallPlacement) {
++            if (bindings.is('cancel', e)) return this.cancelWallAccessory();
++            if (bindings.is('confirm', e) && this.wallPlacement.first) {
++                this.placeWallAccessory(0);
++                return true;
++            }
++        }
+         // Moving or turning with the handles' keys takes every key until it is kept or cancelled, as in the Place tool.
+         if (this.transformer.active) {
+             this.transformer.key(e);
+@@ -974,6 +1071,7 @@ export class ThingsTool {
+                 a.things.filter(
+                     t =>
+                         this.shown.has(t.kind) ||
++                        (isWallAccessoryBlueprint(t.blueprint) && t.tag?.startsWith('fx_wallqa_')) ||
+                         (t.kind === 'placeable' && standingStones.has('thing:' + t.id)) ||
+                         (['placeable', 'door'].includes(t.kind) &&
+                             a.paintCurves.some(c => c.generation?.kind === 'palisade' && c.generation.members.some(m => m.id === t.id))),
+@@ -987,7 +1085,8 @@ export class ThingsTool {
+             this.syncHandle();
+             return;
+         }
+-        this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.ghosts(), this.selectedKey);
++        const first = this.wallPlacement?.first;
++        this.ctx.view.setThings(a.things, this.selectedId, first ? [[first.x,first.y]] : this.draft, this.ghosts(), this.selectedKey);
+         this.syncHandle();
+         this.renderProps();
+         this.renderOriginals();
+diff --git a/js/toolbox.js b/js/toolbox.js
+index d5a818f..120aa50 100644
+--- a/js/toolbox.js
++++ b/js/toolbox.js
+@@ -78,6 +78,7 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select,
+             options.hidden = open;
+             barrierOptions.hidden = !open || !!family;
+             styles.hidden = !family;
++            styles.classList.toggle('wall-accessory-options', !!family?.accessories);
+             sections.hidden = !draw.placeBarrier || !family?.sections.length;
+             back.hidden = !open;
+             back.textContent = family ? 'Back to Barrier' : 'Back to Draw';
+@@ -85,14 +86,14 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select,
+             error.textContent = '';
+         }
+         function chooseFamily(group) {
+-            const items = group.styles.map(([type, label, iconName]) => {
++            const items = [...group.styles, ...(draw.placeWallAccessory ? group.accessories?.map(a => [...a, true]) ?? [] : [])].map(([type, label, iconName, accessory]) => {
+                 const glyph = el('span', { className: 'icon' });
+                 glyph.setAttribute('aria-hidden', 'true');
+                 setIcon(glyph, iconName ?? group.icon);
+                 const item = el('button', { type: 'button', className: 'tool' }, glyph, el('span', { textContent: label }));
+                 item.setAttribute('aria-label', label);
+                 item.dataset.barrier = type;
+-                item.onclick = () => start('palisade', type);
++                item.onclick = () => start('palisade', type, accessory ? () => draw.placeWallAccessory(type) : undefined);
+                 return item;
+             });
+             styles.replaceChildren(...items);
+diff --git a/js/wall-accessories.js b/js/wall-accessories.js
+new file mode 100644
+index 0000000..de8e72d
+--- /dev/null
++++ b/js/wall-accessories.js
+@@ -0,0 +1,101 @@
++// SPDX-License-Identifier: MIT
++import { SPACING } from './area.js';
++
++// Private level 4-ft accessory catalogue. These rows come from the measured
++// combined QA overlay, not the earlier standalone prototype's numeric rows.
++// Frame and door are co-located grade roots. +X along wall, +Y swing/approach.
++const prop = (ref, row) => ({ kind: 'placeable', ref, row });
++const leaf = (ref, row) => ({ kind: 'door', ref, row });
++const arch = prop('fx_dwga_arch', 17335), jambs = prop('fx_dwga_jambs', 17336), piers = prop('fx_dwga_piers', 17337);
++export const WALL_FLANK = prop('fx_dwga_wall4', 17338);
++const visual = (label, icon, part, bounds, note) => ({ label, icon, parts: [part], bounds, note, use: 'visual' });
++const gate = (label, icon, frame, door, hingeY) => ({
++    label, icon, parts: [frame, door], bounds: [-1.40, -.45, 1.40, hingeY + 1.66],
++    hinge: [-.81026, hingeY], supportsFlanks: true, use: 'gate',
++    note: 'Frame and native door. Opens 90° toward the left of the drawn direction in NWN; editor shows it closed.',
++});
++export const WALL_ACCESSORIES = Object.freeze({
++    'wall-taper': visual('Tapered end', 'wall-taper', prop('fx_dst_taper02', 17333), [0, -.34, 1.56, .34],
++        'A 1.56 m descending end, tapering along the drawn direction. Visual only; no wall is attached.'),
++    'wall-squeeze': visual('Squeeze stile', 'wall-squeeze', prop('fx_dst_squeeze', 17331), [-.559, -.46, .559, .46],
++        'Visual only. The narrowest measured gap is 0.374 m; creature clearance is not verified.'),
++    'wall-ladder': visual('Timber ladder stile', 'wall-ladder', prop('fx_dst_timber', 17334), [-.437, -1.258, .437, 1.258],
++        'Visual only. Native climbing and traversal are not supported; intact wall not added.'),
++    'wall-steps': visual('Stone step stile', 'wall-steps', prop('fx_dst_stonestep', 17332), [-.744, -1.053, .744, 1.051],
++        'Visual only. The deck is 0.72 m wide; native step traversal is not verified.'),
++    'wall-field': gate('Wooden field gate', 'wall-gate-wood', jambs, leaf('fx_dwga_oak', 3215), .135),
++    'wall-garden': gate('Wooden garden gate', 'wall-gate-picket', jambs, leaf('fx_dwga_slats', 3216), .135),
++    'wall-iron': gate('Iron gate on stone piers', 'wall-gate-iron', piers, leaf('fx_dwga_iron', 3214), 0),
++    'wall-arch-timber': gate('Arched timber gate', 'wall-gate-arch-wood', arch, leaf('fx_dwga_ad', 3212), .375),
++    'wall-arch-iron': gate('Arched iron gate', 'wall-gate-arch-iron', arch, leaf('fx_dwga_ai', 3213), .375),
++    'wall-open-arch': { label: 'Open stone arch', icon: 'wall-open-arch', parts: [arch], bounds: [-1.40, -.44, 1.40, .45], use: 'frame',
++        note: 'Masonry frame without a door. No automatic attachment to a wall.' },
++});
++const refByBlueprint = new Map([...Object.values(WALL_ACCESSORIES).flatMap(spec => spec.parts), WALL_FLANK].map(part => [part.ref, part]));
++export const isWallAccessoryBlueprint = ref => refByBlueprint.has(ref);
++export const wallAccessoryChoices = Object.entries(WALL_ACCESSORIES).map(([id, type]) => [id, type.label, type.icon]);
++export function wallAccessory(id) {
++    return Object.hasOwn(WALL_ACCESSORIES, id) ? WALL_ACCESSORIES[id] : null;
++}
++
++export function wallAccessoryFootprint(spec, flanks = false) {
++    const [x0, y0, x1, y1] = spec.bounds;
++    // Fitted flanks are a matched pair only. These bounds enclose the
++    // baked ±3.735 m roots and their measured 4.8 m controls without scaling.
++    return flanks ? [-6.18, Math.min(-.43, y0), 6.18, Math.max(.43, y1)] : [x0, y0, x1, y1];
++}
++const EPS = 0.001;
++export function wallAccessoryPlacement(area, id, x, y, bearing, flanks = false) {
++    const spec = wallAccessory(id);
++    if (!spec || (flanks && !spec.supportsFlanks)) throw new Error('This Wall accessory has no verified matching native wall sections.');
++    if (area.canvas || area.enclosed() || ![x,y,bearing].every(Number.isFinite) || Math.abs(bearing) > 2 * Math.PI)
++        throw new Error('Wall accessories require a level, outdoor single area and a valid direction.');
++    const c = Math.cos(bearing), s = Math.sin(bearing);
++    const [x0, y0, x1, y1] = wallAccessoryFootprint(spec, flanks);
++    const toWorld = (u,v) => ({ x: x+c*u-s*v, y: y+s*u+c*v });
++    if (x < 0 || y < 0 || x > area.sizeX || y > area.sizeY)
++        throw new Error('The Wall accessory centre is outside this area.');
++    const grade = area.floorAt(x,y);
++    const nx = Math.ceil((x1-x0)/(SPACING/2)), ny = Math.ceil((y1-y0)/(SPACING/2));
++    for (let j=0;j<=ny;j++) for (let i=0;i<=nx;i++) {
++        const p = toWorld(x0+(x1-x0)*i/nx,y0+(y1-y0)*j/ny);
++        if (p.x < 0 || p.y < 0 || p.x > area.sizeX || p.y > area.sizeY)
++            throw new Error('The accessory, swing or matching wall exceeds the area boundary.');
++        if (!area.firmAt(p.x,p.y) || Math.abs(area.floorAt(p.x,p.y)-grade)>EPS)
++            throw new Error('Use flat, dry ground (level to 1 mm) for this 4-ft Wall accessory and its approaches.');
++    }
++    const pieces = spec.parts.map(part => ({ ...part, x, y, bearing }));
++    if (flanks) for (const u of [-3.735,3.735]) pieces.push({ ...WALL_FLANK, ...toWorld(u,0), bearing });
++    return { grade, pieces, contains(p) {
++        const dx=p.x-x, dy=p.y-y, u=c*dx+s*dy, v=-s*dx+c*dy;
++        return u>x0 && u<x1 && v>y0 && v<y1;
++    } };
++}
++
++export function prepareWallAccessory(doc, c) {
++    const a = doc.area, q = c.wallAccessory;
++    if (doc.readOnly || a.readOnly || Object.keys(c).some(k => !['type','kind','wallAccessory'].includes(k)) ||
++        !q || typeof q !== 'object' || Object.keys(q).some(k => !['id','choice','x','y','bearing','flanks'].includes(k)) ||
++        !/^wallqa-[a-f0-9-]{36}$/.test(q.id) || typeof q.flanks !== 'boolean')
++        throw new Error('Invalid Wall accessory command');
++    const { pieces, contains } = wallAccessoryPlacement(a,q.choice,q.x,q.y,q.bearing,q.flanks);
++    if (a.groups.some(g => g.id === q.id)) throw new Error('This Wall accessory was already placed.');
++    if (doc.objects().some(o => contains(o))) throw new Error('Clear existing objects from the accessory and its swing area first.');
++    const start = a.nextThingId;
++    if (!Number.isSafeInteger(start) || start < 1 || start + pieces.length > 0xffffffff || a.things.some(t => t.id >= start))
++        throw new Error('Invalid Wall accessory allocation.');
++    const tags = new Set(doc.objects().map(t => String(t.tag ?? '').toLowerCase()));
++    const members = pieces.map((part,i) => {
++        const id = start+i, tag = 'fx_wallqa_'+id;
++        if (tags.has(tag)) throw new Error('A Wall accessory tag is already in use.');
++        return { id, tag, kind:part.kind, blueprint:part.ref, x:part.x, y:part.y, bearing:part.bearing, vars:[], fields:{} };
++    });
++    return () => {
++        a.things = [...a.things,...members];
++        a.nextThingId = start+members.length;
++        if (members.length > 1) {
++            a.groupPolicy = 'finux-guarded';
++            a.groups = [...a.groups,{ id:q.id, name:wallAccessory(q.choice).label+(q.flanks?' with 4-ft walls':''), members:members.map(t=>'thing:'+t.id) }];
++        }
++    };
++}

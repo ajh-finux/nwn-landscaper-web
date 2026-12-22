@@ -1,0 +1,139 @@
+diff --git a/index.html b/index.html
+index 728feca..1957b24 100644
+--- a/index.html
++++ b/index.html
+@@ -633,6 +633,8 @@
+                     <h3 id="paintCurveHeading">Road / closed shape</h3>
+                     <p id="drawDestination" class="note" hidden></p>
+                     <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply</button><button id="paintCurveCancel" type="button">Cancel</button><button id="paintCurveRepaint" type="button" disabled>Repaint</button><button id="paintCurveClose" type="button">Close</button><button id="paintCurveDelete" type="button" class="danger" disabled>Delete</button></div>
++                    <p id="dryStoneStatus" class="note wall-fit-status" role="status" hidden></p>
++                    <progress id="dryStoneProgress" class="wall-fit-meter" aria-label="Wall preview fitting in progress" hidden></progress>
+                     <fieldset id="palisadeConstructionField" aria-describedby="palisadeConstructionHint" hidden>
+                         <legend>Construction</legend>
+                         <div class="chips palisade-materials">
+@@ -694,7 +696,7 @@
+                                 <label>Overgrowth <input id="dryStoneOvergrowth" type="range" min="0" max="100" step="1" aria-describedby="dryStoneOvergrowthHint"><output id="dryStoneOvergrowthNumber"></output></label>
+                                 <p id="dryStoneOvergrowthHint" class="note">Weeds at the foot of the wall, independent of its condition.</p>
+                                 <label>Seed <input id="dryStoneSeed" type="number" min="0" max="4294967295" step="1"></label>
+-                                <p id="dryStoneStatus" class="note" role="status"></p>
++
+                             </div>
+                             <div id="cedarRailControls" hidden>
+                                 <p id="cedarRailStatus" class="note" role="status"></p>
+diff --git a/js/authoring-tools.js b/js/authoring-tools.js
+index a1c5c13..aae1141 100644
+--- a/js/authoring-tools.js
++++ b/js/authoring-tools.js
+@@ -336,8 +336,8 @@ export function prepareLayerEdit(doc, c) {
+             throw new Error('The Cedar gate requires a Cedar rail fence.');
+         if (old && Boolean(old.profile.dryStone) !== (dry !== undefined)) throw new Error('Create a new spline to change this barrier style.');
+         if (dry !== undefined && (stone !== undefined || cedar !== undefined || p.modularBarrier !== undefined ||
+-            p.palisade !== undefined || old?.generation || q.generate || anchors.length < 3 || anchors.length > 20))
+-            throw new Error('Dry-stone walls are saved as preview designs only and need 3–20 controls.');
++            p.palisade !== undefined || old?.generation || q.generate || anchors.length < (q.closed ? 3 : 2) || anchors.length > 20))
++            throw new Error('Dry-stone walls are saved as preview designs only: 2–20 points for open or 3–20 for closed walls.');
+         const modular = p.modularBarrier === undefined ? undefined : modularBarrierSettings(p.modularBarrier);
+         if (modular && (stone !== undefined || cedar !== undefined)) throw new Error('Choose one barrier style.');
+         if (old && old.profile.modularBarrier?.style !== modular?.style)
+diff --git a/js/dry-stone-profile.js b/js/dry-stone-profile.js
+index 31592e1..3401af3 100644
+--- a/js/dry-stone-profile.js
++++ b/js/dry-stone-profile.js
+@@ -10,7 +10,14 @@ export function dryStoneSettings(input) {
+     return p;
+ }
+ export function dryStoneRequest(area, points, closed, profile, featureId, spacing) {
+-    if (points.length < 3 || points.length > 20) throw new Error('Dry-stone preview requires 3–20 control points.');
++    if (points.length < (closed ? 3 : 2) || points.length > 20)
++        throw new Error(closed ? 'A closed dry-stone wall needs 3–20 points.' : 'An open dry-stone wall needs 2–20 points.');
++    // E04 requires three samples. For an ordinary straight open course,
++    // interpolate a midpoint for the solver only; never add a saved anchor.
++    if (points.length === 2) {
++        const [a,b] = points;
++        points = [a,{x:(a.x+b.x)/2,y:(a.y+b.y)/2},b];
++    }
+     const origin = [points[0].x, points[0].y], pad = 5;
+     if (points.some(({x,y}) => Math.hypot(x-origin[0],y-origin[1]) > 23)) throw new Error('Dry-stone preview supports at most 23 m per course.');
+     const lowX = Math.max(0, Math.floor((Math.min(...points.map(p => p.x)) - pad) / spacing));
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index a3cc1d7..8d9b717 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -399,7 +399,7 @@ export function paintCurveEditor(ctx, submit) {
+     const endpointModular = () => modularProfile() && (!cornerModular() || shapeKind === 'road');
+     const modularRecord = () => ({ anchors, profile: design.profile, closed: closed(), shapePreset: shapeKind });
+     const modularFit = value => modularProfile()?.style === 'wattle' ? 0.6 : value;
+-    const minimum = () => (dryStoneProfile() ? 3 : zigzag() ? 5 : shapeKind === 'open-rectangle' ? 4 : closed() ? 3 : 2);
++    const minimum = () => (dryStoneProfile() ? (closed() ? 3 : 2) : zigzag() ? 5 : shapeKind === 'open-rectangle' ? 4 : closed() ? 3 : 2);
+     const cornerPoint = (x, y) => ({ x, y, incoming: { x: 0, y: 0 }, outgoing: { x: 0, y: 0 } });
+     let path = [],
+         targets = [],
+@@ -1328,7 +1328,10 @@ export function paintCurveEditor(ctx, submit) {
+             return;
+         }
+         if (anchors.length < minimum()) {
+-            status.textContent = 'Click at least three control points; the last valid preview is retained.';
++            const required = minimum();
++            status.textContent = anchors.length + ' of ' + required + ' points placed. ' +
++                (anchors.length ? 'Click ' + (required - anchors.length === 1 ? 'one more point' : (required - anchors.length) + ' more points') + ' to fit the wall.'
++                    : 'Click the start and end of the wall.') + (wallMesh ? ' The previous preview is still shown.' : '');
+             wallReady = false;
+             return;
+         }
+@@ -1384,8 +1387,26 @@ export function paintCurveEditor(ctx, submit) {
+                 status.textContent = wallStatus;
+                 refreshDelete();
+             };
+-            worker.onmessage = ({data}) => { if (data.requestId === thisRequest) accept(data); };
+-            worker.onerror = () => accept(null,'Dry-stone preview worker failed.');
++            const loseWorker = message => {
++                if (worker !== wallWorker || thisRequest !== wallRequestId || a !== sheet() || signature !== draftSignature()) return;
++                worker.terminate();
++                wallWorker = null;
++                wallReady = false;
++                wallStatus = status.textContent = message + (wallMesh ? ' Previous valid preview retained.' : '');
++                refreshDelete();
++            };
++            worker.onmessage = ({data}) => {
++                if (data.requestId !== thisRequest) return;
++                try { accept(data); }
++                catch (err) {
++                    if (thisRequest !== wallRequestId || a !== sheet() || signature !== draftSignature()) return;
++                    wallReady = false;
++                    wallStatus = status.textContent = 'Could not render the wall preview: ' + err.message;
++                    refreshDelete();
++                }
++            };
++            worker.onerror = () => loseWorker('Could not start the dry-stone preview worker.');
++            worker.onmessageerror = () => loseWorker('The dry-stone preview worker returned unreadable data.');
+             worker.postMessage({requestId:thisRequest,...req});
+         } catch (error) {
+             wallStatus = status.textContent = error.message + (wallMesh ? ' Previous valid preview retained.' : '');
+@@ -1485,7 +1506,8 @@ export function paintCurveEditor(ctx, submit) {
+             catwalkInput.disabled = !tiedConstruction() || !!pending || !!drag || shapeKind !== 'road' || !!ctx.readOnly?.();
+             catwalkInput.title = !tiedConstruction() ? 'The catwalk uses Tied Picket stock.' :
+                 shapeKind !== 'road' ? 'The catwalk requires a straight run.' : '';
+-            $('dryStoneControls').hidden = !dryStoneProfile();
++            $('dryStoneControls').hidden = $('dryStoneStatus').hidden = !dryStoneProfile();
++            if ($('dryStoneProgress')) $('dryStoneProgress').hidden = !dryStoneProfile() || !wallWorker;
+             if (dryStoneProfile()) {
+                 for (const [key,input] of Object.entries(wallInputs)) input.value = String(dryStoneProfile()[key]);
+                 $('dryStoneWeatherNumber').textContent = dryStoneProfile().deterioration + '%';
+@@ -1636,7 +1658,7 @@ export function paintCurveEditor(ctx, submit) {
+                                   : designMaterial() === null
+                                     ? 'Design only: No paint selected. '
+                                     : 'Apply paints native ground. ') + terrainHelp);
+-            if (dryStoneProfile()) help.textContent = 'Click 3–20 control points. The wall fits automatically after each release. Apply saves the design only; native placement and collision are not supported.';
++            if (dryStoneProfile()) help.textContent = 'Click start and end for an open wall; add points to shape it. A closed wall needs at least three points. Apply saves the design only; native placement and collision are not supported.';
+             if (waterfallDesign()) {
+                 $('paintCurveHeading').textContent = id ? 'Waterfall · saved lip' : 'Waterfall · preview';
+                 help.textContent = guidance + 'The cyan line is the lip; blue lines preview the drop. Height 0 follows the ground. Apply saves only waterfall metadata, not terrain or paint.';
+@@ -1735,7 +1757,7 @@ export function paintCurveEditor(ctx, submit) {
+             } else $('paintCurveApply').title = '';
+             if (dryStoneProfile()) {
+                 $('paintCurveApply').disabled ||= !wallReady || wallSignature !== draftSignature() || (!!id && draftSignature() === loadedDraft);
+-                $('paintCurveApply').title = wallReady ? 'Save the design; no native objects will be placed.' : 'Wait for a valid dry-stone fit.';
++                $('paintCurveApply').title = wallReady ? 'Save the design; no native objects will be placed.' : $('dryStoneStatus').textContent || 'Draw the wall to check its fit.';
+                 for (const input of Object.values(wallInputs)) input.disabled = disabled || !!drag;
+             }
+             if (waterfallDesign()) $('paintCurveApply').disabled = disabled || !!drag || inserting || anchors.length < minimum();

@@ -1,0 +1,16 @@
+diff --git a/js/dry-stone-shapes.js b/js/dry-stone-shapes.js
+index d617d0b..53b40a5 100644
+--- a/js/dry-stone-shapes.js
++++ b/js/dry-stone-shapes.js
+@@ -42,7 +42,10 @@ export function dryStoneShapeGuide(anchors, closed, shape, radius = 0, editorSam
+         throw new Error('Draw a complete dry-stone shape with no more than 20 anchors.');
+     if (shape === 'squircle') {
+         if (!closed || pts.length < 4) throw new Error('A squircle needs four or more closed anchors.');
+-        const samples=sampleCurve(anchors,STEP,null,true);
++        // The common cubic sampler bounds chord length from its derivative.
++        // Ten-centimetre chords retain the smooth silhouette and match the
++        // backing resolution used on straight legs.
++        const samples=sampleCurve(anchors,.1,null,true);
+         if (samples.length>MAX_SAMPLES) throw new Error('This wall exceeds the preview mesh budget. Split it into courses.');
+         return editorSamples ? samples : samples.map(({x,y})=>[x,y]);
+     }

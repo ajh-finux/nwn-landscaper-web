@@ -1,0 +1,62 @@
+diff --git a/js/dry-stone-gate-insert.js b/js/dry-stone-gate-insert.js
+index c53a56d..8038abe 100644
+--- a/js/dry-stone-gate-insert.js
++++ b/js/dry-stone-gate-insert.js
+@@ -33,3 +33,9 @@ export function planDryStoneGateInsertion({anchors,closed=false,profile}, {choic
+     return {choice,fraction,centre,bearing:Math.atan2(dy,dx),grade,
+         gap:[along(lower),along(upper)],courses:[[a,along(lower)],[along(upper),b]]};
+ }
++
++export function dryStoneGateExportBlock(area) {
++    if(area?.paintCurves?.some(c=>c.profile?.dryStone?.gate))
++        return 'An attached dry-stone gate is preview-only. Game export is blocked because it would omit the wall.';
++    return '';
++}
+diff --git a/js/export.js b/js/export.js
+index a0b05c6..6cfcea6 100644
+--- a/js/export.js
++++ b/js/export.js
+@@ -16,6 +16,7 @@ import { downloadExport } from './webdemo.js';
+ import { shadersForExport } from './gamefolder.js';
+ import { streamFlowExportBlock } from './stream-flow-tool.js';
+ import { exportBlocked } from './missing.js';
++import { dryStoneGateExportBlock } from './dry-stone-gate-insert.js';
+ import { blendForSave } from './blend.js';
+ import { pieceOf } from './canvaspub.js';
+ import { askExportSettings } from './exportdialog.js';
+@@ -91,6 +92,8 @@ export function areaRequest({ allowPreviewTerrain = false } = {}) {
+ 
+ /** Sends the area to `what` (export or check); its report, or throws. */
+ export async function sendArea(what) {
++    const block=what==='check'?'':dryStoneGateExportBlock(ctx.area());
++    if(block)throw new Error(block);
+     const { query, body } = areaRequest({ allowPreviewTerrain: what === 'check' });
+     const res = await api(`/api/${what}?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
+     if (res.status === 404 || res.status === 501) throw new Error('This page is not being served by landscaper. Run: landscaper serve');
+@@ -143,6 +146,8 @@ function progressBox(name, cancel) {
+ /** Exports the area open as a job, its progress in the report box: its report, or throws. An engine older than the job route
+  *  exports as before, with no progress. */
+ async function exportWithProgress(name) {
++    const block=dryStoneGateExportBlock(ctx.area());
++    if(block)throw new Error(block);
+     const { query, body } = areaRequest();
+     const res = await api(`/api/export/job?${query}`, {
+         method: 'POST',
+@@ -173,6 +178,8 @@ async function followJob(res, name) {
+ 
+ /** Exports the area open in the browser page, whose engine says how far it is in its log (worker.js): its report. */
+ async function exportInPage(name) {
++    const block=dryStoneGateExportBlock(ctx.area());
++    if(block)throw new Error(block);
+     const box = progressBox(name, null);
+     web.progress = p => box.show(p);
+     try {
+@@ -265,7 +272,7 @@ export function initExport(c) {
+         if (!a) return;
+         // Textures the library hasn't got: the engine would refuse the area anyway; this says which, and how to fix it.
+         const refused = () => {
+-            const blocked = streamFlowExportBlock(a) || (!a.canvas && exportBlocked());
++            const blocked = dryStoneGateExportBlock(a) || streamFlowExportBlock(a) || (!a.canvas && exportBlocked());
+             if (blocked) showError(blocked, 'Export refused');
+             return !!blocked;
+         };

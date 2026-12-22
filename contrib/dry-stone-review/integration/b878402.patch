@@ -1,0 +1,59 @@
+diff --git a/js/dry-stone-join-review.js b/js/dry-stone-join-review.js
+index f2a5e79..9769296 100644
+--- a/js/dry-stone-join-review.js
++++ b/js/dry-stone-join-review.js
+@@ -99,7 +99,7 @@ export function planWallJoinRepair(area,wall,end,hostId) {
+     const delta={x:free.x-root.root.x,y:free.y-root.root.y};
+     const angle=Math.atan2(delta.y,delta.x);
+     const toward=tip?Math.atan2(tip.root.y-root.root.y,tip.root.x-root.root.x):angle;
+-    if(Math.abs(Math.cos(toward-root.normalBearing))<Math.SQRT1_2)
++    if(Math.abs(Math.cos(toward-root.normalBearing))<Math.SQRT1_2-1e-9)
+         throw new Error('Approach the host wall at 45° or steeper.');
+     const shaped=planDryStoneSplineJunction(area,root.host,root.fraction,wall.id,tip?
+         {targetId:tip.host.id,targetFraction:tip.fraction}:{bearing:angle,length:Math.hypot(delta.x,delta.y)});
+diff --git a/js/dry-stone-loop-break.js b/js/dry-stone-loop-break.js
+index 79e4888..1785a3e 100644
+--- a/js/dry-stone-loop-break.js
++++ b/js/dry-stone-loop-break.js
+@@ -109,7 +109,7 @@ export function dryStoneStubTip(root, length, bearing) {
+     return {x:root.x+Math.cos(bearing)*length,y:root.y+Math.sin(bearing)*length};
+ }
+ 
+-export function validateDryStoneStubDirection(area, anchors, id, hostId, hostGuide, landing=null) {
++export function validateDryStoneStubDirection(area, anchors, id, hostId, hostGuide, landing=null, departure=1) {
+     const [root,tip]=anchors;
+     if([root,tip].some(p=>p.x<.5||p.y<.5||p.x>area.sizeX-.5||p.y>area.sizeY-.5))
+         throw new Error('The T stub needs more room inside the map.');
+@@ -122,7 +122,7 @@ export function validateDryStoneStubDirection(area, anchors, id, hostId, hostGui
+             guide=(related && hostGuide) || dryStonePath(other.anchors,!!other.closed,
+                 other.shapePreset,other.profile.dryStone.cornerRadius);
+         } catch { if(related)throw new Error('Resolve the two wall ends before fitting the T stub.'); continue; }
+-        const start=related?1:0;
++        const start=related?Math.min(length,departure):0;
+         const checks=Math.max(1,Math.ceil((length-start)/.1));
+         if(length<start)continue;
+         for(let i=0;i<=checks;i++){
+diff --git a/js/dry-stone-spline-junction.js b/js/dry-stone-spline-junction.js
+index d74969c..715bc95 100644
+--- a/js/dry-stone-spline-junction.js
++++ b/js/dry-stone-spline-junction.js
+@@ -34,13 +34,17 @@ export function planDryStoneSplineJunction(area, host, fraction, id, {bearing,le
+         const dx=targetSeat.root.x-seat.root.x,dy=targetSeat.root.y-seat.root.y;
+         bearing=Math.atan2(dy,dx);length=Math.hypot(dx,dy);
+         const approach=Math.abs(Math.cos(bearing-targetSeat.normalBearing));
+-        if(approach<Math.SQRT1_2)throw new Error('Approach the destination wall at 45° or steeper.');
++        if(approach<Math.SQRT1_2-1e-9)throw new Error('Approach the destination wall at 45° or steeper.');
+         landing={id:target.id,clearance:.85/approach+.025,tip:targetSeat.root};
+     }
+     length??=T_STUB_LENGTH;
+     if(!Number.isFinite(length)||length<MIN_T_STUB_LENGTH)throw new Error('The T stub must be at least 1.2 m long.');
+     const tip=landing?.tip??dryStoneStubTip(seat.root,length,bearing??seat.normalBearing);
+-    if(checkNearby)validateDryStoneStubDirection(area,[seat.root,tip],id,host.id,seat.path,landing);
++    // The clearance is normal to the host. On a diagonal the first metre
++    // of the arm can still be in the seat, just as at the destination.
++    const projection=Math.abs(Math.cos((bearing??seat.normalBearing)-seat.normalBearing));
++    const departure=projection>=Math.SQRT1_2-1e-9 ? Math.max(1,.85/projection+.025) : 1;
++    if(checkNearby)validateDryStoneStubDirection(area,[seat.root,tip],id,host.id,seat.path,landing,departure);
+     const {gate,features,terminations,...dryStone}=host.profile.dryStone;
+     return {id,anchors:[seat.root,tip],shapePreset:'open-polyline',profile:{...host.profile,dryStone:{...dryStone,cornerRadius:0}},
+         junctionStubOf:host.id,junctionStation:fraction,

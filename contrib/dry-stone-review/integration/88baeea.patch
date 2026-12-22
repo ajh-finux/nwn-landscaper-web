@@ -1,0 +1,494 @@
+diff --git a/index.html b/index.html
+index e83bf49..ea2c484 100644
+--- a/index.html
++++ b/index.html
+@@ -517,6 +517,13 @@
+                                 <label id="modularCatwalkField" hidden><input id="modularCatwalk" type="checkbox"> Visual catwalk · straight runs</label>
+                                 <p id="modularBarrierStatus" class="note" role="status"></p>
+                             </div>
++                            <div id="dryStoneControls" hidden>
++                                <label>Exposed wall height <select id="dryStoneHeight"><option value="2">2 ft</option><option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option></select></label>
++                                <label>Sloppy building (%) <input id="dryStoneSloppy" type="number" min="0" max="100" step="1"></label>
++                                <label>Deterioration (%) <input id="dryStoneDamage" type="number" min="0" max="100" step="1"></label>
++                                <label>Seed <input id="dryStoneSeed" type="number" min="0" max="4294967295" step="1"></label>
++                                <p id="dryStoneStatus" class="note" role="status"></p>
++                            </div>
+                             <div id="cedarRailControls" hidden>
+                                 <p id="cedarRailStatus" class="note" role="status"></p>
+                                 <button type="button" id="cedarRailFitEnd">Fit straight end</button>
+diff --git a/js/authoring-tools.js b/js/authoring-tools.js
+index 6af7d55..9dec2eb 100644
+--- a/js/authoring-tools.js
++++ b/js/authoring-tools.js
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: MIT
+ import { createAuthoringLayers, validateAuthoringLayers, layerFor, applyLayerOperation } from './authoring-layers.js';
+ import { validateAnchors, filledOutline, validatedCurvePreset } from './paint-curve.js';
++import { dryStoneSettings } from './dry-stone-profile.js';
+ import { areaLayerFrame, validateCopyTarget } from './layer-interchange.js';
+ import {
+     isTerrainKind,
+@@ -247,7 +248,7 @@ export function prepareLayerEdit(doc, c) {
+         if (!old) throw new Error('Unknown design curve');
+         const next = updateAssignment(state, 'paintCurves', q.id, null);
+         if (q.generate !== undefined) throw new Error('Unexpected generation flag on deletion');
+-        if (old.featureKind === 'palisade') {
++        if (old.featureKind === 'palisade' && !old.profile.dryStone) {
+             if (old.generation?.heights) writable(state.layers.find(l => l.id === 'base'));
+             const owned = ownedPalisade(a, old);
+             for (const t of owned.members) writable(entityLayer(a, 'things', t.id));
+@@ -330,7 +331,11 @@ export function prepareLayerEdit(doc, c) {
+         if (!profile.cliffGeometry && profile.height < 0) throw new Error('Negative height requires cliff relief');
+     }
+     if (palisade) {
+-        const stone = p.monolith, cedar = p.cedarRail;
++        const stone = p.monolith, cedar = p.cedarRail, dry = p.dryStone;
++        if (old && Boolean(old.profile.dryStone) !== (dry !== undefined)) throw new Error('Create a new spline to change this barrier style.');
++        if (dry !== undefined && (stone !== undefined || cedar !== undefined || p.modularBarrier !== undefined ||
++            p.palisade !== undefined || old?.generation || q.generate || anchors.length < 3 || anchors.length > 20))
++            throw new Error('Dry-stone walls are saved as preview designs only and need 3–20 controls.');
+         const modular = p.modularBarrier === undefined ? undefined : modularBarrierSettings(p.modularBarrier);
+         if (modular && (stone !== undefined || cedar !== undefined)) throw new Error('Choose one barrier style.');
+         if (old && old.profile.modularBarrier?.style !== modular?.style)
+@@ -358,7 +363,8 @@ export function prepareLayerEdit(doc, c) {
+                     ...stoneScaleSettings(stone),
+                 };
+             }
+-        } else if (modular) profile.modularBarrier = modular;
++        } else if (dry !== undefined) profile.dryStone = dryStoneSettings(dry);
++        else if (modular) profile.modularBarrier = modular;
+         else if (cedar) profile.cedarRail = true;
+         else profile.palisade = palisadeSettings(p.palisade);
+     }
+@@ -424,7 +430,7 @@ export function prepareLayerEdit(doc, c) {
+         profile,
+     };
+     const next = updateAssignment(state, 'paintCurves', q.id, layerId);
+-    if (palisade) {
++    if (palisade && !profile.dryStone) {
+         if (q.generate !== true) throw new Error('Palisade Apply must explicitly generate placeable Things');
+         if (profile.palisade?.berm || old?.generation?.heights) writable(state.layers.find(l => l.id === 'base'));
+         const owned = ownedPalisade(a, old);
+diff --git a/js/barrier-sections.js b/js/barrier-sections.js
+index 78e7c78..0b8e384 100644
+--- a/js/barrier-sections.js
++++ b/js/barrier-sections.js
+@@ -44,7 +44,7 @@ export const BARRIER_GROUPS = [
+     },
+     {
+         label: 'Fence',
+-        styles: [['cedar', 'Cedar rail fence'], ['wattle', 'Woven wattle'], ['wattle-left', 'Wattle curve left'], ['wattle-right', 'Wattle curve right']],
++        styles: [['cedar', 'Cedar rail fence'], ['dry-stone', 'Dry-stone field wall'], ['wattle', 'Woven wattle'], ['wattle-left', 'Wattle curve left'], ['wattle-right', 'Wattle curve right']],
+         sections: [['Wattle assembled sample', [['fx_wtref240', 'Wattle 2.4 m assembled sample']]], ['Wattle components', wattle]],
+     },
+ ];
+diff --git a/js/dry-stone-profile.js b/js/dry-stone-profile.js
+new file mode 100644
+index 0000000..da313fc
+--- /dev/null
++++ b/js/dry-stone-profile.js
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: MIT
++export const DRY_STONE = Object.freeze({ version: 'finux-wall-e04.1', exposedHeightFt: 4, sloppyBuilding: 12, deterioration: 0, seed: 4217 });
++export function dryStoneSettings(input) {
++    if (!input || typeof input !== 'object' || Array.isArray(input) ||
++        Object.keys(input).some(k => !Object.hasOwn(DRY_STONE, k))) throw new Error('Invalid dry-stone settings.');
++    const p = { ...DRY_STONE, ...input };
++    if (p.version !== DRY_STONE.version || ![2, 3, 4, 6].includes(p.exposedHeightFt) || ![p.sloppyBuilding, p.deterioration].every(n => Number.isFinite(n) && n >= 0 && n <= 100) ||
++        !Number.isInteger(p.seed) || p.seed < 0 || p.seed > 4294967295) throw new Error('Invalid dry-stone settings.');
++    return p;
++}
++export function dryStoneRequest(area, points, closed, profile, featureId, spacing) {
++    if (points.length < 3 || points.length > 20) throw new Error('Dry-stone preview requires 3–20 control points.');
++    const origin = [points[0].x, points[0].y], pad = 5;
++    if (points.some(({x,y}) => Math.hypot(x-origin[0],y-origin[1]) > 23)) throw new Error('Dry-stone preview supports at most 23 m per course.');
++    const lowX = Math.max(0, Math.floor((Math.min(...points.map(p => p.x)) - pad) / spacing));
++    const lowY = Math.max(0, Math.floor((Math.min(...points.map(p => p.y)) - pad) / spacing));
++    const highX = Math.min(area.nx - 1, Math.ceil((Math.max(...points.map(p => p.x)) + pad) / spacing));
++    const highY = Math.min(area.ny - 1, Math.ceil((Math.max(...points.map(p => p.y)) + pad) / spacing));
++    const nx = highX - lowX + 1, ny = highY - lowY + 1;
++    if (nx < 2 || ny < 2) throw new Error('Dry-stone preview needs surveyed terrain.');
++    const values = new Float32Array(nx * ny);
++    for (let j = 0; j < ny; j++) values.set(area.heights.subarray((j + lowY) * area.nx + lowX, (j + lowY) * area.nx + lowX + nx), j * nx);
++    const terrain = { nx, ny, spacing, lowX, lowY, sizeX: area.sizeX, sizeY: area.sizeY, values };
++    const spec = { schema: 'finux.dry-stone-wall/v1', featureId,
++        points: points.map(({x,y}) => [x-origin[0],y-origin[1]]), closed, heightAnchor: [0,0], ...dryStoneSettings(profile) };
++    return { spec, terrain, origin };
++}
+diff --git a/js/dry-stone-worker.js b/js/dry-stone-worker.js
+new file mode 100644
+index 0000000..cbad473
+--- /dev/null
++++ b/js/dry-stone-worker.js
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: MIT
++// Classic worker adapter for the two unchanged, pinned CommonJS source files.
++globalThis.module = { exports: {} };
++importScripts('../vendor/dry-stone-e04/demo.js');
++const solver = globalThis.module.exports;
++globalThis.module = { exports: {} };
++globalThis.require = path => {
++    if (path !== './demo.js') throw new Error('Unexpected dry-stone dependency.');
++    return solver;
++};
++importScripts('../vendor/dry-stone-e04/landscaper_adapter.js');
++const build = globalThis.module.exports.buildWall;
++function sampleTerrain({ nx,ny,spacing,lowX,lowY,sizeX,sizeY,values }, x,y) {
++    if (x < 0 || y < 0 || x > sizeX || y > sizeY) return NaN;
++    const fx = x/spacing-lowX, fy = y/spacing-lowY;
++    if (fx<0 || fy<0 || fx>nx-1 || fy>ny-1) return NaN;
++    const i=Math.min(nx-2,Math.floor(fx)), j=Math.min(ny-2,Math.floor(fy));
++    const u=fx-i,w=fy-j;
++    const a=values[j*nx+i]+(values[j*nx+i+1]-values[j*nx+i])*u;
++    const b=values[(j+1)*nx+i]+(values[(j+1)*nx+i+1]-values[(j+1)*nx+i])*u;
++    return a+(b-a)*w;
++}
++self.onmessage = ({data: { requestId, spec, origin, terrain }}) => {
++    try {
++        const out=build(spec,(x,y)=>sampleTerrain(terrain,x+origin[0],y+origin[1]));
++        const {status,findings,metrics,wallMesh}=out;
++        const vertices=wallMesh?.data;
++        self.postMessage({requestId,status,findings,metrics,vertices},vertices?[vertices.buffer]:[]);
++    } catch(error) {
++        self.postMessage({requestId,status:'blocked',findings:[{message:error.message}]});
++    }
++};
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 1763568..733b334 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -26,6 +26,7 @@ import {
+ } from './draw-tools.js';
+ import { waterfallCommand, waterfallIdentity, waterfallDraftRecord, waterfallDraftRecords } from './draw-waterfall.js';
+ import { prepareWaterfall } from './shared-waterfalls.js';
++import { DRY_STONE, dryStoneSettings, dryStoneRequest } from './dry-stone-profile.js';
+ import { terrainOf, lipPoints, march } from './falls.js';
+ import { SPACING } from './area.js';
+ import { lakeDepthPlan, validCoastProfile, waterDepthSection } from './terrain-paint.js';
+@@ -112,7 +113,8 @@ export function paintCurveEditor(ctx, submit) {
+     const cedarDesign = () => palisadeDesign() && design.profile.cedarRail === true;
+     const modularProfile = () => design?.profile.modularBarrier;
+     const modularKit = () => MODULAR_BARRIERS[modularProfile()?.style];
+-    const woodenDesign = () => palisadeDesign() && !cedarDesign() && !modularProfile() && !monolithMode();
++    const dryStoneProfile = () => design?.profile.dryStone;
++    const woodenDesign = () => !dryStoneProfile() && palisadeDesign() && !cedarDesign() && !modularProfile() && !monolithMode();
+     const palisadePanel = $('drawPalisade');
+     const palisadeInputs = [
+         'palisadeSequence',
+@@ -307,7 +309,7 @@ export function paintCurveEditor(ctx, submit) {
+     const presets = [...curveGeometry.SHAPE_PRESETS, curveGeometry.OPEN_RECTANGLE, curveGeometry.ANGULAR_CURVE];
+     const zigzagToggle = $('angularFenceEnabled'), zigzagTurn = $('angularFenceTurn');
+     const zigzag = () => shapeKind === curveGeometry.ANGULAR_CURVE.id;
+-    const zigzagAvailable = () => palisadeDesign() && (!modularProfile() || modularCornerShape(modularProfile(), 'open-zigzag')) &&
++    const zigzagAvailable = () => !dryStoneProfile() && palisadeDesign() && (!modularProfile() || modularCornerShape(modularProfile(), 'open-zigzag')) &&
+         (!monolithMode() || stoneBarrier());
+     const openShape = () => curveGeometry.isOpenBarrierShape(shapeKind);
+     const angular = () => shapeKind === 'open-polyline';
+@@ -328,13 +330,13 @@ export function paintCurveEditor(ctx, submit) {
+     const generated = () => !!preset(shapeKind);
+     const closed = () => shapeKind !== 'road' && !openShape();
+     const fill = () => closed() && filledShape && !palisadeDesign() && !monolithMode();
+-    const limit = () => endpointModular() ? 2 : (closed() ? MAX_FILL_ANCHORS : MAX_ANCHORS);
++    const limit = () => dryStoneProfile() ? 20 : endpointModular() ? 2 : (closed() ? MAX_FILL_ANCHORS : MAX_ANCHORS);
+     const cornerModular = () => modularCornerShape(modularProfile(), shapeKind);
+     const regularModular = () => modularRegularShape(modularProfile(), shapeKind);
+     const endpointModular = () => modularProfile() && (!cornerModular() || shapeKind === 'road');
+     const modularRecord = () => ({ anchors, profile: design.profile, closed: closed(), shapePreset: shapeKind });
+     const modularFit = value => modularProfile()?.style === 'wattle' ? 0.6 : value;
+-    const minimum = () => (zigzag() ? 5 : shapeKind === 'open-rectangle' ? 4 : closed() ? 3 : 2);
++    const minimum = () => (dryStoneProfile() ? 3 : zigzag() ? 5 : shapeKind === 'open-rectangle' ? 4 : closed() ? 3 : 2);
+     const cornerPoint = (x, y) => ({ x, y, incoming: { x: 0, y: 0 }, outgoing: { x: 0, y: 0 } });
+     let path = [],
+         targets = [],
+@@ -361,9 +363,9 @@ export function paintCurveEditor(ctx, submit) {
+                 ? [design, anchors, shapeKind, fill(), monolithMode() ? monolithProfile() : null]
+                 : [design, anchors, shapeKind, fill(), fill() ? 1 : radius, fill() ? 1 : +ctx.strengthIn.value, ctx.paintTexture()],
+         );
+-    const curveLabel = () => modularKit()?.label ?? (cedarDesign() ? 'cedar rail fence' : stoneBarrier() ? 'stone palisade' : monolithMode() ? 'megalith' : design?.featureKind ?? (closed() ? 'shape' : 'road'));
++    const curveLabel = () => dryStoneProfile() ? 'dry-stone wall' : modularKit()?.label ?? (cedarDesign() ? 'cedar rail fence' : stoneBarrier() ? 'stone palisade' : monolithMode() ? 'megalith' : design?.featureKind ?? (closed() ? 'shape' : 'road'));
+     const generationKind = () =>
+-        drawGenerates(design?.featureKind) || (terrainDesign() && (designMaterial() !== null || design.profile.cliffGeometry === true))
++        !dryStoneProfile() && (drawGenerates(design?.featureKind) || (terrainDesign() && (designMaterial() !== null || design.profile.cliffGeometry === true)))
+             ? design.featureKind
+             : null;
+     const savedGeneration = () => !!(id && sheet().paintCurves.find(c => c.id === id)?.generation);
+@@ -380,7 +382,7 @@ export function paintCurveEditor(ctx, submit) {
+             return false;
+         return !l?.visible || l.locked;
+     };
+-    const autoSaved = () => !!id && palisadeDesign();
++    const autoSaved = () => !!id && palisadeDesign() && !dryStoneProfile();
+     const auto = new PalisadeAutoApply({
+         blocked(intent) {
+             if (!enabled || !editing() || !autoSaved() || sheet() !== intent.area || id !== intent.id)
+@@ -569,7 +571,7 @@ export function paintCurveEditor(ctx, submit) {
+         if (cliffGeometry) cliffGeometry.checked = !!p.cliffGeometry;
+         if (cliffRough) cliffRough.value = p.rough ?? 1;
+         if (cliffFalloff) cliffFalloff.value = p.falloff ?? '';
+-        if (palisadeDesign() && !cedarDesign() && !modularProfile() && palisadePanel) {
++        if (palisadeDesign() && !cedarDesign() && !modularProfile() && !dryStoneProfile() && palisadePanel) {
+             const s = p.palisade;
+             const [sequence, modeInput, seed, lower, offsets, gapInput, sizeInput, topInput, imperfectionInput] = palisadeInputs;
+             const named = stakeChoiceState(s.variants);
+@@ -1153,6 +1155,102 @@ export function paintCurveEditor(ctx, submit) {
+                 say(err.message);
+             }
+         };
++    const wallInputs = { exposedHeightFt: $('dryStoneHeight'), sloppyBuilding: $('dryStoneSloppy'),
++        deterioration: $('dryStoneDamage'), seed: $('dryStoneSeed') };
++    let wallRequestId = 0, wallSignature = '', wallScope = null, wallWorker = null,
++        wallMesh = null, wallStatus = '', wallReady = false;
++    function clearDryStone() {
++        wallRequestId++;
++        wallWorker?.terminate();
++        wallWorker = wallScope = wallMesh = null;
++        wallSignature = wallStatus = '';
++        wallReady = false;
++    }
++    function removeWallMesh() {
++        if (!wallMesh) return;
++        wallMesh.removeFromParent();
++        wallMesh.geometry.dispose();
++        wallMesh.material.dispose();
++        wallMesh = null;
++    }
++    function fitDryStone(a) {
++        if (!dryStoneProfile()) return;
++        const status = $('dryStoneStatus');
++        if (drag) {
++            status.textContent = 'Release to check the new fit.';
++            return;
++        }
++        if (anchors.length < minimum()) {
++            status.textContent = 'Click at least three control points; the last valid preview is retained.';
++            wallReady = false;
++            return;
++        }
++        const scope = id ?? (draftId ??= crypto.randomUUID());
++        if (wallScope !== scope) {
++            removeWallMesh();
++            clearDryStone();
++            wallScope = scope;
++        }
++        const signature = draftSignature();
++        if (signature === wallSignature) {
++            status.textContent = wallStatus;
++            return;
++        }
++        wallSignature = signature;
++        wallReady = false;
++        wallStatus = status.textContent = 'Checking terrain and fitting rigid stones…';
++        const thisRequest = ++wallRequestId;
++        wallWorker?.terminate();
++        try {
++            const req = dryStoneRequest(a, anchors, closed(), dryStoneProfile(), scope, SPACING);
++            const worker = wallWorker = new Worker(new URL('./dry-stone-worker.js', import.meta.url));
++            const accept = (result, failure) => {
++                if (worker !== wallWorker || thisRequest !== wallRequestId || a !== sheet() || signature !== draftSignature())
++                    return;
++                wallWorker.terminate();
++                wallWorker = null;
++                if (result?.status === 'preview-ready' && result.vertices) {
++                    const vertices = result.vertices, positions = new Float32Array(vertices.length * 3 / 10),
++                        colours = new Float32Array(positions.length);
++                    for (let i=0,j=0;i<vertices.length;i+=10,j+=3) {
++                        positions[j] = req.origin[0]+vertices[i];
++                        positions[j+1] = vertices[i+2];
++                        positions[j+2] = a.sizeY-req.origin[1]-vertices[i+1];
++                        colours.set(vertices.subarray(i+6,i+9),j);
++                    }
++                    const geometry = new THREE.BufferGeometry();
++                    geometry.setAttribute('position', new THREE.BufferAttribute(positions,3));
++                    geometry.setAttribute('color', new THREE.BufferAttribute(colours,3));
++                    const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
++                    removeWallMesh();
++                    wallMesh = new THREE.Mesh(geometry,material);
++                    view.scene.add(wallMesh);
++                    wallStatus = `Preview ready · ${result.metrics.lengthM.toFixed(2)} m · ${result.metrics.units} pieces · no native export`;
++                    wallReady = true;
++                } else {
++                    wallStatus = (result?.findings?.[0]?.message ?? failure ?? 'The wall could not fit.') +
++                        (wallMesh ? ' Previous valid preview retained.' : '');
++                }
++                status.textContent = wallStatus;
++                refreshDelete();
++            };
++            worker.onmessage = ({data}) => { if (data.requestId === thisRequest) accept(data); };
++            worker.onerror = () => accept(null,'Dry-stone preview worker failed.');
++            worker.postMessage({requestId:thisRequest,...req},[req.terrain.values.buffer]);
++        } catch (error) {
++            wallStatus = status.textContent = error.message + (wallMesh ? ' Previous valid preview retained.' : '');
++        }
++    }
++    for (const [key,input] of Object.entries(wallInputs)) input.onchange = () => {
++        if (!dryStoneProfile()) return;
++        try {
++            design.profile.dryStone = dryStoneSettings({ ...dryStoneProfile(), [key]: Number(input.value) });
++        } catch (error) {
++            input.value = String(dryStoneProfile()[key]);
++            say(error.message);
++        }
++        redraw();
++    };
+     function refreshDelete() {
+         refreshCount();
+         if (zigzagToggle) {
+@@ -1166,7 +1264,7 @@ export function paintCurveEditor(ctx, submit) {
+         if (blocked && inserting) endInsertion();
+         addNode.hidden = removeNode.hidden = !!modularProfile();
+         if (extendFence) {
+-            extendFence.hidden = !palisadeDesign() || closed() || !id;
++            extendFence.hidden = !!dryStoneProfile() || !palisadeDesign() || closed() || !id;
+             const reason = extensionBlock();
+             extendFence.disabled = !!reason;
+             extendFence.title = reason;
+@@ -1194,7 +1292,9 @@ export function paintCurveEditor(ctx, submit) {
+             $('placeableDrawStyleField').hidden = !!id || placeableDraw(drawMode());
+             placeableStyle.disabled = !!id || !!pending || !!drag;
+             $('paintCurveKindText').textContent = anchors.length >= minimum() || id || monolithMode() ? 'Shape' : palisadeDesign() ? 'Template' : 'New curve';
+-            $('palisadeWoodControls').hidden = monolithMode() || cedarDesign() || !!modularProfile();
++            $('palisadeWoodControls').hidden = monolithMode() || cedarDesign() || !!modularProfile() || !!dryStoneProfile();
++            $('dryStoneControls').hidden = !dryStoneProfile();
++            if (dryStoneProfile()) for (const [key,input] of Object.entries(wallInputs)) input.value = String(dryStoneProfile()[key]);
+             $('modularBarrierControls').hidden = !modularProfile();
+             if (modularProfile()) {
+                 const span = $('modularSpan');
+@@ -1265,7 +1365,7 @@ export function paintCurveEditor(ctx, submit) {
+         if (profilePanel) {
+             profilePanel.hidden = !design;
+             const generates = generationKind();
+-            const label = modularKit()?.label ?? (cedarDesign() ? 'Cedar rail fence' : stoneBarrier() ? 'Stone palisade' : monolithMode() ? 'Megalith' :
++            const label = dryStoneProfile() ? 'Dry-stone field wall' : modularKit()?.label ?? (cedarDesign() ? 'Cedar rail fence' : stoneBarrier() ? 'Stone palisade' : monolithMode() ? 'Megalith' :
+                 palisadeDesign() ? 'Wooden palisade' : drawChoice(design?.featureKind)?.label ?? 'Custom design');
+             $('paintCurveHeading').textContent = design
+                 ? label + (generates ? (savedGeneration() ? ' · generated' : id ? ' · saved design' : ' · preview') : ' · design only')
+@@ -1321,6 +1421,7 @@ export function paintCurveEditor(ctx, submit) {
+                                   : designMaterial() === null
+                                     ? 'Design only: No paint selected. '
+                                     : 'Apply paints native ground. ') + terrainHelp);
++            if (dryStoneProfile()) help.textContent = 'Click 3–20 control points. The wall fits automatically after each release. Apply saves the design only; native placement and collision are not supported.';
+             if (waterfallDesign()) {
+                 $('paintCurveHeading').textContent = id ? 'Waterfall · saved lip' : 'Waterfall · preview';
+                 help.textContent = guidance + 'The cyan line is the lip; blue lines preview the drop. Height 0 follows the ground. Apply saves only waterfall metadata, not terrain or paint.';
+@@ -1408,6 +1509,11 @@ export function paintCurveEditor(ctx, submit) {
+                     (!auto.failure && (!!palisadeError || (autoSaved() && draftSignature() === loadedDraft && !auto.hasWork)));
+                 $('paintCurveApply').title = auto.failure || palisadeError;
+             } else $('paintCurveApply').title = '';
++            if (dryStoneProfile()) {
++                $('paintCurveApply').disabled ||= !wallReady || wallSignature !== draftSignature() || (!!id && draftSignature() === loadedDraft);
++                $('paintCurveApply').title = wallReady ? 'Save the design; no native objects will be placed.' : 'Wait for a valid dry-stone fit.';
++                for (const input of Object.values(wallInputs)) input.disabled = disabled || !!drag;
++            }
+             if (waterfallDesign()) $('paintCurveApply').disabled = disabled || !!drag || inserting || anchors.length < minimum();
+             paintPlacement.disabled = disabled || !terrainDesign() || fill();
+             waterLevel.disabled = disabled || !waterDesign() || design.profile.waterMode !== 'source';
+@@ -1415,6 +1521,11 @@ export function paintCurveEditor(ctx, submit) {
+             seaSide.disabled = disabled || !coastDesign();
+             renderWaterSection();
+             for (const option of kind.children) {
++                if (dryStoneProfile()) {
++                    option.hidden = !['road', 'freeform'].includes(option.value);
++                    option.disabled = option.hidden || (hasOutline && option.value !== shapeKind);
++                    continue;
++                }
+                 option.hidden = option.value === 'open-zigzag' || (curveGeometry.isOpenBarrierShape(option.value) && (!palisadeDesign() || monolithMode() && !stoneBarrier()))
+                     || (!!modularProfile() && option.value !== 'road' && !modularCornerShape(modularProfile(), option.value));
+                 option.disabled = option.hidden || (hasOutline
+@@ -1976,6 +2087,7 @@ export function paintCurveEditor(ctx, submit) {
+     function redraw() {
+         clearPreview(false);
+         refreshDelete();
++        if (dryStoneProfile()) fitDryStone(sheet());
+         if (!anchors.length) {
+             if (modularProfile()) $('modularBarrierStatus').textContent = 'Drag a straight run on level ground.';
+             if (cedarDesign()) $('cedarRailStatus').textContent = 'Place the spline anchors to check fit.';
+@@ -2200,7 +2312,7 @@ export function paintCurveEditor(ctx, submit) {
+         if (anchors.length > 1 && selected >= 0) {
+             const p = anchors[selected],
+                 h = handles(anchors, selected, closed() && anchors.length >= 3);
+-            for (const part of modularProfile() || openShape() ? [] : ['incoming', 'outgoing']) {
++            for (const part of dryStoneProfile() || modularProfile() || openShape() ? [] : ['incoming', 'outgoing']) {
+                 if (!closed() && (part === 'incoming' ? !selected : selected === anchors.length - 1)) continue;
+                 const end = h[part];
+                 draw([p, end], 0xffb74a);
+@@ -2230,7 +2342,7 @@ export function paintCurveEditor(ctx, submit) {
+             if (drawMode() && drawMode() !== 'shape' && !legacyRoad && (!c.authoringOnly || category !== drawMode())) continue;
+             const label =
+                 c.name ||
+-                (c.authoringOnly ? (MODULAR_BARRIERS[c.profile?.modularBarrier?.style]?.label ?? (c.profile?.cedarRail ? 'Cedar rail fence' : c.profile?.monolith?.barrier ? 'Stone palisade' :
++                (c.authoringOnly ? (c.profile?.dryStone ? 'Dry-stone field wall' : MODULAR_BARRIERS[c.profile?.modularBarrier?.style]?.label ?? (c.profile?.cedarRail ? 'Cedar rail fence' : c.profile?.monolith?.barrier ? 'Stone palisade' :
+                     drawChoice(category)?.label ?? category)) + ' ' + (i + 1) : '') ||
+                 `${c.fill ? 'Shape' : c.closed ? 'Outline' : 'Road'} ${i + 1}`;
+             list.append(
+@@ -2248,6 +2360,8 @@ export function paintCurveEditor(ctx, submit) {
+         auto.reset();
+         gapWheel = { amount: 0, time: -Infinity, mode: -1 };
+         clearPreview();
++        removeWallMesh();
++        clearDryStone();
+         anchors = [];
+         design = null;
+         fallContext = null;
+@@ -2390,6 +2504,7 @@ export function paintCurveEditor(ctx, submit) {
+         }
+         const next = kind.value;
+         if (
++            (dryStoneProfile() && !['road', 'freeform'].includes(next)) ||
+             (!['road', 'freeform', 'open-polyline'].includes(next) && !preset(next)) ||
+             (curveGeometry.isOpenBarrierShape(next) && (!palisadeDesign() || modularProfile() && !modularCornerShape(modularProfile(), next) || monolithMode() && !stoneBarrier())) ||
+             ((drawMode() === 'shape' || lakeDesign()) && next === 'road') ||
+@@ -2515,6 +2630,7 @@ export function paintCurveEditor(ctx, submit) {
+                     ...(c.featureKind === 'lake' && c.profile?.depthPreset === undefined ? { depthPreset: 'bowl' } : {}),
+                 },
+             };
++            if (dryStoneProfile()) delete design.profile.palisade;
+             showProfile();
+         }
+         id = c.id;
+@@ -2542,7 +2658,8 @@ export function paintCurveEditor(ctx, submit) {
+     list.onchange = () => {
+         if (!pending && !auto.awaiting && !(drawMode() && hasDraft())) {
+             if (!list.value && design && drawMode()) {
+-                const next = { ...design, profile: { ...profiles.get(design.featureKind), ...(cedarDesign() && { cedarRail: true }), ...(modularProfile() && { modularBarrier: modularProfile() }) } };
++                const next = { ...design, profile: { ...profiles.get(design.featureKind), ...(cedarDesign() && { cedarRail: true }), ...(modularProfile() && { modularBarrier: modularProfile() }), ...(dryStoneProfile() && { dryStone: { ...DRY_STONE } }) } };
++                if (dryStoneProfile()) delete next.profile.palisade;
+                 clear();
+                 design = next;
+                 if (waterfallDesign()) fallContext = currentFallContext();
+@@ -3093,6 +3210,7 @@ export function paintCurveEditor(ctx, submit) {
+             return;
+         }
+         if (waterfallDesign()) return submitFall();
++        if (dryStoneProfile() && (!wallReady || wallSignature !== draftSignature())) { say('Wait for a valid dry-stone fit before applying.'); return; }
+         try {
+             if (cedarDesign() || modularProfile()) preparePalisade(sheet(), savedRecord(id), { id: id ?? 'preview', ...modularRecord() });
+             else if (woodenDesign()) {
+@@ -3185,6 +3303,7 @@ export function paintCurveEditor(ctx, submit) {
+                 say(
+                     unchanged
+                         ? 'Curve unchanged.'
++                        : savedDesign?.profile.dryStone ? 'Dry-stone design saved · no terrain or native objects changed.'
+                         : generates
+                           ? generates === 'road'
+                               ? 'Road applied with the selected material.'
+@@ -3235,6 +3354,10 @@ export function paintCurveEditor(ctx, submit) {
+                 design.profile.monolith = stone;
+                 showMonolithProfile(stone);
+             }
++            if (category === 'palisade' && barrierType === 'dry-stone') {
++                delete design.profile.palisade;
++                design.profile.dryStone = { ...DRY_STONE };
++            }
+             if (category === 'palisade' && barrierType === 'cedar') design.profile.cedarRail = true;
+             if (category === 'palisade' && Object.hasOwn(MODULAR_BARRIERS, barrierType)) {
+                 const spans = MODULAR_BARRIERS[barrierType].spans;
+@@ -3322,7 +3445,8 @@ export function paintCurveEditor(ctx, submit) {
+                 return;
+             }
+             refreshDelete();
+-            if (finished) settlePalisade();
++            if (finished && dryStoneProfile()) redraw();
++            else if (finished) settlePalisade();
+         },
+         reset() {
+             mode(false);

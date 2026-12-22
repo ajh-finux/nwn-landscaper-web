@@ -1,0 +1,170 @@
+diff --git a/index.html b/index.html
+index 995a045..462efbc 100644
+--- a/index.html
++++ b/index.html
+@@ -723,6 +723,12 @@
+                                     <div class="range-row"><label for="dryStoneOvergrowth">Overgrowth</label><output id="dryStoneOvergrowthNumber" for="dryStoneOvergrowth" aria-live="off"></output><input id="dryStoneOvergrowth" type="range" aria-describedby="dryStoneOvergrowthHint" min="0" max="100" step="1"><span class="range-help" tabindex="0" aria-label="About Overgrowth" aria-describedby="dryStoneOvergrowthHint"><span aria-hidden="true">?</span><span id="dryStoneOvergrowthHint" class="range-tip" role="tooltip">Weeds at the foot of the wall, independent of its condition.</span></span></div>
+                                 </div>
+                                 <label>Seed <input id="dryStoneSeed" type="number" min="0" max="4294967295" step="1"></label>
++                                <details id="dryStoneAccessories">
++                                    <summary>Ends, gates and crossings</summary>
++                                    <p class="note">These place separate pieces; they do not cut or attach to the wall spline.</p>
++                                    <div id="dryStoneAccessoryTiles" class="tool-group-options"></div>
++                                    <p id="dryStoneAccessoryStatus" class="note" role="status"></p>
++                                </details>
+ 
+                             </div>
+                             <div id="cedarRailControls" hidden>
+diff --git a/js/app.js b/js/app.js
+index 865e4e2..dc70913 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -12,7 +12,7 @@ import { localToolBlocked, identityEditable } from './authoring-tools.js';
+ import { initMainLayers } from './layer-images.js';
+ import { CanvasDocument } from './canvas-document.js';
+ import { initLeanCapability, setCedarPitchCapability } from './lean-capability.js';
+-import { wallAccessory, WALL_FLANK } from './wall-accessories.js';
++import { wallAccessory, wallAccessoryChoices, WALL_FLANK } from './wall-accessories.js';
+ import { shared } from './canvas-state.js';
+ import { bindings, textFocus } from './keybindings.js';
+ import { initKeybindingSettings } from './keybindings-ui.js';
+@@ -197,6 +197,60 @@ let drawRequestSerial = 0;
+ // The existing host-validated canvas session remains the sole active editing transport.
+ const locked = () => readOnly || shared.active || !!guest.owner;
+ 
++async function placeWallAccessory(id) {
++    const target = area, spec = wallAccessory(id);
++    const canPlace = () => target && area === target && !target.canvas && !target.enclosed() &&
++        !thingsTool.ctx.readOnly() && shared.canStartDraw?.() && !currentStroke() && !moving();
++    if (!spec || !canPlace()) throw new Error('Wall accessories need a writable outdoor area with no pending edit.');
++    const request = ++drawRequestSerial;
++    const available = async part => {
++        const response = await api('/api/blueprint-model?kind=' + part.kind + '&resref=' + encodeURIComponent(part.ref));
++        return response.ok && (await response.json()).model === part.ref;
++    };
++    const found = await Promise.all(spec.parts.map(available));
++    if (found.includes(false))
++        throw new Error('This area does not have the matching 4-ft Wall test stock (' +
++            spec.parts.filter((_,i) => !found[i]).map(p => p.ref).join(', ') + ').');
++    const flanksAvailable = spec.supportsFlanks === true && await available(WALL_FLANK);
++    if (request !== drawRequestSerial || !canPlace() || !selectTool('things')) return false;
++    return thingsTool.armWallAccessory(id, flanksAvailable);
++}
++
++// The wall family chooses a drawing tool; its own inspector owns accessories.
++const wallAccessoryTiles = $('dryStoneAccessoryTiles');
++const wallAccessoryStatus = $('dryStoneAccessoryStatus');
++const accessoryTileNames = {
++    'wall-taper': 'Tapered end', 'wall-squeeze': 'Squeeze stile', 'wall-ladder': 'Ladder stile',
++    'wall-steps': 'Stone steps', 'wall-field': 'Field gate', 'wall-garden': 'Garden gate',
++    'wall-iron': 'Iron pier gate', 'wall-arch-timber': 'Timber arch', 'wall-arch-iron': 'Iron arch',
++    'wall-open-arch': 'Open arch',
++};
++let wallAccessoryPending = false;
++for (const [id, label, icon] of wallAccessoryChoices) {
++    const glyph = el('span',{className:'icon'});
++    glyph.setAttribute('aria-hidden','true');
++    setIcon(glyph,icon);
++    const item = el('button',{type:'button',className:'tool',title:label},glyph,
++        el('span',{textContent:accessoryTileNames[id]??label}));
++    item.setAttribute('aria-label',label);
++    item.dataset.wallAccessory=id;
++    item.onclick=async()=>{
++        if(wallAccessoryPending)return;
++        wallAccessoryPending=true;
++        wallAccessoryTiles.setAttribute('aria-busy','true');
++        wallAccessoryStatus.textContent='';
++        try {
++            if(!shared.canStartDraw?.())throw new Error('Apply or cancel the current wall edit before placing a separate accessory.');
++            if(!await placeWallAccessory(id))throw new Error('Could not open placement. Select the accessory again.');
++        } catch(error) {wallAccessoryStatus.textContent=error.message;}
++        finally {
++            wallAccessoryPending=false;
++            wallAccessoryTiles.setAttribute('aria-busy','false');
++        }
++    };
++    wallAccessoryTiles.append(item);
++}
++
+ const selectOptions = selectionPanel($('selectionPanel'), $('selectionClose'), $('selectionReopen'));
+ const toolbox = createToolbox({
+     root: $('toolButtons'),
+@@ -220,24 +274,6 @@ const toolbox = createToolbox({
+             thingsTool.armPlaceable(ref, name);
+             return true;
+         },
+-        async placeWallAccessory(id) {
+-            const target = area, spec = wallAccessory(id);
+-            const canPlace = () => target && area === target && !target.canvas && !target.enclosed() &&
+-                !thingsTool.ctx.readOnly() && shared.canStartDraw?.() && !currentStroke() && !moving();
+-            if (!spec || !canPlace()) throw new Error('Wall accessories need a writable outdoor area with no pending edit.');
+-            const request = ++drawRequestSerial;
+-            const available = async part => {
+-                const response = await api('/api/blueprint-model?kind=' + part.kind + '&resref=' + encodeURIComponent(part.ref));
+-                return response.ok && (await response.json()).model === part.ref;
+-            };
+-            const found = await Promise.all(spec.parts.map(available));
+-            if (found.includes(false))
+-                throw new Error('This area does not have the matching 4-ft Wall test stock (' +
+-                    spec.parts.filter((_,i) => !found[i]).map(p => p.ref).join(', ') + ').');
+-            const flanksAvailable = spec.supportsFlanks === true && await available(WALL_FLANK);
+-            if (request !== drawRequestSerial || !canPlace() || !selectTool('things')) return false;
+-            return thingsTool.armWallAccessory(id, flanksAvailable);
+-        },
+         async choose(kind, barrierType) {
+             if (!mainLayers || !shared.canStartDraw) throw new Error('The Draw editor is not ready. Try again.');
+             if (!shared.canStartDraw() || currentStroke() || moving())
+diff --git a/js/barrier-sections.js b/js/barrier-sections.js
+index 3698c7a..1be4b31 100644
+--- a/js/barrier-sections.js
++++ b/js/barrier-sections.js
+@@ -1,6 +1,5 @@
+ // SPDX-License-Identifier: MIT
+ 
+-import { wallAccessoryChoices } from './wall-accessories.js';
+ 
+ // Whole review assemblies use their authored pivots. The Wattle kit is
+ // available here as individual pieces for manual placement at its sockets.
+@@ -52,18 +51,7 @@ export const BARRIER_GROUPS = [
+     {
+         label: 'Wall', icon: 'barrier-wall',
+         styles: [['dry-stone', 'Draw dry-stone wall (plain ends)', 'barrier-wall']],
+-        // Short captions fit the shared toolbar-sized tiles. The full
+-        // tool name is kept for tooltips and assistive technology.
+-        tileLabels: {
+-            'dry-stone': 'Dry-stone wall',
+-            'wall-ladder': 'Ladder stile',
+-            'wall-field': 'Field gate',
+-            'wall-garden': 'Garden gate',
+-            'wall-iron': 'Iron pier gate',
+-            'wall-arch-timber': 'Timber arch',
+-            'wall-arch-iron': 'Iron arch',
+-            'wall-open-arch': 'Open arch',
+-        },
+-        accessories: wallAccessoryChoices, sections: [],
++        tileLabels: { 'dry-stone': 'Dry-stone wall' },
++        sections: [],
+     },
+ ];
+diff --git a/js/toolbox.js b/js/toolbox.js
+index 07bfd71..d73a2b7 100644
+--- a/js/toolbox.js
++++ b/js/toolbox.js
+@@ -85,7 +85,7 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select,
+             error.textContent = '';
+         }
+         function chooseFamily(group) {
+-            const items = [...group.styles, ...(draw.placeWallAccessory ? group.accessories?.map(a => [...a, true]) ?? [] : [])].map(([type, label, iconName, accessory]) => {
++            const items = group.styles.map(([type, label, iconName]) => {
+                 const glyph = el('span', { className: 'icon' });
+                 glyph.setAttribute('aria-hidden', 'true');
+                 setIcon(glyph, iconName ?? group.icon);
+@@ -94,7 +94,7 @@ export function createToolbox({ root, panels, tools, bindings, setIcon, select,
+                 item.title = label;
+                 item.setAttribute('aria-label', label);
+                 item.dataset.barrier = type;
+-                item.onclick = () => start('palisade', type, accessory ? () => draw.placeWallAccessory(type) : undefined);
++                item.onclick = () => start('palisade', type);
+                 return item;
+             });
+             styles.replaceChildren(...items);

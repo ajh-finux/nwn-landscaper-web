@@ -1,0 +1,208 @@
+diff --git a/js/dry-stone-native.js b/js/dry-stone-native.js
+new file mode 100644
+index 0000000..4128813
+--- /dev/null
++++ b/js/dry-stone-native.js
+@@ -0,0 +1,76 @@
++// SPDX-License-Identifier: MIT
++import { SPACING } from './area.js';
++import { dryStoneRequest } from './dry-stone-profile.js';
++
++export const savedDryStone = area => area.paintCurves?.filter(c => c.profile?.dryStone) ?? [];
++const limit = 5 << 20; // Reserve room for terrain and other data in the 8 MiB request.
++
++function fitWall(spec) {
++    return new Promise((resolve, reject) => {
++        const worker = new Worker(new URL('./dry-stone-worker.js', import.meta.url));
++        const finish = (f, value) => {
++            clearTimeout(timer);
++            worker.terminate();
++            f(value);
++        };
++        const timer = setTimeout(() => finish(reject, new Error('Dry-stone wall fitting timed out. Nothing was exported.')), 90000);
++        worker.onmessage = ({ data }) => finish(resolve, data);
++        worker.onerror = e => finish(reject, new Error(e.message || 'Dry-stone wall fitting failed.'));
++        worker.onmessageerror = () => finish(reject, new Error('The fitted dry-stone mesh could not be read.'));
++        worker.postMessage({ requestId: 1, ...spec });
++    });
++}
++
++function b64(bytes) {
++    if (bytes.toBase64) return bytes.toBase64();
++    let text = '';
++    for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i+16384));
++    return btoa(text);
++}
++
++export function encodeCourse(vertices, span, origin) {
++    const { first, count, points } = span;
++    if (!Number.isSafeInteger(first) || first < 0 || !Number.isSafeInteger(count) ||
++        count <= 0 || count % 3 || (first+count)*10 > vertices.length || !Array.isArray(points) || points.length < 2)
++        throw new Error('The wall fit returned an incomplete course.');
++    const bytes = new Uint8Array(count*15), view = new DataView(bytes.buffer);
++    for (let i = 0; i < count; i++) {
++        const j = (first+i)*10, k = i*15;
++        const xyz = [vertices[j]+origin[0], vertices[j+1]+origin[1], vertices[j+2]];
++        if (!xyz.every(Number.isFinite)) throw new Error('The wall fit returned invalid coordinates.');
++        for (let p = 0; p < 3; p++) view.setFloat32(k+4*p, xyz[p], true);
++        for (let p = 0; p < 3; p++) bytes[k+12+p] = Math.max(0, Math.min(255, Math.round(vertices[j+6+p]*255)));
++    }
++    return { vertices: b64(bytes), points: points.map(([x,y]) => [x+origin[0], y+origin[1]]) };
++}
++
++export async function prepareDryStoneNative(area, fit = fitWall) {
++    const walls = savedDryStone(area);
++    if (!walls.length) return undefined;
++    const shape = JSON.stringify(walls), heights = area.heights.slice();
++    const payload = [];
++    let bytes = 0;
++    for (const c of walls) {
++        const p = c.profile.dryStone;
++        if (p.overgrowth > 0 || p.deterioration > 0)
++            throw new Error('Dry-stone weathering and overgrowth are not supported by this exporter yet.');
++        const req = dryStoneRequest(area, c.anchors, Boolean(c.closed), p, c.id, SPACING);
++        const result = await fit(req);
++        if (result?.status !== 'preview-ready' || !result.courseSpans)
++            throw new Error(result?.findings?.[0]?.message || 'Dry-stone wall fit could not be exported.');
++        let count = 0;
++        for (const course of result.courseSpans) {
++            if (course.first !== count) throw new Error('The fitted courses overlap or leave parts unassigned.');
++            count += course.count;
++        }
++        if (count*10 !== result.vertices?.length || result.courseSpans.length !== (p.gate ? 2 : 1))
++            throw new Error('The wall fit returned an incomplete set of courses.');
++        if ((bytes += 15*count) > limit) throw new Error('The fitted wall meshes exceed the export request budget.');
++        payload.push({ id: c.id, version: c.version, closed: Boolean(c.closed),
++            courses: result.courseSpans.map(s => encodeCourse(result.vertices, s, req.origin)) });
++    }
++    if (shape !== JSON.stringify(savedDryStone(area)) || area.heights.length !== heights.length ||
++        heights.some((h,i) => !Object.is(h, area.heights[i])))
++        throw new Error('The wall or terrain changed during fitting. Export again to use the latest edits.');
++    return { revision: 1, walls: payload };
++}
+diff --git a/js/dry-stone-worker.js b/js/dry-stone-worker.js
+index 3116255..086ed4a 100644
+--- a/js/dry-stone-worker.js
++++ b/js/dry-stone-worker.js
+@@ -33,15 +33,21 @@ self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgro
+         const vertices=results.length===1?results[0].wallMesh.data:
+             new Float32Array(results.reduce((n,r)=>n+r.wallMesh.data.length,0));
+         const instances=[];
++        // Partition exactly where the solver produced separate courses. Do not infer
++        // a partition from triangle positions or bridge the gate opening.
++        const courseSpans=[];
+         let offset=0;
+-        for(const r of results){
++        for(const [index,r] of results.entries()){
+             if(results.length>1)vertices.set(r.wallMesh.data,offset);
+             for(const x of r.instances)instances.push({...x,first:x.first+offset/10});
++            const part=(courses??[spec])[index];
++            courseSpans.push({first:offset/10,count:r.wallMesh.data.length/10,
++                points:part.points,featureId:part.featureId});
+             offset+=r.wallMesh.data.length;
+         }
+         const ground=vertices && (appearance>0 || overgrowth>0) ? new Float32Array(vertices.length/10) : null;
+         if(ground)for(let i=0,j=0;i<vertices.length;i+=10,j++)ground[j]=sampleTerrain(terrain,vertices[i]+origin[0],vertices[i+1]+origin[1]);
+-        self.postMessage({requestId,status,findings,metrics,vertices,ground,instances:instances?.map(({first,count,origin,yawRad,sourceId,kind,fit,leanDegrees}) => ({first,count,origin,yawRad,sourceId,kind,hand:fit.hand,leanDegrees}))},vertices?[vertices.buffer,...(ground?[ground.buffer]:[])]:[]);
++        self.postMessage({requestId,status,findings,metrics,vertices,ground,courseSpans,instances:instances?.map(({first,count,origin,yawRad,sourceId,kind,fit,leanDegrees}) => ({first,count,origin,yawRad,sourceId,kind,hand:fit.hand,leanDegrees}))},vertices?[vertices.buffer,...(ground?[ground.buffer]:[])]:[]);
+     } catch(error) {
+         self.postMessage({requestId,status:'blocked',findings:[{message:error.message}]});
+     }
+diff --git a/js/export.js b/js/export.js
+index 6cfcea6..66d5edd 100644
+--- a/js/export.js
++++ b/js/export.js
+@@ -16,7 +16,7 @@ import { downloadExport } from './webdemo.js';
+ import { shadersForExport } from './gamefolder.js';
+ import { streamFlowExportBlock } from './stream-flow-tool.js';
+ import { exportBlocked } from './missing.js';
+-import { dryStoneGateExportBlock } from './dry-stone-gate-insert.js';
++import { prepareDryStoneNative, savedDryStone } from './dry-stone-native.js';
+ import { blendForSave } from './blend.js';
+ import { pieceOf } from './canvaspub.js';
+ import { askExportSettings } from './exportdialog.js';
+@@ -29,7 +29,7 @@ let ctx = null;
+  *  clearance, module, halo: its band's samples a side); the body is its heights (its band's, with one) (f32 a sample), each sample's palette index (u8), then JSON with its lists and
+  *  objects (palette, water, chasm, lights, entrances, atmosphere, objects, things, settings, originals, ambience, drawn waterfalls, and the
+  *  blend layer when any sample has a weight). */
+-export function areaRequest({ allowPreviewTerrain = false } = {}) {
++export function areaRequest({ allowPreviewTerrain = false, dryStoneNative } = {}) {
+     const a = ctx.area();
+     const flowBlocked = streamFlowExportBlock(a);
+     const previewCurves = a.curves.filter(c => c.flow != null).map(({ id, featureKind, flow }) => ({ id, featureKind, flow }));
+@@ -58,6 +58,7 @@ export function areaRequest({ allowPreviewTerrain = false } = {}) {
+             // things used by the native generator.
+             editorThings: a.things,
+             paintCurves: a.paintCurves,
++            dryStoneNative,
+             ...(previewCurves.length && { curves: previewCurves }),
+             nextObjectId: a.nextObjectId,
+             nextThingId: a.nextThingId,
+@@ -90,11 +91,26 @@ export function areaRequest({ allowPreviewTerrain = false } = {}) {
+     return { query: query.toString(), body };
+ }
+ 
++function canvasWallBlock(a) {
++    return a.canvas && savedDryStone(a).length ? 'Dry-stone wall export is not yet supported for cut-up canvases.' : '';
++}
++
++async function nativeWallRequest() {
++    const a = ctx.area();
++    if (!savedDryStone(a).length) return undefined;
++    const res = await api('/api/dry-stone-native');
++    if (!res.ok || (await res.json()).revision !== 1)
++        throw new Error('This engine cannot export the dry-stone masonry. No files were changed.');
++    say('Fitting dry-stone masonry for export…');
++    const prepared = await prepareDryStoneNative(a);
++    if (ctx.area() !== a || ctx.readOnly()) throw new Error('The open area changed while preparing the wall.');
++    return prepared;
++}
++
+ /** Sends the area to `what` (export or check); its report, or throws. */
+ export async function sendArea(what) {
+-    const block=what==='check'?'':dryStoneGateExportBlock(ctx.area());
+-    if(block)throw new Error(block);
+-    const { query, body } = areaRequest({ allowPreviewTerrain: what === 'check' });
++    const dryStoneNative = what === 'check' ? undefined : await nativeWallRequest();
++    const { query, body } = areaRequest({ allowPreviewTerrain: what === 'check', dryStoneNative });
+     const res = await api(`/api/${what}?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
+     if (res.status === 404 || res.status === 501) throw new Error('This page is not being served by landscaper. Run: landscaper serve');
+     if (!res.ok) throw new Error(await failure(res));
+@@ -146,9 +162,7 @@ function progressBox(name, cancel) {
+ /** Exports the area open as a job, its progress in the report box: its report, or throws. An engine older than the job route
+  *  exports as before, with no progress. */
+ async function exportWithProgress(name) {
+-    const block=dryStoneGateExportBlock(ctx.area());
+-    if(block)throw new Error(block);
+-    const { query, body } = areaRequest();
++    const { query, body } = areaRequest({ dryStoneNative: await nativeWallRequest() });
+     const res = await api(`/api/export/job?${query}`, {
+         method: 'POST',
+         headers: { 'Content-Type': 'application/octet-stream' },
+@@ -178,8 +192,6 @@ async function followJob(res, name) {
+ 
+ /** Exports the area open in the browser page, whose engine says how far it is in its log (worker.js): its report. */
+ async function exportInPage(name) {
+-    const block=dryStoneGateExportBlock(ctx.area());
+-    if(block)throw new Error(block);
+     const box = progressBox(name, null);
+     web.progress = p => box.show(p);
+     try {
+@@ -210,7 +222,7 @@ export async function exportCanvas(a) {
+     const btn = $('btnExport');
+     btn.disabled = true;
+     try {
+-        const blocked = streamFlowExportBlock(a);
++        const blocked = canvasWallBlock(a) || streamFlowExportBlock(a);
+         if (blocked) throw new Error(blocked);
+         if (!a.canvas.pieces?.length) throw new Error('Cut the canvas into pieces first: Pieces, then Grid… makes an even grid.');
+         await ctx.flushSave?.();
+@@ -272,7 +284,7 @@ export function initExport(c) {
+         if (!a) return;
+         // Textures the library hasn't got: the engine would refuse the area anyway; this says which, and how to fix it.
+         const refused = () => {
+-            const blocked = dryStoneGateExportBlock(a) || streamFlowExportBlock(a) || (!a.canvas && exportBlocked());
++            const blocked = canvasWallBlock(a) || streamFlowExportBlock(a) || (!a.canvas && exportBlocked());
+             if (blocked) showError(blocked, 'Export refused');
+             return !!blocked;
+         };

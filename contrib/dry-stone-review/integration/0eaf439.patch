@@ -1,0 +1,323 @@
+diff --git a/js/gate-animation-preview.js b/js/gate-animation-preview.js
+new file mode 100644
+index 0000000..251c08e
+--- /dev/null
++++ b/js/gate-animation-preview.js
+@@ -0,0 +1,69 @@
++// SPDX-License-Identifier: MIT
++// opening1 / closing1 keyframes from the five Finux Dry Stone leaf MDLs.
++// ModelLibrary flattens those leaves into meshes in the closed rest pose.
++const OPEN = [[0,0],[.18,.16],[.50,1.20],[.75,Math.PI/2]];
++const CLOSE = [[0,Math.PI/2],[.25,1.20],[.57,.16],[.75,0]];
++const duration = .75;
++
++export function gatePreviewAngle(open, elapsed) {
++    const frames = open ? OPEN : CLOSE;
++    if (elapsed <= 0) return frames[0][1];
++    for (let i=1; i<frames.length; i++) {
++        const [t,b]=frames[i];
++        if (elapsed<=t) {
++            const [s,a]=frames[i-1];
++            return a+(b-a)*(elapsed-s)/(t-s);
++        }
++    }
++    return frames.at(-1)[1];
++}
++
++function pose(copy, hinge, angle) {
++    // NWN XY maps to Three (x,height,-y). Rotate the flattened leaf about
++    // the confirmed model hinge, not the object origin or the separate frame.
++    const [x,y]=hinge,z=-y,c=Math.cos(angle),s=Math.sin(angle);
++    for (const mesh of copy.children) {
++        mesh.rotation.y=angle;
++        mesh.position.set(x-x*c-z*s,0,z+x*s-z*c);
++    }
++}
++
++export class GateAnimationPreviews {
++    states = new Map();
++    moving = new Set();
++    wantsOpen(copy) { return !this.states.get(copy)?.open; }
++    play(copy, hinge, now) {
++        const old=this.states.get(copy),open=this.wantsOpen(copy);
++        // Reverse a second click without teleporting the leaf. From rest,
++        // reproduce the named MDL's authored timing and final orientation.
++        const reversing=!!old && this.moving.has(copy);
++        const from=reversing ? this.angle(old,now) : (open ? 0 : Math.PI/2);
++        this.states.set(copy,{open,hinge,start:now,from,reversing});
++        this.moving.add(copy);
++    }
++    angle(state, now) {
++        const dt=Math.max(0, Math.min(duration,now-state.start));
++        return state.reversing
++            ? state.from+((state.open ? Math.PI/2 : 0)-state.from)*dt/duration
++            : gatePreviewAngle(state.open,dt);
++    }
++    frame(now) {
++        const changed=this.moving.size>0;
++        for(const copy of this.moving){
++            const state=this.states.get(copy);
++            pose(copy,state.hinge,this.angle(state,now));
++            if(now-state.start>=duration){
++                this.moving.delete(copy);
++                if(!state.open)this.states.delete(copy);
++            }
++        }
++        return changed;
++    }
++    clear(copy) {
++        const state=this.states.get(copy);
++        if(state)pose(copy,state.hinge,0);
++        this.states.delete(copy);
++        this.moving.delete(copy);
++    }
++    reset() { for(const copy of this.states.keys())this.clear(copy); }
++}
+diff --git a/js/select-context.js b/js/select-context.js
+index 17b7b1f..b988ee4 100644
+--- a/js/select-context.js
++++ b/js/select-context.js
+@@ -16,12 +16,13 @@ export function selectContextItems(ctx, shared, x, y) {
+               : typeof thing === 'string'
+                 ? `original:${thing}`
+                 : `thing:${thing}`;
++    const animation = ctx.thingsTool?.animationMenuFor?.(thing) ?? [];
+     const owned = identity ? shared.selectOwnedSplineMenu?.(identity, x, y) : null;
+-    if (owned != null) return owned;
++    if (owned != null) return animation.length ? [...animation,...owned] : owned;
+     const items = identity ? (shared.selectObjectMenu?.(identity) ?? []) : [];
+     // A marker or object with a real menu wins; an ineligible object must not
+     // hide a visible spline beneath it.
+-    if (!items.length) return shared.selectSplineMenu?.(x, y) ?? [];
++    if (!items.length) return animation.length ? animation : shared.selectSplineMenu?.(x, y) ?? [];
+     if (!shared.active && !ctx.readOnly() && !object && thing != null && items.length)
+         items.unshift({
+             label: 'Edit properties',
+@@ -30,5 +31,5 @@ export function selectContextItems(ctx, shared, x, y) {
+                 ctx.thingsTool.pick(thing);
+             },
+         });
+-    return items;
++    return animation.length ? [...animation,...items] : items;
+ }
+diff --git a/js/selecttool.js b/js/selecttool.js
+index 4eb8a6b..aec4945 100644
+--- a/js/selecttool.js
++++ b/js/selecttool.js
+@@ -651,12 +651,14 @@ export function initSelectTool(ctx) {
+ 
+     /** The right-click menu's items at the pointer: null to leave it to the marker's menu. */
+     function menuAt(e) {
++        const animation=ctx.thingsTool?.animationMenuFor?.(view.pickThing?.(e.clientX,e.clientY,true)) ?? [];
+         if (lines()) {
+             const hit = nearestLine(e);
+-            if (!hit) return [];
++            if (!hit) return animation;
+             chosen = { kind: hit.kind, id: hit.id };
+             refresh();
+             return [
++                ...animation,
+                 { label: hit.kind === 'water' ? 'Open in Water' : 'Open in Draw', run: openLine },
+                 { label: hit.kind === 'water' ? 'Drain' : 'Delete', run: deleteLine, disabled: !editable() },
+             ];
+@@ -664,7 +666,7 @@ export function initSelectTool(ctx) {
+         const { all } = state();
+         const outlines = projectedOutlines(view, new Set(all.map(s => s.identity)));
+         const [hit] = hitsOf(outlines, shape, [{ x: e.clientX, y: e.clientY }]);
+-        if (!hit) return [];
++        if (!hit) return animation;
+         // (a right-click on one outside the selection selects it alone, as a file manager does)
+         // (a group's member alone: its menu's Delete takes only it out of the area and the group)
+         if (!members.has(hit)) {
+@@ -694,7 +696,7 @@ export function initSelectTool(ctx) {
+                 },
+             });
+         }
+-        return items;
++        return animation.length ? [...animation,...items] : items;
+     }
+     function openMenu(x, y, items) {
+         const m = $('ctxMenu');
+diff --git a/js/strokes.js b/js/strokes.js
+index 35c6e42..64b1762 100644
+--- a/js/strokes.js
++++ b/js/strokes.js
+@@ -85,7 +85,7 @@ function openCtx(x, y, hit, selectItems = null) {
+         b.disabled = !!it.disabled;
+         b.onclick = () => {
+             closeCtx();
+-            if (!selectItems) {
++            if (!selectItems && !it.previewOnly) {
+                 ctx.selectTool('things');
+                 ctx.thingsTool.pick(hit);
+             }
+@@ -563,8 +563,11 @@ export function initStrokes(c) {
+             openCtx(e.clientX, e.clientY, null, items);
+             return;
+         }
+-        if (ctx.readOnly()) return;
+         const hit = ctx.view.pickThing(e.clientX, e.clientY, true);
++        if (ctx.readOnly()) {
++            openCtx(e.clientX, e.clientY, null, ctx.thingsTool.animationMenuFor?.(hit) ?? []);
++            return;
++        }
+         if (hit == null) {
+             closeCtx();
+             return;
+diff --git a/js/things.js b/js/things.js
+index 58bb36d..f1efdab 100644
+--- a/js/things.js
++++ b/js/things.js
+@@ -11,7 +11,7 @@ import { bindings } from './keybindings.js';
+ import { shared } from './canvas-state.js';
+ import { groupFor } from './persistent-groups.js';
+ import { angularCedarOwnsThing } from './cedar-rail-fence.js';
+-import { isWallAccessoryBlueprint, wallAccessory, wallAccessoryPlacement } from './wall-accessories.js';
++import { isWallAccessoryBlueprint, isWallGateFrame, wallAccessory, wallAccessoryPlacement, wallGateHinge } from './wall-accessories.js';
+ import { monolithGroupId } from './monolith-circle.js';
+ import { THING_COLOURS, css } from './thingcolours.js';
+ import { blueprintModel, creaturePreview, itemPreview, modelPreview } from './preview.js';
+@@ -775,12 +775,40 @@ export class ThingsTool {
+         }
+     }
+ 
++    /** Preview the actual supported leaf, including when its grouped frame is clicked. */
++    animationMenuFor(hit) {
++        const a=this.area(), {view}=this.ctx;
++        if(!a || hit==null || !view.gatePreviewOpen)return [];
++        const find=id=>typeof id==='string' ? this.ghosts().find(g=>g.key===id) : a.things.find(t=>t.id===id);
++        let id=hit, thing=find(id), model=thing && this.modelOf(thing);
++        if(thing?.kind==='placeable' && isWallGateFrame(model)){
++            const members=groupFor(a,`${typeof id==='string'?'original':'thing'}:${id}`)?.members ?? [];
++            const leaves=members.flatMap(key=>{
++                const member=key.startsWith('thing:') ? Number(key.slice(6)) : key.startsWith('original:') ? key.slice(9) : null;
++                const t=member==null ? null : find(member);
++                return t?.kind==='door' && wallGateHinge(this.modelOf(t)) ? [[member,t]] : [];
++            });
++            if(leaves.length!==1)return [];
++            [id,thing]=leaves[0];model=this.modelOf(thing);
++        }
++        const hinge=thing?.kind==='door' && wallGateHinge(model);
++        if(!hinge)return [];
++        const open=view.gatePreviewOpen(id,model);
++        if(open===null)return [];
++        return [{label:open?'Preview gate opening':'Preview gate closing',previewOnly:true,run:()=>{
++            if(this.area()!==a)return;
++            const now=find(id);
++            if(now?.kind==='door' && this.modelOf(now)===model)view.playGatePreview(id,model,hinge);
++        }}];
++    }
++
+     /** What a right-click on `hit` can do: [{ label, run }]. */
+     menuFor(hit) {
+         if (typeof hit === 'string') {
+             const g = this.ghosts().find(x => x.key === hit);
+             if (!g) return [];
+             return [
++                ...this.animationMenuFor(hit),
+                 { label: 'Edit properties', run: () => this.pick(hit) },
+                 { label: 'Take it out', run: () => this.takeOut(hit) },
+             ];
+@@ -788,6 +816,7 @@ export class ThingsTool {
+         const t = this.area()?.things.find(x => x.id === hit);
+         if (!t) return [];
+         return [
++            ...this.animationMenuFor(hit),
+             { label: 'Edit properties', run: () => this.pick(hit) },
+             { label: 'Delete', run: () => this.remove(t) },
+         ];
+diff --git a/js/view.js b/js/view.js
+index 87f007d..e9dd680 100644
+--- a/js/view.js
++++ b/js/view.js
+@@ -9,6 +9,7 @@
+ // away from the default camera; height is three y.
+ 
+ import { THING_COLOURS } from './thingcolours.js';
++import { GateAnimationPreviews } from './gate-animation-preview.js';
+ import { renderLeanPose } from './palisade-lean.js';
+ import { readCedarRailPitch } from './cedar-rail-fence.js';
+ import { readWattleHeightScale } from './modular-barrier.js';
+@@ -420,6 +421,7 @@ export class View {
+             this.updateFog();
+             const px = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+             const time = performance.now() / 1000;
++            if (this.gatePreviews?.frame(time) && this.thingBox?.object) this.thingBox.update();
+             this.ambience.frame(time, px);
+             this.streamFlow.frame(this.area, this.groundVersion, time);
+             if (this.falls) this.falls.material.map.offset.y = (time * FLOW_SPEED) % 1;
+@@ -539,6 +541,7 @@ export class View {
+ 
+     /** Shows a new area and frames the camera on it. */
+     setArea(area) {
++        this.gatePreviews?.reset();
+         this.clearCurveFillPreview();
+         this.curveThingSuppression = null;
+         this.area = area;
+@@ -2219,6 +2222,24 @@ export class View {
+      * library's geometry; an original's has the model's materials washed toward grey, as its marker is, made once a model. The
+      * selected one has a white box round it.
+      */
++    gatePreviewCopy(hit, model) {
++        if (this.lastThingsArea !== this.area) return null;
++        const copy = this.thingCopies?.get(`${typeof hit === 'string' ? 'o' : 't'}:${hit}`);
++        return copy?.parent?.visible && copy.userData.model === model ? copy : null;
++    }
++
++    gatePreviewOpen(hit, model) {
++        const copy=this.gatePreviewCopy(hit,model);
++        return copy ? (this.gatePreviews?.wantsOpen(copy) ?? true) : null;
++    }
++
++    playGatePreview(hit, model, hinge) {
++        const copy=this.gatePreviewCopy(hit,model);
++        if(!copy)return false;
++        (this.gatePreviews ??= new GateAnimationPreviews()).play(copy,hinge,performance.now()/1000);
++        return true;
++    }
++
+     beginThingModels() {
+         if (!this.thingModelGroup) {
+             this.thingModelGroup = new THREE.Group();
+@@ -2253,6 +2274,7 @@ export class View {
+             const key = `${ghost ? 'o' : 't'}:${id}`;
+             let copy = copies.get(key);
+             if (copy && (copy.userData.model !== name || copy.userData.ghost !== ghost)) {
++                this.gatePreviews?.clear(copy);
+                 group.remove(copy);
+                 copy = null;
+             }
+@@ -2284,6 +2306,7 @@ export class View {
+         const end = () => {
+             for (const [key, copy] of copies)
+                 if (!used.has(key)) {
++                    this.gatePreviews?.clear(copy);
+                     group.remove(copy);
+                     copies.delete(key);
+                 }
+diff --git a/js/wall-accessories.js b/js/wall-accessories.js
+index 1d68926..8b5d616 100644
+--- a/js/wall-accessories.js
++++ b/js/wall-accessories.js
+@@ -15,7 +15,7 @@ const visual = (label, icon, part, bounds, note) => ({ label, icon, parts: [part
+ const gate = (label, icon, frame, door, hingeY) => ({
+     label, icon, parts: [frame, door], bounds: [-1.40, -.45, 1.40, hingeY + 1.66],
+     hinge: [-.81026, hingeY], supportsFlanks: true, use: 'gate',
+-    note: 'Frame and native door. Opens 90° toward the left of the drawn direction in NWN; editor shows it closed.',
++    note: 'Frame and native door. Opens 90° toward the left of the drawn direction. Right-click the gate to preview its swing.',
+ });
+ export const WALL_ACCESSORIES = Object.freeze({
+     'wall-taper': visual('Tapered end', 'wall-taper', prop('fx_dst_taper02', 17333), [0, -.34, 1.56, .34],
+@@ -36,6 +36,12 @@ export const WALL_ACCESSORIES = Object.freeze({
+ });
+ const refByBlueprint = new Map([...Object.values(WALL_ACCESSORIES).flatMap(spec => spec.parts), WALL_FLANK].map(part => [part.ref, part]));
+ export const isWallAccessoryBlueprint = ref => refByBlueprint.has(ref);
++const gateLeaves = new Map(Object.values(WALL_ACCESSORIES).filter(spec=>spec.use==='gate')
++    .map(spec=>[spec.parts.find(p=>p.kind==='door').ref,spec.hinge]));
++const gateFrames = new Set(Object.values(WALL_ACCESSORIES).filter(spec=>spec.use==='gate')
++    .flatMap(spec=>spec.parts.filter(p=>p.kind==='placeable').map(p=>p.ref)));
++export const wallGateHinge = model => gateLeaves.get(model);
++export const isWallGateFrame = model => gateFrames.has(model);
+ export const wallAccessoryChoices = Object.entries(WALL_ACCESSORIES).map(([id, type]) => [id, type.label, type.icon]);
+ export function wallAccessory(id) {
+     return Object.hasOwn(WALL_ACCESSORIES, id) ? WALL_ACCESSORIES[id] : null;

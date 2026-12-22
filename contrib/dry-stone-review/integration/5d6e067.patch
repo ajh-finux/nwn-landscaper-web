@@ -1,0 +1,293 @@
+diff --git a/index.html b/index.html
+index 462efbc..c7e1efb 100644
+--- a/index.html
++++ b/index.html
+@@ -715,6 +715,20 @@
+                             </div>
+                             <label id="modularCatwalkField" hidden><input id="modularCatwalk" type="checkbox" aria-describedby="palisadeConstructionHint"> Visual catwalk · straight runs</label>
+                             <div id="dryStoneControls" hidden>
++                                <fieldset>
++                                    <legend>Gate in this wall</legend>
++                                    <label>Gate <select id="dryStoneAttachedGate">
++                                        <option value="">None</option>
++                                        <option value="wall-field">Field gate</option>
++                                        <option value="wall-garden">Garden gate</option>
++                                        <option value="wall-iron">Iron pier gate</option>
++                                        <option value="wall-arch-timber">Timber arch</option>
++                                        <option value="wall-arch-iron">Iron arch</option>
++                                    </select></label>
++                                    <label>Position (%) <input id="dryStoneAttachedStation" type="number" min="1" max="99" step="1" value="50"></label>
++                                    <p class="note">For straight, level 4-ft walls with the matching stock profile. Apply fits the gate to the opening. Dry-stone masonry is preview only.</p>
++                                </fieldset>
++
+                                 <label>Exposed wall height <select id="dryStoneHeight"><option value="2">2 ft</option><option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option></select></label>
+                                 <label>Top stones <select id="dryStoneCoping"><option value="broad">Broad caps</option><option value="thin-pointed">Thin pointed caps</option></select></label>
+                                 <div class="range-stack">
+diff --git a/js/authoring-tools.js b/js/authoring-tools.js
+index ffeaf0d..beb6a3e 100644
+--- a/js/authoring-tools.js
++++ b/js/authoring-tools.js
+@@ -3,6 +3,7 @@
+ import { createAuthoringLayers, validateAuthoringLayers, layerFor, applyLayerOperation } from './authoring-layers.js';
+ import { validateAnchors, filledOutline, savedCurveShape, validatedCurvePreset } from './paint-curve.js';
+ import { dryStoneSettings } from './dry-stone-profile.js';
++import { prepareDryStoneGateAttachment } from './wall-accessories.js';
+ import { areaLayerFrame, validateCopyTarget } from './layer-interchange.js';
+ import {
+     isTerrainKind,
+@@ -263,6 +264,12 @@ export function prepareLayerEdit(doc, c) {
+                 a.authoringLayers = nextState;
+             };
+         }
++        if(old.profile.dryStone?.gate) {
++            const plan=prepareDryStoneGateAttachment(doc,old,null);
++            let nextState=next;
++            for(const t of plan.owned){writable(entityLayer(a,'things',t.id));nextState=updateAssignment(nextState,'things',t.id,null);}
++            return ()=>{plan.apply();a.paintCurves=a.paintCurves.filter(x=>x!==old);a.authoringLayers=nextState;};
++        }
+         if (old.generation) writable(state.layers.find(l => l.id === 'base'));
+         const generation = old.generation ? prepareAuthoringGeneration(a, old, null) : null;
+         return () => {
+@@ -487,6 +494,17 @@ export function prepareLayerEdit(doc, c) {
+             a.authoringLayers = nextState;
+         };
+     }
++    if(profile.dryStone?.gate||old?.profile.dryStone?.gate) {
++        const plan=prepareDryStoneGateAttachment(doc,old,record);
++        let nextState=next;
++        for(const t of plan.owned){writable(entityLayer(a,'things',t.id));nextState=updateAssignment(nextState,'things',t.id,null);}
++        for(const t of plan.members)nextState=updateAssignment(nextState,'things',t.id,layerId);
++        return ()=>{
++            plan.apply();
++            a.paintCurves=old?a.paintCurves.map(x=>x===old?record:x):[...a.paintCurves,record];
++            a.authoringLayers=nextState;
++        };
++    }
+     // No paint is explicit: restore still-owned underlay, but retain the design.
+     // An old design is never baked just by opening or loading the map.
+     const generate = terrain ? profile.paintMaterial !== null || profile.cliffGeometry === true : q.generate === true || !!old?.generation;
+diff --git a/js/dry-stone-gate-insert.js b/js/dry-stone-gate-insert.js
+new file mode 100644
+index 0000000..c53a56d
+--- /dev/null
++++ b/js/dry-stone-gate-insert.js
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: MIT
++// Plan a gate inserted into the stock-matched straight, four-foot wall case.
++// Keep the gate station on the authored spline, not at an absolute world XY.
++const QUALIFIED_END=1.335;
++const MIN_FIT=1.2;
++const SUPPORTED=new Set(['wall-field','wall-garden','wall-iron','wall-arch-timber','wall-arch-iron']);
++export function dryStoneGateSettings(gate) {
++    if(!gate||typeof gate!=='object'||Array.isArray(gate)||
++        Object.keys(gate).some(k=>!['choice','fraction'].includes(k))||!SUPPORTED.has(gate.choice)||
++        !Number.isFinite(gate.fraction)||gate.fraction<=0||gate.fraction>=1)
++        throw new Error('Choose a gate and an interior station on the wall.');
++    return {choice:gate.choice,fraction:gate.fraction};
++}
++export function planDryStoneGateInsertion({anchors,closed=false,profile}, {choice,fraction}, surface) {
++    if(closed||anchors.length!==2||profile.exposedHeightFt!==4||profile.seed!==4217||profile.sloppyBuilding!==12||profile.deterioration!==0)
++        throw new Error('Use a straight four-foot dry-stone wall with the matching stock profile.');
++    if(!SUPPORTED.has(choice)||!Number.isFinite(fraction)||fraction<=0||fraction>=1)
++        throw new Error('Choose a gate and an interior station on the wall.');
++    const [a,b]=anchors, dx=b.x-a.x, dy=b.y-a.y, length=Math.hypot(dx,dy);
++    if(!Number.isFinite(length)||length<=2*(QUALIFIED_END+MIN_FIT))
++        throw new Error('The wall needs enough masonry on both sides of the gate.');
++    const along=s=>({x:a.x+dx*s/length,y:a.y+dy*s/length});
++    const station=fraction*length, lower=station-QUALIFIED_END, upper=station+QUALIFIED_END;
++    if(lower<MIN_FIT||length-upper<MIN_FIT)
++        throw new Error('Move the gate away from the end so both wall pieces can fit.');
++    const centre=along(station), grade=surface(centre.x,centre.y);
++    if(!Number.isFinite(grade))throw new Error('A gate needs surveyed level terrain.');
++    for(const s of [lower,station,upper]) for(const lateral of [-.5,0,.5]) {
++        const p=along(s), z=surface(p.x-dy*lateral/length,p.y+dx*lateral/length);
++        if(!Number.isFinite(z)||Math.abs(grade-z)>.001)
++            throw new Error('The gate footprint needs level ground; the wall was not changed.');
++    }
++    return {choice,fraction,centre,bearing:Math.atan2(dy,dx),grade,
++        gap:[along(lower),along(upper)],courses:[[a,along(lower)],[along(upper),b]]};
++}
+diff --git a/js/dry-stone-profile.js b/js/dry-stone-profile.js
+index 644045d..6b5f73d 100644
+--- a/js/dry-stone-profile.js
++++ b/js/dry-stone-profile.js
+@@ -1,17 +1,22 @@
+ // SPDX-License-Identifier: MIT
++import { dryStoneGateSettings, planDryStoneGateInsertion } from './dry-stone-gate-insert.js';
+ import { degradationAmounts } from './dry-stone-weather.js';
+ export const DRY_STONE = Object.freeze({ version: 'finux-wall-e04.1', exposedHeightFt: 4, sloppyBuilding: 12, deterioration: 0, seed: 4217, copingStyle: 'broad', degradationModel: 'weather-first', overgrowth: 0 });
+ export function dryStoneSettings(input) {
+     if (!input || typeof input !== 'object' || Array.isArray(input) ||
+-        Object.keys(input).some(k => !Object.hasOwn(DRY_STONE, k))) throw new Error('Invalid dry-stone settings.');
++        Object.keys(input).some(k => !Object.hasOwn(DRY_STONE, k) && k !== 'gate')) throw new Error('Invalid dry-stone settings.');
+     const p = { ...DRY_STONE, ...(input.deterioration>0 && input.degradationModel===undefined && {degradationModel:'legacy-structure'}), ...input };
+     if (p.version !== DRY_STONE.version || ![2, 3, 4, 6].includes(p.exposedHeightFt) || ![p.sloppyBuilding, p.deterioration, p.overgrowth].every(n => Number.isFinite(n) && n >= 0 && n <= 100) ||
+         !['weather-first','legacy-structure'].includes(p.degradationModel) || !['broad', 'thin-pointed'].includes(p.copingStyle) || !Number.isInteger(p.seed) || p.seed < 0 || p.seed > 4294967295) throw new Error('Invalid dry-stone settings.');
++    if (input.gate !== undefined) p.gate = dryStoneGateSettings(input.gate);
+     return p;
+ }
+ export function dryStoneRequest(area, points, closed, profile, featureId, spacing) {
+     if (points.length < (closed ? 3 : 2) || points.length > 20)
+         throw new Error(closed ? 'A closed dry-stone wall needs 3–20 points.' : 'An open dry-stone wall needs 2–20 points.');
++    const settings = dryStoneSettings(profile);
++    const insertion = settings.gate ? planDryStoneGateInsertion({anchors:points,closed,profile:settings},settings.gate,
++        (x,y)=>area.floorAt(x,y)) : null;
+     // E04 requires three samples. For an ordinary straight open course,
+     // interpolate a midpoint for the solver only; never add a saved anchor.
+     if (points.length === 2) {
+@@ -28,9 +33,10 @@ export function dryStoneRequest(area, points, closed, profile, featureId, spacin
+     const values = new Float32Array(nx * ny);
+     for (let j = 0; j < ny; j++) values.set(area.heights.subarray((j + lowY) * area.nx + lowX, (j + lowY) * area.nx + lowX + nx), j * nx);
+     const terrain = { nx, ny, spacing, lowX, lowY, sizeX: area.sizeX, sizeY: area.sizeY, values };
+-    const settings = dryStoneSettings(profile);
+     const {appearance,structural}=degradationAmounts(settings.deterioration,settings.degradationModel);
+     const spec = { schema: 'finux.dry-stone-wall/v1', featureId,
+         points: points.map(({x,y}) => [x-origin[0],y-origin[1]]), closed, heightAnchor: [0,0], ...settings, deterioration:structural };
+-    return { spec, terrain, origin, appearance, overgrowth:settings.overgrowth/100 };
++    const courses=insertion?.courses.map(([a,b],i)=>({...spec,featureId:featureId+':part'+i,
++        points:[[a.x-origin[0],a.y-origin[1]],[(a.x+b.x)/2-origin[0],(a.y+b.y)/2-origin[1]],[b.x-origin[0],b.y-origin[1]]]}));
++    return { spec, terrain, origin, appearance, overgrowth:settings.overgrowth/100, ...(courses?{courses}: {}) };
+ }
+diff --git a/js/dry-stone-worker.js b/js/dry-stone-worker.js
+index 6a94ac2..3116255 100644
+--- a/js/dry-stone-worker.js
++++ b/js/dry-stone-worker.js
+@@ -20,11 +20,25 @@ function sampleTerrain({ nx,ny,spacing,lowX,lowY,sizeX,sizeY,values }, x,y) {
+     const b=values[(j+1)*nx+i]+(values[(j+1)*nx+i+1]-values[(j+1)*nx+i])*u;
+     return a+(b-a)*w;
+ }
+-self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgrowth }}) => {
++self.onmessage = ({data: { requestId, spec, origin, terrain, appearance, overgrowth, courses }}) => {
+     try {
+-        const out=build(spec,(x,y)=>sampleTerrain(terrain,x+origin[0],y+origin[1]));
+-        const {status,findings,metrics,wallMesh,instances}=out;
+-        const vertices=wallMesh?.data;
++        const at=(x,y)=>sampleTerrain(terrain,x+origin[0],y+origin[1]);
++        const results=(courses??[spec]).map(part=>build(part,at));
++        const fail=results.find(r=>r.status!=='preview-ready');
++        if(fail){self.postMessage({requestId,status:fail.status,findings:fail.findings});return;}
++        const {status}=results[0];
++        const findings=results.flatMap(r=>r.findings);
++        const metrics={...results[0].metrics,lengthM:results.reduce((n,r)=>n+r.metrics.lengthM,0),
++            units:results.reduce((n,r)=>n+r.metrics.units,0)};
++        const vertices=results.length===1?results[0].wallMesh.data:
++            new Float32Array(results.reduce((n,r)=>n+r.wallMesh.data.length,0));
++        const instances=[];
++        let offset=0;
++        for(const r of results){
++            if(results.length>1)vertices.set(r.wallMesh.data,offset);
++            for(const x of r.instances)instances.push({...x,first:x.first+offset/10});
++            offset+=r.wallMesh.data.length;
++        }
+         const ground=vertices && (appearance>0 || overgrowth>0) ? new Float32Array(vertices.length/10) : null;
+         if(ground)for(let i=0,j=0;i<vertices.length;i+=10,j++)ground[j]=sampleTerrain(terrain,vertices[i]+origin[0],vertices[i+1]+origin[1]);
+         self.postMessage({requestId,status,findings,metrics,vertices,ground,instances:instances?.map(({first,count,origin,yawRad,sourceId,kind,fit,leanDegrees}) => ({first,count,origin,yawRad,sourceId,kind,hand:fit.hand,leanDegrees}))},vertices?[vertices.buffer,...(ground?[ground.buffer]:[])]:[]);
+diff --git a/js/paint-curve-editor.js b/js/paint-curve-editor.js
+index 748e6b1..584272e 100644
+--- a/js/paint-curve-editor.js
++++ b/js/paint-curve-editor.js
+@@ -1,3 +1,4 @@
++import { wallAccessory } from './wall-accessories.js';
+ // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+ // SPDX-License-Identifier: MIT
+ import { barrierProgress, beforeBarrierWork } from './barrier-progress.js';
+@@ -1466,6 +1467,17 @@ export function paintCurveEditor(ctx, submit) {
+         }
+         redraw();
+     };
++    const wallGate=$('dryStoneAttachedGate'), wallStation=$('dryStoneAttachedStation');
++    const updateWallGate=()=>{
++        if(!dryStoneProfile())return;
++        const next={...dryStoneProfile()};
++        if(wallGate.value)next.gate={choice:wallGate.value,fraction:wallStation.valueAsNumber/100};
++        else delete next.gate;
++        try {design.profile.dryStone=dryStoneSettings(next);}
++        catch(error){say(error.message);}
++        redraw();
++    };
++    wallGate.onchange=wallStation.onchange=updateWallGate;
+     wallInputs.deterioration.oninput = () => {
+         $('dryStoneWeatherNumber').textContent = wallInputs.deterioration.value + '%';
+     };
+@@ -1643,6 +1655,9 @@ export function paintCurveEditor(ctx, submit) {
+             $('dryStoneControls').hidden = $('dryStoneStatus').hidden = !dryStoneProfile();
+             if ($('dryStoneProgress')) $('dryStoneProgress').hidden = !dryStoneProfile() || !wallWorker;
+             if (dryStoneProfile()) {
++                wallGate.value=dryStoneProfile().gate?.choice??'';
++                wallStation.value=Math.round((dryStoneProfile().gate?.fraction??.5)*100);
++                wallStation.disabled=!wallGate.value;
+                 for (const [key,input] of Object.entries(wallInputs)) input.value = String(dryStoneProfile()[key]);
+                 $('dryStoneWeatherNumber').textContent = dryStoneProfile().deterioration + '%';
+                 $('dryStoneOvergrowthNumber').textContent = dryStoneProfile().overgrowth + '%';
+@@ -4035,6 +4050,16 @@ export function paintCurveEditor(ctx, submit) {
+                 verifyCurrentDraft();
+                 preflight();
+             }
++            const wallInsert=savedDesign?.profile.dryStone?.gate;
++            if(wallInsert){
++                work?.phase('Checking the attached gate models…');
++                const spec=wallAccessory(wallInsert.choice);
++                for(const part of spec.parts) {
++                    const response=await api('/api/blueprint-model?kind='+part.kind+'&resref='+encodeURIComponent(part.ref));
++                    if(!response.ok||(await response.json()).model!==part.ref)throw new Error('This build is missing the attached gate model '+part.ref+'.');
++                }
++                verifyCurrentDraft();
++            }
+             const modular = savedDesign?.profile.modularBarrier;
+             if (stone || cedar || modular) {
+                 work?.phase('Looking up the required models…');
+diff --git a/js/wall-accessories.js b/js/wall-accessories.js
+index de8e72d..8b40e24 100644
+--- a/js/wall-accessories.js
++++ b/js/wall-accessories.js
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ import { SPACING } from './area.js';
++import { planDryStoneGateInsertion } from './dry-stone-gate-insert.js';
+ 
+ // Private level 4-ft accessory catalogue. These rows come from the measured
+ // combined QA overlay, not the earlier standalone prototype's numeric rows.
+@@ -99,3 +100,43 @@ export function prepareWallAccessory(doc, c) {
+         }
+     };
+ }
++
++
++export function prepareDryStoneGateAttachment(doc, old, record) {
++    const a=doc.area, id='dry-stone-gate-'+(record?.id??old.id),
++        gate=record?.profile?.dryStone?.gate, prior=old?.profile?.dryStone?.gate;
++    if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id))throw new Error('Wall ID cannot identify a native gate group.');
++    const group=a.groups.find(g=>g.id===id);
++    if(group&&!prior || prior&&!group)
++        throw new Error('The saved gate group and wall no longer agree.');
++    const owned=(group?.members??[]).map(key=>a.things.find(t=>'thing:'+t.id===key));
++    if(owned.some(t=>!t))throw new Error('A saved gate part is missing.');
++    const oldIds=new Set(owned.map(t=>t.id));
++    let members=[], next=a.nextThingId;
++    if(gate){
++        const plan=planDryStoneGateInsertion({anchors:record.anchors,closed:record.closed,profile:record.profile.dryStone},
++            gate,(x,y)=>a.floorAt(x,y));
++        const {pieces,contains}=wallAccessoryPlacement(a,gate.choice,plan.centre.x,plan.centre.y,plan.bearing);
++        if(doc.objects().some(o=>contains(o)&&!(o.identity?.startsWith('thing:')&&oldIds.has(o.id))))
++            throw new Error('Clear existing objects from the gate opening and swing area.');
++        const reused=new Set();
++        members=pieces.map(piece=>{
++            const before=owned.find(t=>!reused.has(t.id)&&t.blueprint===piece.ref&&t.kind===piece.kind);
++            if(before){reused.add(before.id);return {...before,x:piece.x,y:piece.y,bearing:piece.bearing};}
++            if(!Number.isSafeInteger(next)||next>=0xffffffff||a.things.some(t=>t.id===next))
++                throw new Error('Invalid attached gate allocation.');
++            const id=next++,tag='fx_wallqa_'+id;
++            if(doc.objects().some(t=>String(t.tag??'').toLowerCase()===tag))throw new Error('A gate tag is already in use.');
++            return {id,tag,kind:piece.kind,blueprint:piece.ref,x:piece.x,y:piece.y,bearing:piece.bearing,vars:[],fields:{}};
++        });
++    }
++    return {owned,members,apply(){
++        a.things=[...a.things.filter(t=>!oldIds.has(t.id)),...members];
++        a.nextThingId=next;
++        a.groups=a.groups.filter(g=>g.id!==id);
++        if(members.length){
++            a.groupPolicy='finux-guarded';
++            a.groups.push({id,name:wallAccessory(gate.choice).label+' · attached gate',members:members.map(t=>'thing:'+t.id)});
++        }
++    }};
++}
