@@ -1,31 +1,26 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Thumbnails of what a blueprint looks like: a creature is baked by the server (nwn-bake, through the review service)
-// into a scene of meshes and textures, which the thumbnail renderer (thumbnail.js) draws from the front into a small picture.
-// One at a time (the server bakes one at a time too), each kept for the page's life; a creature it can't show
-// resolves to null and its entry has no picture.
+// What a creature blueprint looks like: the server bakes it (nwn-bake, through the review service) into a scene of posed,
+// dressed meshes and textures. Built once into a model the area view stands on the map (creatureModel) and the thumbnail
+// renderer (thumbnail.js) draws from the front into a small picture (creaturePreview). One bake at a time (the server bakes one
+// at a time too), each kept for the page's life; a creature it can't show resolves to null and keeps its marker.
 
 import * as THREE from 'three';
 import { api } from './api.js';
 import { thumbnail } from './thumbnail.js';
 
 const SIZE = 112;
-const cache = new Map();
+const models = new Map(),
+    pictures = new Map();
 let chain = Promise.resolve();
 
 // (unlike api.js's json, which reads a failed answer as {}: here a failure means no picture)
 const okJson = r => (r.ok ? r.json() : Promise.reject(new Error(r.statusText)));
 
-function draw(scene, textures) {
-    const three = new THREE.Scene();
-    three.add(new THREE.HemisphereLight(0xffffff, 0x555560, 1.7));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(-2, 4, -5);
-    three.add(sun);
+/** The baked `scene`'s meshes as one group, in the editor's axes (x east, y up, z south), facing north as baked. */
+function build(scene, textures) {
     const group = new THREE.Group();
-    const geometries = [],
-        materials = [];
     for (const m of scene.meshes) {
         // NWN's axes (x east, y north, z up) to the editor's (x east, y up, z south).
         const pos = new Float32Array(m.position.length),
@@ -53,10 +48,20 @@ function draw(scene, textures) {
             opacity: m.materialAlpha,
             side: THREE.DoubleSide,
         });
-        geometries.push(g);
-        materials.push(mat);
         group.add(new THREE.Mesh(g, mat));
     }
+    return group;
+}
+
+/** A picture of `model` from the front, a little above. */
+function draw(model) {
+    const three = new THREE.Scene();
+    three.add(new THREE.HemisphereLight(0xffffff, 0x555560, 1.7));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    sun.position.set(-2, 4, -5);
+    three.add(sun);
+    const group = new THREE.Group();
+    for (const m of model.children) group.add(new THREE.Mesh(m.geometry, m.material));
     three.add(group);
     const box = new THREE.Box3().setFromObject(group);
     const c = box.getCenter(new THREE.Vector3()),
@@ -66,10 +71,7 @@ function draw(scene, textures) {
     // A creature faces north (-z here): the camera stands in front of it, a little above.
     camera.position.set(c.x, c.y + size.y * 0.08, box.min.z - dist);
     camera.lookAt(c);
-    const url = thumbnail(three, camera, SIZE);
-    for (const g of geometries) g.dispose();
-    for (const m of materials) m.dispose();
-    return url;
+    return thumbnail(three, camera, SIZE);
 }
 
 async function make(resref) {
@@ -93,22 +95,33 @@ async function make(resref) {
             }
         }),
     );
-    const url = draw(scene, textures);
-    for (const t of textures.values()) t.dispose();
-    return url;
+    const model = build(scene, textures);
+    if (!model.children.length) throw new Error('nothing to draw');
+    return model;
 }
 
-/** A data URL of the creature blueprint `resref`, or null if it can't be shown. */
-export function creaturePreview(resref) {
-    if (!cache.has(resref)) {
+/** The creature blueprint `resref` as a model (a group of meshes, facing north, standing on its origin), or null if it can't be
+ *  shown. Shared: the map's copies and the picture use its geometry and materials, so it is never disposed. */
+export function creatureModel(resref) {
+    if (!models.has(resref)) {
         const job = chain.then(() => make(resref)).catch(() => null);
         chain = job.then(
             () => {},
             () => {},
         );
-        cache.set(resref, job);
+        models.set(resref, job);
     }
-    return cache.get(resref);
+    return models.get(resref);
+}
+
+/** A data URL of the creature blueprint `resref`, or null if it can't be shown. */
+export function creaturePreview(resref) {
+    if (!pictures.has(resref))
+        pictures.set(
+            resref,
+            creatureModel(resref).then(m => (m ? draw(m) : null)),
+        );
+    return pictures.get(resref);
 }
 
 // Each placeable's or door's blueprint's model, asked for once: kind:resref -> Promise<name or null>.

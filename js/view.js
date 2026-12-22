@@ -9,6 +9,7 @@
 // away from the default camera; height is three y.
 
 import { THING_COLOURS } from './thingcolours.js';
+import { creatureModel } from './preview.js';
 import * as THREE from 'three';
 import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -255,6 +256,9 @@ ${triplanarGlsl('vNormalArea', 'vArea', 'vUp')}
 // The things' markers (View.setThings): each kind's parts, made at MARKER_SIZE (a selected one is drawn a quarter bigger),
 // standing `y` marker sizes up (`fixed`: metres), turned by `rot`. A trigger's and an encounter's are the same.
 const MARKER_SIZE = 1.35;
+/** How far above the ground an original stands (metres) before it is drawn at its own height: on a dock or a bridge, not merely
+ *  on ground reshaped since the import. */
+const ABOVE_GROUND = 0.5;
 const FLAG = [
     { geo: k => new THREE.CylinderGeometry(0.12 * k, 0.12 * k, 1.6 * k, 6), y: 0.8 },
     { geo: k => new THREE.OctahedronGeometry(0.3 * k), y: 1.8 },
@@ -2254,6 +2258,9 @@ export class View {
                 : t.kind === 'door' && !ghost
                   ? at(...area.wallFoot(t.x, t.y))
                   : at(t.x, t.y);
+            // (one standing on a dock, a bridge or an upper floor, as the game keeps it: at its own height, not on the ground under it;
+            // nearer the ground it follows the ground, which an export moves it with)
+            if (!hasOutline && Number.isFinite(t.z) && t.z > p.y + ABOVE_GROUND) p.y = t.z;
             // A door or placeable as its model, once it is in (its marker until then, and when it has none).
             if (!hasOutline && models.put(t, id, p, sel, ghost)) return;
             marker(t.kind, p, c, sel, ghost, id);
@@ -2360,7 +2367,8 @@ export class View {
         this.thingLoaded ??= new Map();
         if (!this.thingLoaded.has(name)) {
             this.thingLoaded.set(name, null);
-            this.models?.group(name).then(
+            const creature = name.startsWith('creature:') ? name.slice('creature:'.length) : null;
+            (creature ? creatureModel(creature).then(g => g ?? { children: [] }) : this.models?.group(name))?.then(
                 g => {
                     if (!g.children.length) return;
                     this.thingLoaded.set(name, g);
@@ -2424,7 +2432,8 @@ export class View {
             }
             for (const m of copy.children) m.userData.thing = id;
             copy.position.copy(p);
-            copy.rotation.y = t.bearing ?? 0;
+            // (a creature is baked facing north; the others' bearing 0 is the model as made)
+            copy.rotation.y = (t.bearing ?? 0) - (name.startsWith('creature:') ? Math.PI / 2 : 0);
             used.add(key);
             if (sel) selected = copy;
             return true;

@@ -8,6 +8,7 @@
 // biome-ignore-all lint/complexity/useArrowFunction: these are ThingsTool methods, written as functions like the rest so that `this` works in them
 
 import { ThingsTool } from './things.js';
+import { creaturePreview } from './preview.js';
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
 import { conversationPicker } from './dialogs.js';
@@ -586,6 +587,22 @@ ThingsTool.prototype.blueprintsBox = function (input, t, label, fields) {
 
 /** Draws the properties panel again for what is selected; in someone else's workspace (read-only) with every control off,
  *  however often it is drawn (its lists and the blueprint's values arrive later and draw it again). */
+/** A picture of creature blueprint `resref` at the top of the panel `box` (filled in when the server has baked it; nothing for
+ *  another kind, or a creature it can't show). */
+function picture(box, kind, resref) {
+    if (kind !== 'creature' || !resref) return;
+    const img = document.createElement('img');
+    img.className = 'thing-picture';
+    img.alt = '';
+    img.hidden = true;
+    box.appendChild(img);
+    creaturePreview(resref).then(url => {
+        if (!url || !img.isConnected) return;
+        img.src = url;
+        img.hidden = false;
+    });
+}
+
 ThingsTool.prototype.renderProps = function () {
     this.drawProps();
     this.lockReadOnly();
@@ -611,6 +628,7 @@ ThingsTool.prototype.drawProps = function () {
         const head = document.createElement('h4');
         head.textContent = `Original ${g.kind}: ${g.name || g.tag || g.resref}`;
         box.appendChild(head);
+        picture(box, g.kind, g.resref);
         const info = document.createElement('p');
         info.className = 'note';
         const m = this.area().originals.moved[g.key];
@@ -666,6 +684,7 @@ ThingsTool.prototype.drawProps = function () {
     // The form edits a copy; each change is an edit of the fields it changed (propsChanged).
     const copy = structuredClone(t);
     this.workThing = { id: t.id, from: structuredClone(t), t: copy };
+    picture(box, t.kind, t.blueprint);
     this.propsForm(box, copy, this.kindOf(copy), false);
 };
 
