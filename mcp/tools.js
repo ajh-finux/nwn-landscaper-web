@@ -1053,7 +1053,9 @@ export const TOOLS = {
             'put on another wall’s line (session_info’s walls), 0.45 m or more from that wall’s ends and gates, joins it in a T, and ' +
             'two that cross are joined too; an end within 0.9 m is put on it for you. `style`: `coursed`, ' +
             'squared stones in rows under a coping (`cap` broad or pointed), or `rough`, weathered rubble with loose stones along an ' +
-            'uneven top, for old field walls; rough ones are about half the download. It follows the ground and blocks walking all ' +
+            'uneven top, for old field walls; rough ones are about half the download. `wear` slumps its top here and there and lays ' +
+            'fallen stones at its foot, `moss` grows moss on it in patches; creatures can’t cross even a worn one. It follows the ' +
+            'ground and blocks walking all ' +
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
             'the game’s own doors between stone posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
             'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
@@ -1082,6 +1084,8 @@ export const TOOLS = {
                 .describe('Metres out of the ground (0.6 to 1.8, default 1.2)'),
             style: z.enum(WALL_STYLES).optional().describe('Default coursed'),
             cap: z.enum(WALL_CAPS).optional().describe('A coursed wall’s coping (default broad)'),
+            wear: z.number().min(0).max(1).optional().describe('How broken down: 0 new (default), 0.3 a cared-for old wall, 1 half fallen'),
+            moss: z.number().min(0).max(1).optional().describe('How mossy: 0 none (default) to 1 overgrown'),
             seed: z.number().int().min(0).max(0xffffffff).optional().describe('Another number lays other stones'),
             gates: z
                 .array(

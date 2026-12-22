@@ -42,6 +42,7 @@ import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
+import { MOSS_TEXTURE, mossy } from './mossy.js';
 import { wallQuery } from './walls.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
@@ -1844,16 +1845,19 @@ export class View {
                 geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
             } else geo.computeVertexNormals();
             const map = this.models?.texture(texture),
+                moss = map && f.moss?.slice(first * 3, (first + count) * 3),
                 plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a;
             // (a gate's leaf is cut out of its texture, as the library's models are; stones have none cut out)
-            const m = new THREE.Mesh(
-                geo,
-                new THREE.MeshLambertMaterial({
-                    map,
-                    color: map ? 0xffffff : plain,
-                    ...(kind === 'wall' && map && { alphaTest: 0.3, side: THREE.DoubleSide }),
-                }),
-            );
+            const material = new THREE.MeshLambertMaterial({
+                map,
+                color: map ? 0xffffff : plain,
+                ...(kind === 'wall' && map && { alphaTest: 0.3, side: THREE.DoubleSide }),
+            });
+            if (moss?.some(v => v > 0)) {
+                geo.setAttribute('aMoss', new THREE.Float32BufferAttribute(moss, 1));
+                mossy(material, this.models.texture(MOSS_TEXTURE), size);
+            }
+            const m = new THREE.Mesh(geo, material);
             m.castShadow = m.receiveShadow = true;
             g.add(m);
         }

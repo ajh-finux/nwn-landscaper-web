@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Dry-stone walls (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, seed, gates? }` in area
-// metres, the points its middle runs through in a smooth curve, `closed` round to the first. At those numbered in `corners` (from 0)
-// it turns at once instead. The engine lays every stone (its wall.rs), bakes
-// them into the tiles and blocks walking along the line; this file holds what the editor checks and asks the engine for.
+// Dry-stone walls (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, seed, gates? }`
+// in area metres, the points its middle runs through in a smooth curve, `closed` round to the first. At those numbered in
+// `corners` (from 0) it turns at once instead. The engine lays every stone (its wall.rs), bakes them into the tiles and blocks
+// walking along the line; this file holds what the editor checks and asks the engine for.
+// `wear` and `moss` (0 to 1): how broken down it is and how mossy.
 // A wall that ends in another's side, or crosses it, is joined to it: the engine cuts it off at the other's face.
 // `gates`: `[{ id, kind, at, flip? }]`, the ways through it, `at` how far along its line each middle is (0 to 1).
 
@@ -215,6 +216,8 @@ export function checkWall(w) {
     }
     if (!finite(w.height) || w.height < WALL_HEIGHT_MIN || w.height > WALL_HEIGHT_MAX)
         throw new Error(`a wall is ${WALL_HEIGHT_MIN} to ${WALL_HEIGHT_MAX} m high`);
+    for (const name of ['wear', 'moss'])
+        if (w[name] !== undefined && !(finite(w[name]) && w[name] >= 0 && w[name] <= 1)) throw new Error(`a wall's ${name} is 0 to 1`);
     if (!WALL_STYLES.includes(w.style)) throw new Error(`a wall's style is ${WALL_STYLES.join(' or ')}`);
     if (w.cap !== undefined && !WALL_CAPS.includes(w.cap)) throw new Error(`a wall's coping is ${WALL_CAPS.join(' or ')}`);
     if (!Number.isInteger(w.seed) || w.seed < 0 || w.seed > 0xffffffff) throw new Error("a wall's seed is a whole number");
@@ -364,6 +367,8 @@ export function wallRecord(w) {
         style: w.style,
         // (rubble has no coping, and broad is the engine's own)
         ...(w.style === 'coursed' && w.cap === 'pointed' && { cap: 'pointed' }),
+        ...(w.wear > 0 && { wear: metres(w.wear) }),
+        ...(w.moss > 0 && { moss: metres(w.moss) }),
         seed: w.seed,
         ...(w.gates?.length && {
             gates: w.gates.map(g => ({ id: g.id, kind: g.kind, at: Math.round(g.at * 1e6) / 1e6, ...(g.flip && { flip: true }) })),

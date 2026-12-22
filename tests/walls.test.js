@@ -67,6 +67,16 @@ test('the save keeps walls, an area without any as before, and one that can’t 
     });
 });
 
+test('wear and moss are kept and asked for, and none is left out of the save', () => {
+    const old = wallRecord({ ...wall, wear: 0.3, moss: 1 });
+    assert.deepEqual([old.wear, old.moss], [0.3, 1]);
+    const bare = wallRecord({ ...wall, wear: 0, moss: 0 });
+    assert.equal('wear' in bare || 'moss' in bare, false);
+    const a = Area.create('w', 4, 'flat', 5);
+    const asked = JSON.parse(new URL(wallQuery(a, old), 'http://x').searchParams.get('w'));
+    assert.deepEqual([asked.wear, asked.moss], [0.3, 1]);
+});
+
 test('what the engine can’t build is refused, saying why', () => {
     const no = (more, why) => assert.throws(() => checkWall({ ...wall, ...more }), why);
     no({ points: [[5, 5]] }, /2 to 64 points/);
@@ -75,6 +85,8 @@ test('what the engine can’t build is refused, saying why', () => {
     no({ style: 'brick' }, /coursed or rough/);
     no({ cap: 'flat' }, /broad or pointed/);
     no({ seed: 1.5 }, /whole number/);
+    no({ wear: 1.2 }, /wear is 0 to 1/);
+    no({ moss: -0.1 }, /moss is 0 to 1/);
     const at = points => ({ points });
     no(
         at([
