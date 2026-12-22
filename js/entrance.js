@@ -1301,7 +1301,11 @@ export function curtain(e, height) {
             const s = r / 6;
             pts.push([u - 0.18 * dm.sin(Math.PI * s) * (1 - 0.4 * s), tj + s * (-0.2 - tj)]);
         }
-        return pts.map(([uu, z]) => [...at(e, uu, v), e.floor + z]);
+        return offRock(
+            e,
+            height,
+            pts.map(([uu, z]) => [...at(e, uu, v), e.floor + z]),
+        );
     };
     const out = [];
     let a = line(0);
@@ -1315,6 +1319,21 @@ export function curtain(e, height) {
 
 /** The water over a mouth closed by it: half its width, its lines across less one, where it falls (u) and its level top over
  *  the lip's highest (entrance.rs `curtain_span`, `drop_u`, `spill_top`). */
+/** How far the water over a mouth closed by it keeps off the rock (m), as a fall does (falls.js). */
+const WATER_OFF = 0.12;
+/** A line of the water over a mouth (area points, top to bottom) moved out from the hill where the ground stands over it: the
+ *  rock raised beside the mouth stands out past the sheet, which ran down through it; now it runs down the rock's face. Never
+ *  further in lower down; its foot, under the apron, moves with the point over it (entrance.rs `off_rock`). */
+function offRock(e, height, pts) {
+    const c = dm.cos(e.dir),
+        s = dm.sin(e.dir);
+    let shift = 0;
+    return pts.map(([x, y, zz]) => {
+        const z = Math.max(zz - e.floor, 0.3);
+        while (shift < 4 && height(x - c * shift, y - s * shift) - e.floor + WATER_OFF > z) shift += 0.05;
+        return [x - c * shift, y - s * shift, zz];
+    });
+}
 function spill(e, height) {
     const hw = e.width / 2 + 1,
         n = Math.ceil((2 * hw) / 0.5),
