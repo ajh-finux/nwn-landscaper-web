@@ -233,6 +233,8 @@ export class ThingsTool {
                     ...g,
                     x: m.x,
                     y: m.y,
+                    // (moved, it stands on the ground there, as the export puts it)
+                    z: undefined,
                     bearing: m.bearing ?? g.bearing,
                     outline: m.outline ?? g.outline?.map(([x, y]) => [x + dx, y + dy]),
                 };
@@ -263,6 +265,8 @@ export class ThingsTool {
      *  its blueprint's, asked for once a blueprint. Undefined while it is asked for (the view draws it once it is in), null when
      *  it has none (its marker is drawn). */
     modelOf(t) {
+        // (a creature: its blueprint as the server bakes it, see creatureModel)
+        if (t.kind === 'creature') return t.blueprint || t.resref ? `creature:${t.blueprint || t.resref}` : null;
         if (!MODEL_KINDS.has(t.kind)) return null;
         if (t.model !== undefined) return t.model || null;
         const resref = t.blueprint || t.resref;

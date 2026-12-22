@@ -171,3 +171,13 @@ dialog label.check input {
 dialog label.check[hidden] {
     display: none; /* (display: flex above would show it: "Publish the whole module" showed for a lone area) */
 }
+
+/* The selected creature as the game dresses it (preview.js). */
+#thingProps .thing-picture {
+    display: block;
+    width: 112px;
+    height: 112px;
+    margin: 4px auto 6px;
+    border-radius: 6px;
+    background: var(--panel-2);
+}
