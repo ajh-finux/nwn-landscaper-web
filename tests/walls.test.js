@@ -10,7 +10,9 @@ import assert from 'node:assert/strict';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { checkWall, nearestOnWall, wallAt, wallLength, wallLine, wallProfile, wallQuery, wallRecord } = await import('../js/walls.js');
+const { checkWall, gateAt, nearestOnWall, wallAt, withGate, wallLength, wallLine, wallProfile, wallQuery, wallRecord } = await import(
+    '../js/walls.js'
+);
 const { editsFor } = await import('../js/edits.js');
 const { initSave } = await import('../js/save.js');
 const { initWallTool, wallTool } = await import('../js/walltool.js');
@@ -257,4 +259,113 @@ test('a wall that can’t be built stays as drawn, and a built one stays as it w
     assert.equal(a.walls.length, 1);
     t.drag([15, 5], [5.9, 5.2]);
     assert.deepEqual(a.walls[0].points[2], [15, 5]);
+});
+
+/** A straight wall 20 m long with `gates`. */
+const straight = gates => ({
+    ...wall,
+    points: [
+        [5, 5],
+        [25, 5],
+    ],
+    gates,
+});
+
+test('gates stand where there is room for them, and are saved and sent with their wall', () => {
+    const gate = { id: 1, kind: 'field', at: 0.5 };
+    checkWall(straight([gate]));
+    assert.throws(() => checkWall(straight([{ ...gate, at: 0.1 }])), /gate 1 needs 1.2 m of wall/);
+    assert.throws(() => checkWall(straight([gate, { id: 2, kind: 'gap', at: 0.65 }])), /needs 1.2 m of wall/);
+    assert.throws(() => checkWall(straight([gate, { ...gate, at: 0.2 }])), /its own number/);
+    assert.throws(() => checkWall(straight([{ ...gate, kind: 'door' }])), /field, garden, iron, gap/);
+    const corner = {
+        ...wall,
+        points: [
+            [5, 5],
+            [15, 5],
+            [15, 15],
+        ],
+        gates: [gate],
+    };
+    assert.throws(() => checkWall(corner), /gate 1 is on a bend/);
+    // Slid along to the nearest room there is, and no farther than that.
+    const slid = withGate(straight([]), { ...gate, at: 0.1 });
+    assert.ok(Math.abs(slid.gates[0].at * 20 - (2.125 + 1.21)) < 0.11, JSON.stringify(slid.gates));
+    assert.throws(() => withGate(corner, gate, 0.5), /on a bend/);
+    // Round the end of a ring's line, it has the wall on both sides of it.
+    const ring = {
+        ...wall,
+        closed: true,
+        points: [
+            [5, 5],
+            [15, 5],
+            [25, 5],
+            [25, 25],
+            [5, 25],
+        ],
+    };
+    checkWall({ ...ring, gates: [{ id: 1, kind: 'gap', at: nearestOnWall(ring, { x: 15, y: 5 }).at }] });
+    assert.equal(gateAt(straight([gate]), { x: 16.5, y: 5.2 })?.id, 1);
+    assert.equal(gateAt(straight([gate]), { x: 18, y: 5.2 }), null);
+    const a = flat();
+    applyCommand(a, { type: 'wall', wall: straight([{ ...gate, flip: true, junk: 1 }]) });
+    assert.deepEqual(a.walls[0].gates, [{ ...gate, flip: true }]);
+    const sent = JSON.parse(decodeURIComponent(wallQuery(a, a.walls[0]).split('w=')[1]));
+    assert.deepEqual(sent.gates, [{ ...gate, flip: true }]);
+    assert.deepEqual(Area.fromJSON(JSON.parse(json(a))).walls, a.walls);
+});
+
+test('a gate is put in the open wall, slid, changed, turned and taken out, each one step', () => {
+    const a = flat(),
+        t = tool(a),
+        gates = () => a.walls[0].gates ?? [],
+        press = id => document.getElementById(id).onclick();
+    applyCommand(a, { type: 'wall', wall: straight() });
+    press('drawGateIron');
+    t.click(10, 5);
+    assert.equal(gates().length, 0, 'no wall was open: the click opened it');
+    press('drawGateIron');
+    t.click(12, 5.1);
+    assert.deepEqual(gates(), [{ id: 1, kind: 'iron', at: 0.35 }]);
+    t.drag([12, 5], [14, 6]);
+    assert.equal(gates()[0].at, 0.45);
+    assert.deepEqual(a.walls[0].points, straight().points, 'the wall stays');
+    // As far as there is room for it.
+    t.drag([14, 5], [24.9, 5]);
+    assert.ok(gates()[0].at > 0.85 && gates()[0].at < 0.87, `${gates()[0].at}`);
+    a.undo();
+    wallTool.follow(a);
+    press('drawGateField');
+    assert.equal(gates()[0].kind, 'field');
+    press('drawGateFlip');
+    assert.equal(gates()[0].flip, true);
+    // A second one, then the wall's far end bent: both stay where they are.
+    t.key('Escape');
+    assert.equal(wallTool.isOpen(), true, 'Escape leaves the gate, not the wall');
+    press('drawGateGap');
+    t.click(8, 5);
+    assert.deepEqual([gates()[1].id, gates()[1].kind, gates()[1].at], [2, 'gap', 0.15]);
+    t.drag([25, 5], [35, 5]);
+    assert.ok(Math.abs(gates()[1].at * 30 - 3) < 0.01 && Math.abs(gates()[0].at * 30 - 9) < 0.01, JSON.stringify(gates()));
+    t.click(8, 5);
+    t.key('Delete');
+    assert.deepEqual(
+        gates().map(g => g.id),
+        [1],
+    );
+    assert.equal(a.walls.length, 1);
+    t.key('Delete');
+    assert.equal(a.walls.length, 0);
+});
+
+test('a gate put on a slope says how far it hangs off it', () => {
+    const a = flat(),
+        t = tool(a),
+        said = () => document.getElementById('statusMsg').textContent;
+    for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + 0.2 * i * 0.625;
+    applyCommand(a, { type: 'wall', wall: straight() });
+    t.click(15, 5);
+    document.getElementById('drawGateField').onclick();
+    t.click(15, 5);
+    assert.match(said(), /Gate 1 hangs level, 4\d cm off this slope/);
 });

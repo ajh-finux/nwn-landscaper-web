@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Dry-stone walls (Draw > Wall): `{ id, points: [[x, y], ...], closed?, height, style, cap?, seed }` in area metres, the points
-// its middle runs through in a smooth curve, `closed` round to the first. The engine lays every stone (its wall.rs), bakes them
-// into the tiles and blocks walking along the line; this file holds what the editor checks and asks the engine for.
+// Dry-stone walls (Draw > Wall): `{ id, points: [[x, y], ...], closed?, height, style, cap?, seed, gates? }` in area metres, the
+// points its middle runs through in a smooth curve, `closed` round to the first. The engine lays every stone (its wall.rs), bakes
+// them into the tiles and blocks walking along the line; this file holds what the editor checks and asks the engine for.
+// `gates`: `[{ id, kind, at, flip? }]`, the ways through it, `at` how far along its line each middle is (0 to 1).
 
 /** How far (m) a wall stands out of the ground: the engine's HEIGHT. */
 export const WALL_HEIGHT_MIN = 0.6;
@@ -21,6 +22,16 @@ export const WALLS_MAX = 128;
 export const WALL_STYLES = ['coursed', 'rough'];
 /** A coursed wall's coping. */
 export const WALL_CAPS = ['broad', 'pointed'];
+/** What a wall's gate may be: the game's own doors between posts, or a plain way through. */
+export const GATE_KINDS = ['field', 'garden', 'iron', 'gap'];
+/** Half how much of the wall's line (m) each takes, posts and all (the engine's GateKind::half). */
+const GATE_HALF = { field: 2.125, garden: 1.325, iron: 1.46, gap: 1 };
+/** The most gates a wall has and the most a gate's number is; the least wall (m) beside a gate, and how much shorter than the
+ *  line under it a gate's straight line may be (each the engine's, a little over: its line is cut finer than this one). */
+export const GATES_MAX = 32;
+const GATE_ID_MAX = 999;
+const GATE_WALL_MIN = 1.21;
+const GATE_BEND = 0.986;
 /** Half how thick (m) a wall is at its foot (the engine's FOOT_THICK): a bend tighter than this folds its inner face. */
 const HALF = 0.425;
 /** A wall's line has a point at least this often (m) here; the engine cuts it finer. */
@@ -120,7 +131,7 @@ function crosses(path, closed) {
 
 /** Throws when `w` isn't a wall an area can hold, saying why. */
 export function checkWall(w) {
-    if (!w || typeof w !== 'object') throw new Error('a wall is { points, closed, height, style, cap, seed }');
+    if (!w || typeof w !== 'object') throw new Error('a wall is { points, closed, height, style, cap, seed, gates }');
     if (w.closed !== undefined && typeof w.closed !== 'boolean') throw new Error('a wall is closed or not');
     const least = w.closed ? 3 : 2;
     if (!Array.isArray(w.points) || !w.points.every(point)) throw new Error("a wall's points are [x, y] in metres");
@@ -148,6 +159,103 @@ export function checkWall(w) {
         });
         if (back || crosses(face, w.closed)) throw new Error('a bend is too tight for a wall: spread its points out');
     }
+    checkGates(w, path);
+}
+
+/** Throws when `w`'s gates aren't ones its line (`path`) has room for, saying why. */
+export function checkGates(w, path = wallLine(w.points, w.closed)) {
+    if (w.gates === undefined) return;
+    if (!Array.isArray(w.gates)) throw new Error("a wall's gates are a list");
+    if (w.gates.length > GATES_MAX) throw new Error(`a wall has ${GATES_MAX} gates at most`);
+    const ids = new Set();
+    for (const g of w.gates) {
+        if (!g || !GATE_KINDS.includes(g.kind)) throw new Error(`a gate is one of ${GATE_KINDS.join(', ')}`);
+        if (!Number.isInteger(g.id) || g.id < 1 || g.id > GATE_ID_MAX || ids.has(g.id))
+            throw new Error(`each gate has its own number, 1 to ${GATE_ID_MAX}`);
+        ids.add(g.id);
+        if (!finite(g.at) || g.at < 0 || g.at > 1) throw new Error('a gate stands from 0 to 1 along its wall');
+        if (g.flip !== undefined && typeof g.flip !== 'boolean') throw new Error('a gate opens the other way or not');
+    }
+    const long = lengthOf(path),
+        spans = w.gates
+            .map(g => ({ g, from: g.at * long - GATE_HALF[g.kind], to: g.at * long + GATE_HALF[g.kind] }))
+            .sort((a, b) => a.from - b.from);
+    spans.forEach((s, k) => {
+        const before = k ? spans[k - 1].to : w.closed ? spans.at(-1).to - long : 0,
+            after = k + 1 < spans.length ? spans[k + 1].from : w.closed ? spans[0].from + long : long;
+        if (s.from - before < GATE_WALL_MIN || after - s.to < GATE_WALL_MIN)
+            throw new Error(`gate ${s.g.id} needs 1.2 m of wall on each side: move it away from the wall’s end or the next gate`);
+        if (dist(alongLine(path, s.from, w.closed), alongLine(path, s.to, w.closed)) < GATE_BEND * (s.to - s.from))
+            throw new Error(`gate ${s.g.id} is on a bend: move it to a straighter stretch of the wall`);
+    });
+}
+
+/** The point `s` metres along line `path`, round again past the ends of a `closed` one. */
+function alongLine(path, s, closed) {
+    if (closed) {
+        const long = lengthOf(path);
+        s = ((s % long) + long) % long;
+    }
+    let k = 0;
+    while (k < path.length - 2 && dist(path[k], path[k + 1]) < s) s -= dist(path[k], path[++k]);
+    const [a, b] = [path[k], path[k + 1]],
+        t = Math.min(Math.max(s / Math.max(dist(a, b), 1e-9), 0), 1);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+/** Where wall `w`'s gates stand: `[{ id, kind, middle, ends }]`, `ends` the two sides of the opening ([x, y] each). */
+export function gateSpots(w) {
+    if (!w.gates?.length || w.points.length < 2) return [];
+    const path = wallLine(w.points, w.closed),
+        long = lengthOf(path);
+    return w.gates.map(({ id, kind, at }) => {
+        const ends = [-1, 1].map(s => alongLine(path, at * long + s * GATE_HALF[kind], w.closed));
+        return { id, kind, middle: [0, 1].map(j => (ends[0][j] + ends[1][j]) / 2), ends };
+    });
+}
+
+/** The gate of `w` area point `p` is in the opening of, or null. */
+export function gateAt(w, p) {
+    const near = ({ ends: [a, b] }) => {
+        const d = [b[0] - a[0], b[1] - a[1]],
+            t = ((p.x - a[0]) * d[0] + (p.y - a[1]) * d[1]) / Math.max(d[0] * d[0] + d[1] * d[1], 1e-9);
+        return t < 0 || t > 1 ? Infinity : dist([p.x, p.y], [a[0] + d[0] * t, a[1] + d[1] * t]);
+    };
+    const spot = gateSpots(w).find(s => near(s) <= HALF + 0.2);
+    return spot ? w.gates.find(g => g.id === spot.id) : null;
+}
+
+/** `w`'s next gate's number: one past its highest, so the module's door for a gate taken out isn't another's. */
+export function nextGateId(w) {
+    const ids = new Set((w.gates ?? []).map(g => g.id)),
+        next = Math.max(0, ...ids) + 1;
+    if (next <= GATE_ID_MAX) return next;
+    for (let k = 1; ; k++) if (!ids.has(k)) return k;
+}
+
+/** Wall `w` with `gate` in it, in place of the one of its number, slid along at most `reach` metres to where there is room for
+ *  it. Throws when there is none, saying why. */
+export function withGate(w, gate, reach = 3) {
+    const gates = w.gates ?? [],
+        old = gates.some(g => g.id === gate.id),
+        path = wallLine(w.points, w.closed),
+        long = lengthOf(path);
+    const moved = by => {
+        const at = gate.at + by / long,
+            put = { ...gate, at: w.closed ? at - Math.floor(at) : Math.min(Math.max(at, 0), 1) },
+            made = { ...w, gates: old ? gates.map(g => (g.id === gate.id ? put : g)) : [...gates, put] };
+        checkGates(made, path);
+        return made;
+    };
+    let why;
+    for (let by = 0; by <= reach + 1e-9; by += 0.1)
+        for (const side of by ? [by, -by] : [0])
+            try {
+                return moved(side);
+            } catch (err) {
+                why ??= err;
+            }
+    throw why;
 }
 
 /** Wall `w` as an area keeps it: its numbers to the millimetre, its fields alone (and its id, when it has one). */
@@ -161,6 +269,9 @@ export function wallRecord(w) {
         // (rubble has no coping, and broad is the engine's own)
         ...(w.style === 'coursed' && w.cap === 'pointed' && { cap: 'pointed' }),
         seed: w.seed,
+        ...(w.gates?.length && {
+            gates: w.gates.map(g => ({ id: g.id, kind: g.kind, at: Math.round(g.at * 1e6) / 1e6, ...(g.flip && { flip: true }) })),
+        }),
     };
 }
 
@@ -199,11 +310,13 @@ export function wallQuery(area, w) {
     return `/api/wall?w=${encodeURIComponent(JSON.stringify({ ...fields, ground: wallProfile(area, w) }))}`;
 }
 
-/** Where wall `w`'s line comes nearest to area point `p`: `{ distance, k }`, `k` the point of the wall it is after. */
+/** Where wall `w`'s line comes nearest to area point `p`: `{ distance, k, at }`, `k` the point of the wall it is after, `at` how
+ *  far along the line it is (0 to 1). */
 export function nearestOnWall(w, p) {
     const path = wallLine(w.points, w.closed);
-    let best = { distance: Infinity, k: 0 },
-        k = 0;
+    let best = { distance: Infinity, k: 0, at: 0 },
+        k = 0,
+        before = 0;
     for (let i = 0; i + 1 < path.length; i++) {
         // (each of its points is on the line)
         if (k + 1 < w.points.length && dist(path[i], w.points[k + 1]) < 1e-6) k++;
@@ -211,9 +324,10 @@ export function nearestOnWall(w, p) {
             d = [b[0] - a[0], b[1] - a[1]],
             t = Math.min(Math.max(((p.x - a[0]) * d[0] + (p.y - a[1]) * d[1]) / Math.max(d[0] * d[0] + d[1] * d[1], 1e-9), 0), 1),
             distance = dist([p.x, p.y], [a[0] + d[0] * t, a[1] + d[1] * t]);
-        if (distance < best.distance) best = { distance, k };
+        if (distance < best.distance) best = { distance, k, at: before + t * dist(a, b) };
+        before += dist(a, b);
     }
-    return best;
+    return { ...best, at: best.at / Math.max(before, 1e-9) };
 }
 
 /** The wall of `list` that stands at area point `p`, the last drawn first; null when none. */

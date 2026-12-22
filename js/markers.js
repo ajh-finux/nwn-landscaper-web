@@ -32,6 +32,8 @@ export function markerOf(w) {
             return { at, label: 'Bridge not crossed', color: ORANGE };
         case 'entrance_not_reached':
             return { at, label: 'Entrance door not reached', color: RED };
+        case 'gate_not_reached':
+            return { at, label: `Gate ${w.gate} of wall ${w.wall} missed: slide it along`, color: RED };
         case 'unwalked_surface': {
             const stop = w.routes > 0 ? `: ${w.routes} route${w.routes > 1 ? 's stop' : ' stops'}` : '';
             return { at, label: `${Array.isArray(w.rows) ? 'Water' : 'Ground'} not walked in the game${stop}`, color: RED };

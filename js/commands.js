@@ -735,7 +735,7 @@ const HANDLERS = {
             return { bridge: b };
         },
     },
-    /** `{ wall: { id?, points, closed?, height, style, cap?, seed } }` (walls.js): a new wall (no id), or wall `id` changed or
+    /** `{ wall: { id?, points, closed?, height, style, cap?, seed, gates? } }` (walls.js): a new wall (no id), or wall `id` changed or
      *  moved. The engine lays it on the ground as that is. */
     wall: {
         check(area, cmd) {

@@ -36,7 +36,20 @@ import {
     isKit,
     TEXTURE_NAME,
 } from '../js/bridges.js';
-import { WALL_CAPS, WALL_HEIGHT_DEFAULT, WALL_HEIGHT_MAX, WALL_HEIGHT_MIN, WALL_POINTS_MAX, WALL_STYLES, wallRecord } from '../js/walls.js';
+import {
+    GATE_KINDS,
+    GATES_MAX,
+    WALL_CAPS,
+    WALL_HEIGHT_DEFAULT,
+    WALL_HEIGHT_MAX,
+    WALL_HEIGHT_MIN,
+    WALL_POINTS_MAX,
+    WALL_STYLES,
+    nearestOnWall,
+    nextGateId,
+    wallRecord,
+    withGate,
+} from '../js/walls.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { request } from './engine.js';
@@ -1037,9 +1050,13 @@ export const TOOLS = {
             'most in all), as the Draw tool’s Wall does; `closed` joins the last to the first (a fold, a garden). `style`: `coursed`, ' +
             'squared stones in rows under a coping (`cap` broad or pointed), or `rough`, weathered rubble with loose stones along an ' +
             'uneven top, for old field walls; rough ones are about half the download. It follows the ground and blocks walking all ' +
-            'along, so leave gaps (two walls with 3 m or more between their ends) where paths go through, and run check_paths after. ' +
+            'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
+            'the game’s own doors between stone posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
+            'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
+            'every gate and names one to slide along (gate_not_reached). ' +
             'It can’t cross itself or bend tighter than it is thick. With `id` (session_info’s walls), that wall is changed: what ' +
-            'you leave out stays. remove_wall takes it away.',
+            'you leave out stays, and `gates` is the whole list again (keep a gate’s id: its door in the module goes by it). ' +
+            'remove_wall takes it away.',
         input: {
             points: z.array(point).min(2).max(WALL_POINTS_MAX).optional().describe('Needed for a new wall'),
             closed: z.boolean().optional(),
@@ -1052,15 +1069,28 @@ export const TOOLS = {
             style: z.enum(WALL_STYLES).optional().describe('Default coursed'),
             cap: z.enum(WALL_CAPS).optional().describe('A coursed wall’s coping (default broad)'),
             seed: z.number().int().min(0).max(0xffffffff).optional().describe('Another number lays other stones'),
+            gates: z
+                .array(
+                    z.object({
+                        kind: z.enum(GATE_KINDS),
+                        x: z.number(),
+                        y: z.number(),
+                        flip: z.boolean().optional(),
+                        id: z.number().int().min(1).max(999).optional().describe('One the wall has'),
+                    }),
+                )
+                .max(GATES_MAX)
+                .optional()
+                .describe('Its ways through; [] for none'),
             id: z.number().int().min(1).optional().describe('A wall to change or move'),
         },
-        async run(ctx, { points, id, ...given }) {
+        async run(ctx, { points, id, gates, ...given }) {
             const a = areaOf(ctx),
                 was = id === undefined ? null : a.walls.find(w => w.id === id);
             if (id !== undefined && !was) throw new Error(`no wall ${id}`);
             if (!points && !was) throw new Error('a new wall needs its points');
             onArea(a, points ?? []);
-            const wall = wallRecord({
+            let wall = wallRecord({
                 height: WALL_HEIGHT_DEFAULT,
                 style: 'coursed',
                 seed: a.nextWallId,
@@ -1068,6 +1098,18 @@ export const TOOLS = {
                 ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)),
                 points: points ? points.map(p => [p.x, p.y]) : was.points,
             });
+            if (gates) {
+                // (new ones are numbered past every one the wall has had here)
+                let next = nextGateId({ gates: [...(was?.gates ?? []), ...gates.filter(g => g.id)] });
+                delete wall.gates;
+                for (const g of gates)
+                    wall = withGate(wall, {
+                        id: g.id ?? next++,
+                        kind: g.kind,
+                        at: nearestOnWall(wall, g).at,
+                        ...(g.flip && { flip: true }),
+                    });
+            }
             return editing(ctx, { type: 'wall', wall });
         },
     },

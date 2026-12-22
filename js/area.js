@@ -176,7 +176,7 @@ export class Area {
         // Bridges (Draw > Bridge, bridges.js): { id, from, to, width, deck, style, rails }. Ids as curves' are given.
         this.bridges = [];
         this.nextBridgeId = 1;
-        // Dry-stone walls (Draw > Wall, walls.js): { id, points, closed, height, style, cap, seed }.
+        // Dry-stone walls (Draw > Wall, walls.js): { id, points, closed, height, style, cap, seed, gates }.
         this.walls = [];
         this.nextWallId = 1;
         // What opening it left out, to say once it shows (app.js setArea); never saved.

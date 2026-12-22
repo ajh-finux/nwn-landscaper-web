@@ -54,3 +54,8 @@ test('routes stopped by ground the game does not walk are left to one marker on 
         ],
     );
 });
+
+test('a wall’s gate the game misses is named', () => {
+    const m = markerOf({ kind: 'gate_not_reached', wall: 3, gate: 2, at: [10, 20], why: '…' });
+    assert.deepEqual([m.at, m.label], [[10, 20], 'Gate 2 of wall 3 missed: slide it along']);
+});

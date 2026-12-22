@@ -1845,7 +1845,15 @@ export class View {
             } else geo.computeVertexNormals();
             const map = this.models?.texture(texture),
                 plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a;
-            const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : plain }));
+            // (a gate's leaf is cut out of its texture, as the library's models are; stones have none cut out)
+            const m = new THREE.Mesh(
+                geo,
+                new THREE.MeshLambertMaterial({
+                    map,
+                    color: map ? 0xffffff : plain,
+                    ...(kind === 'wall' && map && { alphaTest: 0.3, side: THREE.DoubleSide }),
+                }),
+            );
             m.castShadow = m.receiveShadow = true;
             g.add(m);
         }
