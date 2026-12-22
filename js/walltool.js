@@ -55,6 +55,9 @@ const ring = () => $('drawWallClosed').checked && open.points.length >= 3;
 /** Whether point `k` of the open wall may be a corner: a ring's any, another's all but its ends. */
 const inner = k => ring() || (k > 0 && k < open.points.length - 1);
 
+/** A percentage field as 0 to 1. */
+const share = id => Math.min(100, Math.max(0, +$(id).value || 0)) / 100;
+
 /** The wall the panel and `open` make. */
 function made() {
     const height = Math.min(WALL_HEIGHT_MAX, Math.max(WALL_HEIGHT_MIN, +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
@@ -66,6 +69,8 @@ function made() {
         height,
         style: $('drawWallStyle').value === 'rough' ? 'rough' : 'coursed',
         cap: $('drawWallCap').value,
+        wear: share('drawWallWear'),
+        moss: share('drawWallMoss'),
         seed: open.seed,
         gates: open.gates,
     });
@@ -77,6 +82,8 @@ function showFields(w) {
     $('drawWallHeight').value = w.height;
     $('drawWallStyle').value = w.style;
     $('drawWallCap').value = w.cap ?? 'broad';
+    $('drawWallWear').value = Math.round((w.wear ?? 0) * 100);
+    $('drawWallMoss').value = Math.round((w.moss ?? 0) * 100);
     $('drawWallClosed').checked = !!w.closed;
     // (ticked when every point that may be a corner is one)
     const most = w.closed ? w.points.length : w.points.length - 2;
@@ -499,7 +506,8 @@ export function initWallTool(c) {
         if (open?.id != null) apply();
         ctx.refresh();
     };
-    for (const id of ['drawWallStyle', 'drawWallCap', 'drawWallHeight', 'drawWallClosed']) $(id).onchange = changed;
+    for (const id of ['drawWallStyle', 'drawWallCap', 'drawWallHeight', 'drawWallWear', 'drawWallMoss', 'drawWallClosed'])
+        $(id).onchange = changed;
     $('drawWallSeed').onclick = () => {
         if (!open) {
             say('Click a wall first: this lays its stones another way.');
