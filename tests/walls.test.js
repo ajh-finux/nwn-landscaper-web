@@ -10,9 +10,8 @@ import assert from 'node:assert/strict';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { checkWall, gateAt, nearestOnWall, wallAt, withGate, wallLength, wallLine, wallProfile, wallQuery, wallRecord } = await import(
-    '../js/walls.js'
-);
+const { checkWall, gateAt, joinAt, nearestOnWall, wallAt, withGate, wallLength, wallLine, wallProfile, wallQuery, wallRecord } =
+    await import('../js/walls.js');
 const { editsFor } = await import('../js/edits.js');
 const { initSave } = await import('../js/save.js');
 const { initWallTool, wallTool } = await import('../js/walltool.js');
@@ -158,6 +157,7 @@ function tool(a) {
     ])
         document.getElementById(id).value = value;
     document.getElementById('drawWallClosed').checked = false;
+    document.getElementById('drawWallCorners').checked = false;
     const view = { screenAt: (x, y) => ({ x: x * 20, y: 1000 - y * 20 }), updateWalls: async () => {} };
     initWallTool({ area: () => a, view, refresh() {} });
     wallTool.close();
@@ -368,4 +368,238 @@ test('a gate put on a slope says how far it hangs off it', () => {
     document.getElementById('drawGateField').onclick();
     t.click(15, 5);
     assert.match(said(), /Gate 1 hangs level, 4\d cm off this slope/);
+});
+
+/** A garden 10 m by 8, square at its four corners. */
+const garden = {
+    ...wall,
+    points: [
+        [5, 5],
+        [15, 5],
+        [15, 13],
+        [5, 13],
+    ],
+    closed: true,
+    corners: [0, 1, 2, 3],
+};
+const elbow = (points, corners = [1]) => ({ ...wall, points, corners });
+
+test('a wall turns at once at its corners, and is as long as its straight sides', () => {
+    checkWall(garden);
+    assert.ok(Math.abs(wallLength(garden) - 36) < 1e-9);
+    const line = wallLine(garden.points, true, [1, 2]);
+    assert.deepEqual([line[0], line.at(-1)], [garden.points[0], garden.points[0]], 'gates are measured from its first point');
+    assert.ok(
+        line.every(p => p[0] <= 15 + 1e-9),
+        'no bulge between two corners',
+    );
+    const why = (w, re) => assert.throws(() => checkWall(w), re);
+    why(
+        elbow(
+            [
+                [5, 5],
+                [15, 5],
+                [15, 15],
+            ],
+            [0],
+        ),
+        /not of its ends/,
+    );
+    why(
+        elbow(
+            [
+                [5, 5],
+                [15, 5],
+                [15, 15],
+            ],
+            [1, 1],
+        ),
+        /in order/,
+    );
+    why(
+        elbow([
+            [5, 5],
+            [15, 5],
+            [8, 7],
+        ]),
+        /too sharp/,
+    );
+    why(
+        elbow(
+            [
+                [5, 5],
+                [15, 5],
+                [15, 6],
+                [22, 6],
+            ],
+            [1, 2],
+        ),
+        /too near/,
+    );
+    why({ ...garden, gates: [{ id: 1, kind: 'gap', at: 1.9 / 36 }] }, /too near a corner/);
+    assert.ok(withGate(garden, { id: 1, kind: 'gap', at: 0 }).gates[0].at * 36 > 2, 'slid clear of the corner');
+    // Told as finely as the engine tells it: a bend of 0.35 m between corners, 0.39 m on the drawn line.
+    const bent = [
+        [43.5, 38.46],
+        [41.516, 43.715],
+        [37.159, 38.561],
+        [39.888, 36.204],
+    ];
+    why({ ...wall, points: bent, closed: true, corners: [0, 2] }, /too tight/);
+    // The bend a curve is refused is a corner's to make.
+    const tight = [
+        [5, 5],
+        [10, 5],
+        [10, 6.6],
+    ];
+    checkWall(elbow(tight));
+    const a = flat();
+    applyCommand(a, { type: 'wall', wall: garden });
+    assert.deepEqual(Area.fromJSON(JSON.parse(json(a))).walls, a.walls);
+    assert.deepEqual(JSON.parse(decodeURIComponent(wallQuery(a, a.walls[0]).split('w=')[1])).corners, [0, 1, 2, 3]);
+});
+
+test('an end put by another wall goes onto it, clear of its ends and gates', () => {
+    const list = [{ id: 1, ...straight([{ id: 1, kind: 'field', at: 0.5 }]) }];
+    assert.deepEqual(joinAt(list, { x: 9, y: 5.7 }), { id: 1, x: 9, y: 5 });
+    assert.equal(joinAt(list, { x: 9, y: 7 }), null);
+    assert.ok(Math.abs(joinAt(list, { x: 25, y: 5.2 }).x - 24.57) < 1e-9, 'flush with its end');
+    assert.ok(Math.abs(joinAt(list, { x: 13, y: 5 }).x - 12.445) < 1e-9, 'beside its gate');
+    assert.equal(joinAt(list, { x: 15, y: 5 }), null, 'not in its gateway');
+    const ring = [{ id: 1, ...garden, gates: [{ id: 1, kind: 'gap', at: 5 / 36 }] }];
+    assert.ok(Math.abs(joinAt(ring, { x: 5.2, y: 5.1 }).x - 5.2) < 1e-9, 'round where the ring closes');
+});
+
+test('a wall is sent with the walls it meets, and is asked for again when one of them changes', () => {
+    const a = flat(),
+        sent = k => JSON.parse(decodeURIComponent(wallQuery(a, a.walls[k]).split('w=')[1])).others;
+    applyCommand(a, { type: 'wall', wall: straight() });
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...wall,
+            points: [
+                [15, 5],
+                [15, 14],
+            ],
+        },
+    });
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...wall,
+            points: [
+                [5, 20],
+                [25, 20],
+            ],
+        },
+    });
+    assert.equal(sent(2), undefined);
+    assert.deepEqual([sent(0).length, sent(0)[0].later, sent(1).length, 'later' in sent(1)[0]], [1, true, 1, false]);
+    const before = wallQuery(a, a.walls[1]);
+    applyCommand(a, { type: 'wall', wall: { ...a.walls[0], height: 1.8 } });
+    assert.notEqual(wallQuery(a, a.walls[1]), before);
+});
+
+test('a wall moved or bent takes the ends joined to it along, as one step', () => {
+    const a = flat();
+    applyCommand(a, { type: 'wall', wall: straight() });
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...wall,
+            points: [
+                [15, 5],
+                [15, 14],
+            ],
+            gates: [{ id: 1, kind: 'gap', at: 0.5 }],
+        },
+    });
+    const was = json(a);
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...a.walls[0],
+            points: [
+                [6, 7],
+                [26, 7],
+            ],
+        },
+    });
+    assert.deepEqual(a.walls[1].points, [
+        [16, 7],
+        [15, 14],
+    ]);
+    a.undo();
+    assert.equal(json(a), was);
+    // One end moved: the joined end goes to where the line runs now, its gate stays put.
+    const stood = a.walls[1].gates[0].at * 9;
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...a.walls[0],
+            points: [
+                [5, 5],
+                [25, 9],
+            ],
+        },
+    });
+    const [x, y] = a.walls[1].points[0];
+    assert.ok(nearestOnWall(a.walls[0], { x, y }).distance < 0.002 && y > 6.5, `${x} ${y}`);
+    const from = nearestOnWall(a.walls[1], { x: 15, y: 5 + stood }).at;
+    assert.ok(Math.abs(a.walls[1].gates[0].at - from) < 0.02);
+    // A wall that only stands near it stays.
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...wall,
+            points: [
+                [8, 12],
+                [8, 20],
+            ],
+        },
+    });
+    const third = a.walls[2];
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...a.walls[0],
+            points: [
+                [5, 6],
+                [25, 9],
+            ],
+        },
+    });
+    assert.deepEqual(a.walls[2], third);
+});
+
+test('corners are made with the pointer: at every point drawn, or at the one chosen', () => {
+    const a = flat(),
+        t = tool(a),
+        $ = id => document.getElementById(id);
+    $('drawWallCorners').checked = true;
+    for (const p of garden.points) t.click(...p);
+    t.click(5, 5);
+    assert.deepEqual([a.walls[0].closed, a.walls[0].corners], [true, [0, 1, 2, 3]]);
+    t.click(15, 13);
+    $('drawWallCorner').onclick();
+    assert.deepEqual(a.walls[0].corners, [0, 1, 3]);
+    $('drawWallCorner').onclick();
+    assert.deepEqual(a.walls[0].corners, [0, 1, 2, 3], 'the point stays chosen');
+    // A point taken out: those after it are numbered back.
+    t.click(10, 5, { shiftKey: true });
+    assert.deepEqual([a.walls[0].points.length, a.walls[0].corners], [5, [0, 1, 2, 3, 4]]);
+    t.click(10, 5, { shiftKey: true });
+    assert.deepEqual([a.walls[0].points.length, a.walls[0].corners], [4, [0, 1, 2, 3]]);
+    t.key('Escape');
+    // One corner while drawing, then a curve; the end dropped by the garden's side joins it.
+    $('drawWallCorners').checked = false;
+    t.click(22, 20);
+    t.click(22, 25);
+    $('drawWallCorner').onclick();
+    t.click(10, 25);
+    t.click(7, 13.5);
+    t.key('Enter');
+    assert.deepEqual(a.walls[1].corners, [1]);
+    assert.ok(nearestOnWall(a.walls[0], { x: a.walls[1].points[3][0], y: a.walls[1].points[3][1] }).distance < 0.002);
 });
