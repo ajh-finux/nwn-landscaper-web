@@ -23,6 +23,8 @@ const {
     at: entranceAt,
     sinkRadius,
     darkness,
+    curtain,
+    local,
 } = await import('../js/entrance.js');
 
 const h = (x, _y) => Math.max(0, x - 20);
@@ -209,4 +211,30 @@ test("a stair's roof behind its shut door is not darkened as its room is (landsc
     // (the map is read from above: over the room the ground is its floor; in front of the door the mouth is in shade)
     assert.ok(at(1) === 1 && at(-0.2) < 1, `${[at(1), at(-0.2)]}`);
     assert.ok(at(1, { ...e, closure: 'bars' }) < 1);
+});
+
+test("a waterfall's water runs down the rock beside its mouth, not through it (landscaper's the same case)", () => {
+    // A cave cut at the foot of a cliff as carve cuts it: its floor and the apron level, and the rock raised beside the mouth
+    // standing out 1.5 m past its lip, as high as the hood, its front sloping down (`outcrop`).
+    const e = { ...base, depth: 3.5, kind: 'waterfall' };
+    const ground = (x, y) => {
+        const [u, v] = local(e, x, y);
+        if (Math.abs(v) <= 2 && u >= -1.5 && u <= 3.5) return 0;
+        const rock = Math.abs(v) <= 3.4 && u >= -2.4 ? Math.max(0, 4.5 - 2.5 * Math.max(0, -0.75 - u)) : 0;
+        return Math.max(Math.min(12, Math.max(0, 4 * (x - 20))), rock);
+    };
+    const c = curtain(e, ground);
+    let over = 0;
+    for (let k = 0; k < c.length; k += 3) {
+        const [x, y, z] = [c[k], c[k + 1], c[k + 2]];
+        if (z <= 0.3) continue;
+        const [u, v] = local(e, x, y);
+        assert.ok(z > ground(x, y) + 0.05, `water at u ${u.toFixed(2)} v ${v.toFixed(2)} z ${z.toFixed(2)} in the rock`);
+        // (over the mouth itself it still falls where it did, in front of its lip)
+        if (Math.abs(v) < 0.3 && z < 3) {
+            over++;
+            assert.ok(Math.abs(u + 1.2) < 0.3, `over the mouth at u ${u.toFixed(2)}`);
+        }
+    }
+    assert.ok(over > 0);
 });
