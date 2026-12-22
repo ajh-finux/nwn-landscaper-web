@@ -44,7 +44,7 @@ import { checkForest, drawForest, removeForest, forestsOwning, followTrees } fro
 import { waterfallRecord } from './waterfalls.js';
 import { carveKept, uncarve, checkEntrance, paintsEarth, SINK_EARTH } from './entrance.js';
 import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
-import { checkWall, wallRecord, WALLS_MAX } from './walls.js';
+import { checkWall, joinedTo, wallRecord, WALLS_MAX } from './walls.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
 import { pointsOnBase, firmUnder, standing, followFrom, addBases, cleanBases } from './footing.js';
@@ -735,8 +735,8 @@ const HANDLERS = {
             return { bridge: b };
         },
     },
-    /** `{ wall: { id?, points, closed?, height, style, cap?, seed, gates? } }` (walls.js): a new wall (no id), or wall `id` changed or
-     *  moved. The engine lays it on the ground as that is. */
+    /** `{ wall: { id?, points, closed?, corners?, height, style, cap?, seed, gates? } }` (walls.js): a new wall (no id), or wall `id`
+     *  changed or moved, and with it the ends of the walls joined to it. The engine lays it on the ground as that is. */
     wall: {
         check(area, cmd) {
             checkWall(cmd.wall);
@@ -747,8 +747,10 @@ const HANDLERS = {
         apply(area, cmd) {
             const k = cmd.wall.id == null ? -1 : area.walls.findIndex(w => w.id === cmd.wall.id);
             const w = wallRecord({ ...cmd.wall, id: k >= 0 ? cmd.wall.id : area.nextWallId++ });
-            if (k >= 0) area.walls[k] = w;
-            else area.walls.push(w);
+            if (k >= 0) {
+                for (const o of joinedTo(area.walls, area.walls[k], w)) area.walls[area.walls.findIndex(x => x.id === o.id)] = o;
+                area.walls[k] = w;
+            } else area.walls.push(w);
             return { wall: w };
         },
     },

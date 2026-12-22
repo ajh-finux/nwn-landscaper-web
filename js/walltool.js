@@ -4,7 +4,8 @@
 // Draw > Wall: clicks lay the points of a dry-stone wall (walls.js), Enter builds it, a click on the first point closes it in a
 // ring. A click on a wall opens it: its fields show in the panel and change it as they change, dragging it moves it, dragging a
 // point moves that. A gate's kind picked in the panel goes in where the wall is clicked next; a click on a gate chooses it, dragging
-// it slides it along. Each change is one edit (commands.js `wall`, `wallRemove`), undone with Ctrl+Z and shared in a live session.
+// it slides it along. A point made a corner turns the wall at once there. An end put down on another wall joins it. Each change is
+// one edit (commands.js `wall`, `wallRemove`), undone with Ctrl+Z and shared in a live session.
 
 import { $, say } from './dom.js';
 import { edit } from './edits.js';
@@ -18,6 +19,8 @@ import {
     checkWall,
     gateAt,
     gateSpots,
+    gatesKept,
+    joinAt,
     nearestOnWall,
     nextGateId,
     wallAt,
@@ -32,8 +35,9 @@ const GRAB_PX = 12;
 
 /** What drawtool.js gives (initWallTool): `area()`, `view`, and `refresh()` (redraws the Draw tool). */
 let ctx = null;
-/** The wall open: `{ id (null: being drawn), points, seed, chosen (the point Backspace takes out; null: the last), gates, gate (the
- *  chosen one's id, or null) }`, or null. */
+/** The wall open: `{ id (null: being drawn), points, seed, chosen (the point Backspace takes out; null: the last), corners
+ *  (the points that are corners, by number; an end may be one, for when the wall goes on), gates, gate (the chosen one's id, or
+ *  null) }`, or null. */
 let open = null;
 /** What a press holds: `{ kind: 'point' | 'move' | 'gate', k, at (where the press was), was (the points then), level (pressed on the
  *  wall's model: at that height) }`, or null. */
@@ -47,13 +51,18 @@ let placing = null;
 const copy = points => points.map(p => [...p]);
 const savedWall = () => (open?.id == null ? null : (ctx.area()?.walls.find(w => w.id === open.id) ?? null));
 
+const ring = () => $('drawWallClosed').checked && open.points.length >= 3;
+/** Whether point `k` of the open wall may be a corner: a ring's any, another's all but its ends. */
+const inner = k => ring() || (k > 0 && k < open.points.length - 1);
+
 /** The wall the panel and `open` make. */
 function made() {
     const height = Math.min(WALL_HEIGHT_MAX, Math.max(WALL_HEIGHT_MIN, +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
     return wallRecord({
         id: open.id,
         points: open.points,
-        closed: $('drawWallClosed').checked && open.points.length >= 3,
+        closed: ring(),
+        corners: open.corners.filter(inner),
         height,
         style: $('drawWallStyle').value === 'rough' ? 'rough' : 'coursed',
         cap: $('drawWallCap').value,
@@ -69,6 +78,9 @@ function showFields(w) {
     $('drawWallStyle').value = w.style;
     $('drawWallCap').value = w.cap ?? 'broad';
     $('drawWallClosed').checked = !!w.closed;
+    // (ticked when every point that may be a corner is one)
+    const most = w.closed ? w.points.length : w.points.length - 2;
+    if (most > 0) $('drawWallCorners').checked = w.corners?.length === most;
     styleFields();
 }
 
@@ -82,6 +94,7 @@ const opened = w => ({
     points: copy(w.points),
     seed: w.seed,
     chosen: null,
+    corners: [...(w.corners ?? [])],
     gates: (w.gates ?? []).map(g => ({ ...g })),
     gate: null,
 });
@@ -104,6 +117,31 @@ function hint() {
             ? 'Click the next point of the wall. Escape drops it.'
             : `${n} points, ${Math.round(wallLength({ points: open.points }))} m. Enter builds it${n > 2 ? '; click the first point to close it in a ring' : ''}; Backspace takes ${open.chosen != null ? 'the chosen' : 'the last'} point out; Escape drops it.`,
     );
+}
+
+/** Puts point `p` in the open wall as its `k`th, the corners after it numbered on. */
+function putPoint(k, p) {
+    open.points.splice(k, 0, p);
+    open.corners = open.corners.map(c => (c >= k ? c + 1 : c));
+    if ($('drawWallCorners').checked) open.corners = [...open.corners, k].sort((a, b) => a - b);
+}
+
+/** Takes the open wall's point `k` out. */
+function dropPoint(k) {
+    open.points.splice(k, 1);
+    open.corners = open.corners.filter(c => c !== k).map(c => (c > k ? c - 1 : c));
+}
+
+/** Where point `k` of the open wall goes when it is put at `p`: an end by another wall, onto that wall. `m`: the wall model under
+ *  the pointer, over other ground than its own. */
+function putAt(k, p, m) {
+    const end = !ring() && (k === 0 || k === open.points.length - 1);
+    if (!end) return [p.x, p.y];
+    const on = joinAt(
+        ctx.area().walls.filter(w => w.id !== open.id),
+        m && m.id !== open.id ? m : p,
+    );
+    return on ? [on.x, on.y] : [p.x, p.y];
 }
 
 /** The open wall's point under the pointer, or -1. */
@@ -130,7 +168,7 @@ function down(e, p) {
         if (k >= 0 && e.shiftKey && !drawing) {
             if (open.points.length <= ($('drawWallClosed').checked ? 3 : 2)) say('A wall keeps two points at least, a ring three.');
             else {
-                open.points.splice(k, 1);
+                dropPoint(k);
                 apply();
             }
             return true;
@@ -162,7 +200,7 @@ function down(e, p) {
             const was = copy(open.points),
                 q = m ?? p,
                 at = nearestOnWall(made(), q).k + 1;
-            open.points.splice(at, 0, [q.x, q.y]);
+            putPoint(at, [q.x, q.y]);
             drag = { kind: 'point', k: at, at: q, was };
             ctx.refresh();
             return true;
@@ -178,7 +216,8 @@ function down(e, p) {
                 return false;
             }
             const was = copy(open.points);
-            open.points.push([p.x, p.y]);
+            putPoint(open.points.length, [p.x, p.y]);
+            open.points[open.points.length - 1] = putAt(open.points.length - 1, p, m);
             open.chosen = null;
             drag = { kind: 'point', k: open.points.length - 1, at: p, was, laid: true };
             hint();
@@ -201,7 +240,9 @@ function down(e, p) {
         return false;
     }
     $('drawWallClosed').checked = false;
-    open = { id: null, points: [[p.x, p.y]], seed: 1 + a.nextWallId, chosen: null, gates: [], gate: null };
+    open = { id: null, points: [], seed: 1 + a.nextWallId, chosen: null, corners: [], gates: [], gate: null };
+    putPoint(0, [p.x, p.y]);
+    open.points[0] = putAt(0, p, null);
     drag = { kind: 'point', k: 0, at: p, was: [], laid: true };
     hint();
     ctx.refresh();
@@ -222,7 +263,7 @@ function move(p, e) {
     drag.moved = true;
     if (drag.kind === 'gate') slide(p);
     else if (drag.kind === 'move') open.points = drag.was.map(([x, y]) => [x + dx, y + dy]);
-    else open.points[drag.k] = [p.x, p.y];
+    else open.points[drag.k] = putAt(drag.k, p, e ? (ctx.view.pickWall?.(e.clientX, e.clientY) ?? null) : null);
     ctx.refresh();
 }
 
@@ -242,6 +283,29 @@ function up() {
 
 const GATE_NAMES = { field: 'a field gate', garden: 'a garden gate', iron: 'an iron gate', gap: 'a gap' };
 const PLACE = 'Click the open wall where the gate goes. Escape leaves it.';
+
+/** The point the panel's Corner button is about: the chosen one, or the last laid of a wall being drawn; null when none may be one. */
+function cornerPoint() {
+    if (!open) return null;
+    const k = open.chosen ?? (open.id == null && open.points.length ? open.points.length - 1 : null);
+    return k !== null && (open.id == null || inner(k)) ? k : null;
+}
+
+/** Makes the open wall's points in `list` corners, or no longer. */
+function setCorners(list, on) {
+    open.corners = [...new Set(on ? [...open.corners, ...list] : open.corners.filter(k => !list.includes(k)))].sort((a, b) => a - b);
+    if (open.id != null) apply();
+    ctx.refresh();
+}
+
+/** The panel's corner fields as the open wall has them. */
+function showCorners() {
+    const k = cornerPoint(),
+        on = k !== null && open.corners.includes(k);
+    $('drawWallCorner').disabled = k === null;
+    $('drawWallCorner').classList.toggle('active', on);
+    $('drawWallCorner').setAttribute('aria-pressed', String(on));
+}
 
 /** Puts a gate of the kind picked into the open wall where `p` is on it, or as near as there is room. */
 function addGate(p) {
@@ -309,25 +373,6 @@ function showGates() {
 
 const gateButton = kind => `drawGate${kind[0].toUpperCase()}${kind.slice(1)}`;
 
-/** `w` with its gates where they stood on `was` (its line then), if its line changed other than by moving whole: a point bent at one
- *  end leaves a gate at the other where it is. */
-function gatesKept(w, was) {
-    const by = was?.points[0].map((v, j) => w.points[0][j] - v);
-    const same =
-        !was?.gates?.length ||
-        !w.gates?.length ||
-        (!was.closed === !w.closed &&
-            was.points.length === w.points.length &&
-            was.points.every((p, k) => p.every((v, j) => Math.abs(w.points[k][j] - v - by[j]) < 0.002)));
-    if (same) return w;
-    const { gates, ...bare } = w,
-        stood = new Map(gateSpots(was).map(s => [s.id, s.middle]));
-    return gates.reduce((made, g) => {
-        const [x, y] = stood.get(g.id);
-        return withGate(made, { ...g, at: nearestOnWall(bare, { x, y }).at });
-    }, bare);
-}
-
 /** Applies the wall open as one edit: a new one, or the open one changed. */
 function apply() {
     if (!open) return;
@@ -347,7 +392,9 @@ function apply() {
         ctx.refresh();
         return;
     }
+    const chosen = open.chosen;
     openWallQuietly(r.wall);
+    if (!isNew && chosen !== null && chosen < open.points.length) open.chosen = chosen;
     hover = null;
     saveSoon();
     say(hangs(a, r.wall) ?? `Wall ${r.wall.id}${isNew ? ' built' : ''}, ${Math.round(wallLength(r.wall))} m. ${KEYS}, Ctrl+Z`);
@@ -401,7 +448,7 @@ function key(e) {
             say('A wall keeps two points at least, a ring three: Delete removes the wall.');
             return true;
         }
-        open.points.splice(open.chosen ?? open.points.length - 1, 1);
+        dropPoint(open.chosen ?? open.points.length - 1);
         open.chosen = null;
         if (!open.points.length) {
             close();
@@ -417,11 +464,10 @@ function key(e) {
 function overlay() {
     if (!open) return null;
     const at = ([x, y]) => ({ x, y }),
-        ring = $('drawWallClosed').checked && open.points.length >= 3,
         spots = gateSpots(made()),
         gate = spots.find(s => s.id === open.gate);
     return {
-        path: open.points.length > 1 ? wallLine(open.points, ring).map(at) : [],
+        path: open.points.length > 1 ? wallLine(open.points, ring(), open.corners.filter(inner)).map(at) : [],
         edges: [],
         anchors: open.points.map(at),
         // (each gate: its opening, with a ring at its middle)
@@ -432,7 +478,7 @@ function overlay() {
 }
 
 /** The other walls' lines, faint in the overlay. */
-const outlines = a => a.walls.filter(w => w.id !== open?.id).map(w => wallLine(w.points, w.closed).map(([x, y]) => ({ x, y })));
+const outlines = a => a.walls.filter(w => w.id !== open?.id).map(w => wallLine(w.points, w.closed, w.corners).map(([x, y]) => ({ x, y })));
 
 /** After undo, redo or another's edit: the wall open closes if it was taken away, and follows it if it changed. */
 function follow(a) {
@@ -440,6 +486,7 @@ function follow(a) {
     if (open?.id != null && !now) close();
     else if (now && !drag && JSON.stringify(now) !== shown) openWallQuietly(now);
     showGates();
+    showCorners();
 }
 
 /** Wires the panel's Wall fields. `c`: see `ctx`. */
@@ -447,6 +494,8 @@ export function initWallTool(c) {
     ctx = c;
     const changed = () => {
         styleFields();
+        // (closed in a ring, its ends may be corners too)
+        if (open && ring() && $('drawWallCorners').checked) open.corners = [...open.points.keys()];
         if (open?.id != null) apply();
         ctx.refresh();
     };
@@ -458,6 +507,13 @@ export function initWallTool(c) {
         }
         open.seed = (open.seed + 1) % 0x100000000;
         if (open.id != null) apply();
+    };
+    $('drawWallCorner').onclick = () => {
+        const k = cornerPoint();
+        if (k !== null) setCorners([k], !open.corners.includes(k));
+    };
+    $('drawWallCorners').onchange = () => {
+        if (open) setCorners([...open.points.keys()], $('drawWallCorners').checked);
     };
     for (const kind of GATE_KINDS)
         $(gateButton(kind)).onclick = () => {

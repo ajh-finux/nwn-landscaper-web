@@ -45,6 +45,7 @@ import {
     WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
     WALL_STYLES,
+    joinAt,
     nearestOnWall,
     nextGateId,
     wallRecord,
@@ -1047,7 +1048,10 @@ export const TOOLS = {
         title: 'Build a dry-stone wall',
         description:
             'Builds a dry-stone field wall through `points` (its middle, in order, in a smooth curve; 0.5 m apart at least, 400 m at ' +
-            'most in all), as the Draw tool’s Wall does; `closed` joins the last to the first (a fold, a garden). `style`: `coursed`, ' +
+            'most in all), as the Draw tool’s Wall does; `closed` joins the last to the first (a fold, a garden). `corners` numbers the ' +
+            'points (from 0) where it turns at once, with cornerstones, instead of in a curve: all four of a square garden’s. An end ' +
+            'put on another wall’s line (session_info’s walls), 0.45 m or more from that wall’s ends and gates, joins it in a T, and ' +
+            'two that cross are joined too; an end within 0.9 m is put on it for you. `style`: `coursed`, ' +
             'squared stones in rows under a coping (`cap` broad or pointed), or `rough`, weathered rubble with loose stones along an ' +
             'uneven top, for old field walls; rough ones are about half the download. It follows the ground and blocks walking all ' +
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
@@ -1060,6 +1064,16 @@ export const TOOLS = {
         input: {
             points: z.array(point).min(2).max(WALL_POINTS_MAX).optional().describe('Needed for a new wall'),
             closed: z.boolean().optional(),
+            corners: z
+                .array(
+                    z
+                        .number()
+                        .int()
+                        .min(0)
+                        .max(WALL_POINTS_MAX - 1),
+                )
+                .optional()
+                .describe('Points it turns sharply at, by number from 0 (an open wall’s ends can’t be); [] for none'),
             height: z
                 .number()
                 .min(WALL_HEIGHT_MIN)
@@ -1090,13 +1104,23 @@ export const TOOLS = {
             if (id !== undefined && !was) throw new Error(`no wall ${id}`);
             if (!points && !was) throw new Error('a new wall needs its points');
             onArea(a, points ?? []);
+            const closed = given.closed ?? was?.closed,
+                others = a.walls.filter(w => w.id !== id);
+            // (an end by another wall goes onto it, as the editor's does)
+            const put = (p, k) => {
+                const on = !closed && (k === 0 || k === points.length - 1) ? joinAt(others, p) : null;
+                return on ? [on.x, on.y] : [p.x, p.y];
+            };
+            if (given.corners) given.corners = [...new Set(given.corners)].sort((x, y) => x - y);
+            // (corners are by number: new points leave the old ones' behind)
+            else if (points && was?.corners) given.corners = [];
             let wall = wallRecord({
                 height: WALL_HEIGHT_DEFAULT,
                 style: 'coursed',
                 seed: a.nextWallId,
                 ...was,
                 ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)),
-                points: points ? points.map(p => [p.x, p.y]) : was.points,
+                points: points ? points.map(put) : was.points,
             });
             if (gates) {
                 // (new ones are numbered past every one the wall has had here)

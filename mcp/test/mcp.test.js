@@ -302,6 +302,16 @@ test('draw_wall builds a wall for everyone, changes only what it is given by id,
     assert.deepEqual([g.wall.gates[0].id, g.wall.gates[0].kind, g.wall.height], [1, 'gap', 1.5], JSON.stringify(g));
     assert.equal((await call('draw_wall', { id, height: 1.2 })).wall.gates.length, 1, 'a gate stays when it isn’t named');
     assert.equal((await call('draw_wall', { id, gates: [] })).wall.gates, undefined);
+    const sharp = await call('draw_wall', { id, corners: [1] });
+    assert.deepEqual(sharp.wall.corners, [1], JSON.stringify(sharp));
+    assert.equal((await call('draw_wall', { id, corners: [] })).wall.corners, undefined);
+    // An end near another wall goes onto it.
+    const first = points[0],
+        near = { x: first.x + 2, y: first.y + 0.4 },
+        t = await call('draw_wall', { points: [near, { x: near.x, y: near.y + 6 }] });
+    assert.notDeepEqual(t.wall.points[0], [near.x, near.y], JSON.stringify(t));
+    assert.deepEqual(t.wall.points[1], [near.x, near.y + 6]);
+    await call('remove_wall', { id: t.wall.id });
     assert.match((await call('draw_wall', { height: 1 })).error, /needs its points/);
     assert.match((await call('draw_wall', { points: [...points, { x: 15, y: 0.5 }, { x: 10, y: 12 }] })).error, /cross itself|too tight/);
     assert.equal((await call('remove_wall', { id })).changed, true);
