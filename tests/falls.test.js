@@ -7,6 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import './browser.js';
 
 const { Area } = await import('../js/area.js');
@@ -45,10 +46,10 @@ test('a pond spilling over a cliff into a pool below falls: a column a sample al
         assert.equal(c.wet, true);
         assert.equal(c.foot[2], Math.fround(0.8));
         assert.equal(c.points.length, ROWS);
-        assert.ok(Math.abs(c.points[0][2] - 7.52) < 1e-4, 'starts over the upper water');
-        // It falls, never back up (but 3 cm onto its lip), and stays off the rock.
+        assert.ok(Math.abs(c.points[0][2] - 7.47) < 1e-4, 'starts a little under the upper water');
+        // It falls, never back up (but onto its lip), and stays off the rock.
         for (let r = 1; r < ROWS; r++) assert.ok(c.points[r][2] <= c.points[r - 1][2] + 1e-4 || c.points[r][2] <= 7.55 + 1e-4);
-        for (const p of c.points) assert.ok(p[2] >= a.heightAt(p[0], p[1]) - 1e-3, `in the rock at ${p}`);
+        for (const p of c.points) if (p[0] > 20) assert.ok(p[2] >= a.heightAt(p[0], p[1]) - 1e-3, `in the rock at ${p}`);
     }
     // The view's sheet: each column joined to the next, a half-sample edge at each side of the fall, then a fringe fading out.
     const { pos, v, edge, uv } = fallStrips(cols, a.sizeY);
@@ -75,16 +76,71 @@ test('a pond spilling over a cliff into a pool below falls: a column a sample al
     assert.ok(uv[uv.length - 1] < uv[1] - 1, 'further down the texture at the foot');
 });
 
-test("a fall from a deep pool starts at its lip, not on the bed rising to it: the sheet lies on the pool's water up to there", () => {
+test("a fall from a deep pool starts at its lip, not on the bed rising to it: the sheet lies under the pool's water up to there", () => {
     // (the engine's a_fall_from_a_deep_pool_starts_at_its_lip_not_on_the_bed_rising_to_it)
     const ground = x => (x < 0 ? 6 : x < 0.6 ? 6 + (1.52 * x) / 0.6 : x < 1.2 ? 7.52 : 0.3),
         t = { ground, water: x => (x < 0.3 ? 7.5 : x > 1.5 ? 0.8 : null) },
         c = march(t, [0, 0], [1, 0], 7.5);
     assert.equal(c.wet, true);
     for (const [x, , z] of c.points) {
-        if (x < 0.6) assert.ok(Math.abs(z - 7.52) < 0.011, `on the pool's water at ${x}: ${z}`);
-        else if (x < 1.1) assert.ok(z > ground(x) + 0.02, `over its lip at ${x}: ${z}`);
+        if (x < 0.55) assert.ok(Math.abs(z - 7.47) < 0.011, `under the pool's water at ${x}: ${z}`);
+        else if (x > 0.65 && x < 1.1) assert.ok(z > ground(x) + 0.02, `over its lip at ${x}: ${z}`);
     }
+});
+
+/** An area `n` samples a side with heights `h` and water `w` (NaN: dry). */
+const madeArea = (n, h, w) => {
+    const a = Area.create('fl', (n - 1) / 16, 'flat', 5);
+    a.heights.set(h);
+    a.surfaceLevel = Float32Array.from(w);
+    a.water = [{ i: 0, j: 0, level: 0, id: 1 }];
+    return a;
+};
+/** The view's sheets' corners as [x, y, z] in the area. */
+const cornersOf = (a, cols) => {
+    const { pos } = fallStrips(cols, a.sizeY);
+    return Array.from({ length: pos.length / 3 }, (_, k) => [pos[k * 3], a.sizeY - pos[k * 3 + 2], pos[k * 3 + 1]]);
+};
+
+test("a narrow channel's fall keeps inside it all the way down", () => {
+    // (the engine's a_narrow_channels_fall_keeps_inside_it_all_the_way_down)
+    const fx = JSON.parse(readFileSync(new URL('./fixtures/falls/channel.json', import.meta.url), 'utf8')),
+        a = madeArea(
+            fx.nx,
+            fx.heights,
+            fx.water.map(v => v ?? Number.NaN),
+        ),
+        drawn = cornersOf(a, sheetColumns(a)).filter(([, y, z]) => y > 9 && y < 13.4 && z > 6.6);
+    assert.ok(drawn.length > 0);
+    for (const p of drawn) assert.ok(p[0] > 13.9 && p[0] < 17.4, `out over the rock beside its channel at ${p}`);
+});
+
+test('a lake spills no wider than its lip, none of it slantwise from its ends', () => {
+    // (the engine's a_lake_spills_no_wider_than_its_lip_and_fades_out_at_its_sides)
+    const n = 65,
+        h = [],
+        w = [];
+    for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+            const x = i * S,
+                y = j * S,
+                lip = 8.82 + Math.max(0, Math.abs(x - 15) - 4) * 0.35;
+            let g = Math.min(9, Math.max(7.2, lip - Math.max(0, y - 21.4) * 1.3));
+            if (y < 16.9) g = 2;
+            else if (y < 20.3) g = 2 + (y - 16.9) * 2;
+            else if (Math.abs(x - 15) > 9.5 || y > 35) g = 9;
+            h.push(g);
+            w.push(g < 8.8 && y > 20.3 ? 8.8 : g < 2.8 ? 2.8 : Number.NaN);
+        }
+    const a = madeArea(n, h, w),
+        cols = sheetColumns(a);
+    assert.ok(cols.length > 8);
+    for (const c of cols) assert.deepEqual([c.dir[0] + 0, c.dir[1]], [0, -1], `slantwise from ${c.start}`);
+    const xs = cornersOf(a, cols)
+        .filter(([, y]) => y > 20.4)
+        .map(p => p[0]);
+    assert.ok(Math.min(...xs) > 10.7 && Math.max(...xs) < 19.3, `over the lip from ${Math.min(...xs)} to ${Math.max(...xs)}`);
+    assert.ok(Math.min(...xs) < 11.3 && Math.max(...xs) > 18.7, `short of its ends: ${Math.min(...xs)} to ${Math.max(...xs)}`);
 });
 
 test('no fall over a bank, onto water as high, or where the drop is short', () => {

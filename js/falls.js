@@ -26,6 +26,16 @@ const REACH = 40,
     OVERLAP = 0.3,
     // How thick the water lies on the dry lip it runs over from its edge to the brink.
     FILM = 0.03,
+    // How far under the upper water the sheet lies up to that edge.
+    DIP = 0.03,
+    // How far past its last column a found fall's side reaches at most, and how much further at its foot a metre it drops; how
+    // wide it fades out over at least.
+    ROOM = 1.5,
+    SPREAD = 0.15,
+    SOFT = 0.3,
+    // A side's columns landing this much further on than those beside them run down the bank, and how many of them at most.
+    STRAY = 1,
+    STRAYS = 3,
     // How far either side of a column's line the rock it runs down is looked at: so the sheet's sides stand off a side wall.
     BESIDE = 0.85;
 /** Points a column keeps, evenly along it. */
@@ -56,6 +66,19 @@ function found(t, i, j, step, top) {
         dir = [step[0] / l, step[1] / l],
         c = march(t, [i * SPACING, j * SPACING], dir, top);
     return c && { ...c, dir, step };
+}
+
+/** found along diagonal `step`, but not where a bank holds the water straight ahead and the sample beside (i, j) falls that way
+ *  itself (falls.rs `slantwise`): that water runs along the shore to the lip beside. */
+function slantwise(t, i, j, step, top) {
+    const [di, dj] = step,
+        bank = (a, b) => t.water(a * SPACING, b * SPACING) === null && t.ground(a * SPACING, b * SPACING) > top + BANK,
+        falls = (a, b, d) => {
+            const l = t.water(a * SPACING, b * SPACING);
+            return l !== null && found(t, a, b, d, l) !== null;
+        };
+    if ((bank(i, j + dj) && falls(i + di, j, [0, dj])) || (bank(i + di, j) && falls(i, j + dj, [di, 0]))) return null;
+    return found(t, i, j, step, top);
 }
 
 /** The ground and the water's surface (null: dry) at area point (x, y) of `area`, as the engine reads them (past the edge the
@@ -129,6 +152,9 @@ export function march(t, start, dir, top, height) {
         line = [];
     for (let d = -OVERLAP; d < -1e-4; d += STEP) line.push([...at(d), top + 0.02]);
     let brink = null,
+        land = 0,
+        // (how high the ground has come on the way to the brink, and where)
+        shore = [-Infinity, 0],
         foot = null,
         wet = false,
         z = top + 0.02,
@@ -142,7 +168,8 @@ export function march(t, start, dir, top, height) {
         if (brink === null) {
             if ((d > 0 ? peak(t, at(d - STEP), [x, y]) : g) > top + BANK) return null;
             // Out over its dry lip the water lies on it as a film, up to the brink.
-            if (!drawn && g >= top - FILM) z = Math.min(top + BANK, Math.max(top + 0.02, g + FILM));
+            if (!drawn && g > shore[0] && shore[0] < top - DIP - FILM) shore = [g, d];
+            if (!drawn && g >= top - DIP - FILM) z = Math.min(top + BANK, Math.max(top - DIP, g + FILM));
             // (the bed under the upper water is no brink, nor where it rises to the lip)
             if (g < top - BRINK && (water === null || water < top - MIN_DROP) && t.ground(...at(d + STEP)) <= g) {
                 brink = d;
@@ -191,6 +218,7 @@ export function march(t, start, dir, top, height) {
             // Landed in lower water: once down to it, not where it first passes over it.
             if (lower && (!flight || z <= water + 0.02)) {
                 foot = [x, y, water];
+                land = d;
                 wet = true;
                 line.push([x, y, water + 0.02]);
                 break;
@@ -204,8 +232,24 @@ export function march(t, start, dir, top, height) {
         line.push([x, y, z]);
     }
     if (brink === null || !foot || top - foot[2] < MIN_DROP) return null;
+    // (under the upper water up to its shore: over it, it hid that water)
+    if (shore[1] > 0)
+        for (let k = 0; k < line.length && -OVERLAP + k * STEP < shore[1] - 1e-4; k++) line[k][2] = Math.min(line[k][2], top - DIP);
     if (wet) for (const p of line) p[2] = Math.max(p[2], foot[2] + 0.02);
-    return { points: resample(line), foot, wet, start };
+    // A found fall's room to the right of its flow and the left: how far the water reaches, at its lip and at its foot (falls.rs).
+    const reach = (d, k, z) => {
+            const [x, y] = at(d);
+            let n = 0;
+            while (n < Math.round(ROOM / STEP) && t.ground(x + dir[1] * k * (n + 1) * STEP, y - dir[0] * k * (n + 1) * STEP) < z) n++;
+            return n * STEP;
+        },
+        room = drawn
+            ? null
+            : [1, -1].map(k => {
+                  const lip = Math.min(reach(0, k, top), reach((shore[1] + brink) / 2, k, top + FILM));
+                  return [lip, Math.min(reach(land, k, foot[2]), lip + SPREAD * (top - foot[2]))];
+              });
+    return { points: resample(line), foot, wet, start, brink, room };
 }
 
 /** Line `line` as ROWS points evenly along it. */
@@ -272,7 +316,7 @@ export function fallColumns(area) {
                 // (none along the grid: along its diagonals, as falls.rs grid_columns)
                 if (out.length === was)
                     for (const d of DIAGONALS) {
-                        const c = found(t, i, j, d, top);
+                        const c = slantwise(t, i, j, d, top);
                         if (c) out.push(c);
                     }
             }
@@ -334,7 +378,7 @@ export function sheetColumns(area, cols = fallColumns(area)) {
         // within 40° of straight off the edge stays, so a straight edge falls straight right up to a corner)
         if (top !== null && l >= 1e-3 && axis.length < 2 && (!axis.length || dot(axis[0]) < SIDEWAYS))
             for (const d of DIAGONALS) {
-                const c = (d[0] * n[0] + d[1] * n[1]) * Math.SQRT1_2 > 0.2 && found(t, i, j, d, top);
+                const c = (d[0] * n[0] + d[1] * n[1]) * Math.SQRT1_2 > 0.2 && slantwise(t, i, j, d, top);
                 if (c) axis.push(c);
             }
         // (one way only: a straight edge here, falling straight off it; turned by the rock round it, a narrow fall's columns
@@ -387,8 +431,8 @@ function smooth(t) {
 /**
  * The view's sheets for `cols` (fallColumns'): triangles in three.js's frame (x east, y up, z = `sizeY` - y), joining each
  * column to its neighbour a sample to its side falling the same way, so a wide fall is one sheet; a side with no neighbour
- * ends half a sample out, wavering in and out down the fall, then fades out over FRINGE m. For each vertex `v`: 0 at the lip to 1 at the foot; `edge`: 1 where
- * the fringe fades to nothing, else 0; and `uv`, the flow texture's coordinates as the engine gives them (across: metres along
+ * ends half a sample out, wavering in and out down the fall, then fades out over FRINGE m, a found fall's within its water's
+ * edges at the lip and the foot. For each vertex `v`: 0 at the lip to 1 at the foot; `edge`: 1 where the fringe fades to nothing, else 0; and `uv`, the flow texture's coordinates as the engine gives them (across: metres along
  * the lip; down: faster the further it has fallen).
  */
 export function fallStrips(cols, sizeY) {
@@ -428,16 +472,50 @@ export function fallStrips(cols, sizeY) {
                 }
         return best;
     };
+    /** Whether `c` is one of a fall's few last to a side that land STRAY m further on than those beside them: past the channel's
+     *  edge they run on down the rock beside it (falls.rs `strays`). */
+    const strays = c => {
+        if (!c.room) return false;
+        const on = o => o.foot[0] * c.dir[0] + o.foot[1] * c.dir[1];
+        return [1, -1].some(side => {
+            let least = on(c),
+                n = 1;
+            for (let o = beside(c, side); o; o = beside(o, side)) {
+                least = Math.min(least, on(o));
+                if (++n > STRAYS) return false;
+            }
+            for (let o = beside(c, -side); o && n <= STRAYS; o = beside(o, -side)) {
+                if (least - on(o) > STRAY) return true;
+                least = Math.min(least, on(o));
+                n++;
+            }
+            return false;
+        });
+    };
+    const kept = new Set(cols.filter(c => !strays(c)));
+    /** Whether the fall goes on past `c`'s side though no column joins it there, at a lip's corner (falls.rs `goes_on`). */
+    const goesOn = (c, side) =>
+        [...kept].some(o => {
+            const ox = (o.start[0] - c.start[0]) / SPACING,
+                oy = (o.start[1] - c.start[1]) / SPACING,
+                to = q => (ox * q.dir[1] - oy * q.dir[0]) * side > 0.5;
+            return (
+                o !== c && Math.abs(ox) < 3.1 && Math.abs(oy) < 3.1 && (to(c) || to(o)) && o.dir[0] * c.dir[0] + o.dir[1] * c.dir[1] > 0.2
+            );
+        });
     /** Column `c`'s line `side` half samples to its right (0: its own), with each point's texture coordinates; `open` (+1 right,
      *  -1 left): an open side, wavering in and out down the fall and drawn in at the lip, as the game's (falls.rs `emit`). */
     const line = (c, side = 0, open = 0) => {
         const across = c.dir[0] * c.start[1] - c.dir[1] * c.start[0],
             lateral = across - side * SPACING * 0.5,
             pts = [],
-            down = [];
-        let along = -OVERLAP;
+            down = [],
+            // (a found fall's side keeps within its room, unless the fall goes on past it)
+            room = open && c.room && !goesOn(c, open) ? c.room[open > 0 ? 0 : 1] : null,
+            alongs = [-OVERLAP];
+        for (let r = 1; r < ROWS; r++) alongs.push(alongs[r - 1] + dm.hypot(...[0, 1, 2].map(q => c.points[r][q] - c.points[r - 1][q])));
         for (let r = 0; r < ROWS; r++) {
-            if (r) along += dm.hypot(...[0, 1, 2].map(q => c.points[r][q] - c.points[r - 1][q]));
+            const along = alongs[r];
             down.push(-Math.sqrt(Math.max(0, along) + 0.25) * FLOW_DOWN);
             const sway = open
                     ? (0.5 * wave(across + open * 17, along / 4.5) +
@@ -445,8 +523,16 @@ export function fallStrips(cols, sizeY) {
                           0.08 * wave(across - open * 5, along / 0.9)) *
                       (1 - 0.45 * (1 - smooth((along - 0.2) / 1.6)))
                     : 0,
-                w = side * SPACING * 0.5 + open * sway,
                 p = c.points[r];
+            let w = side * SPACING * 0.5 + open * sway;
+            if (room) {
+                const wide = room[0] + (room[1] - room[0]) * smooth((along - c.brink) / Math.max(0.1, alongs[ROWS - 1] - c.brink));
+                // (its fringe out to the water's edge, the rest of it inside that)
+                w =
+                    Math.abs(side) > 1
+                        ? open * (wide + SOFT / 3)
+                        : open * ((wide + SOFT) * (0.15 + 0.3 * wave(across + open * 17, along / 2.5)) - SOFT);
+            }
             pts.push([p[0] + c.dir[1] * w, p[1] - c.dir[0] * w, p[2]]);
         }
         return { pts, u: lateral / FLOW_ACROSS, down };
@@ -472,11 +558,15 @@ export function fallStrips(cols, sizeY) {
         }
     };
     const fringe = 1 + (2 * FRINGE) / SPACING;
-    for (const c of cols) {
-        const right = beside(c, 1);
+    const joins = (c, side) => {
+        const o = beside(c, side);
+        return o && kept.has(o) ? o : null;
+    };
+    for (const c of kept) {
+        const right = joins(c, 1);
         sheet(line(c), right ? line(right) : line(c, 1, 1));
         if (!right) sheet(line(c, 1, 1), line(c, fringe, 1), 0, 1);
-        if (!beside(c, -1)) {
+        if (!joins(c, -1)) {
             sheet(line(c, -1, -1), line(c));
             sheet(line(c, -fringe, -1), line(c, -1, -1), 1, 0);
         }
