@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Draw > Wall: clicks lay the points of a dry-stone wall (walls.js), Enter builds it, a click on the first point closes it in a
+// Draw > Wall: clicks lay the points of a wall, fence or hedge (walls.js), Enter builds it, a click on the first point closes it in a
 // ring. A click on a wall opens it: its fields show in the panel and change it as they change, dragging it moves it, dragging a
 // point moves that. A gate's kind picked in the panel goes in where the wall is clicked next; a click on a gate chooses it, dragging
 // it slides it along. A point made a corner turns the wall at once there. An end put down on another wall joins it. Each change is
@@ -13,19 +13,21 @@ import { saveSoon } from './save.js';
 import {
     GATE_KINDS,
     WALL_HEIGHT_DEFAULT,
-    WALL_HEIGHT_MAX,
     WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
+    WALL_STYLES,
     checkWall,
     gateAt,
     gateSpots,
     gatesKept,
+    heightMost,
     joinAt,
     nearestOnWall,
     nextGateId,
     wallAt,
     wallLength,
     wallLine,
+    wallNoun,
     wallRecord,
     withGate,
 } from './walls.js';
@@ -60,14 +62,16 @@ const share = id => Math.min(100, Math.max(0, +$(id).value || 0)) / 100;
 
 /** The wall the panel and `open` make. */
 function made() {
-    const height = Math.min(WALL_HEIGHT_MAX, Math.max(WALL_HEIGHT_MIN, +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
+    const picked = $('drawWallStyle').value,
+        style = WALL_STYLES.includes(picked) ? picked : 'coursed',
+        height = Math.min(heightMost(style), Math.max(WALL_HEIGHT_MIN, +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
     return wallRecord({
         id: open.id,
         points: open.points,
         closed: ring(),
         corners: open.corners.filter(inner),
         height,
-        style: $('drawWallStyle').value === 'rough' ? 'rough' : 'coursed',
+        style,
         cap: $('drawWallCap').value,
         wear: share('drawWallWear'),
         moss: share('drawWallMoss'),
@@ -91,9 +95,12 @@ function showFields(w) {
     styleFields();
 }
 
-/** Rubble has no coping. */
+/** Only courses have a coping, a hedge has no moss, and may be higher. */
 function styleFields() {
-    $('drawWallCap').disabled = $('drawWallStyle').value === 'rough';
+    const style = $('drawWallStyle').value;
+    $('drawWallCap').disabled = style !== 'coursed';
+    $('drawWallMoss').disabled = style === 'hedge';
+    $('drawWallHeight').max = heightMost(style);
 }
 
 const opened = w => ({
@@ -106,6 +113,8 @@ const opened = w => ({
     gate: null,
 });
 const chosenGate = () => open?.gates.find(g => g.id === open.gate) ?? null;
+/** What to call `w`, with its number: "Hedge 3". */
+const named = w => `${wallNoun(w.style)[0].toUpperCase()}${wallNoun(w.style).slice(1)} ${w.id}`;
 const sentence = err => `${err.message[0].toUpperCase()}${err.message.slice(1)}.`;
 
 const KEYS = 'Drag it or a point · Shift+click adds or removes a point · Delete, Esc';
@@ -114,7 +123,7 @@ function openWall(w) {
     placing = null;
     open = opened(w);
     showFields(w);
-    say(`Wall ${w.id}, ${Math.round(wallLength(w))} m. ${KEYS}`);
+    say(`${named(w)}, ${Math.round(wallLength(w))} m. ${KEYS}`);
 }
 
 function hint() {
@@ -404,10 +413,10 @@ function apply() {
     if (!isNew && chosen !== null && chosen < open.points.length) open.chosen = chosen;
     hover = null;
     saveSoon();
-    say(hangs(a, r.wall) ?? `Wall ${r.wall.id}${isNew ? ' built' : ''}, ${Math.round(wallLength(r.wall))} m. ${KEYS}, Ctrl+Z`);
+    say(hangs(a, r.wall) ?? `${named(r.wall)}${isNew ? ' built' : ''}, ${Math.round(wallLength(r.wall))} m. ${KEYS}, Ctrl+Z`);
     ctx.view.updateWalls().then(() => {
         const why = ctx.view.wallErrors?.get(r.wall.id);
-        if (why) say(`Wall ${r.wall.id} isn't shown: ${why}`);
+        if (why) say(`${named(r.wall)} isn't shown: ${why}`);
     });
     ctx.refresh();
 }
@@ -422,8 +431,9 @@ function openWallQuietly(w) {
 /** Takes the wall open away, as one edit. */
 function remove() {
     if (open?.id == null) return;
+    const was = savedWall();
     edit(ctx.area(), { type: 'wallRemove', id: open.id });
-    say(`Wall ${open.id} taken away (Ctrl+Z puts it back).`);
+    say(`${named(was)} taken away (Ctrl+Z puts it back).`);
     close();
     ctx.view.updateWalls();
     saveSoon();
@@ -510,7 +520,7 @@ export function initWallTool(c) {
         $(id).onchange = changed;
     $('drawWallSeed').onclick = () => {
         if (!open) {
-            say('Click a wall first: this lays its stones another way.');
+            say('Click a wall first: this builds it another way.');
             return;
         }
         open.seed = (open.seed + 1) % 0x100000000;

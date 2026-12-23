@@ -306,6 +306,10 @@ test('draw_wall builds a wall for everyone, changes only what it is given by id,
     assert.deepEqual([old.wall.wear, old.wall.moss], [0.5, 0.7]);
     assert.equal((await call('draw_wall', { id, height: 1.1 })).wall.moss, 0.7, 'moss stays when it isn’t named');
     assert.equal((await call('draw_wall', { id, wear: 0, moss: 0 })).wall.moss, undefined);
+    const hedge = await call('draw_wall', { id, style: 'hedge', height: 2.2 });
+    assert.deepEqual([hedge.wall.style, hedge.wall.height], ['hedge', 2.2], JSON.stringify(hedge));
+    assert.match((await call('draw_wall', { id, style: 'rail' })).error, /a fence is 0.6 to 1.8 m high/);
+    assert.equal((await call('draw_wall', { id, style: 'picket', height: 1.1 })).wall.style, 'picket');
     const sharp = await call('draw_wall', { id, corners: [1] });
     assert.deepEqual(sharp.wall.corners, [1], JSON.stringify(sharp));
     assert.equal((await call('draw_wall', { id, corners: [] })).wall.corners, undefined);

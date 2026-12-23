@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Dry-stone walls (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, seed, gates? }`
+// Walls, fences and hedges (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, seed, gates? }`
 // in area metres, the points its middle runs through in a smooth curve, `closed` round to the first. At those numbered in
-// `corners` (from 0) it turns at once instead. The engine lays every stone (its wall.rs), bakes them into the tiles and blocks
+// `corners` (from 0) it turns at once instead. The engine builds each, stone by stone or pale by pale (its wall.rs), bakes them into the tiles and blocks
 // walking along the line; this file holds what the editor checks and asks the engine for.
 // `wear` and `moss` (0 to 1): how broken down it is and how mossy.
 // A wall that ends in another's side, or crosses it, is joined to it: the engine cuts it off at the other's face.
@@ -13,9 +13,10 @@ import * as dm from './dmath.js';
 
 const tanHalf = a => dm.sin(a / 2) / dm.cos(a / 2);
 
-/** How far (m) a wall stands out of the ground: the engine's HEIGHT. */
+/** How far (m) a wall stands out of the ground: the engine's HEIGHT, and its HEDGE_MOST for a hedge. */
 export const WALL_HEIGHT_MIN = 0.6;
 export const WALL_HEIGHT_MAX = 1.8;
+export const HEDGE_HEIGHT_MAX = 2.5;
 export const WALL_HEIGHT_DEFAULT = 1.2;
 /** The most points a wall runs through (the engine's MAX_POINTS) and the least between two (its APART_MIN). */
 export const WALL_POINTS_MAX = 64;
@@ -25,8 +26,13 @@ const LENGTH_MIN = 1.2;
 const LENGTH_MAX = 400;
 /** At most this many walls an area. */
 export const WALLS_MAX = 128;
-/** `coursed`: squared stones in rows under a coping (ajh's); `rough`: weathered rubble with loose stones on top. */
-export const WALL_STYLES = ['coursed', 'rough'];
+/** `coursed`: squared stones in rows under a coping (ajh's); `rough`: weathered rubble with loose stones on top; `rail`: split
+ *  rails between posts; `picket`: pointed pales; `wattle`: rods woven between stakes; `hedge`: a clipped one. */
+export const WALL_STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'hedge'];
+/** The most a wall of `style` stands out of the ground (m). */
+export const heightMost = style => (style === 'hedge' ? HEDGE_HEIGHT_MAX : WALL_HEIGHT_MAX);
+/** What to call one of `style`. */
+export const wallNoun = style => (style === 'hedge' ? 'hedge' : ['rail', 'picket', 'wattle'].includes(style) ? 'fence' : 'wall');
 /** A coursed wall's coping. */
 export const WALL_CAPS = ['broad', 'pointed'];
 /** What a wall's gate may be: the game's own doors between posts, or a plain way through. */
@@ -214,11 +220,11 @@ export function checkWall(w) {
         if (!Array.isArray(w.corners) || !w.corners.every((k, i) => inner(k) && (!i || w.corners[i - 1] < k)))
             throw new Error("a wall's corners are the numbers of its points, from 0, in order, and not of its ends");
     }
-    if (!finite(w.height) || w.height < WALL_HEIGHT_MIN || w.height > WALL_HEIGHT_MAX)
-        throw new Error(`a wall is ${WALL_HEIGHT_MIN} to ${WALL_HEIGHT_MAX} m high`);
+    if (!WALL_STYLES.includes(w.style)) throw new Error(`a wall's style is one of ${WALL_STYLES.join(', ')}`);
+    if (!finite(w.height) || w.height < WALL_HEIGHT_MIN || w.height > heightMost(w.style))
+        throw new Error(`a ${wallNoun(w.style)} is ${WALL_HEIGHT_MIN} to ${heightMost(w.style)} m high`);
     for (const name of ['wear', 'moss'])
         if (w[name] !== undefined && !(finite(w[name]) && w[name] >= 0 && w[name] <= 1)) throw new Error(`a wall's ${name} is 0 to 1`);
-    if (!WALL_STYLES.includes(w.style)) throw new Error(`a wall's style is ${WALL_STYLES.join(' or ')}`);
     if (w.cap !== undefined && !WALL_CAPS.includes(w.cap)) throw new Error(`a wall's coping is ${WALL_CAPS.join(' or ')}`);
     if (!Number.isInteger(w.seed) || w.seed < 0 || w.seed > 0xffffffff) throw new Error("a wall's seed is a whole number");
     const next = w.closed ? [...w.points.slice(1), w.points[0]] : w.points.slice(1);
@@ -365,10 +371,10 @@ export function wallRecord(w) {
         ...(w.corners?.length && { corners: [...w.corners] }),
         height: metres(w.height),
         style: w.style,
-        // (rubble has no coping, and broad is the engine's own)
+        // (only courses have a coping, and broad is the engine's own; leaves grow no moss)
         ...(w.style === 'coursed' && w.cap === 'pointed' && { cap: 'pointed' }),
         ...(w.wear > 0 && { wear: metres(w.wear) }),
-        ...(w.moss > 0 && { moss: metres(w.moss) }),
+        ...(w.moss > 0 && w.style !== 'hedge' && { moss: metres(w.moss) }),
         seed: w.seed,
         ...(w.gates?.length && {
             gates: w.gates.map(g => ({ id: g.id, kind: g.kind, at: Math.round(g.at * 1e6) / 1e6, ...(g.flip && { flip: true }) })),
