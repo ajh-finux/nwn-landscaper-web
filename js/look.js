@@ -10,6 +10,7 @@ import { Area } from './area.js';
 import { View } from './view.js';
 import { TextureLibrary } from './textures.js';
 import { ModelLibrary } from './models.js';
+import { kindsOf } from './ambience.js';
 import { chosenSky, skyPicture } from './sky.js';
 import { api, json } from './api.js';
 
@@ -23,6 +24,8 @@ const ready = (async () => {
     await api('/api/me');
     if (await library.load()) view.setLibrary(library);
     await models.load();
+    const pack = await api('/api/particles');
+    if (pack.ok) view.setAmbienceKinds(kindsOf(await json(pack)));
 })();
 
 /** The model a door or placeable of the import's own is drawn as (the engine reads it from the area's file). */

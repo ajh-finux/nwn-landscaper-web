@@ -4,6 +4,7 @@
 // What the engine offers to build with, as the editor reads it: the texture library (and each texture's colour, from its
 // swatch, for the map), the placeables and their models' bases, and the blueprints of things. Read once and kept.
 
+import { kindsOf } from '../js/ambience.js';
 import { baseOf } from '../js/footing.js';
 import { decodePng } from './png.js';
 
@@ -36,6 +37,15 @@ export class Library {
             this.catalog = r.status === 200 ? (r.body.textures ?? []) : [];
         }
         return this.catalog;
+    }
+
+    /** The particle pack's kinds (ambience.js kindsOf); [] when the engine has no pack. Asked until it answers with some. */
+    async particles() {
+        if (!this.kinds?.length) {
+            const r = await this.engine.get('/api/particles');
+            this.kinds = r.status === 200 ? kindsOf(r.body) : [];
+        }
+        return this.kinds;
     }
 
     /** The mean colour (RGB) of every texture in `ids`, read from their swatches. */
