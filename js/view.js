@@ -44,7 +44,7 @@ import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
 import { MOSS_TEXTURE, mossy } from './mossy.js';
 import { SOIL_DARK, soilMap } from './soil.js';
-import { wallQuery } from './walls.js';
+import { wallMaterial, wallQuery } from './walls.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
 import { caveCeiling, fitCeiling, texturesOf } from './ceiling.js';
@@ -1809,14 +1809,14 @@ export class View {
         const ask = this[asking],
             ids = list.map(b => b.id),
             queries = list.map(b => query(area, b));
-        for (const q of queries)
+        for (const [k, q] of queries.entries())
             if (!models.has(q))
                 models.set(
                     q,
                     api(q)
                         .then(async r =>
                             r.ok
-                                ? this.builtMesh(await r.json(), kind)
+                                ? this.builtMesh(await r.json(), kind, list[k])
                                 : { error: (await r.json().catch(() => null))?.error ?? 'no answer' },
                         )
                         .catch(() => null),
@@ -1849,11 +1849,12 @@ export class View {
     }
 
     /** A bridge's or wall's model (the engine's, in area metres, as /api/model gives a model) as a group in the view, its textures
-     *  the game's through the model library. A wall's comes with its normals, its stones being shaded round. */
-    builtMesh(f, kind) {
+     *  the game's through the model library. A wall's comes with its normals, its stones being shaded round, and how much brighter each
+     *  group is than its texture (percent). `item`: what it is the model of. */
+    builtMesh(f, kind, item) {
         const g = new THREE.Group(),
             size = this.area.sizeY;
-        for (const [texture, first, count] of f.groups) {
+        for (const [n, [texture, first, count]] of f.groups.entries()) {
             const pos = new Float32Array(count * 9),
                 uv = new Float32Array(count * 6);
             for (let k = 0; k < count * 3; k++) {
@@ -1875,14 +1876,18 @@ export class View {
             const map = this.models?.texture(texture),
                 moss = map && f.moss?.slice(first * 3, (first + count) * 3),
                 soil = map && f.soil?.slice(first * 3, (first + count) * 3),
-                plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a;
+                plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a,
+                backed =
+                    /leaves|grass3d|bush|plants/i.test(texture) ||
+                    (wallMaterial(item?.style) === 'leaves' && item.textures?.[0] === texture);
             // (a gate's leaf is cut out of its texture, as the library's models are; a hedge's leaves and the weeds come with their backs)
             const material = new THREE.MeshLambertMaterial({
                 map,
                 color: map ? 0xffffff : plain,
-                ...(kind === 'wall' &&
-                    map && { alphaTest: 0.3, side: /leaves|grass3d|bush|plants/i.test(texture) ? THREE.FrontSide : THREE.DoubleSide }),
+                ...(kind === 'wall' && map && { alphaTest: 0.3, side: backed ? THREE.FrontSide : THREE.DoubleSide }),
             });
+            // (in the picture's own colours, as the engine's shader does: shared.rs lsTone)
+            if (f.tones?.[n]) material.color.multiplyScalar((1 + f.tones[n] / 100) ** 2.2);
             if (moss?.some(v => v > 0) || soil?.some(v => v[0] > 0)) {
                 geo.setAttribute('aMoss', new THREE.Float32BufferAttribute(moss?.length ? moss : new Float32Array(count * 3), 1));
                 geo.setAttribute('aSoil', new THREE.Float32BufferAttribute(soil?.length ? soil.flat() : new Float32Array(count * 6), 2));

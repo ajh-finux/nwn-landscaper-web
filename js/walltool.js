@@ -7,14 +7,18 @@
 // it slides it along. A point made a corner turns the wall at once there. An end put down on another wall joins it. Each change is
 // one edit (commands.js `wall`, `wallRemove`), undone with Ctrl+Z and shared in a live session.
 
-import { $, say } from './dom.js';
+import { $, el, say } from './dom.js';
 import { edit } from './edits.js';
 import { saveSoon } from './save.js';
+import { closePicker, openPicker, swatch } from './texturepicker.js';
 import {
+    BRIGHTNESS_MAX,
+    BRIGHTNESS_MIN,
     GATE_KINDS,
     WALL_HEIGHT_DEFAULT,
     WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
+    WALL_SETS,
     WALL_STYLES,
     checkWall,
     gateAt,
@@ -24,9 +28,11 @@ import {
     joinAt,
     nearestOnWall,
     nextGateId,
+    ownTextures,
     wallAt,
     wallLength,
     wallLine,
+    wallMaterial,
     wallNoun,
     wallRecord,
     withGate,
@@ -60,6 +66,11 @@ const inner = k => ring() || (k > 0 && k < open.points.length - 1);
 /** A percentage field as 0 to 1. */
 const share = id => Math.min(100, Math.max(0, +$(id).value || 0)) / 100;
 
+/** The textures the panel has chosen (its hidden field, names with commas between); none: the style's own. */
+const chosenTextures = () => $('drawWallTextures').value.split(',').filter(Boolean);
+/** The Brightness field as 0.4 to 1.6; 1 for one it can't read. */
+const brightness = () => Math.min(BRIGHTNESS_MAX, Math.max(BRIGHTNESS_MIN, (+$('drawWallBrightness').value || 100) / 100));
+
 /** The wall the panel and `open` make. */
 function made() {
     const picked = $('drawWallStyle').value,
@@ -77,6 +88,8 @@ function made() {
         moss: share('drawWallMoss'),
         soil: share('drawWallSoil'),
         weeds: share('drawWallWeeds'),
+        textures: chosenTextures(),
+        brightness: brightness(),
         seed: open.seed,
         gates: open.gates,
     });
@@ -92,11 +105,81 @@ function showFields(w) {
     $('drawWallMoss').value = Math.round((w.moss ?? 0) * 100);
     $('drawWallSoil').value = Math.round((w.soil ?? 0) * 100);
     $('drawWallWeeds').value = Math.round((w.weeds ?? 0) * 100);
+    $('drawWallTextures').value = (w.textures ?? []).join(',');
+    $('drawWallBrightness').value = Math.round((w.brightness ?? 1) * 100);
     $('drawWallClosed').checked = !!w.closed;
     // (ticked when every point that may be a corner is one)
     const most = w.closed ? w.points.length : w.points.length - 2;
     if (most > 0) $('drawWallCorners').checked = w.corners?.length === most;
     styleFields();
+}
+
+/** The style and textures the look tiles were last drawn for. */
+let looksFor = null;
+const MATERIALS = {
+    stone: ['Stone', ['rock', 'stone']],
+    wood: ['Wood', ['wood', 'bark', 'plank']],
+    leaves: ['Leaves', ['leaves', 'treefol', 'ivy']],
+};
+
+/** The panel's looks for the style: its own, the ready-made sets of its material, and Other, any texture of the game's or a hak's
+ *  (walls.js WALL_SETS), the chosen one lit. */
+function lookTiles() {
+    const style = $('drawWallStyle').value,
+        input = $('drawWallTextures'),
+        box = $('drawWallLooks');
+    if (looksFor === `${style}|${input.value}`) return;
+    looksFor = `${style}|${input.value}`;
+    closePicker();
+    const material = wallMaterial(style),
+        [label, words] = MATERIALS[material],
+        own = ownTextures(style),
+        sets = [["Style's own", []], ...WALL_SETS[material]],
+        other = sets.some(([, t]) => t.join() === input.value) ? null : chosenTextures();
+    const pick = names => {
+        input.value = names.join();
+        input.dispatchEvent(new Event('change'));
+    };
+    // (a hedge's second texture is hidden behind its leaves; an install without a set's textures doesn't offer it)
+    const pictures = (names, tile) =>
+        el(
+            'span',
+            { className: 'wall-look-pictures' },
+            ...(material === 'leaves' ? names.slice(0, 1) : [...new Set(names)]).map(t => {
+                const img = el('img', { alt: '', loading: 'lazy', src: swatch(t, 64) });
+                img.onerror = () => tile().classList.add('missing');
+                return img;
+            }),
+        );
+    const tile = (name, names, chosen, title) => {
+        const b = el('button', { type: 'button', className: 'wall-look', title });
+        b.append(
+            pictures(names, () => b),
+            el('span', { textContent: name }),
+        );
+        b.setAttribute('aria-pressed', String(chosen));
+        return b;
+    };
+    const tiles = sets.map(([name, names]) => {
+        const b = tile(name, names.length ? names : own, names.join() === input.value, (names.length ? names : own).join(', '));
+        b.onclick = () => pick(names);
+        return b;
+    });
+    const any = other
+        ? tile(other.join(', '), other, true, `${other.join(', ')}: click to pick another`)
+        : el('button', { type: 'button', className: 'wall-look wall-look-other', textContent: 'Other…' });
+    any.id = 'drawWallLookOther';
+    any.title ||= "Any texture of the game's or a hak's";
+    // (the picker sets a field of its own: the panel's holds a set)
+    any.onclick = () => {
+        const one = el('input', { type: 'hidden', value: other?.length === 1 ? other[0] : '' });
+        one.addEventListener('change', () => pick(one.value ? [one.value] : []));
+        openPicker(box, one, ['wall', label, own[0], words, "style's", material === 'leaves']);
+    };
+    $('drawWallLookLabel').textContent = label;
+    const held = box.contains(document.activeElement);
+    box.replaceChildren(...tiles, any);
+    if (held) box.querySelector('[aria-pressed="true"]')?.focus();
 }
 
 /** Only courses have a coping, a hedge has no moss, and may be higher. */
@@ -105,6 +188,7 @@ function styleFields() {
     $('drawWallCap').disabled = style !== 'coursed';
     $('drawWallMoss').disabled = style === 'hedge';
     $('drawWallHeight').max = heightMost(style);
+    lookTiles();
 }
 
 const opened = w => ({
@@ -514,13 +598,17 @@ function follow(a) {
 export function initWallTool(c) {
     ctx = c;
     const changed = () => {
+        // (stone's textures are no use to a fence)
+        const style = $('drawWallStyle').value;
+        if (wallMaterial(style) !== wallMaterial(looksFor?.split('|')[0])) $('drawWallTextures').value = '';
         styleFields();
         // (closed in a ring, its ends may be corners too)
         if (open && ring() && $('drawWallCorners').checked) open.corners = [...open.points.keys()];
         if (open?.id != null) apply();
         ctx.refresh();
     };
-    for (const field of ['Style', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Closed']) $(`drawWall${field}`).onchange = changed;
+    for (const field of ['Style', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Textures', 'Brightness', 'Closed'])
+        $(`drawWall${field}`).onchange = changed;
     $('drawWallSeed').onclick = () => {
         if (!open) {
             say('Click a wall first: this builds it another way.');

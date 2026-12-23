@@ -306,7 +306,13 @@ test('draw_wall builds a wall for everyone, changes only what it is given by id,
     assert.deepEqual([old.wall.wear, old.wall.moss], [0.5, 0.7]);
     assert.equal((await call('draw_wall', { id, height: 1.1 })).wall.moss, 0.7, 'moss stays when it isn’t named');
     assert.equal((await call('draw_wall', { id, wear: 0, moss: 0 })).wall.moss, undefined);
+    const slate = await call('draw_wall', { id, look: 'Slate', brightness: 0.8 });
+    assert.deepEqual([slate.wall.textures[0], slate.wall.brightness], ['ttu01_rock3', 0.8], JSON.stringify(slate));
+    assert.equal((await call('draw_wall', { id, style: 'coursed' })).wall.textures.length, 3, 'stone stays stone');
+    assert.match((await call('draw_wall', { id, look: 'autumn' })).error, /dark stone, slate/);
+    assert.deepEqual((await call('draw_wall', { id, textures: ['my_rock'] })).wall.textures, ['my_rock']);
     const hedge = await call('draw_wall', { id, style: 'hedge', height: 2.2 });
+    assert.equal(hedge.wall.textures, undefined, 'a hedge isn’t made of stone');
     assert.deepEqual([hedge.wall.style, hedge.wall.height], ['hedge', 2.2], JSON.stringify(hedge));
     assert.match((await call('draw_wall', { id, style: 'rail' })).error, /a fence is 0.6 to 1.8 m high/);
     assert.equal((await call('draw_wall', { id, style: 'picket', height: 1.1 })).wall.style, 'picket');

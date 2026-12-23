@@ -622,7 +622,11 @@
                             <label title="How mossy it is: moss grows in patches, most on its top and near the ground. A hedge has none"><span>Moss <small>%</small></span><input id="drawWallMoss" type="number" min="0" max="100" step="10" value="0"></label>
                             <label title="Dark, damp soil on the ground along its foot, splashed up its lowest stones or posts"><span>Soil <small>%</small></span><input id="drawWallSoil" type="number" min="0" max="100" step="10" value="0"></label>
                             <label title="Grass, nettles, ferns and a few flowers growing at its foot, on both sides, in patches. They don't block walking"><span>Weeds <small>%</small></span><input id="drawWallWeeds" type="number" min="0" max="100" step="10" value="0"></label>
+                            <label title="How bright its stone, wood or leaves are: 100 is as their pictures are, less is darker. Its moss and weeds stay as they are"><span>Bright <small>%</small></span><input id="drawWallBrightness" type="number" min="40" max="160" step="10" value="100"></label>
                         </div>
+                        <h4 id="drawWallLookLabel">Stone</h4>
+                        <div class="wall-looks" id="drawWallLooks" role="group" aria-labelledby="drawWallLookLabel"></div>
+                        <input type="hidden" id="drawWallTextures" value="">
                         <label class="check" title="The last point joins the first: a fold or a garden"><input type="checkbox" id="drawWallClosed"> Closed ring</label>
                         <label class="check" title="It turns at once at every point, with cornerstones, instead of in a curve"><input type="checkbox" id="drawWallCorners"> Corners at its points</label>
                         <div class="chips"><button id="drawWallCorner" type="button" aria-pressed="false" disabled title="A corner at the chosen point, or a curve through it: click a point of the open wall first">Corner</button><button id="drawWallSeed" type="button" title="Builds the open one another way: other stones, other timbers, other leaves">Reshuffle</button></div>
