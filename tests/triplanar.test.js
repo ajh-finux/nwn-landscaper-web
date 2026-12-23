@@ -96,7 +96,7 @@ test('the view’s GLSL has the same projections, v negated for its texture arra
     assert.match(glsl, /#ifndef TRI_METRES\s+#define TRI_METRES\(layer\) 4\.0\s+#endif/);
     assert.match(
         glsl,
-        /triVaried\(triX \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triXd \/ TRI_METRES\(layer\)\) \* triW\.x \+ .*triVaried\(triY \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triYd \/ TRI_METRES\(layer\)\) \* triW\.y \+ .*triVaried\(triZ \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triZd \/ TRI_METRES\(layer\)\) \* triW\.z/,
+        /triW\.x < 0\.002 \? vec4\(0\.0\) : triVaried\(triX \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triXd \/ TRI_METRES\(layer\)\) \* triW\.x\) \+ .*triW\.y < 0\.002 \? vec4\(0\.0\) : triVaried\(triY \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triYd \/ TRI_METRES\(layer\)\) \* triW\.y\) \+ .*triW\.z < 0\.002 \? vec4\(0\.0\) : triVaried\(triZ \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triZd \/ TRI_METRES\(layer\)\) \* triW\.z\)/,
     );
     // The game's v runs up, the texture array's rows down: negated at the fetch, after the cells are found in the game's terms.
     // (and its derivatives with it, given outright: the GPU's own are wrong where neighbouring pixels draw different layers)

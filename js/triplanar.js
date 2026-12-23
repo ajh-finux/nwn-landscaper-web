@@ -140,9 +140,11 @@ vec4 triVaried(vec2 uv, float layer, float cells, vec4 d) {
     float total = 0.0;
     for (int i = 0; i < 3; i++) {
         vec3 e = vec3(1.0) - step(vec3(0.5), abs(cls - vec3(float(i))));
+        float share = pow(max(dot(w, e), 0.0), ${g(VARY_SHARPNESS)});
+        if (share < 1e-4) continue;
         vec2 v = v1 * e.x + v2 * e.y + v3 * e.z;
         vec4 c = triTap(uv + vec2(${OFFSET.map(([a, b2, c]) => `sin(v.x * ${g(a)} + v.y * ${g(b2)} + ${g(c)})`).join(', ')}), layer, d);
-        float weight = pow(max(dot(w, e), 0.0), ${g(VARY_SHARPNESS)}) * (${g(VARY_LIGHT)} + dot(c.rgb, vec3(0.3, 0.59, 0.11)));
+        float weight = share * (${g(VARY_LIGHT)} + dot(c.rgb, vec3(0.3, 0.59, 0.11)));
         sum += c * weight;
         total += weight;
     }
@@ -151,6 +153,10 @@ vec4 triVaried(vec2 uv, float layer, float cells, vec4 d) {
 float triShade(vec3 p) {
     return 1.0 + ${g(VARY_SHADE)} * (${SHADE_WAVES.map(([a, b, c, d]) => `0.5 * sin(p.x * ${g(a)} + p.y * ${g(b)} + p.z * ${g(c)} + ${g(d)})`).join(' + ')});
 }`;
+
+/** A side whose weight is under this isn't drawn at all: under half a shade of 255, and flat ground, most of it, then reads its
+ *  texture from above only. */
+const SIDE_FLOOR = '0.002';
 
 /** A side whose weight is under this is left flat by the relief (no reads): its share of the normal changes by under 1%. */
 export const RELIEF_SIDE_FLOOR = 0.01;
@@ -269,6 +275,8 @@ export const triplanarGlsl = (normal, area, up) => `
         triN = mix(triN, triS, smoothstep(${CREASE[0].toFixed(2)}, ${CREASE[1].toFixed(2)}, abs(dot(triN, triS))));
         vec3 triW = pow(abs(triN), vec3(${SHARPNESS.toFixed(1)}));
         triW /= triW.x + triW.y + triW.z;
+        triW *= step(vec3(${SIDE_FLOOR}), triW);
+        triW /= triW.x + triW.y + triW.z;
         vec2 triX = vec2(${area}.y, ${up});
         vec2 triY = vec2(${area}.x, ${up});
         vec2 triZ = vec2(${area}.x, ${area}.y);
@@ -283,4 +291,4 @@ export const triplanarGlsl = (normal, area, up) => `
         #define TRI_VARY(layer) 0.0
         #endif
         #define TRIRELIEF(layer, facing) triRelief(triX / TRI_METRES(layer), triY / TRI_METRES(layer), triZ / TRI_METRES(layer), triXd / TRI_METRES(layer), triYd / TRI_METRES(layer), triZd / TRI_METRES(layer), triW, triS, layer, TRI_VARY(layer), facing)
-        #define TRIPLANAR(layer) ((${['x', 'y', 'z'].map(a => `triVaried(tri${a.toUpperCase()} / TRI_METRES(layer), layer, TRI_VARY(layer), tri${a.toUpperCase()}d / TRI_METRES(layer)) * triW.${a}`).join(' + ')}) * (TRI_VARY(layer) > 0.0 ? triShade(triP) : 1.0))`;
+        #define TRIPLANAR(layer) ((${['x', 'y', 'z'].map(a => `(triW.${a} < ${SIDE_FLOOR} ? vec4(0.0) : triVaried(tri${a.toUpperCase()} / TRI_METRES(layer), layer, TRI_VARY(layer), tri${a.toUpperCase()}d / TRI_METRES(layer)) * triW.${a})`).join(' + ')}) * (TRI_VARY(layer) > 0.0 ? triShade(triP) : 1.0))`;
