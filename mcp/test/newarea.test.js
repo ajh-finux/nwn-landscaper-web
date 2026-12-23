@@ -33,6 +33,8 @@ before(async () => {
             return {
                 body: { kinds: [], template: { _note: 'x', scripts: { OnEnter: 'my_enter' }, weather: { rain: 0, snow: 0, wind: 0 } } },
             };
+        if (u.pathname === '/api/skies')
+            return { body: { skies: [{ id: 'golden-haze', name: 'Golden haze', preset: 'golden' }], game: [] } };
         if (method !== 'PUT' || u.pathname !== '/api/save') return null;
         saves.push(u.search);
         const name = u.searchParams.get('name');
@@ -87,6 +89,7 @@ test('every start of New area makes an area, a landscape at its own size and pai
         assert.equal(r.problem, undefined, value);
         assert.equal(r.kind, KINDS[value] ?? 'surface', value);
         if (value === 'canyon') assert.deepEqual(r.tiles, { east: 16, north: 12 });
+        if (value === 'canyon') assert.equal(ctx.p.area.atmosphere.sky, 'golden-haze', 'the installed sky, not the game’s row');
         if (value === 'lake-valley') assert.equal(ctx.p.area.water.length, 1);
     }
     const { starts } = await call('list_starters', {});
