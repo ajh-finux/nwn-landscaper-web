@@ -38,6 +38,11 @@ over it (`falls.js`). The stream's record has `faces`: how far (m) the ground be
 the stream runs down it as a dry groove. Everywhere else it is a canal, wet however shallow its water. A stream without
 `faces` (sections made by hand) cuts the groove wherever ground stands over its water by more than the water's depth.
 
+With `faces` the ground at a step is also cut to suit the fall the game draws there. The game's sheet reaches up to 1.5 m past
+its water each side, so for 2.5 m below the step the ground beside the bed stays uncut: walls the sheet ends in, where 45 degree
+banks left it hanging over them. The bed is shoaled to 0.5 m under the water right above the lip: from a deeper one the game took
+the bed rising to the lip for the brink, and drew the sheet from inside the pool, hiding its water.
+
 ## Where waters meet (`joins.js`)
 
 - **At one level** they are one surface: each is still its own curve's bodies, and neither counts the other as a spill.

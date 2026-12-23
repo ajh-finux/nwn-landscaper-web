@@ -119,6 +119,35 @@ test('its steps keep its line and its sections; taken out, its points are as dra
     assert.deepEqual(stepsOf(a, p.anchors, SIZE).levels, p.levels, 'stepped again, the same');
 });
 
+test('at a step the fall drops between walls, from a shoal: its sheet ends in the ground, and starts at the lip', () => {
+    const a = ground(slope),
+        p = stepsOf(a, LINE, SIZE);
+    cut(a, p);
+    const at = (x, y) => a.heightAt(x, y);
+    p.anchors.slice(1, -1).forEach((s, q) => {
+        const cols = fallColumns(a).filter(c => c.start[0] > s.x - 1.5 && c.start[0] < s.x + 1.5),
+            ys = cols.map(c => c.start[1]),
+            top = p.levels[q];
+        assert.ok(cols.length >= 5, `${cols.length} columns at ${s.x}`);
+        for (const y of [Math.min(...ys) - S, Math.max(...ys) + S])
+            assert.ok(at(s.x + 1.5, y) > top - 0.2, `a wall beside the fall at ${s.x}, ${y}: ${at(s.x + 1.5, y)} for ${top}`);
+        for (const c of cols) assert.ok(at(...c.start) >= top - 0.5 - 1e-4, `a shoal at its lip: ${at(...c.start)} under ${top}`);
+    });
+});
+
+test('sections made by hand are cut as they were: no walls, no shoal', () => {
+    const [auto, hand] = [2.2, null].map(faces => {
+        const a = ground(slope);
+        cut(a, { ...stepsOf(a, LINE, { ...SIZE, water: 1 }), faces });
+        return a;
+    });
+    assert.equal(hand.curves[0].faces, undefined);
+    const x = hand.curves[0].anchors[1].x,
+        deepest = a => Math.min(...[-1.25, -0.625, 0].map(d => a.heightAt(x + d, 20) - hand.curves[0].level));
+    assert.ok(deepest(hand) < -0.9, `its bed runs on full depth to the lip: ${deepest(hand)}`);
+    assert.notDeepEqual(auto.curves[0].bed, hand.curves[0].bed);
+});
+
 test('one undo takes it back; it saves and opens; cut again as it is, the same', () => {
     const a = ground(slope),
         before = a.heights.slice(),
