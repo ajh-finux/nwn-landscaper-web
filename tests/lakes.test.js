@@ -181,7 +181,15 @@ test('a wet lake holds its water at its level in its bed, its banks sloping up t
 test('a lake whose water would spill, or reach the edge, is refused, changing nothing', () => {
     const a = ground(),
         before = json(a);
-    assert.throws(() => applyCommand(a, lake({ level: 6 })), /spill out of its bed/);
+    // (it says where, and the level that holds)
+    let said = '';
+    assert.throws(
+        () => applyCommand(a, lake({ level: 6 })),
+        e => /spill out of its bed at \([\d.]+, [\d.]+\), where the ground is/.test((said = e.message)),
+    );
+    const b = ground();
+    applyCommand(b, lake({ level: +said.match(/level to ([\d.]+) m/)[1] }));
+    assert.ok(b.water.length > 0);
     assert.throws(
         () =>
             applyCommand(

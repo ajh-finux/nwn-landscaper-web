@@ -202,3 +202,36 @@ test('a stream ending inside the edge runs straight on to it: its bed and banks 
         }
     }
 });
+
+test("scenery beyond the edge that lies low on the sea's side is sea: a coast stays wet when the band is filled again", () => {
+    const a = Area.create('sf', 16, 'flat', 6);
+    const coast = {
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'coast',
+        anchors: [
+            { x: 0, y: 17 },
+            { x: 160, y: 17 },
+        ],
+        sea: 'right',
+        width: 65,
+        bank: 18,
+        depth: 7,
+        level: 4,
+    };
+    applyCommand(a, coast);
+    // (as Refill leaves it: low where the sea's bed meets the edge, past the coast's ends too)
+    const { n, nx, ny } = a.band;
+    for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) if (!a.band.inArea(i, j, a) && (j - n) * S < 12) a.band.heights[j * nx + i] = 2;
+    applyCommand(a, { ...coast, id: a.curves[0].id });
+    a.floodWater();
+    assert.equal(wetAt(a, 185, -10), 4, 'past its end, out at sea');
+    // (but not over low land behind it)
+    for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) if (!a.band.inArea(i, j, a) && i > n + a.nx) a.band.heights[j * nx + i] = 2;
+    assert.throws(
+        () => applyCommand(a, { ...coast, id: a.curves[0].id }),
+        /run out past its shore beyond the area's edge, at \([\d.]+, [\d.]+\), where the ground is 2\.00 m: lower its 4\.00 m level to 2\.00 m/,
+    );
+});
