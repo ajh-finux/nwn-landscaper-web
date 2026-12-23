@@ -29,6 +29,20 @@ bed; any other keeps its water as it was.
 
 The same change on the same area always makes the same water, so a live session's peers agree without sending it.
 
+## Down a slope (`streamsteps.js`)
+
+Each section of a stream holds its water at one level, so Draw splits a stream with water that runs down a slope into sections
+with levels of their own, as a builder does by hand. A level is taken from the lowest ground so far the way the water flows,
+so water never climbs: past the lowest ground it runs on level through any rise. A step drops 1.1 m at least, so water falls
+over it (`falls.js`). The stream's record has `faces`: how far (m) the ground below a step may stand over the water there before
+the stream runs down it as a dry groove. Everywhere else it is a canal, wet however shallow its water. A stream without
+`faces` (sections made by hand) cuts the groove wherever ground stands over its water by more than the water's depth.
+
+With `faces` the ground at a step is also cut to suit the fall the game draws there. The game's sheet reaches up to 1.5 m past
+its water each side, so for 2.5 m below the step the ground beside the bed stays uncut: walls the sheet ends in, where 45 degree
+banks left it hanging over them. The bed is shoaled to 0.5 m under the water right above the lip: from a deeper one the game took
+the bed rising to the lip for the brink, and drew the sheet from inside the pool, hiding its water.
+
 ## Where waters meet (`joins.js`)
 
 - **At one level** they are one surface: each is still its own curve's bodies, and neither counts the other as a spill.

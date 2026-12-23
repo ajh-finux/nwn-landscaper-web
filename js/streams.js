@@ -83,6 +83,13 @@ const SEA_BODIES_MAX = 1024;
 const patch = () => Math.round(TILE / SPACING);
 /** The most a stream with water cuts below the ground, past its depth (m). */
 const CUT_BELOW_MAX = 10;
+/** Past a step Draw made (`faces`), how far (m) on from its face the ground beside the bed stays uncut, then slopes down to the
+ *  usual banks: the fall drops between walls. (The game draws a fall up to 1.5 m past its water each side, and lands it about 2 m
+ *  on: over banks cut away there, it hung out in the air.) */
+const FALL_WALLS = 2.5;
+/** The deepest water (m) right above such a step: from a deeper bed, the game took the bed rising to the lip for the brink and
+ *  drew the fall from inside the pool, over its water. */
+const LIP_WATER = 0.5;
 /** How steep a wet stream's banks rise from its water to the ground beside it: metres up a metre out (45 degrees). */
 export const BANK_SLOPE = 1;
 /** The most work (samples times segments' reach) finding a footprint, and (bodies times samples) checking the area's water. */
@@ -240,6 +247,8 @@ export function checkStream(area, spec) {
         throw new Error("a stream's water level is a height in metres");
     if (spec.level == null && anchors.some(p => p.section?.level != null))
         throw new Error("a dry stream's sections hold no water: give the stream a water level first");
+    if (spec.faces != null && !(finite(spec.faces) && spec.faces > 0 && spec.faces <= STREAM_DEPTH_MAX + CUT_BELOW_MAX))
+        throw new Error('faces is how far ground stands over the water before the stream runs down it, in metres');
     if (!(pathLength(curvePath(anchors)) > 0)) throw new Error('a stream runs between two different points');
     return anchors;
 }
@@ -627,8 +636,13 @@ export function cutStream(
         sectioned = step && s.anchors.some(p => p.section?.level != null && p.section.level !== Math.fround(s.level)),
         // (judged on the ground beneath a levelled road it cuts through (`beneath(k)`, or undefined): a road standing over the
         // water is no fall, and the stream cuts through it as an unstepped one does)
+        // (one Draw stepped, `faces`: only from a step down to where its ground stands `faces` over its water. Past there, and over
+        // any rise, it is a canal, however shallow its water)
+        faced = sectioned && s.faces != null ? facesOf(ground, foot, levelAt, s.faces, beneath) : null,
         face = (k, v, under) =>
-            step && (sectioned || levelAt.mouth(k) >= 0) && Math.min(under, beneath?.(k) ?? Infinity) > levelAt(k) + v.depth;
+            faced && levelAt.mouth(k) < 0
+                ? faced(k)
+                : step && (sectioned || levelAt.mouth(k) >= 0) && Math.min(under, beneath?.(k) ?? Infinity) > levelAt(k) + v.depth;
     const bed = [];
     // (on a canvas made from its area, a coast's sea past that area's old edge is the band's there, worked out from the coast as
     // it is now: lakes.js frameBandOf)
@@ -685,13 +699,16 @@ export function cutStream(
     const cut = !wet && s.walk ? new Map() : null;
     for (const [k, want] of foot) {
         if (past(k) || !cuts(k, 'bed lies')) continue;
+        // (a little narrower between a fall's walls and at its lip than the water above, so the game's sheet ends in them)
+        const v = shaped.at(k);
+        if (faced?.walled(k) && v.d > v.r - Math.min(SPACING / 2, v.r / 4)) continue;
         const under = ground.heights[k],
-            faced = face(k, shaped.at(k), under),
+            pour = face(k, shaped.at(k), under),
             // (down a mouth's face, or a section's below a step, its groove never higher than the lip over the water above: it
             // falls over it)
-            over = !faced ? null : levelAt.mouth(k) >= 0 ? levelAt.own(k) : sectioned ? pours(k) : null,
+            over = !pour ? null : levelAt.mouth(k) >= 0 ? levelAt.own(k) : sectioned ? pours(k) : null,
             lip = over !== null ? over + SILL : Infinity,
-            owned = Math.fround(Math.min(under, lip, (wet && !faced ? levelAt(k) : under) - want));
+            owned = Math.fround(Math.min(under, lip, (wet && !pour ? levelAt(k) : under) - want));
         bed.push([k, under, owned]);
         cut?.set(k, under - owned);
         ground.heights[k] = owned;
@@ -742,12 +759,15 @@ export function cutStream(
             for (const [k, v] of wide) {
                 if (foot.has(k) || carried.has(k) || past(k)) continue;
                 const under = ground.heights[k],
-                    owned = Math.fround(levelAt(k) + v.e * v.bank);
+                    open = faced ? faced.past(k) - FALL_WALLS : Infinity;
+                if (open < 0) continue;
+                const owned = Math.fround(Math.max(levelAt(k) + v.e * v.bank, under - open));
                 if (!(owned < under) || face(k, v, under) || !cuts(k, 'banks lie')) continue;
                 bed.push([k, under, owned]);
                 ground.heights[k] = owned;
             }
         if (step) sills(ground, bed, levelAt);
+        if (faced) shoal(ground, bed, levelAt);
         // (an area file keeps a bed this big at most, banks too: validStream)
         if (bed.length - carried.size > samplesMost(ground, s))
             throw new Error(`the ${noun} and its banks are too large: draw it in smaller pieces`);
@@ -791,6 +811,51 @@ export function cutStream(
     }
     bed.band = out;
     return bed;
+}
+
+/** Whether a sample of `ground` lies on the face below a step of the stream with bed `foot`: on the step's lower side, the ground
+ *  all across the bed from the step to there over `over` metres above the water (`levelAt`: levelsOf's). */
+function facesOf(ground, foot, levelAt, over, beneath) {
+    const ends = new Map(),
+        place = k => {
+            const below = levelAt.step(k);
+            return below && !below[2] ? [below[0], Math.floor(below[1] / SPACING + 1e-3)] : null;
+        };
+    for (const k of foot.keys()) {
+        const p = place(k);
+        if (p && !(Math.min(ground.heights[k], beneath?.(k) ?? Infinity) > levelAt(k) + over))
+            ends.set(p[0], Math.min(ends.get(p[0]) ?? Infinity, p[1]));
+    }
+    // (read before the cut: it lowers the ground)
+    const on = k => {
+        const p = place(k);
+        return !!p && p[1] < (ends.get(p[0]) ?? Infinity);
+    };
+    // (how far on from the foot of the face above it sample `k` lies, m: Infinity where it lies below no step)
+    on.past = k => {
+        const p = levelAt.mouth(k) < 0 ? place(k) : null;
+        return p ? (p[1] - (ends.get(p[0]) ?? 0)) * SPACING : Infinity;
+    };
+    // (between its walls, or in the last row of samples above the step: water beside a wall there fell slantwise across the rest)
+    on.walled = k => {
+        const up = levelAt.mouth(k) < 0 ? levelAt.step(k) : null;
+        return on.past(k) < FALL_WALLS || (!!up?.[2] && -up[1] <= SPACING * 1.5);
+    };
+    return on;
+}
+
+/** The bed right above each step (the samples beside its lower side) brought up to LIP_WATER under its water, never over the
+ *  ground it was. */
+function shoal(ground, bed, levelAt) {
+    const n = ground.nx,
+        h = ground.heights,
+        cut = new Set(bed.map(e => e[0]));
+    for (const e of bed) {
+        const k = e[0],
+            to = Math.fround(Math.min(e[1], levelAt(k) - LIP_WATER));
+        if (!(h[k] < to)) continue;
+        if ([-n - 1, -n, -n + 1, -1, 1, n - 1, n, n + 1].some(d => cut.has(k + d) && levelAt(k + d) < levelAt(k))) h[k] = e[2] = to;
+    }
 }
 
 /** Where stepped stream's water at one level meets its bed at a lower one, that bed rises a little over the higher water (never
@@ -1157,6 +1222,7 @@ export function validStream(c, samples, nx = 0) {
     )
         return false;
     if (c.level !== undefined && !finite(c.level)) return false;
+    if (c.faces !== undefined && !(finite(c.faces) && c.faces > 0)) return false;
     if (!Array.isArray(c.water) || !c.water.every(Number.isInteger)) return false;
     // (a coast or a stream on a canvas made from an area holds its sea or channel past the edge as bed too, and where that area
     // was: roads.js curvesOnto)

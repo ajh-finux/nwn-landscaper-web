@@ -522,9 +522,10 @@ const HANDLERS = {
      *    from its edge (0 or none: hard; at most half its width). `level`: the ground under it levelled across its width, its
      *    level averaged along it, easing into the ground beside it. `ford` (with `level`): it dips through the streams it
      *    crosses, under their water, instead of crossing them flat; a stream goes under the fords it crosses.
-     *  - `stream` (streams.js), `{ width, depth, level?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
+     *  - `stream` (streams.js), `{ width, depth, level?, faces?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
      *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
-     *    its edge fading over `fade` metres. Refused, nothing changed, when it can't be made.
+     *    its edge fading over `fade` metres. `faces`: how far (m) the ground below a step may stand over the water there before
+     *    the stream runs down it (streams.js facesOf). Refused, nothing changed, when it can't be made.
      *  - `cliff` (cliffs.js), `{ closed?, side?, width, height, falloff?, rough?, texture? | mix? }`: the ground on its `side`
      *    (left, right or both) raised `height` metres (below zero, lowered) within `width` of it, easing back over `falloff`
      *    (none: cliffs.js backRun), its top edge as rough as `rough` (0 to 1, none: 1); with `closed`, the inside of the outline
@@ -1244,7 +1245,12 @@ function planBack(area, cmd, state) {
     const cur = area.curves.find(c => c.id === cmd.id) ?? null;
     if (!cmd.a) {
         if (cur || !cmd.b) return false;
-        const rec = curveRecord(area, { ...cmd.b, far: !!cmd.b.far, walk: !!cmd.b.walk, type: 'curve' }, null, cmd.id);
+        const rec = curveRecord(
+            area,
+            { ...cmd.b, far: !!cmd.b.far, walk: !!cmd.b.walk, faces: cmd.b.faces ?? null, type: 'curve' },
+            null,
+            cmd.id,
+        );
         if (Array.isArray(cmd.b.frame)) rec.frame = cmd.b.frame;
         const after = [...area.curves];
         after.splice(Math.min(cmd.at ?? after.length, after.length), 0, rec);
@@ -1273,7 +1279,11 @@ function planBack(area, cmd, state) {
             else back[k] = structuredClone(cmd.b[k]);
         }
     if (eq(back, now)) return false;
-    HANDLERS.curve.check(area, { ...back, far: !!back.far, walk: !!back.walk, type: 'curve', id: cmd.id }, state);
+    HANDLERS.curve.check(
+        area,
+        { ...back, far: !!back.far, walk: !!back.walk, faces: back.faces ?? null, type: 'curve', id: cmd.id },
+        state,
+    );
     return true;
 }
 
@@ -1326,6 +1336,9 @@ function curveRecord(area, cmd, old, id) {
         // (its dry bed keeps walkable ground walkable: streams.js walkableBed; one saved before keeps its bed, and one put back
         // as it was by a live undo, `walk: false`, too)
         else if (cmd.walk !== false) curve.walk = true;
+        // (where Draw's own steps run down a face: streams.js facesOf. Cut anew by a command that says nothing of it, kept)
+        const faces = cmd.faces === undefined ? old?.faces : cmd.faces;
+        if (faces != null && cmd.level != null && !cmd.shape) curve.faces = faces;
         Object.assign(curve, { bed: [], water: [] });
         if (cmd.mix) curve.mix = cmd.mix;
         else if (cmd.texture != null) curve.texture = cmd.texture;

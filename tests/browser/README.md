@@ -133,6 +133,14 @@ alone with its water at the ground, then a half-full one down a slope, checking 
 note says its banks rise up the slope; each is opened again and its depths read back.
 
 ```sh
+node tests/browser/stream-steps.js            # slope-*.png, valley-*.png and the areas' files in tests/browser/out/
+```
+
+`stream-steps.js` draws a stream with water down a plain slope and down a winding valley, each with Step down slopes off and then
+on, checking the stepped one's water only steps down and its trench is shallower. It opens the stepped one again and applies it
+unchanged, then changes one step's level by hand, checking the others stay and undo takes it back.
+
+```sh
 node tests/browser/draw-road-water.js         # roadwater-*.png in tests/browser/out/
 ```
 
