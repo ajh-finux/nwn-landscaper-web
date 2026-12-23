@@ -39,9 +39,9 @@ import {
 import {
     GATE_KINDS,
     GATES_MAX,
+    HEDGE_HEIGHT_MAX,
     WALL_CAPS,
     WALL_HEIGHT_DEFAULT,
-    WALL_HEIGHT_MAX,
     WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
     WALL_STYLES,
@@ -1045,19 +1045,21 @@ export const TOOLS = {
         },
     },
     draw_wall: {
-        title: 'Build a dry-stone wall',
+        title: 'Build a wall, fence or hedge',
         description:
-            'Builds a dry-stone field wall through `points` (its middle, in order, in a smooth curve; 0.5 m apart at least, 400 m at ' +
+            'Builds a field wall, fence or hedge through `points` (its middle, in order, in a smooth curve; 0.5 m apart at least, 400 m at ' +
             'most in all), as the Draw tool’s Wall does; `closed` joins the last to the first (a fold, a garden). `corners` numbers the ' +
             'points (from 0) where it turns at once, with cornerstones, instead of in a curve: all four of a square garden’s. An end ' +
             'put on another wall’s line (session_info’s walls), 0.45 m or more from that wall’s ends and gates, joins it in a T, and ' +
             'two that cross are joined too; an end within 0.9 m is put on it for you. `style`: `coursed`, ' +
             'squared stones in rows under a coping (`cap` broad or pointed), or `rough`, weathered rubble with loose stones along an ' +
-            'uneven top, for old field walls; rough ones are about half the download. `wear` slumps its top here and there and lays ' +
-            'fallen stones at its foot, `moss` grows moss on it in patches; creatures can’t cross even a worn one. It follows the ' +
+            'uneven top, for old field walls; or a fence: `rail` (split rails between posts), `picket` (pointed pales), `wattle` (rods ' +
+            'woven between stakes); or `hedge`, clipped, up to 2.5 m high. These are a far smaller download than stone, but for wattle, as much as a rough wall. ' +
+            '`wear` slumps a wall’s top and lays fallen stones at its foot, takes rails and pales off a fence, leaves a hedge ragged; ' +
+            '`moss` grows moss on it in patches (not on a hedge); creatures can’t cross even a worn one. It follows the ' +
             'ground and blocks walking all ' +
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
-            'the game’s own doors between stone posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
+            'the game’s own doors between posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
             'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
             'every gate and names one to slide along (gate_not_reached). ' +
             'It can’t cross itself or bend tighter than it is thick. With `id` (session_info’s walls), that wall is changed: what ' +
@@ -1079,7 +1081,7 @@ export const TOOLS = {
             height: z
                 .number()
                 .min(WALL_HEIGHT_MIN)
-                .max(WALL_HEIGHT_MAX)
+                .max(HEDGE_HEIGHT_MAX)
                 .optional()
                 .describe('Metres out of the ground (0.6 to 1.8, default 1.2)'),
             style: z.enum(WALL_STYLES).optional().describe('Default coursed'),
@@ -1143,7 +1145,7 @@ export const TOOLS = {
     },
     remove_wall: {
         title: 'Remove a wall',
-        description: 'Takes dry-stone wall `id` (session_info’s walls) away; the ground under it is as it was.',
+        description: 'Takes wall, fence or hedge `id` (session_info’s walls) away; the ground under it is as it was.',
         input: { id: z.number().int().min(1) },
         async run(ctx, { id }) {
             if (!areaOf(ctx).walls.some(w => w.id === id)) throw new Error(`no wall ${id}`);

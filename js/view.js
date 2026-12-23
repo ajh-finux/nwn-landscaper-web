@@ -1847,11 +1847,11 @@ export class View {
             const map = this.models?.texture(texture),
                 moss = map && f.moss?.slice(first * 3, (first + count) * 3),
                 plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a;
-            // (a gate's leaf is cut out of its texture, as the library's models are; stones have none cut out)
+            // (a gate's leaf is cut out of its texture, as the library's models are; a hedge's come with their backs)
             const material = new THREE.MeshLambertMaterial({
                 map,
                 color: map ? 0xffffff : plain,
-                ...(kind === 'wall' && map && { alphaTest: 0.3, side: THREE.DoubleSide }),
+                ...(kind === 'wall' && map && { alphaTest: 0.3, side: /leaves/i.test(texture) ? THREE.FrontSide : THREE.DoubleSide }),
             });
             if (moss?.some(v => v > 0)) {
                 geo.setAttribute('aMoss', new THREE.Float32BufferAttribute(moss, 1));
