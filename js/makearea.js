@@ -5,6 +5,7 @@
 // MCP server's new_area both make theirs here, so the same start gives the same area.
 
 import { Area } from './area.js';
+import { setInstalledSkies } from './atmosphere.js';
 import { descentPlan, cutDescent } from './tools.js';
 import { TERRAIN_STARTERS, seedTerrain, starterSettings } from './starters.js';
 
@@ -81,9 +82,11 @@ export const startPaints = start => startSize(start) !== undefined;
 /**
  * Area `name` as start `start` makes it, not saved. `w`, `h`: its tiles; `base`: its Start height, where that applies;
  * `library`: the texture library (its `byId`), for a start that paints; `template`: the settings the project's new areas start
- * with. Returns `{ area, problem }`: `problem` says what of the start didn't fit, or is null.
+ * with; `skies`: the installed ones, for a landscape's look (the page keeps its own list: sky.js). Returns
+ * `{ area, problem }`: `problem` says what of the start didn't fit, or is null.
  */
-export function makeArea({ name, start, w, h, base = BASE_DEFAULT, library, module, template }) {
+export function makeArea({ name, start, w, h, base = BASE_DEFAULT, library, module, template, skies }) {
+    if (skies) setInstalledSkies(skies);
     const descent = DESCENT_STARTERS[start],
         terrain = TERRAIN_STARTERS[start];
     const from = startOf(start)?.height ? Math.min(100, Math.max(0, base)) : BASE_DEFAULT;

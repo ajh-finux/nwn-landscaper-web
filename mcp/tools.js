@@ -12,7 +12,6 @@ import { pointsOnBase } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
-import { setInstalledSkies } from '../js/atmosphere.js';
 import { makeArea, START_GROUPS, startPaints, startSize } from '../js/makearea.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { inspect } from './inspect.js';
@@ -335,7 +334,6 @@ export const TOOLS = {
             if (meta.status !== 200) return answer({ error: meta.body.error ?? `the engine answered ${meta.status}` });
             // (a landscape takes its look's own sky where a sky pack has it, as in the editor)
             const skies = await ctx.engine.get('/api/skies');
-            setInstalledSkies(Array.isArray(skies.body.skies) ? skies.body.skies : []);
             const { area, problem } = makeArea({
                 name,
                 start,
@@ -345,6 +343,7 @@ export const TOOLS = {
                 module,
                 library: { catalog: textures, byId: new Map(textures.map(t => [t.id, t])) },
                 template: meta.body.template,
+                skies: skies.body.skies ?? [],
             });
             // (the engine refuses to replace an area someone is in, and that may be this participant alone)
             const s = ctx.p.share;
