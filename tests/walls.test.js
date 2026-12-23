@@ -11,7 +11,9 @@ import assert from 'node:assert/strict';
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
 const {
+    WALL_SETS,
     WALL_STYLES,
+    wallMaterial,
     checkWall,
     gateAt,
     joinAt,
@@ -102,6 +104,19 @@ test('soil and weeds are kept for every style and asked for, and none is left ou
     assert.equal('soil' in bare || 'weeds' in bare, false);
 });
 
+test('textures and brightness are kept and asked for, a wall with neither is as before, and every ready-made set can be saved', () => {
+    const a = Area.create('w', 4, 'flat', 5);
+    for (const style of WALL_STYLES)
+        for (const [name, textures] of WALL_SETS[wallMaterial(style)]) {
+            const w = wallRecord({ ...wall, style, textures, brightness: 0.7 });
+            checkWall(w);
+            const asked = JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w'));
+            assert.deepEqual([asked.textures, asked.brightness], [textures, 0.7], name);
+        }
+    const bare = wallRecord({ ...wall, textures: [], brightness: 1 });
+    assert.equal('textures' in bare || 'brightness' in bare, false);
+});
+
 test('a wall’s runs are what is between its gates', () => {
     const line = {
         ...wall,
@@ -164,6 +179,10 @@ test('what the engine can’t build is refused, saying why', () => {
     no({ moss: -0.1 }, /moss is 0 to 1/);
     no({ soil: 2 }, /soil is 0 to 1/);
     no({ weeds: '1' }, /weeds is 0 to 1/);
+    no({ textures: 'rock' }, /up to 3 names/);
+    no({ textures: ['a', 'b', 'c', 'd'] }, /up to 3 names/);
+    no({ textures: ['../rock'] }, /up to 16 letters/);
+    no({ brightness: 2 }, /brightness is 0.4 to 1.6/);
     const at = points => ({ points });
     no(
         at([
@@ -243,6 +262,8 @@ function tool(a) {
         ['drawWallHeight', '1.2'],
         ['drawWallStyle', 'coursed'],
         ['drawWallCap', 'broad'],
+        ['drawWallTextures', ''],
+        ['drawWallBrightness', '100'],
     ])
         document.getElementById(id).value = value;
     document.getElementById('drawWallClosed').checked = false;

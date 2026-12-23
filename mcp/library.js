@@ -70,9 +70,9 @@ export class Library {
         }
     }
 
-    /** The game's and haks' surface textures whose names hold `q`: [{ name, source }], at most `limit`. */
-    async gameTextures(q, limit) {
-        const r = await this.engine.get(`/api/game-textures?q=${encodeURIComponent(q)}&limit=${limit}`);
+    /** The game's and haks' surface textures whose names hold `q`: [{ name, source }], at most `limit`; `cut`: only cut-out ones. */
+    async gameTextures(q, limit, cut) {
+        const r = await this.engine.get(`/api/game-textures?q=${encodeURIComponent(q)}&limit=${limit}${cut ? '&cut=1' : ''}`);
         return r.status === 200 ? (r.body.textures ?? []) : [];
     }
 

@@ -67,6 +67,9 @@ function element(id, tag = 'div') {
             this.children = [];
             this.append(...kids);
         },
+        contains(other) {
+            return other === this || this.children.some(k => k.contains?.(other));
+        },
         open: false,
         showModal() {
             this.open = true;

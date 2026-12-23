@@ -40,11 +40,16 @@ import {
     GATE_KINDS,
     GATES_MAX,
     HEDGE_HEIGHT_MAX,
+    BRIGHTNESS_MAX,
+    BRIGHTNESS_MIN,
+    TEXTURES_MAX,
     WALL_CAPS,
     WALL_HEIGHT_DEFAULT,
     WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
+    WALL_SETS,
     WALL_STYLES,
+    wallMaterial,
     joinAt,
     nearestOnWall,
     nextGateId,
@@ -75,6 +80,9 @@ import {
     TILES_MIN,
     uploadPath,
 } from '../js/glbimport.js';
+
+/** The ready-made looks of `material` (walls.js WALL_SETS), as draw_wall names them. */
+const lookNames = material => WALL_SETS[material].map(([n]) => n.toLowerCase()).join(', ');
 
 /** Metres round a kept piece over which a rebuild's smoothing eases in. */
 /** The most looks to match review_area shows beside its own pictures. */
@@ -517,11 +525,15 @@ export const TOOLS = {
         title: 'Find game textures',
         description:
             'The game’s and haks’ own textures (not the paint library) whose names hold `query`, for a bridge’s `textures` in ' +
-            'draw_bridge: each one’s name, source (`game` or the hak’s) and mean colour (`colour`, hex), to pick one lighter or darker ' +
-            'than another. Names follow the game’s: plank, wood, rope, stone, wall, cobble, brick…',
-        input: { query: z.string().min(2).max(16), limit: z.number().int().min(1).max(60).optional() },
-        async run(ctx, { query, limit = 30 }) {
-            const found = await ctx.lib.gameTextures(query.toLowerCase(), limit);
+            'draw_bridge or a wall’s in draw_wall: each one’s name, source (`game` or the hak’s) and mean colour (`colour`, hex), to pick one lighter or darker ' +
+            'than another. Names follow the game’s: plank, wood, rope, stone, wall, cobble, brick, leaves, treefol…',
+        input: {
+            query: z.string().min(2).max(16),
+            limit: z.number().int().min(1).max(60).optional(),
+            cut_out: z.boolean().optional().describe('Only pictures with see-through gaps, as a hedge’s leaves need'),
+        },
+        async run(ctx, { query, limit = 30, cut_out }) {
+            const found = await ctx.lib.gameTextures(query.toLowerCase(), limit, cut_out);
             const hex = c => (c ? `#${c.map(v => v.toString(16).padStart(2, '0')).join('')}` : null);
             const colours = await Promise.all(found.map(t => ctx.lib.textureColour(t.name, 32)));
             return answer({ textures: found.map((t, i) => ({ name: t.name, source: t.source, colour: hex(colours[i]) })) });
@@ -1057,7 +1069,11 @@ export const TOOLS = {
             'woven between stakes); or `hedge`, clipped, up to 2.5 m high. These are a far smaller download than stone, but for wattle, as much as a rough wall. ' +
             '`wear` slumps a wall’s top and lays fallen stones at its foot, takes rails and pales off a fence, leaves a hedge ragged; ' +
             '`moss` grows moss on it in patches (not on a hedge); creatures can’t cross even a worn one. `soil` darkens the ground along ' +
-            'its foot and `weeds` grows grass, nettles and ferns there: a little of both seats it in its field. It follows the ground and blocks walking all ' +
+            'its foot and `weeds` grows grass, nettles and ferns there: a little of both seats it in its field. ' +
+            '`look` makes it of a ready-made set of textures to match its surroundings: for stone ' +
+            `${lookNames('stone')}; for a fence ${lookNames('wood')}; for a hedge ${lookNames('leaves')}; or \`own\`, its style’s. ` +
+            '`textures` names one to three of the game’s instead (find_game_textures; a hedge’s are its leaves, then what is behind them), and ' +
+            '`brightness` makes any of them darker or lighter. It follows the ground and blocks walking all ' +
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
             'the game’s own doors between posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
             'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
@@ -1090,6 +1106,18 @@ export const TOOLS = {
             moss: z.number().min(0).max(1).optional().describe('How mossy: 0 none (default) to 1 overgrown'),
             soil: z.number().min(0).max(1).optional().describe('Dark soil on the ground at its foot: 0 none (default) to 1'),
             weeds: z.number().min(0).max(1).optional().describe('Weeds at its foot: 0 none (default), 0.3 a kept field, 1 overgrown'),
+            look: z.string().max(20).optional().describe('A ready-made set by name, or `own`'),
+            textures: z
+                .array(z.string().regex(/^[a-z0-9_]{1,16}$/))
+                .max(TEXTURES_MAX)
+                .optional()
+                .describe('The game’s textures it is made of; [] for its style’s own'),
+            brightness: z
+                .number()
+                .min(BRIGHTNESS_MIN)
+                .max(BRIGHTNESS_MAX)
+                .optional()
+                .describe('1 as its textures are (default), 0.7 darker'),
             seed: z.number().int().min(0).max(0xffffffff).optional().describe('Another number lays other stones'),
             gates: z
                 .array(
@@ -1106,7 +1134,7 @@ export const TOOLS = {
                 .describe('Its ways through; [] for none'),
             id: z.number().int().min(1).optional().describe('A wall to change or move'),
         },
-        async run(ctx, { points, id, gates, ...given }) {
+        async run(ctx, { points, id, gates, look, ...given }) {
             const a = areaOf(ctx),
                 was = id === undefined ? null : a.walls.find(w => w.id === id);
             if (id !== undefined && !was) throw new Error(`no wall ${id}`);
@@ -1122,6 +1150,16 @@ export const TOOLS = {
             if (given.corners) given.corners = [...new Set(given.corners)].sort((x, y) => x - y);
             // (corners are by number: new points leave the old ones' behind)
             else if (points && was?.corners) given.corners = [];
+            const style = given.style ?? was?.style ?? 'coursed',
+                material = wallMaterial(style);
+            if (look !== undefined) {
+                const set =
+                    look.toLowerCase() === 'own' ? [] : WALL_SETS[material].find(([n]) => n.toLowerCase() === look.toLowerCase())?.[1];
+                if (!set) throw new Error(`a ${style} wall’s look is one of ${lookNames(material)}, or own`);
+                given.textures ??= set;
+            }
+            // (stone’s textures are no use to a fence)
+            else if (was && wallMaterial(was.style) !== material) given.textures ??= [];
             let wall = wallRecord({
                 height: WALL_HEIGHT_DEFAULT,
                 style: 'coursed',

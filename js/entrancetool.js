@@ -19,7 +19,8 @@ import {
     KIND_SURFACE,
     RANGES,
 } from './entrance.js';
-import { openPicker, swatch, walkSurfaces, loadBridgeKits } from './bridgetool.js';
+import { walkSurfaces, loadBridgeKits } from './bridgetool.js';
+import { openPicker, swatch } from './texturepicker.js';
 import { api } from './api.js';
 import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';

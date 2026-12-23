@@ -977,3 +977,53 @@ input[type="color"] {
     margin: 4px;
     opacity: 0.7;
 }
+
+/* What a wall is made of: each set as strips of its textures over its name. */
+.wall-looks {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    margin: 4px 0 8px;
+}
+.wall-look {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    padding: 2px;
+    font-size: 0.625rem;
+    line-height: 1.15;
+    border: 1px solid transparent;
+    background: none;
+}
+.wall-look > span:last-child {
+    overflow-wrap: anywhere;
+}
+.wall-look:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+.wall-look[aria-pressed="true"] {
+    border-color: var(--accent, #6cf);
+}
+.wall-look.missing:not([aria-pressed="true"]) {
+    display: none;
+}
+.wall-look-pictures {
+    display: flex;
+    width: 100%;
+    height: 34px;
+    overflow: hidden;
+    border-radius: 2px;
+}
+.wall-look-pictures img {
+    flex: 1 1 0;
+    width: 0;
+    height: 100%;
+    object-fit: cover;
+}
+.wall-look-other {
+    align-items: center;
+    justify-content: center;
+    border-color: rgba(255, 255, 255, 0.18);
+}

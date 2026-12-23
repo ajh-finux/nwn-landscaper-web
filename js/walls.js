@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Walls, fences and hedges (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, soil?, weeds?, seed, gates? }`
+// Walls, fences and hedges (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, soil?, weeds?,
+// textures?, brightness?, seed, gates? }`
 // in area metres, the points its middle runs through in a smooth curve, `closed` round to the first. At those numbered in
 // `corners` (from 0) it turns at once instead. The engine builds each, stone by stone or pale by pale (its wall.rs), bakes them into the tiles and blocks
 // walking along the line; this file holds what the editor checks and asks the engine for.
 // `wear` and `moss` (0 to 1): how broken down it is and how mossy; `soil` and `weeds` (0 to 1): what has gathered at its foot.
+// `textures`: up to three of the game's or a hak's it is made of in place of its style's; `brightness` (0.4 to 1.6): how bright they are.
 // A wall that ends in another's side, or crosses it, is joined to it: the engine cuts it off at the other's face.
 // `gates`: `[{ id, kind, at, flip? }]`, the ways through it, `at` how far along its line each middle is (0 to 1).
 
@@ -33,6 +35,47 @@ export const WALL_STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'hed
 export const heightMost = style => (style === 'hedge' ? HEDGE_HEIGHT_MAX : WALL_HEIGHT_MAX);
 /** What to call one of `style`. */
 export const wallNoun = style => (style === 'hedge' ? 'hedge' : ['rail', 'picket', 'wattle'].includes(style) ? 'fence' : 'wall');
+/** What one of `style` is made of: `stone`, `wood` or `leaves`. */
+export const wallMaterial = style => (style === 'hedge' ? 'leaves' : ['coursed', 'rough'].includes(style) ? 'stone' : 'wood');
+/** The textures one of `style` is made of when it names none (the engine's STONES, ROUGH, WOOD and LEAVES). */
+export const ownTextures = style =>
+    ({
+        coursed: ['tts01_stone18', 'tts02_rock00', 'ttf01_rock00'],
+        rough: ['tts02_rock00', 'tts01_stone18', 'ttf02_stone06'],
+        hedge: ['trm02_leaves04'],
+    })[style] ?? ['twc03_wood02', 'tno01_wood04', 'ttd01_wood04'];
+/** Ready-made sets of the game's textures for each material: `[name, textures]`. A hedge's are its leaves, then what is behind them. */
+export const WALL_SETS = {
+    stone: [
+        ['Dark stone', ['tts02_rock03', 'trm02_stone06', 'tcm02_rock05']],
+        ['Slate', ['ttu01_rock3', 'tdm01_rock03', 'tti01_rock3']],
+        ['Limestone', ['ttf02_stone06', 'tcn01_stone18', 'trs02_rock01']],
+        ['Sandstone', ['tts01_rock00', 'ttf01_rock00', 'twc03_stone03']],
+        ['Red stone', ['ttr01_stone06', 'ttd01_rock00', 'ttd01_stone06']],
+        ['Lichened', ['tno01_stone06', 'tno01_rock00', 'trm02_rock02']],
+    ],
+    wood: [
+        ['Dark', ['trm02_wood01', 'tcm02_wood03', 'trm02_wood04']],
+        ['Silver', ['plc_driftwood', 'tts02_wood05', 'ttd01_wood04']],
+        ['Red-brown', ['tno01_wood011', 'tno01_wood02', 'tno01_wood011']],
+        ['Bark on', ['tno01_bark02', 'tni01_bark01', 'tno01_bark04']],
+        ['Birch', ['trm02_bark04']],
+        ['Whitewashed', ['tts02_wood01']],
+    ],
+    leaves: [
+        ['Olive', ['tno01_leaves08']],
+        ['Grey-green', ['ttf02_leaves02']],
+        ['Light green', ['ttf02_treefol03']],
+        ['Ivy', ['trm02_ivy01', 'ttf02_grass01']],
+        ['Brown', ['tno01_leaves04', 'ttd01_bark01']],
+        ['Autumn', ['ttr01_treefol04', 'ttd01_bark01']],
+    ],
+};
+export const TEXTURES_MAX = 3;
+export const BRIGHTNESS_MIN = 0.4;
+export const BRIGHTNESS_MAX = 1.6;
+/** A texture's name as the game's are. */
+const TEXTURE_NAME = /^[a-z0-9_]{1,16}$/;
 /** A coursed wall's coping. */
 export const WALL_CAPS = ['broad', 'pointed'];
 /** What a wall's gate may be: the game's own doors between posts, or a plain way through. */
@@ -225,6 +268,14 @@ export function checkWall(w) {
         throw new Error(`a ${wallNoun(w.style)} is ${WALL_HEIGHT_MIN} to ${heightMost(w.style)} m high`);
     for (const name of ['wear', 'moss', 'soil', 'weeds'])
         if (w[name] !== undefined && !(finite(w[name]) && w[name] >= 0 && w[name] <= 1)) throw new Error(`a wall's ${name} is 0 to 1`);
+    if (w.textures !== undefined) {
+        if (!Array.isArray(w.textures) || w.textures.length > TEXTURES_MAX)
+            throw new Error(`a wall's textures are up to ${TEXTURES_MAX} names`);
+        const odd = w.textures.find(t => typeof t !== 'string' || !TEXTURE_NAME.test(t));
+        if (odd !== undefined) throw new Error(`a wall's texture is a texture's name, up to 16 letters, digits and _, not ${odd}`);
+    }
+    if (w.brightness !== undefined && !(finite(w.brightness) && w.brightness >= BRIGHTNESS_MIN && w.brightness <= BRIGHTNESS_MAX))
+        throw new Error(`a wall's brightness is ${BRIGHTNESS_MIN} to ${BRIGHTNESS_MAX}`);
     if (w.cap !== undefined && !WALL_CAPS.includes(w.cap)) throw new Error(`a wall's coping is ${WALL_CAPS.join(' or ')}`);
     if (!Number.isInteger(w.seed) || w.seed < 0 || w.seed > 0xffffffff) throw new Error("a wall's seed is a whole number");
     const next = w.closed ? [...w.points.slice(1), w.points[0]] : w.points.slice(1);
@@ -398,6 +449,8 @@ export function wallRecord(w) {
         ...(w.moss > 0 && w.style !== 'hedge' && { moss: metres(w.moss) }),
         ...(w.soil > 0 && { soil: metres(w.soil) }),
         ...(w.weeds > 0 && { weeds: metres(w.weeds) }),
+        ...(w.textures?.length && { textures: [...w.textures] }),
+        ...(w.brightness != null && w.brightness !== 1 && { brightness: metres(w.brightness) }),
         seed: w.seed,
         ...(w.gates?.length && {
             gates: w.gates.map(g => ({ id: g.id, kind: g.kind, at: Math.round(g.at * 1e6) / 1e6, ...(g.flip && { flip: true }) })),
