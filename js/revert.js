@@ -16,13 +16,17 @@ import { toBase64, fromBase64, savedObject, OBJECT_DEFAULTS, same } from './area
 import { clashes } from './groups.js';
 import { LAYERS_MAX } from './layers.js';
 import { PICTURES_MAX } from './pictures.js';
+import { CURVES_MAX } from './roads.js';
 
 /** The engine's limit on one command (session.rs COMMAND_MAX), less room for the rest of its request. */
 export const CARRY_MAX = (2 << 20) - 256;
 /** The band's heights are saved to 1/CM metres. */
 const CM = 100;
 /** The lists of records with ids: one is put back field by field. */
-const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays'];
+const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays', 'curves'];
+/** Draw's curves with no bed in the ground, which can go back one by one; a change to any other carries the whole stack, as each
+ *  bed keeps what the curves under it left. */
+const BEDLESS = ['waterfall', 'forest-edge'];
 
 /** `v` as JSON with every object's keys sorted, so the same data reads the same whatever order its keys were written in. */
 export function canonical(v) {
@@ -78,7 +82,7 @@ export function carryChange(area, before) {
         if (eq(b, a)) continue;
         if (RECORDS.includes(f) && Array.isArray(b) && Array.isArray(a)) {
             const r = carryRecords(b, a);
-            if (r) {
+            if (r && (f !== 'curves' || r.every(e => bedless(e, b)))) {
                 out.records ??= {};
                 out.records[f] = r;
                 continue;
@@ -180,6 +184,9 @@ function carryRecords(b, a) {
     }
     return out;
 }
+
+/** Whether carried curve `e` (carryRecords', from list `b`) has no bed. */
+const bedless = (e, b) => BEDLESS.includes((e.a ?? e.b ?? b.find(c => c.id === e.id)).featureKind);
 
 /** Particle lists `b` and `a` as multisets: those only in `b` and those only in `a`. */
 function carryParticles(b, a) {
@@ -457,8 +464,8 @@ function revertRecords(area, f, list, out) {
                 out.kept++;
                 continue;
             }
-            // (at the most layers or pictures an area keeps, the undo gives way: not someone else's newer one)
-            const most = f === 'layers' ? LAYERS_MAX : f === 'underlays' ? PICTURES_MAX : Infinity;
+            // (at the most layers, pictures or curves an area keeps, the undo gives way: not someone else's newer one)
+            const most = { layers: LAYERS_MAX, underlays: PICTURES_MAX, curves: CURVES_MAX }[f] ?? Infinity;
             if (area[f].length - gone.size + back.length >= most) {
                 out.kept++;
                 continue;
