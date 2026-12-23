@@ -7,7 +7,7 @@
 // and the next open of that canvas puts it back when the engine's versions are still the ones it started from.
 
 import { CanvasArea, LAYERS, dropEmpty, fromB64, layerFrom } from './canvas.js';
-import { api, failure, json } from './api.js';
+import { api, engine, failure, json } from './api.js';
 import { copyOf, dropCopyOf, keepCopy } from './copies.js';
 
 // How many block files are fetched at once when a canvas opens.
@@ -117,6 +117,33 @@ export async function saveCanvas(c, me) {
     const error = res.err ? res.err.message : await failure(res);
     await keepCanvas(c, me, text);
     return { ok: false, error, moved: body.moved ?? null, status: res.status };
+}
+
+/**
+ * Puts `next`, canvas `c` at another size (canvas.js resized), in its place on the engine, whole; `c` must be saved. The engine
+ * keeps the old one aside. Throws, nothing changed, when it can't.
+ */
+export async function resizeCanvas(c, next) {
+    const sent = next.saveBody(),
+        { header, blocks } = sent.body,
+        // (flat, unpainted ground at the canvas's own height needs no block)
+        { ground } = next.canvas,
+        kept = blocks.filter(b => {
+            const [h, m, ...rest] = next.blockData(b.block);
+            return m.some(v => v) || rest.some(Boolean) || h.some(v => v !== ground);
+        });
+    const res = await api(`/api/canvas-resize?name=${encodeURIComponent(c.name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ header, base: c.canvas.version, versions: Object.fromEntries(c.canvas.versions), blocks: kept }),
+    });
+    if (!res.ok) {
+        // (an engine without the route answers with no reason)
+        if ((res.status === 404 || res.status === 501) && engine.up && !(await json(res.clone())).error)
+            throw new Error('this engine is too old to resize a canvas: update it');
+        throw new Error(await failure(res));
+    }
+    next.saved(sent, await json(res));
 }
 
 /** Keeps canvas `c`'s unsaved changes in this browser (`text`: the save body, or the one it would send now). Resolves false

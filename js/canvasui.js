@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// New canvas, Open canvas and Make a canvas from this area (File menu), and the view's detail button while a canvas is open. A
+// New canvas, Open canvas and Make a canvas from this area (File menu; Resize canvas is canvasresize.js), and the view's detail button while a canvas is open. A
 // canvas is sculpted and painted with the area tools and cut into pieces in Pieces mode (piecesui.js); Export, Check paths and
 // Publish take its pieces.
 
 import { CanvasArea, MAX_TILES, MIN_TILES, canvasNameOk } from './canvas.js';
 import { createCanvas, listCanvases, loadCanvas } from './canvassave.js';
 import { windowAt } from './canvasview.js';
+import { initCanvasResize } from './canvasresize.js';
 import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 
@@ -30,6 +31,7 @@ export function initCanvas(c) {
     $('btnCanvasFromArea').onclick = () => show('from');
     $('canvasGo').onclick = () => ($('canvasFrom').hidden ? create() : fromArea());
     $('canvasRoom').oninput = roomShown;
+    initCanvasResize(c);
     $('btnDetail').onclick = () => {
         const on = $('btnDetail').getAttribute('aria-pressed') !== 'true';
         $('btnDetail').setAttribute('aria-pressed', String(on));
@@ -48,6 +50,7 @@ export function canvasShown(a) {
     $('btnDetail').classList.toggle('active', !!a.canvas);
     // (a canvas grows from an open area's band; a cave or an interior has none)
     $('btnCanvasFromArea').disabled = !!a.canvas || a.enclosed();
+    $('btnResizeCanvas').disabled = !a.canvas || ctx.readOnly();
     for (const id of AREA_ONLY) {
         const b = $(id);
         if (!b) continue;
