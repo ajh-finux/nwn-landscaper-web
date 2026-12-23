@@ -24,6 +24,8 @@ const REACH = 40,
     LAND_LEVEL = 0.25,
     LAND_RUN = 1,
     OVERLAP = 0.3,
+    // How thick the water lies on the dry lip it runs over from its edge to the brink.
+    FILM = 0.03,
     // How far either side of a column's line the rock it runs down is looked at: so the sheet's sides stand off a side wall.
     BESIDE = 0.85;
 /** Points a column keeps, evenly along it. */
@@ -139,7 +141,10 @@ export function march(t, start, dir, top, height) {
             water = t.water(x, y);
         if (brink === null) {
             if ((d > 0 ? peak(t, at(d - STEP), [x, y]) : g) > top + BANK) return null;
-            if (g < top - BRINK && (water === null || water < top - MIN_DROP)) {
+            // Out over its dry lip the water lies on it as a film, up to the brink.
+            if (!drawn && g >= top - FILM) z = Math.min(top + BANK, Math.max(top + 0.02, g + FILM));
+            // (the bed under the upper water is no brink, nor where it rises to the lip)
+            if (g < top - BRINK && (water === null || water < top - MIN_DROP) && t.ground(...at(d + STEP)) <= g) {
                 brink = d;
                 flight = [d, z];
             }

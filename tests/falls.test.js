@@ -46,8 +46,8 @@ test('a pond spilling over a cliff into a pool below falls: a column a sample al
         assert.equal(c.foot[2], Math.fround(0.8));
         assert.equal(c.points.length, ROWS);
         assert.ok(Math.abs(c.points[0][2] - 7.52) < 1e-4, 'starts over the upper water');
-        // It falls, never back up, and stays off the rock.
-        for (let r = 1; r < ROWS; r++) assert.ok(c.points[r][2] <= c.points[r - 1][2] + 1e-4);
+        // It falls, never back up (but 3 cm onto its lip), and stays off the rock.
+        for (let r = 1; r < ROWS; r++) assert.ok(c.points[r][2] <= c.points[r - 1][2] + 1e-4 || c.points[r][2] <= 7.55 + 1e-4);
         for (const p of c.points) assert.ok(p[2] >= a.heightAt(p[0], p[1]) - 1e-3, `in the rock at ${p}`);
     }
     // The view's sheet: each column joined to the next, a half-sample edge at each side of the fall, then a fringe fading out.
@@ -73,6 +73,18 @@ test('a pond spilling over a cliff into a pool below falls: a column a sample al
         assert.ok(Math.abs(t[0] - (a.sizeY - pos[k * 3 + 2]) / FLOW_ACROSS) < 1.5 / FLOW_ACROSS);
     }
     assert.ok(uv[uv.length - 1] < uv[1] - 1, 'further down the texture at the foot');
+});
+
+test("a fall from a deep pool starts at its lip, not on the bed rising to it: the sheet lies on the pool's water up to there", () => {
+    // (the engine's a_fall_from_a_deep_pool_starts_at_its_lip_not_on_the_bed_rising_to_it)
+    const ground = x => (x < 0 ? 6 : x < 0.6 ? 6 + (1.52 * x) / 0.6 : x < 1.2 ? 7.52 : 0.3),
+        t = { ground, water: x => (x < 0.3 ? 7.5 : x > 1.5 ? 0.8 : null) },
+        c = march(t, [0, 0], [1, 0], 7.5);
+    assert.equal(c.wet, true);
+    for (const [x, , z] of c.points) {
+        if (x < 0.6) assert.ok(Math.abs(z - 7.52) < 0.011, `on the pool's water at ${x}: ${z}`);
+        else if (x < 1.1) assert.ok(z > ground(x) + 0.02, `over its lip at ${x}: ${z}`);
+    }
 });
 
 test('no fall over a bank, onto water as high, or where the drop is short', () => {
