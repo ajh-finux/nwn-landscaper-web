@@ -75,6 +75,8 @@ function made() {
         cap: $('drawWallCap').value,
         wear: share('drawWallWear'),
         moss: share('drawWallMoss'),
+        soil: share('drawWallSoil'),
+        weeds: share('drawWallWeeds'),
         seed: open.seed,
         gates: open.gates,
     });
@@ -88,6 +90,8 @@ function showFields(w) {
     $('drawWallCap').value = w.cap ?? 'broad';
     $('drawWallWear').value = Math.round((w.wear ?? 0) * 100);
     $('drawWallMoss').value = Math.round((w.moss ?? 0) * 100);
+    $('drawWallSoil').value = Math.round((w.soil ?? 0) * 100);
+    $('drawWallWeeds').value = Math.round((w.weeds ?? 0) * 100);
     $('drawWallClosed').checked = !!w.closed;
     // (ticked when every point that may be a corner is one)
     const most = w.closed ? w.points.length : w.points.length - 2;
@@ -516,8 +520,7 @@ export function initWallTool(c) {
         if (open?.id != null) apply();
         ctx.refresh();
     };
-    for (const id of ['drawWallStyle', 'drawWallCap', 'drawWallHeight', 'drawWallWear', 'drawWallMoss', 'drawWallClosed'])
-        $(id).onchange = changed;
+    for (const field of ['Style', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Closed']) $(`drawWall${field}`).onchange = changed;
     $('drawWallSeed').onclick = () => {
         if (!open) {
             say('Click a wall first: this builds it another way.');

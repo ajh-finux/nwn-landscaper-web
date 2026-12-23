@@ -1056,8 +1056,8 @@ export const TOOLS = {
             'uneven top, for old field walls; or a fence: `rail` (split rails between posts), `picket` (pointed pales), `wattle` (rods ' +
             'woven between stakes); or `hedge`, clipped, up to 2.5 m high. These are a far smaller download than stone, but for wattle, as much as a rough wall. ' +
             '`wear` slumps a wall’s top and lays fallen stones at its foot, takes rails and pales off a fence, leaves a hedge ragged; ' +
-            '`moss` grows moss on it in patches (not on a hedge); creatures can’t cross even a worn one. It follows the ' +
-            'ground and blocks walking all ' +
+            '`moss` grows moss on it in patches (not on a hedge); creatures can’t cross even a worn one. `soil` darkens the ground along ' +
+            'its foot and `weeds` grows grass, nettles and ferns there: a little of both seats it in its field. It follows the ground and blocks walking all ' +
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
             'the game’s own doors between posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
             'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
@@ -1088,6 +1088,8 @@ export const TOOLS = {
             cap: z.enum(WALL_CAPS).optional().describe('A coursed wall’s coping (default broad)'),
             wear: z.number().min(0).max(1).optional().describe('How broken down: 0 new (default), 0.3 a cared-for old wall, 1 half fallen'),
             moss: z.number().min(0).max(1).optional().describe('How mossy: 0 none (default) to 1 overgrown'),
+            soil: z.number().min(0).max(1).optional().describe('Dark soil on the ground at its foot: 0 none (default) to 1'),
+            weeds: z.number().min(0).max(1).optional().describe('Weeds at its foot: 0 none (default), 0.3 a kept field, 1 overgrown'),
             seed: z.number().int().min(0).max(0xffffffff).optional().describe('Another number lays other stones'),
             gates: z
                 .array(

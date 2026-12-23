@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Walls, fences and hedges (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, seed, gates? }`
+// Walls, fences and hedges (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, soil?, weeds?, seed, gates? }`
 // in area metres, the points its middle runs through in a smooth curve, `closed` round to the first. At those numbered in
 // `corners` (from 0) it turns at once instead. The engine builds each, stone by stone or pale by pale (its wall.rs), bakes them into the tiles and blocks
 // walking along the line; this file holds what the editor checks and asks the engine for.
-// `wear` and `moss` (0 to 1): how broken down it is and how mossy.
+// `wear` and `moss` (0 to 1): how broken down it is and how mossy; `soil` and `weeds` (0 to 1): what has gathered at its foot.
 // A wall that ends in another's side, or crosses it, is joined to it: the engine cuts it off at the other's face.
 // `gates`: `[{ id, kind, at, flip? }]`, the ways through it, `at` how far along its line each middle is (0 to 1).
 
@@ -223,7 +223,7 @@ export function checkWall(w) {
     if (!WALL_STYLES.includes(w.style)) throw new Error(`a wall's style is one of ${WALL_STYLES.join(', ')}`);
     if (!finite(w.height) || w.height < WALL_HEIGHT_MIN || w.height > heightMost(w.style))
         throw new Error(`a ${wallNoun(w.style)} is ${WALL_HEIGHT_MIN} to ${heightMost(w.style)} m high`);
-    for (const name of ['wear', 'moss'])
+    for (const name of ['wear', 'moss', 'soil', 'weeds'])
         if (w[name] !== undefined && !(finite(w[name]) && w[name] >= 0 && w[name] <= 1)) throw new Error(`a wall's ${name} is 0 to 1`);
     if (w.cap !== undefined && !WALL_CAPS.includes(w.cap)) throw new Error(`a wall's coping is ${WALL_CAPS.join(' or ')}`);
     if (!Number.isInteger(w.seed) || w.seed < 0 || w.seed > 0xffffffff) throw new Error("a wall's seed is a whole number");
@@ -318,6 +318,27 @@ export function gateSpots(w) {
     });
 }
 
+/** Wall `w`'s stretches between its gates: `[{ path, closed }]`, `closed` for a ring with none. */
+export function wallRuns(w) {
+    const path = lineOf(w);
+    if (!w.gates?.length) return [{ path, closed: !!w.closed }];
+    const long = lengthOf(path),
+        along = path.map(() => 0);
+    for (let k = 1; k < path.length; k++) along[k] = along[k - 1] + dist(path[k - 1], path[k]);
+    const cuts = w.gates.map(g => [g.at * long - GATE_HALF[g.kind], g.at * long + GATE_HALF[g.kind]]).sort((a, b) => a[0] - b[0]),
+        spans = w.closed
+            ? cuts.map((c, k) => [c[1], k + 1 < cuts.length ? cuts[k + 1][0] : cuts[0][0] + long])
+            : [0, ...cuts.map(c => c[1])].map((from, k) => [from, cuts[k]?.[0] ?? long]);
+    return spans.map(([from, to]) => {
+        // (round again past where a ring closes, whose last point is its first)
+        const between = [0, long]
+            .flatMap(round => (w.closed || !round ? along.slice(round ? 1 : 0).map((s, k) => [s + round, path[k + (round ? 1 : 0)]]) : []))
+            .filter(([s]) => s > from + 1e-6 && s < to - 1e-6)
+            .map(([, p]) => p);
+        return { path: [alongLine(path, from, w.closed), ...between, alongLine(path, to, w.closed)], closed: false };
+    });
+}
+
 /** The gate of `w` area point `p` is in the opening of, or null. */
 export function gateAt(w, p) {
     const near = ({ ends: [a, b] }) => {
@@ -375,6 +396,8 @@ export function wallRecord(w) {
         ...(w.style === 'coursed' && w.cap === 'pointed' && { cap: 'pointed' }),
         ...(w.wear > 0 && { wear: metres(w.wear) }),
         ...(w.moss > 0 && w.style !== 'hedge' && { moss: metres(w.moss) }),
+        ...(w.soil > 0 && { soil: metres(w.soil) }),
+        ...(w.weeds > 0 && { weeds: metres(w.weeds) }),
         seed: w.seed,
         ...(w.gates?.length && {
             gates: w.gates.map(g => ({ id: g.id, kind: g.kind, at: Math.round(g.at * 1e6) / 1e6, ...(g.flip && { flip: true }) })),
