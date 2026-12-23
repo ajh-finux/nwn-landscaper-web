@@ -5,6 +5,46 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.29.0
+
+- A cave behind a waterfall: its water runs down the face of the rock beside the mouth, where its sides fell through that rock,
+  so the sheet seemed to drop inside the rock framing the mouth (#442).
+- **Things:** creatures stand on the map as their models, dressed as the game shows them, instead of a cone, where the team
+  server can bake them (a cone until then, and without one). A selected creature has its picture in the panel. An original
+  or a toolset object standing on a dock, a bridge or an upper floor is drawn there, not on the ground under it.
+- **Draw > Wall** builds dry-stone field walls: click along the line and press Enter, or click the first point to close a ring.
+  Coursed (squared stones under a coping) or rough (weathered rubble, as in the Yorkshire Dales), 0.6 to 1.8 m high. They
+  follow the ground when you shape it. Click a wall to move it, bend it or change it. From ajh-finux's fork.
+- Assistants can draw, change and remove walls with `draw_wall` and `remove_wall`.
+- The view draws a fall from its lip, as the export now does: from a deep pool it started on the bed rising to the lip, inside the
+  pool. Its sides keep within the water it comes from and the water it lands in, where they stood out over the banks.
+- **Draw > Wall** builds fences and hedges too: pick **Post and rail**, **Picket**, **Wattle** or **Clipped hedge** as its Style. They
+  bend, turn corners, close in a ring and take gates as walls do, wear as they age, and end against a stone wall they are drawn
+  into. A hedge can be up to 2.5 m high.
+- Assistants can build them with `draw_wall` (`style`).
+- Paint's **Pick the mix** (Shift+I): a click on the ground makes the textures under the brush the mix, each weighed by how
+  much of that ground it covers, so mixed ground can be painted again as it is (nwn-landscaper#455).
+- **Draw > Stream** with **Water** steps down a slope by itself: it splits into sections, each with its own water level close
+  under its ground, and the water falls from one to the next, where before the whole stream was cut down to its lowest point as
+  one deep trench. Over ground that falls less than about a metre it stays one level, as before. The steps are ordinary
+  sections: click the stream to move or change them. Untick **Step down slopes** for one level. A saved stream stays as it is
+  until you open it and tick that ([nwn-landscaper#452](https://github.com/plenarius/nwn-landscaper/issues/452)).
+- **Draw > Wall** makes corners: tick **Corners at its points** for a square garden, or click one point and **Corner**.
+- A wall whose end you put on another joins it in a T, and walls that cross are joined too. Move a wall and the ends joined to it
+  go with it.
+- Assistants can do both with `draw_wall` (`corners`, and ends put on another wall).
+- **Draw > Wall** has **Soil %** and **Weeds %**: dark soil along the foot of a wall, fence or hedge, and grass, nettles, ferns and a
+  few flowers growing there. Both are ajh's ideas.
+- Assistants can set them with `draw_wall` (`soil`, `weeds`).
+- **Draw > Wall** has gates: click a wall, pick **Field**, **Garden**, **Iron** or **Gap**, and click the wall where it goes. Drag a
+  gate along the wall, open it the other way, change its kind or delete it. They are the game's own gates, between stone posts, and
+  stay locked or scripted as the toolset leaves them. The kinds are ajh-finux's.
+- **Check paths** marks a gate the game's pathfinding misses, by its number, so you can slide it along.
+- Assistants can give a wall gates with `draw_wall`.
+- **Draw > Wall** has **Wear %** and **Moss %**: an old wall slumps, loses coping stones and has fallen ones at its foot, and moss
+  grows on it in patches. The editor shows both as the game draws them. Both are ajh's ideas.
+- Assistants can do both with `draw_wall` (`wear`, `moss`).
+
 ## 0.28.2
 
 - A cave clicked on a wall, or less than 6 m before it, is cut at the wall's foot with its floor the ground there (0.2 m over the water
