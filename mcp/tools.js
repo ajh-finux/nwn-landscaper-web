@@ -12,7 +12,6 @@ import { pointsOnBase } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
-import { GRASS, installedSkies, PRESETS, setInstalledSkies, WATER_LOOKS, waterLook, withLook } from '../js/atmosphere.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
@@ -25,6 +24,7 @@ import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
+import { GRASS, installedSkies, PRESETS, setInstalledSkies, WATER_LOOKS, waterLook, withLook } from '../js/atmosphere.js';
 import {
     BRIDGE_WIDTH_DEFAULT,
     BRIDGE_ARCHES_MAX,
@@ -275,26 +275,6 @@ async function geomorphCall(ctx, method, path, body) {
     return r.body;
 }
 
-const gq = o => new URLSearchParams(o).toString();
-
-/** The geomorphs `ids` of set `set`, whole and ready to stamp, by id. */
-async function geomorphsFor(ctx, set, ids) {
-    const info = await geomorphCall(ctx, 'GET', `/api/geomorph-set?${gq({ set })}`);
-    const out = {};
-    for (const id of new Set(ids)) {
-        const got = await geomorphCall(ctx, 'GET', `/api/geomorph?${gq({ set, id })}`);
-        out[id] = { ...got.geomorph, ground: got.ground, kind: info.kind, roof: info.roof, clearance: info.clearance ?? null };
-    }
-    return { info, geomorphs: out };
-}
-
-const setName = z
-    .string()
-    .regex(/^[a-z0-9_]{1,16}$/)
-    .describe('A set’s name: 1 to 16 of a-z, 0-9 and _');
-const tileAt = z.number().int().min(0).max(31);
-const side = z.object({ side: z.enum(['n', 'e', 's', 'w']), index: z.number().int().min(0).max(31) });
-
 /** The skies the engine offers: `{ ours, game }`, the installed packs' ({ id, name, preset }) and the game's rows ({ row, name }).
  *  The looks pick theirs from the installed ones (atmosphere.js presetSky). */
 async function skiesOf(ctx) {
@@ -344,6 +324,26 @@ function rowOf(rows, v, what) {
             .join(', ')}`,
     );
 }
+
+const gq = o => new URLSearchParams(o).toString();
+
+/** The geomorphs `ids` of set `set`, whole and ready to stamp, by id. */
+async function geomorphsFor(ctx, set, ids) {
+    const info = await geomorphCall(ctx, 'GET', `/api/geomorph-set?${gq({ set })}`);
+    const out = {};
+    for (const id of new Set(ids)) {
+        const got = await geomorphCall(ctx, 'GET', `/api/geomorph?${gq({ set, id })}`);
+        out[id] = { ...got.geomorph, ground: got.ground, kind: info.kind, roof: info.roof, clearance: info.clearance ?? null };
+    }
+    return { info, geomorphs: out };
+}
+
+const setName = z
+    .string()
+    .regex(/^[a-z0-9_]{1,16}$/)
+    .describe('A set’s name: 1 to 16 of a-z, 0-9 and _');
+const tileAt = z.number().int().min(0).max(31);
+const side = z.object({ side: z.enum(['n', 'e', 's', 'w']), index: z.number().int().min(0).max(31) });
 
 /** Each tool: `title`, `description`, `input` (a zod shape) and `run(ctx, args)`. */
 export const TOOLS = {
