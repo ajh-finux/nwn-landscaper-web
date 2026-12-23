@@ -57,7 +57,7 @@ export function engineAt(base = ENGINE_URL) {
             return { status: res.status, body: await json(res) };
         },
         lookJob: (area, job) => get(`/api/session/look?${q(area)}&job=${job}`),
-        /** The engine's path check of an area as checkRequest (rebuild.js) makes it: `{ status, body }`, body its report. */
+        /** The engine's path check of an area as requestOf (js/arearequest.js) makes it: `{ status, body }`, body its report. */
         async check(query, body) {
             const res = await send(`/api/check?${query}`, {
                 method: 'POST',
@@ -66,6 +66,17 @@ export function engineAt(base = ENGINE_URL) {
             });
             return { status: res.status, body: await json(res) };
         },
+        /** Starts an area's export (requestOf's) as a job: `{ status, body }`, body the job as exportJob() answers it. */
+        async startExport(query, body) {
+            const res = await send(`/api/export/job?${query}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body,
+            });
+            return { status: res.status, body: await json(res) };
+        },
+        /** The export job under way or last ended: `{ running, progress, result, error, cancelled, area }`. */
+        exportJob: () => get('/api/export/job'),
         /** What the game will make of an area before it is exported (its sky, where its links lead): `{ findings, skipped }`. */
         gameCheck: (area, body) => post(`/api/game-check?name=${encodeURIComponent(area)}`, body),
         /** Keeps `bytes` as picture `path` (references.js picturePath) of an area: `{ status, body }`. */

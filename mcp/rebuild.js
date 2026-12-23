@@ -2,16 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 // Rebuilding an imported area rather than reworking it: its tiles' ground and pieces cleared, new landscape made in the
-// area's spirit, and everything a player arrives by or goes to still joined up. What the brief reads of the area, where a
-// player stands to use a door or transition, and the area as the engine's path check takes it.
+// area's spirit, and everything a player arrives by or goes to still joined up. What the brief reads of the area, and
+// where a player stands to use a door or transition.
 
 import { SPACING } from '../js/area.js';
-import { ambienceForExport } from '../js/ambience.js';
-import { blendForSave } from '../js/blend.js';
-import { bandSent } from '../js/exportsettings.js';
-import { thingsForExport } from '../js/things.js';
-import { fallsForExport } from '../js/waterfalls.js';
 import { CLIFF_SLOPE, slopes } from '../js/rules.js';
+
+/** An area as the engine checks its paths, or exports it: the page's own request. */
+export { requestOf as checkRequest } from '../js/arearequest.js';
 
 /** How near an edge (metres) a transition counts as on it: it meets the next area there, so it stays on that edge. */
 export const EDGE_BAND = 8;
@@ -135,52 +133,6 @@ export function smoothed(h, nx, ny, r) {
         src = dst;
     }
     return src;
-}
-
-/**
- * Area `a` as the engine's path check takes it (export.js areaRequest's, for this copy), with `extra` things (records as
- * add_things makes them) added to the copy sent: `{ query, body }`.
- */
-export function checkRequest(a, extra = []) {
-    const band = bandSent(a);
-    band?.sync(a);
-    const text = new TextEncoder().encode(
-        JSON.stringify({
-            palette: a.palette,
-            water: a.water,
-            chasm: a.chasmRuns(),
-            lights: a.lightsForExport(),
-            entrances: a.entrances,
-            atmosphere: a.atmosphere,
-            objects: a.objects,
-            things: thingsForExport([...a.things, ...extra]),
-            settings: a.settings,
-            originals: a.originals,
-            groups: a.groups.length ? a.groups : undefined,
-            layers: a.layers.length ? a.layers : undefined,
-            ambience: ambienceForExport(a),
-            falls: fallsForExport(a),
-            export: a.export ?? undefined,
-            blend: blendForSave(band ? band.blend : a.blend) ?? undefined,
-        }),
-    );
-    const h = band ? band.heights : a.heights,
-        paint = band ? band.materials : a.materials;
-    const heights = new Uint8Array(h.buffer, h.byteOffset, h.byteLength);
-    const body = new Uint8Array(heights.byteLength + paint.byteLength + text.byteLength);
-    body.set(heights);
-    body.set(paint, heights.byteLength);
-    body.set(text, heights.byteLength + paint.byteLength);
-    const query = new URLSearchParams({ name: a.name, tiles: a.tiles, tilesY: a.tilesY });
-    if (a.shadow != null) query.set('shadow', a.shadow);
-    if (band) query.set('halo', band.n);
-    if (a.enclosed()) {
-        query.set('kind', a.kind);
-        query.set('roof', a.roof);
-        if (a.clearance > 0) query.set('clearance', a.clearance);
-    }
-    query.set('module', a.module || a.name);
-    return { query: query.toString(), body };
 }
 
 /** Groups of `n` items joined by `pairs` ([a, b] indices): each item's group number. */

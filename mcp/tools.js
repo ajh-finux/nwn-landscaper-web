@@ -13,6 +13,8 @@ import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
+import { exportProgressOf } from '../js/exportjob.js';
+import { answerTo } from './consent.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
 import { newGroupId } from '../js/groups.js';
@@ -2831,6 +2833,62 @@ export const TOOLS = {
                 },
                 [...pictures.map(b => ({ data: b.toString('base64'), mimeType: 'image/jpeg' })), ...ref.images],
             );
+        },
+    },
+    export_area: {
+        title: 'Export the area',
+        description:
+            'Builds the area into its module and hak in the game’s folders, over its last export, so it can be played. Only once a ' +
+            'person in the chat has asked for it or said yes: this reads the chat itself, and asks there when nobody has. ' +
+            'Then wait_for_chat for the answer and call it again. Check your work first (review_area, check_paths). It takes ' +
+            'from seconds to many minutes; when it says it is still going, call it again to follow it. It never publishes: people do that.',
+        input: { wait_s: z.number().int().min(0).max(300).optional().describe('How long to wait for it here (default 60)') },
+        async run(ctx, { wait_s = 60 }) {
+            const a = areaOf(ctx);
+            const end = Date.now() + wait_s * 1000;
+            ctx.exports ??= { askedAt: null, usedAt: 0, running: null };
+            const x = ctx.exports;
+            let job;
+            if (x.running) job = await ctx.engine.exportJob();
+            else {
+                const word = answerTo(ctx.p.said, x);
+                if (word?.said === 'no') return answer({ exported: false, error: `${word.by} said: ${word.text}` });
+                if (!word) {
+                    if (x.askedAt !== null) return answer({ exported: false, note: 'asked in the chat, no answer yet: wait_for_chat' });
+                    const ask = `May I export ${a.name}? It builds module ${a.module || a.name} in your game folders, over its last export. Yes or no?`;
+                    const sent = await ctx.p.say(ask);
+                    if (sent?.error) return answer({ exported: false, error: sent.error });
+                    x.askedAt = Date.now();
+                    return answer({ exported: false, asked: ask, note: 'wait_for_chat for the answer, then call this again' });
+                }
+                const { query, body } = checkRequest(a);
+                job = await ctx.engine.startExport(query, body);
+                if (job.status >= 200 && job.status < 300)
+                    Object.assign(x, { askedAt: null, usedAt: Date.now(), running: { area: a.name, module: a.module || a.name } });
+            }
+            while (job.status < 300 && job.body.running && Date.now() < end) {
+                await new Promise(res => setTimeout(res, Math.min(1000, Math.max(0, end - Date.now()))));
+                job = await ctx.engine.exportJob();
+            }
+            if (job.status >= 300) return answer({ exported: false, error: job.body.error ?? `the engine answered ${job.status}` });
+            const j = job.body;
+            if (j.running) {
+                const p = exportProgressOf(j.progress);
+                return answer({
+                    exported: false,
+                    still_going: p.step,
+                    ...(p.estimate && { estimate: p.estimate }),
+                    note: 'call this again to follow it',
+                });
+            }
+            const built = x.running;
+            x.running = null;
+            if (j.cancelled) return answer({ exported: false, error: 'a person cancelled the export: the last one is as it was' });
+            if (j.error || !j.result) return answer({ exported: false, error: j.error ?? 'the engine lost track of the export' });
+            const r = j.result,
+                kinds = {};
+            for (const w of r.warnings ?? []) kinds[w.kind] = (kinds[w.kind] ?? 0) + 1;
+            return answer({ exported: true, ...built, routes: r.routes, warnings: kinds });
         },
     },
     look_in_game: {
