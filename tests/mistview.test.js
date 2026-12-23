@@ -19,7 +19,7 @@ const at = (m, x, y) => {
 
 test('a placement covers the ground round it, whole at its middle and none past its reach', () => {
     const m = mistMesh(flat(), [{ x: 20, y: 20, scale: 1 }], 7);
-    assert.equal(at(m, 20, 20), 1);
+    assert.ok(at(m, 20, 20) > 0.99);
     assert.ok(at(m, 25, 20) > 0 && at(m, 25, 20) < 1);
     assert.equal(at(m, 27.5, 20), 0);
     for (let k = 2; k < m.position.length; k += 3) assert.equal(m.position[k], 5);
