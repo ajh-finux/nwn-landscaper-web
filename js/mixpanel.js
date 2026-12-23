@@ -21,6 +21,7 @@ import {
     withWeight,
     shiftAdded,
     shares,
+    pickedMix,
     withTexture,
 } from './mix.js';
 
@@ -60,6 +61,12 @@ export function setMixOn(on) {
 /** The eyedropper with Shift: texture `id`, picked up from the ground, goes into the mix (Mix comes on). */
 export function mixPicked(id) {
     set(shiftAdded(mix, id, ctx.paintTexture()));
+}
+
+/** Pick the mix: the textures `parts` ([[id, share], ...]) measured on the ground become the mix (mix.js pickedMix), Mix on. */
+export function mixFromGround(parts) {
+    set(pickedMix(mix, parts));
+    return mix;
 }
 
 /** The library changed (loaded, a pack came or went): textures it no longer has leave the mix. */

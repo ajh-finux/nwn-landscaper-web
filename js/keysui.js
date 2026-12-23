@@ -20,6 +20,7 @@ const HINTS = {
     btnWalk: 'walk',
     btnMarkers: 'markers',
     btnPick: 'picker',
+    btnPickMix: 'mixPicker',
     btnUnderlay: 'underlay',
 };
 

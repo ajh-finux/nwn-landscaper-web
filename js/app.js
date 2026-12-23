@@ -33,7 +33,8 @@ import { cancelDraw, drawKey, refreshDraw, openCurve, openCurveId } from './draw
 import { initSelectTool } from './selecttool.js';
 import { initTileSwap } from './tileswap.js';
 import { importName } from './tilefits.js';
-import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged } from './mixpanel.js';
+import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged, mixFromGround } from './mixpanel.js';
+import { PICK_MIN_SHARE, groundShares, shares } from './mix.js';
 import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
 import './thingprops.js'; // (adds the properties panel to ThingsTool)
@@ -200,7 +201,8 @@ for (const id of toolOrder) {
 }
 toolbarWindowshade(document.body, $('toolButtonsCollapse'));
 
-// Whether the next click on the ground in the Paint tool picks its texture up (see setPicking).
+// Whether the next click on the ground in the Paint tool picks its texture up ('one') or the mix under the brush ('mix'), or
+// neither (false; see setPicking).
 let picking = false;
 
 /** The strength slider's name: Cover while painting a mix, as it is how much of the ground the mix covers (mix.js). */
@@ -226,6 +228,7 @@ function selectTool(id) {
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
     picking = false;
     $('btnPick')?.classList.remove('active');
+    $('btnPickMix')?.classList.remove('active');
     for (const b of document.querySelectorAll('#toolButtons .tool')) b.classList.toggle('active', b.dataset.tool === id);
     brushSettings?.select();
     updatePanels();
@@ -514,14 +517,55 @@ async function loadLibrary() {
 
 // The eyedropper: click the ground to paint with what is there. Ground you painted gives its library texture; the ground of an
 // imported area gives the tileset's own texture under the click, which the server puts in the library (as "Tileset") the first time.
-function setPicking(on) {
+// Pick the mix: the textures under the brush become the mix, by how much of the ground each covers.
+function setPicking(on, mix = false) {
     if (on && replacing()) setReplacing(false);
-    picking = on;
-    $('btnPick').classList.toggle('active', on);
+    picking = on && (mix ? 'mix' : 'one');
+    $('btnPick').classList.toggle('active', picking === 'one');
+    $('btnPickMix').classList.toggle('active', picking === 'mix');
     canvas.style.cursor = on ? 'crosshair' : '';
-    if (on) say('Click the ground to pick up its texture.');
+    if (on)
+        say(
+            mix
+                ? 'Click the ground: the textures under the brush become the mix, by how much of the ground each covers.'
+                : 'Click the ground to pick up its texture.',
+        );
 }
-$('btnPick').onclick = () => setPicking(!picking);
+$('btnPick').onclick = () => setPicking(picking !== 'one');
+$('btnPickMix').onclick = () => setPicking(picking !== 'mix', true);
+
+/** The textures within the brush of area point `p` become the mix, weighed by how much of the ground each covers (Mix on).
+ *  An imported area's tileset ground is left out (its textures join the library one pick at a time); with fewer than two
+ *  textures there, the one there is picked as pickTexture does. */
+function pickMix(p) {
+    const parts = new Map();
+    let turn = null,
+        imported = false;
+    for (const [m, share] of groundShares(area, p.x, p.y, +sizeIn.value)) {
+        const t = turnOf(area.palette[m]);
+        if (t.id.startsWith('@')) {
+            imported = true;
+            continue;
+        }
+        // (A mix has one turn: the heaviest texture's, as laid there.)
+        turn ??= t;
+        parts.set(t.id, (parts.get(t.id) ?? 0) + share);
+    }
+    const kept = [...parts].filter(([, s]) => s >= PICK_MIN_SHARE);
+    if (kept.length < 2) {
+        pickTexture(p);
+        return;
+    }
+    const mix = mixFromGround(kept);
+    setPaintTurn(turn.degrees, turn.mirror);
+    const part = shares(mix);
+    const names = mix.textures.map((t, k) => `${library.byId.get(t.id)?.name ?? t.id} ${Math.round(part[k] * 100)}%`);
+    const how = turnWords(turn.degrees, turn.mirror);
+    say(
+        `Picked a mix: ${names.join(', ')}${how ? ` (${how})` : ''}.` +
+            (imported ? ' The imported ground under the brush is left out: pick its textures one at a time.' : ''),
+    );
+}
 
 /** Picks the texture at area point `p` up: to paint with alone, or with `add` (Shift) into the mix. */
 async function pickTexture(p, add = false) {
@@ -843,6 +887,7 @@ initStrokes({
     picking: () => picking,
     setPicking,
     pickTexture,
+    pickMix,
     library,
     sizeIn,
     strengthIn,
@@ -1424,13 +1469,13 @@ window.addEventListener('keydown', e => {
     const a = keymap.match(e, 'editor');
     if (!a) return;
     // (no other tool while a stroke is under way: it keeps the tool it started with)
-    if ((a.tool || a.id === 'picker') && currentStroke()) return;
+    if ((a.tool || a.id === 'picker' || a.id === 'mixPicker') && currentStroke()) return;
     // (not typed into a dialog's first box as well, nor the browser's own for the same key)
     e.preventDefault();
     if (a.tool) selectTool(a.tool);
-    else if (a.id === 'picker') {
+    else if (a.id === 'picker' || a.id === 'mixPicker') {
         selectTool('paint');
-        setPicking(true);
+        setPicking(true, a.id === 'mixPicker');
     } else if (a.id === 'brush.smaller' || a.id === 'brush.larger') {
         sizeIn.value = +sizeIn.value + (a.id === 'brush.smaller' ? -1 : 1);
         showSliders();

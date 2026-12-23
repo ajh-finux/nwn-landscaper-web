@@ -13,6 +13,7 @@ const mixjs = await import('../js/mix.js');
 const { stamp } = await import('../js/tools.js');
 const { sampleMix } = await import('../js/blend.js');
 const { newMix, withTexture, withWeight, toggledTexture, shiftAdded, shares, readMix, writeMix, keptTextures, mixPlan, mixStamp } = mixjs;
+const { groundShares, pickedMix } = mixjs;
 
 /** A mix of `ids` (weights `weights`, equal by default) with `opts`, painted on a flat area `tiles` a side: the area, its
  *  plan (the textures at palette indices 1, 2, …; 0 is the ground's own grass). */
@@ -353,4 +354,38 @@ test('painting two textures at once leaves each its share of the weight and the 
             [2, 0.3],
         ],
     );
+});
+
+test('Pick the mix reads a painted mix back off the ground: its textures at about their shares, soft edges counted', () => {
+    const { area, plan } = setup(['sand', 'snow'], { weights: [3, 7], patch: 2, soft: true, tiles: 16 });
+    paintAll(area, plan);
+    const parts = groundShares(area, area.sizeX / 2, area.sizeY / 2, 30);
+    // (the ground's own grass shows through a soft edge here and there: a speck the pick leaves out)
+    assert.ok((new Map(parts).get(0) ?? 0) < mixjs.PICK_MIN_SHARE, `${parts}`);
+    const total = parts.reduce((s, [, v]) => s + v, 0);
+    assert.ok(Math.abs(total - 1) < 1e-9, `shares sum to ${total}`);
+    const share = new Map(parts);
+    assert.ok(Math.abs(share.get(2) - 0.7) < 0.06, `snow ${share.get(2).toFixed(3)}`);
+    const ids = ['grass', 'sand', 'snow'];
+    const mix = pickedMix(
+        newMix(),
+        parts.map(([m, v]) => [ids[m], v]),
+    );
+    assert.equal(mix.on, true);
+    assert.deepEqual(
+        mix.textures.map(t => t.id),
+        ['snow', 'sand'],
+    );
+    assert.equal(mix.textures[0].weight, 10, 'the heaviest at the most weight');
+    assert.ok(Math.abs(shares(mix)[0] - 0.7) < 0.06, `picked snow ${shares(mix)[0]}`);
+});
+
+test('a picked mix leaves specks out, keeps at most 8 textures, and one point off the samples reads the nearest', () => {
+    const parts = Array.from({ length: 12 }, (_, k) => [`t${k}`, k < 10 ? 0.098 : 0.01]);
+    const mix = pickedMix({ ...newMix(), patch: 7, seed: 5 }, parts);
+    assert.equal(mix.textures.length, 8);
+    assert.ok(mix.textures.every(t => t.weight === 10 && !['t10', 't11'].includes(t.id)));
+    assert.equal(mix.patch, 7, "the ground doesn't keep the patch size: it stays");
+    const area = Area.create('pick', 2, 'flat', 5);
+    assert.deepEqual(groundShares(area, 3.1, 3.1, 0.1), [[0, 1]]);
 });
