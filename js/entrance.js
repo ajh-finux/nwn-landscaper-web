@@ -1026,6 +1026,56 @@ export function plan(area, p, dir, o = {}) {
     return { entrance: e, moved, refused };
 }
 
+/** The direction from `p` to the nearest wall (ground a metre or more over the floor there) within 5 m, or null. */
+export function nearestWall(area, p) {
+    const floor = area.heightAt(p.x, p.y);
+    let best = null,
+        bestD = Infinity;
+    for (let k = 0; k < 32; k++) {
+        const a = (k * Math.PI) / 16;
+        for (let d = 0.3; d <= 5; d += 0.3) {
+            if (area.heightAt(p.x + dm.cos(a) * d, p.y + dm.sin(a) * d) > floor + 1) {
+                if (d < bestD) {
+                    bestD = d;
+                    best = a;
+                }
+                break;
+            }
+        }
+    }
+    return best;
+}
+
+/** The way an entrance put at `p` (metres) faces by itself, into the ground's rise there (in a cave, into the nearest wall), or
+ *  null where nothing says: on flat ground, and for one that goes down anywhere (`approach`). */
+export function facing(area, p, approach) {
+    const wall = area.enclosed() ? nearestWall(area, p) : null;
+    if (wall !== null) return wall;
+    const gx = area.heightAt(p.x + 1, p.y) - area.heightAt(p.x - 1, p.y);
+    const gy = area.heightAt(p.x, p.y + 1) - area.heightAt(p.x, p.y - 1);
+    return dm.hypot(gx, gy) > 0.1 && approach !== 'spiral' && approach !== 'down' ? dm.atan2(gy, gx) : null;
+}
+
+/** Entrance `e` as `f` makes it ({ kind, width, height, depth, closure, approach, dressing, textures?, surface? }), for
+ *  `entranceSet`: its place, link, rock and door kept; a change of approach finds its rise again where it stands. */
+export function reshaped(area, e, f) {
+    const was = options(e);
+    const { kind, width, height, depth, closure, approach, dressing } = f;
+    const next = { ...e, kind, width, height, depth, closure, approach, dressing };
+    if (f.textures) next.textures = f.textures;
+    else delete next.textures;
+    if (Number.isInteger(f.surface)) next.surface = f.surface;
+    else delete next.surface;
+    if (f.approach !== was.approach || f.height !== was.height) {
+        const { entrance: p } = plan(area, { x: e.x, y: e.y }, e.dir, { ...f, fixed: true });
+        next.floor = f.approach === 'level' ? Math.max(e.floor, p.floor) : p.floor;
+        if (p.rise !== undefined) next.rise = p.rise;
+        else delete next.rise;
+    }
+    delete next.was;
+    return next;
+}
+
 /** Ground steeper than this (rise a metre) is a wall an entrance is cut into. */
 const WALL_SLOPE = 1;
 /** How far in from a click before a wall its foot is looked for, and out from a click on it (m), in steps of FOOT_STEP. */

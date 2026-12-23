@@ -104,10 +104,22 @@ async function pictures(shots) {
         // (the editor's tile grid and marks are for working, not for seeing what is there)
         if (view.grid) view.grid.visible = false;
         if (view.markers) view.markers.visible = false;
+        doorsAsBuilt(view.entranceGroup);
         view.renderer.render(view.scene, view.camera);
         out.push(view.renderer.domElement.toDataURL('image/jpeg', 0.85));
     }
     return { complete, pictures: out };
+}
+
+/** The editor's marks of the doors in `group` (view.js updateEntrances) as the game shows them: none in an open mouth, dark and
+ *  solid in a closed one. */
+function doorsAsBuilt(group) {
+    for (const o of group?.children ?? []) {
+        if (!o.userData.doorMark) continue;
+        o.visible = o.userData.doorMark === 'closed';
+        o.material.color.set(0x2e241b);
+        o.material.opacity = 1;
+    }
 }
 
 /** What is still on its way (for a check by hand). */

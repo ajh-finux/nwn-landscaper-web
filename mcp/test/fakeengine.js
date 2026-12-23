@@ -142,7 +142,7 @@ export async function fakeEngine(area) {
             return send(200, {});
         }
         if (p('GET /api/links'))
-            return send(200, { links: [{ tag: 'bay_from_town', area: 'bay', kind: 'waypoint', module: 'm', created: null }] });
+            return send(200, { links: e.links ?? [{ tag: 'bay_from_town', area: 'bay', kind: 'waypoint', module: 'm', created: null }] });
         if (p('GET /api/placeables'))
             return send(200, {
                 placeables: [

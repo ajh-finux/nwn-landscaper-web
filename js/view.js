@@ -1665,6 +1665,8 @@ export class View {
             const [dx, dy] = entranceAt(e, visible ? (square ? -0.3 + 0.45 : 0.5) : e.depth - 0.15, 0);
             door.position.set(dx, e.floor + Math.min(e.height ?? 2.9, 4) * 0.45, size - dy);
             door.rotation.y = e.dir - Math.PI / 2;
+            // (the editor's mark of the door, which look.js draws as the game would)
+            door.userData.doorMark = visible ? 'closed' : 'open';
             this.entranceGroup.add(door);
         }
         this.scene.add(this.entranceGroup);
