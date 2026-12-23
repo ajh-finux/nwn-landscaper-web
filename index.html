@@ -57,6 +57,7 @@
                 <button type="button" class="menu-item" id="btnNewCanvas" title="A landscape larger than one area, to cut into areas later"><span>New canvas…</span></button>
                 <button type="button" class="menu-item" id="btnOpenCanvas" title="Open one of your canvases"><span>Open canvas…</span></button>
                 <button type="button" class="menu-item" id="btnCanvasFromArea" title="A canvas round the area open, which becomes its first piece: the area itself is left as it is"><span>Make a canvas from this area…</span></button>
+                <button type="button" class="menu-item" id="btnResizeCanvas" disabled title="Add tiles to the sides of the canvas open, or take some off"><span>Resize canvas…</span></button>
                 <button type="button" class="menu-item" id="btnVersion" hidden title="Keep this version of the area in the team's history (autosave doesn't)"><span>Save version</span></button>
                 <button type="button" class="menu-item" id="btnDelete" title="Delete the area open: it leaves your areas, and its last copy is kept to bring back"><span>Delete area…</span></button>
                 <button type="button" class="menu-item" id="btnInvite" hidden title="Let other team users edit the area open with you, live, in your workspace"><span>Invite…</span></button>
@@ -1022,6 +1023,24 @@
             <div id="canvasList" class="open-list" hidden></div>
             <p class="note" id="canvasMsg"></p>
             <div class="dialog-buttons"><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="button" class="primary" id="canvasGo">Create</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="resizeDialog" aria-labelledby="resizeTitle">
+        <form method="dialog">
+            <h2 id="resizeTitle">Resize canvas</h2>
+            <p class="note">Tiles to add to each side, or to take off with a minus (−4). What is on the canvas stays where it is on the ground, and new room carries on from the edge's ground.</p>
+            <p class="note">Changing the west or south side moves the canvas's corner: crossings between pieces then get new tags, so publish the pieces again together.</p>
+            <div class="resize-sides">
+                <label class="north">North <input id="resizeNorth" type="number" min="-125" max="125" step="1" value="0"></label>
+                <label class="west">West <input id="resizeWest" type="number" min="-125" max="125" step="1" value="0"></label>
+                <svg id="resizeMap" role="img" aria-label="The canvas as it is, dashed, and as it would be"></svg>
+                <label class="east">East <input id="resizeEast" type="number" min="-125" max="125" step="1" value="0"></label>
+                <label class="south">South <input id="resizeSouth" type="number" min="-125" max="125" step="1" value="0"></label>
+            </div>
+            <p class="note" id="resizeSize" aria-live="polite"></p>
+            <p class="note" id="resizeMsg" aria-live="polite"></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="button" class="primary" id="resizeGo">Resize</button></div>
         </form>
     </dialog>
 
