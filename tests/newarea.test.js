@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The New area dialog's starts (newarea.js): two groups of five picture cards, each made by New area, each with its picture,
+// The New area dialog's starts (makearea.js): two groups of five picture cards, each made by New area, each with its picture,
 // and the Start height only where it applies.
 
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import './browser.js';
 
-const { START_GROUPS } = await import('../js/newarea.js');
+const { START_GROUPS } = await import('../js/makearea.js');
 const { TERRAIN_STARTERS } = await import('../js/starters.js');
 
 const root = new URL('../', import.meta.url);

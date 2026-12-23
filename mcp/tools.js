@@ -12,6 +12,7 @@ import { pointsOnBase } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
+import { makeArea, START_GROUPS, startPaints, startSize } from '../js/makearea.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
@@ -58,7 +59,7 @@ import {
 } from '../js/walls.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
-import { request } from './engine.js';
+import { json, request } from './engine.js';
 import {
     BED_TEXTURES,
     confirmBody,
@@ -293,6 +294,82 @@ export const TOOLS = {
             const r = await ctx.p.join(area);
             if (r.error) return answer({ error: r.error });
             return TOOLS.session_info.run(ctx, {});
+        },
+    },
+    new_area: {
+        title: 'Make a new area',
+        description:
+            'Makes a new area, as the editor\u2019s New area does, saves it on the engine and joins it. `start` is what it starts ' +
+            'as (list_starters says what each makes): a blank ground, or a landscape already shaped, painted and lit. An area ' +
+            'is `tiles` across by `tiles_up` (10 m each); a landscape has a size of its own, used when you give none. The ' +
+            'people open it in their editors with Open, then Share live to join you: tell them its name. An area of that name is ' +
+            'never replaced unless `replace` is true, and never while someone is in it: ask first.',
+        input: {
+            name: z.string().regex(AREA_NAME).describe('Its name (1 to 9 lower case letters, digits or _)'),
+            start: z
+                .enum(START_GROUPS.flatMap(g => g.starts.map(s => s.value)))
+                .optional()
+                .describe('What it starts as (default flat)'),
+            tiles: z.number().int().min(TILES_MIN).max(TILES_MAX).optional().describe('Tiles across, west to east (default 8)'),
+            tiles_up: z.number().int().min(TILES_MIN).max(TILES_MAX).optional().describe('Tiles south to north (default: as `tiles`)'),
+            height: z
+                .number()
+                .min(0)
+                .max(100)
+                .optional()
+                .describe('Metres its ground starts at, for flat, hills and rough (default 5): leave room below for lakes and sea'),
+            module: z
+                .string()
+                .regex(/^[a-z0-9_]{1,16}$/)
+                .optional()
+                .describe('The module it is exported into (default: its name); areas that lead to each other share one'),
+            replace: z.boolean().optional().describe('Replace an area of that name (default false: refused)'),
+        },
+        async run(ctx, { name, start = 'flat', tiles, tiles_up, height, module, replace }) {
+            const own = startSize(start);
+            const w = tiles ?? own?.[0] ?? 8,
+                h = tiles_up ?? tiles ?? own?.[1] ?? w;
+            const textures = startPaints(start) ? await ctx.lib.textures() : [];
+            const meta = await ctx.engine.get('/api/things-meta');
+            if (meta.status !== 200) return answer({ error: meta.body.error ?? `the engine answered ${meta.status}` });
+            const { area, problem } = makeArea({
+                name,
+                start,
+                w,
+                h,
+                base: height,
+                module,
+                library: { catalog: textures, byId: new Map(textures.map(t => [t.id, t])) },
+                template: meta.body.template,
+            });
+            // (the engine refuses to replace an area someone is in, and that may be this participant alone)
+            const s = ctx.p.share;
+            if (replace && ctx.p.area?.name === name && s.people.every(x => x.pid === s.pid)) await ctx.p.leave();
+            const saved = await request(ctx.engine.base, `/api/save?name=${name}&new=1${replace ? '&replace=1' : ''}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(area.toJSON()),
+            });
+            if (!saved.ok) return answer({ error: (await json(saved)).error ?? `the engine answered ${saved.status}` });
+            const joined = await ctx.p.join(name);
+            if (joined.error) return answer({ error: `made ${name}, but couldn't join it: ${joined.error}` });
+            const a = areaOf(ctx);
+            return answer({
+                area: a.name,
+                start,
+                size_m: { east: a.sizeX, north: a.sizeY },
+                tiles: { east: a.tiles, north: a.tilesY },
+                kind: a.kind,
+                module: a.module,
+                ground_m: {
+                    low: round(a.heights.reduce((m, v) => Math.min(m, v))),
+                    high: round(a.heights.reduce((m, v) => Math.max(m, v))),
+                },
+                palette: a.palette,
+                ...(problem && { problem }),
+                ...(start === 'geomorphs' && { next: 'It is solid rock: join a set of geomorphs in it with generate_geomorphs.' }),
+                note: `You are in it. For the people to see it: Open ${name} in the editor, then Share live.`,
+            });
         },
     },
     session_info: {
@@ -554,14 +631,20 @@ export const TOOLS = {
     },
     list_starters: {
         title: 'List starters and kinds',
-        description: 'The sample landscapes a new area can start from in the editor (New area), and the kinds of things add_things takes.',
+        description: 'What new_area can start an area as, and the kinds of things add_things takes.',
         input: {},
         async run() {
             return answer({
-                starters: Object.entries(TERRAIN_STARTERS).map(([id, s]) => ({ id, tiles: s.size, light: s.light })),
-                plain_starts: ['flat', 'rolling', 'rough', 'cave', 'interior'],
+                starts: START_GROUPS.flatMap(g =>
+                    g.starts.map(x => ({
+                        start: x.value,
+                        group: g.title,
+                        makes: x.text,
+                        ...(startSize(x.value) && { tiles: startSize(x.value) }),
+                        ...(TERRAIN_STARTERS[x.value] && { light: TERRAIN_STARTERS[x.value].light }),
+                    })),
+                ),
                 thing_kinds: THING_KINDS,
-                note: 'A starter makes a new area in the editor; in a live session shape the joined one with the edit tools.',
             });
         },
     },
