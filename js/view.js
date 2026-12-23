@@ -597,7 +597,11 @@ export class View {
         let texture = this.skyTextures.get(url);
         if (!texture) {
             // (A sky the engine can't picture leaves the fog colour.)
-            texture = new THREE.TextureLoader().load(url, undefined, undefined, () => {
+            const done = () => {
+                texture.userData.arrived = true;
+            };
+            texture = new THREE.TextureLoader().load(url, done, undefined, () => {
+                done();
                 if (this.skyUrl === url) this.sky.visible = false;
             });
             texture.colorSpace = THREE.SRGBColorSpace;
@@ -618,6 +622,11 @@ export class View {
         this.sky.material.map = texture;
         this.sky.material.needsUpdate = true;
         this.sky.visible = true;
+    }
+
+    /** Whether the sky's picture is still on its way (look.js waits for it). */
+    get skyLoading() {
+        return !!this.skyUrl && !this.skyTextures?.get(this.skyUrl)?.userData.arrived;
     }
 
     /** The game measures fog from its camera, which stays about 20 m from
