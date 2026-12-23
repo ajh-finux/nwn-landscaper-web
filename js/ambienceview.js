@@ -4,10 +4,12 @@
 // The Ambience tool's placements in the view (ambience.js): a few animated points each, in its kind's day or night colour, moving
 // about as its particles will (mist rising slowly, leaves falling, snow and sand blowing along the placement's bearing). A kind
 // out of its hours (fireflies by day, motes at night) isn't drawn, as in the game; while the tool is open it shows as a grey dot,
-// so the brush can find it. A sketch of where particles go, not the game's look: the client draws the pack's emitters.
+// so the brush can find it. A sketch of where particles go, not the game's look: the client draws the pack's emitters. Mist is
+// drawn as the export bakes it, in sheets (mistview.js); its points here are for a pack without them.
 
 import * as THREE from 'three';
 import { surfaceAt } from './ambience.js';
+import { MistLayer } from './mistview.js';
 
 /** How each kind's points move: `n` points a placement, spread `spread` m round it, starting `lift` m up and rising `rise` m
  *  (falling when negative) over `period` s, `size` m across at `alpha`. `glow`: drawn adding light (fireflies, embers, motes);
@@ -89,6 +91,7 @@ export class AmbienceLayer {
     constructor(scene) {
         this.soft = layer(scene, false);
         this.glow = layer(scene, true);
+        this.mist = new MistLayer(scene);
     }
 
     /** Builds the points of `area`'s placements: `kinds` maps a kind's id to the pack's kind (ambience.js kindsOf), `night`
@@ -96,12 +99,18 @@ export class AmbienceLayer {
     set(area, kinds, night, marking) {
         this.soft.list = [];
         this.glow.list = [];
+        const sheets = new Map();
         for (const p of area?.ambience ?? []) {
             const k = kinds.get(p.kind);
             const z = surfaceAt(area, p.x, p.y);
             const shown = k && (k.shows === 'always' || (k.shows === 'night') === night);
             if (!shown) {
                 if (marking) this.soft.list.push({ x: p.x, y: p.y, z: z + 0.4, mark: true, colour: MARK.colour, size: MARK.size });
+                continue;
+            }
+            if (k.sheets) {
+                if (!sheets.has(k.sheets)) sheets.set(k.sheets, []);
+                sheets.get(k.sheets).push(p);
                 continue;
             }
             const style = STYLES[p.kind] ?? OTHER;
@@ -121,6 +130,7 @@ export class AmbienceLayer {
                 });
             }
         }
+        this.mist.set(area, sheets, night);
         this.sizeY = area?.sizeY ?? 0;
         for (const l of [this.soft, this.glow]) {
             const g = new THREE.BufferGeometry(),
@@ -144,12 +154,14 @@ export class AmbienceLayer {
 
     /** Whether any shown point moves (`shows(object)`: whether it is drawn). */
     moving(shows) {
+        if (this.mist.group.children.length && shows(this.mist.group)) return true;
         return [this.soft, this.glow].some(l => l.list.some(q => !q.mark) && shows(l.points));
     }
 
     /** Moves the points to time `t` (seconds); `px`: pixels a metre at 1 m from the camera. */
     frame(t, px) {
         this.time = t;
+        this.mist.frame(t);
         for (const l of [this.soft, this.glow]) {
             if (!l.list.length) continue;
             if (px) l.points.material.uniforms.uPx.value = px;
