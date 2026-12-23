@@ -19,6 +19,8 @@ import { newGroupId } from '../js/groups.js';
 import { byKind, leadsAway, originalsOf, placedOriginals, transitions } from './originals.js';
 import { cliffTilesUnder, countKinds, isImport, piecesOf } from './pieces.js';
 import { Looker } from './look.js';
+import { TILE } from '../js/area.js';
+import { LIGHT_COLORS, LIGHT_PRESETS, lightKind, litTiles } from '../js/lights.js';
 import { CLIFF_SLOPE, distances, ruleWeights, sampleBits, slopes } from '../js/rules.js';
 import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
@@ -356,6 +358,7 @@ export const TOOLS = {
                         fade: c.fade ?? 0,
                         anchors: c.anchors,
                     })),
+                ...(litTiles(a) > 0 && { tiles_lit: litTiles(a) }),
                 coasts: a.curves
                     .filter(c => c.shape === 'coast')
                     .map(c => ({
@@ -1562,6 +1565,69 @@ export const TOOLS = {
                 solid: args.solid ?? true,
                 models,
                 points: args.points.map(p => ({ x: p.x, y: p.y, dt: 0.1 })),
+            });
+        },
+    },
+    paint_lights: {
+        title: 'Light the tiles',
+        description:
+            'Gives tiles their own lights, as the editor\u2019s Light tool does: two a tile, 5 m over its middle and reaching 14 m, so a broad ' +
+            'wash of colour a tile (10 m) at a time, not a lamp (for a lamp or torch, place a placeable that gives light). `look` is ' +
+            `${LIGHT_PRESETS.map(p => `\`${p.id}\` (${p.hint[0].toLowerCase()}${p.hint.slice(1)})`).join(', ')}; or give the ` +
+            '`colours` of the two. Where: the tiles touched by `points` with `radius`, those with their middle in `region`, or `all`. ' +
+            'The game shows them by day too: outdoors, light only an area that is mostly seen by night, or a dark spot. A few warm ' +
+            'pools where people are read better than every tile lit.',
+        input: {
+            look: z.enum(LIGHT_PRESETS.map(p => p.id)).optional(),
+            colours: z
+                .array(z.union([z.string().min(1).max(32), z.number().int().min(0).max(31)]))
+                .min(1)
+                .max(2)
+                .optional()
+                .describe(`One or two, by name or lightcolor.2da row: ${LIGHT_COLORS.map(c => c.name).join(', ')}`),
+            points: z.array(point).min(1).max(1024).optional(),
+            radius: z.number().min(0).max(50).optional().describe('Metres round each point (default 0: the tile it is in)'),
+            region: region.optional(),
+            all: z.boolean().optional().describe('Every tile'),
+        },
+        async run(ctx, { look, colours, points, radius: r = 0, region: g, all }) {
+            const a = areaOf(ctx);
+            if (!look === !colours) return answer({ error: 'give a `look`, or `colours`' });
+            if ([points, g, all].filter(Boolean).length !== 1) return answer({ error: 'say where: `points`, a `region` or `all`' });
+            const row = c => {
+                const at = typeof c === 'number' ? c : LIGHT_COLORS.findIndex(l => l.name.toLowerCase() === c.trim().toLowerCase());
+                if (at < 0) throw new Error(`no tile light colour ${c}: ${LIGHT_COLORS.map(l => l.name).join(', ')}`);
+                return at;
+            };
+            const pair = look ? LIGHT_PRESETS.find(p => p.id === look).lights : [row(colours[0]), colours.length > 1 ? row(colours[1]) : 0];
+            let cmd = { type: 'lightFill', pair: [...pair] };
+            if (points) {
+                onArea(a, points);
+                cmd = { type: 'stroke', tool: 'light', radius: r, pair: [...pair], points };
+            } else if (g) {
+                const mid = [];
+                for (let y = TILE / 2; y < a.sizeY; y += TILE)
+                    for (let x = TILE / 2; x < a.sizeX; x += TILE)
+                        if (
+                            x >= Math.min(g.x0, g.x1) &&
+                            x <= Math.max(g.x0, g.x1) &&
+                            y >= Math.min(g.y0, g.y1) &&
+                            y <= Math.max(g.y0, g.y1)
+                        )
+                            mid.push({ x, y });
+                if (!mid.length) return answer({ error: 'no tile has its middle in that region: tiles are 10 m' });
+                cmd = { type: 'stroke', tool: 'light', radius: 0, pair: [...pair], points: mid };
+            }
+            const before = JSON.stringify(a.lights);
+            const e = await ctx.p.edit(cmd);
+            const v = edited(a, e);
+            const day = lightKind(a, false) === 'day' && pair.some(Boolean);
+            return answer({
+                ...v,
+                ...(e.changed && before === JSON.stringify(a.lights) && { note: 'they had those lights already' }),
+                lights: pair.map(p => LIGHT_COLORS[p].name),
+                tiles_lit: `${litTiles(a)} of ${a.tiles * a.tilesY}`,
+                ...(day && { by_day: 'this area has daylight, and the lights show in it too' }),
             });
         },
     },
