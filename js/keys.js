@@ -40,6 +40,7 @@ const action = (id, label, keys, scope, group, extra = {}) => ({ id, label, keys
 export const ACTIONS = [
     ...Object.entries(TOOLS).map(([id, t]) => action(`tool.${id}`, t.label, [t.key], 'editor', 'Tools', { tool: id })),
     action('picker', 'Pick up a ground texture', ['i'], 'editor', 'Tools'),
+    action('mixPicker', 'Pick up the mix under the brush', ['Shift+i'], 'editor', 'Tools'),
     action('brush.smaller', 'Smaller brush', ['['], 'editor', 'Tools'),
     action('brush.larger', 'Larger brush', [']'], 'editor', 'Tools'),
     action('undo', 'Undo', ['Ctrl+z'], 'editor', 'Area', { element: 'btnUndo' }),

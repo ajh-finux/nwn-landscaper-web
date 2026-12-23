@@ -12,7 +12,7 @@
 // meet (patchShares), as they do into the ground. The panel (mixpanel.js) keeps the mix in this browser under MIX_KEY.
 
 import { SPACING } from './area.js';
-import { StrokePaint } from './blend.js';
+import { StrokePaint, sampleMix } from './blend.js';
 import * as dm from './dmath.js';
 
 /** The storage key of the mix (JSON: whether it is on, its textures and weights, the patch size, the soft edge and the seed). */
@@ -73,6 +73,50 @@ export function shiftAdded(mix, id, current) {
 export function shares(mix) {
     const total = mix.textures.reduce((s, t) => s + t.weight, 0);
     return mix.textures.map(t => (total ? t.weight / total : 0));
+}
+
+/** The least share a texture under the brush needs to join a mix picked from the ground: less is a speck at a patch's edge. */
+export const PICK_MIN_SHARE = 0.05;
+
+/** How much of the ground within `radius` metres of area metres (`x`, `y`) each palette index covers (0..1): each sample's
+ *  paint and its soft paint's second texture by their weights (blend.js). [[index, share], ...], heaviest first; the nearest
+ *  sample alone when no sample is that close. */
+export function groundShares(area, x, y, radius) {
+    const { nx, ny } = area;
+    const r2 = radius * radius;
+    const tally = new Map();
+    let n = 0;
+    const add = k => {
+        for (const [m, s] of sampleMix(area.materials[k], area.blend[k])) tally.set(m, (tally.get(m) ?? 0) + s);
+        n++;
+    };
+    const i0 = Math.max(0, Math.ceil((x - radius) / SPACING)),
+        i1 = Math.min(nx - 1, Math.floor((x + radius) / SPACING));
+    const j0 = Math.max(0, Math.ceil((y - radius) / SPACING)),
+        j1 = Math.min(ny - 1, Math.floor((y + radius) / SPACING));
+    for (let j = j0; j <= j1; j++) {
+        const dy = j * SPACING - y;
+        for (let i = i0; i <= i1; i++) {
+            const dx = i * SPACING - x;
+            if (dx * dx + dy * dy <= r2) add(j * nx + i);
+        }
+    }
+    if (!n) {
+        const { i, j } = area.sampleAt(x, y);
+        add(j * nx + i);
+    }
+    return [...tally].map(([m, s]) => [m, s / n]).sort((a, b) => b[1] - a[1]);
+}
+
+/** `mix` on, holding textures `parts` ([[id, share], ...]) at weights in their proportions, the heaviest at WEIGHT_MAX: those
+ *  under PICK_MIN_SHARE left out, at most MIX_MAX. Its patch size, soft edge and seed stay: the ground doesn't keep them. */
+export function pickedMix(mix, parts) {
+    const kept = parts
+        .filter(([, s]) => s >= PICK_MIN_SHARE)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, MIX_MAX);
+    const top = kept[0]?.[1] ?? 1;
+    return { ...mix, on: true, textures: kept.map(([id, s]) => ({ id, weight: weightOf((s / top) * WEIGHT_MAX) })) };
 }
 
 /** The mix kept in `stored` (the text under MIX_KEY), its textures limited to those `has(id)` says the library has: a new mix

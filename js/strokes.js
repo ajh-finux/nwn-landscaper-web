@@ -29,8 +29,8 @@ import { turnedId } from './turn.js';
 const MODELS_WAIT_MS = 4000;
 
 /** What app.js gives this file (initStrokes): `area()`, `tool()`, `readOnly()`, `view`, the Things tool (`thingsTool`),
- *  `selectTool(id)`, the Paint tool's `paintTexture()`, `mixOn()`, `currentMix()`, `picking()`, `setPicking(on)` and
- *  `pickTexture(p, add)`, the texture
+ *  `selectTool(id)`, the Paint tool's `paintTexture()`, `mixOn()`, `currentMix()`, `picking()` ('one', 'mix' or false),
+ *  `setPicking(on)`, `pickTexture(p, add)` and `pickMix(p)`, the texture
  *  `library`, the brush's `sizeIn`, `strengthIn` and `softnessIn` sliders, and the Light tool's `lightPair()`. */
 let ctx = null;
 
@@ -473,11 +473,13 @@ export function initStrokes(c) {
             return;
         }
         // The eyedropper (its button, the I key, or Alt-click): one click picks the texture, no paint goes down. With Shift it goes
-        // into the mix, and the eyedropper stays on for the next.
+        // into the mix, and the eyedropper stays on for the next. Pick the mix takes every texture under the brush as the mix.
         if (ctx.tool() === 'paint' && (ctx.picking() || e.altKey)) {
             e.preventDefault();
+            const mix = ctx.picking() === 'mix';
             if (!e.shiftKey) ctx.setPicking(false);
-            ctx.pickTexture(p, e.shiftKey);
+            if (mix) ctx.pickMix(p);
+            else ctx.pickTexture(p, e.shiftKey);
             return;
         }
         // Fill a shape: a press lays a corner (or, with Shift, starts a rectangle); the shape is painted when it closes.
