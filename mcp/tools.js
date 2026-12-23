@@ -12,7 +12,6 @@ import { pointsOnBase } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
-import { descentPlan } from '../js/tools.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
@@ -58,6 +57,7 @@ import {
     withGate,
 } from '../js/walls.js';
 import { readFile } from 'node:fs/promises';
+import { descentPlan } from '../js/tools.js';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { request } from './engine.js';
 import {
