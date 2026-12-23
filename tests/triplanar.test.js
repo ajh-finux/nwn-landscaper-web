@@ -17,6 +17,7 @@ const {
     hexCells,
     metresOf,
     shade,
+    reliefGlsl,
     triplanarGlsl,
     uv,
     varied,
@@ -95,10 +96,12 @@ test('the view’s GLSL has the same projections, v negated for its texture arra
     assert.match(glsl, /#ifndef TRI_METRES\s+#define TRI_METRES\(layer\) 4\.0\s+#endif/);
     assert.match(
         glsl,
-        /triVaried\(triX \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\)\) \* triW\.x \+ .*triVaried\(triY \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\)\) \* triW\.y \+ .*triVaried\(triZ \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\)\) \* triW\.z/,
+        /triVaried\(triX \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triXd \/ TRI_METRES\(layer\)\) \* triW\.x \+ .*triVaried\(triY \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triYd \/ TRI_METRES\(layer\)\) \* triW\.y \+ .*triVaried\(triZ \/ TRI_METRES\(layer\), layer, TRI_VARY\(layer\), triZd \/ TRI_METRES\(layer\)\) \* triW\.z/,
     );
     // The game's v runs up, the texture array's rows down: negated at the fetch, after the cells are found in the game's terms.
-    assert.match(variedGlsl, /texture\(uTex, vec3\(uv\.x, -uv\.y, layer\)\)/);
+    // (and its derivatives with it, given outright: the GPU's own are wrong where neighbouring pixels draw different layers)
+    assert.match(variedGlsl, /textureGrad\(uTex, vec3\(uv\.x, -uv\.y, layer\), vec2\(d\.x, -d\.y\), vec2\(d\.z, -d\.w\)\)/);
+    assert.doesNotMatch(variedGlsl + reliefGlsl, /texture\(/);
 });
 
 test('a varied repeat: three cells share a point, each keeps its slot, and a slot changes cell only where its share is 0', () => {
