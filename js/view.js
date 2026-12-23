@@ -43,6 +43,7 @@ import { scoped } from './guest.js';
 import { api } from './api.js';
 import { bridgeQuery } from './bridges.js';
 import { MOSS_TEXTURE, mossy } from './mossy.js';
+import { SOIL_DARK, soilMap } from './soil.js';
 import { wallQuery } from './walls.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
@@ -125,6 +126,8 @@ const SHADE_FRAGMENT = `
             #endif
             // (The game multiplies in display colours, three.js in linear ones: 0.64 there is about 0.37 here.)
             diffuseColor.rgb *= pow(s, 2.2);
+            // (the soil at walls' feet, which the engine puts in the same map: soil.js)
+            if (uSoiled) diffuseColor.rgb *= pow(mix(vec3(1.0), vec3(${SOIL_DARK.join(', ')}), texture2D(uSoil, vArea / uSoilSize).r), vec3(2.2));
         }
         if (vGap <= ${VOID_BELOW.toFixed(2)}) diffuseColor.rgb = vec3(0.0);
         // A chasm's walls fade to black going down, as landscaper's fade darkens them (chasmFade, in the game's colours).
@@ -428,6 +431,10 @@ export class View {
             // Baked shadows (shade.js): a grid SHADE_STEP apart over the area.
             uShade: { value: null },
             uShadeCells: { value: new THREE.Vector2(1, 1) },
+            // The soil at walls' feet (updateSoil), and the metres its map covers.
+            uSoiled: { value: false },
+            uSoil: { value: null },
+            uSoilSize: { value: new THREE.Vector2(1, 1) },
             // The baked objects' shadows (updateObjectShadows), and the area's shadow strength they are drawn at.
             uObjectShadows: { value: false },
             uShadowStrength: { value: 0 },
@@ -789,7 +796,7 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uSoiled;\nuniform sampler2D uSoil;\nuniform vec2 uSoilSize;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
                 )
                 .replace(
                     '#include <color_fragment>',
@@ -1761,7 +1768,28 @@ export class View {
 
     /** The area's dry-stone walls as the engine lays them (its wall.rs, `GET /api/wall`), on the ground as it is now. */
     updateWalls() {
+        this.updateSoil();
         return this.updateBuilt('wall', this.area?.walls, wallQuery);
+    }
+
+    /** Draws the soil at the walls' feet again, where a wall that has some changed. */
+    updateSoil() {
+        const a = this.area,
+            walls = a?.walls.filter(w => w.soil > 0) ?? [],
+            of = JSON.stringify([a?.sizeX, a?.sizeY, walls]);
+        if (of === this.soilOf) return;
+        this.soilOf = of;
+        const map = walls.length ? soilMap(walls, a.sizeX, a.sizeY) : null;
+        this.uniforms.uSoiled.value = !!map;
+        this.uniforms.uSoil.value?.dispose();
+        this.uniforms.uSoil.value = null;
+        if (!map) return;
+        const tex = new THREE.DataTexture(map.data, map.nx, map.ny, THREE.RedFormat, THREE.UnsignedByteType);
+        tex.minFilter = tex.magFilter = THREE.LinearFilter;
+        tex.unpackAlignment = 1;
+        tex.needsUpdate = true;
+        this.uniforms.uSoil.value = tex;
+        this.uniforms.uSoilSize.value.set(map.nx * map.step, map.ny * map.step);
     }
 
     /** Shows `list`, the area's bridges or walls (`kind`), each as the model the engine answers `query(area, item)` with: kept in
@@ -1846,15 +1874,18 @@ export class View {
             } else geo.computeVertexNormals();
             const map = this.models?.texture(texture),
                 moss = map && f.moss?.slice(first * 3, (first + count) * 3),
+                soil = map && f.soil?.slice(first * 3, (first + count) * 3),
                 plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a;
-            // (a gate's leaf is cut out of its texture, as the library's models are; a hedge's come with their backs)
+            // (a gate's leaf is cut out of its texture, as the library's models are; a hedge's leaves and the weeds come with their backs)
             const material = new THREE.MeshLambertMaterial({
                 map,
                 color: map ? 0xffffff : plain,
-                ...(kind === 'wall' && map && { alphaTest: 0.3, side: /leaves/i.test(texture) ? THREE.FrontSide : THREE.DoubleSide }),
+                ...(kind === 'wall' &&
+                    map && { alphaTest: 0.3, side: /leaves|grass3d|bush|plants/i.test(texture) ? THREE.FrontSide : THREE.DoubleSide }),
             });
-            if (moss?.some(v => v > 0)) {
-                geo.setAttribute('aMoss', new THREE.Float32BufferAttribute(moss, 1));
+            if (moss?.some(v => v > 0) || soil?.some(v => v[0] > 0)) {
+                geo.setAttribute('aMoss', new THREE.Float32BufferAttribute(moss?.length ? moss : new Float32Array(count * 3), 1));
+                geo.setAttribute('aSoil', new THREE.Float32BufferAttribute(soil?.length ? soil.flat() : new Float32Array(count * 6), 2));
                 mossy(material, this.models.texture(MOSS_TEXTURE), size);
             }
             const m = new THREE.Mesh(geo, material);

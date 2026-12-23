@@ -10,8 +10,21 @@ import assert from 'node:assert/strict';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { checkWall, gateAt, joinAt, nearestOnWall, wallAt, withGate, wallLength, wallLine, wallProfile, wallQuery, wallRecord } =
-    await import('../js/walls.js');
+const {
+    WALL_STYLES,
+    checkWall,
+    gateAt,
+    joinAt,
+    nearestOnWall,
+    wallAt,
+    withGate,
+    wallLength,
+    wallLine,
+    wallProfile,
+    wallQuery,
+    wallRecord,
+    wallRuns,
+} = await import('../js/walls.js');
 const { editsFor } = await import('../js/edits.js');
 const { initSave } = await import('../js/save.js');
 const { initWallTool, wallTool } = await import('../js/walltool.js');
@@ -77,6 +90,56 @@ test('wear and moss are kept and asked for, and none is left out of the save', (
     assert.deepEqual([asked.wear, asked.moss], [0.3, 1]);
 });
 
+test('soil and weeds are kept for every style and asked for, and none is left out of the save', () => {
+    const a = Area.create('w', 4, 'flat', 5);
+    for (const style of WALL_STYLES) {
+        const w = wallRecord({ ...wall, style, soil: 0.4, weeds: 0.25 });
+        assert.deepEqual([w.soil, w.weeds], [0.4, 0.25]);
+        const asked = JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w'));
+        assert.deepEqual([asked.soil, asked.weeds], [0.4, 0.25]);
+    }
+    const bare = wallRecord({ ...wall, soil: 0, weeds: 0 });
+    assert.equal('soil' in bare || 'weeds' in bare, false);
+});
+
+test('a wall’s runs are what is between its gates', () => {
+    const line = {
+        ...wall,
+        points: [
+            [5, 5],
+            [25, 5],
+        ],
+        closed: undefined,
+        corners: undefined,
+    };
+    const ends = w =>
+        wallRuns(w).map(({ path, closed }) =>
+            [path[0], path.at(-1), closed].flat().map(v => (v === false ? v : Math.round(v * 100) / 100)),
+        );
+    assert.deepEqual(ends(line), [[5, 5, 25, 5, false]]);
+    assert.deepEqual(ends({ ...line, gates: [{ id: 1, kind: 'gap', at: 0.5 }] }), [
+        [5, 5, 14, 5, false],
+        [16, 5, 25, 5, false],
+    ]);
+    // A ring's one gate leaves one run, on round past where it closes.
+    const ring = {
+        ...line,
+        points: [
+            [5, 5],
+            [15, 5],
+            [15, 15],
+            [5, 15],
+        ],
+        closed: true,
+        corners: [0, 1, 2, 3],
+    };
+    assert.equal(wallRuns(ring)[0].closed, true);
+    const [run, more] = wallRuns({ ...ring, gates: [{ id: 1, kind: 'gap', at: 0.125 }] });
+    assert.equal(more, undefined);
+    const long = run.path.reduce((sum, p, k) => (k ? sum + Math.hypot(p[0] - run.path[k - 1][0], p[1] - run.path[k - 1][1]) : 0), 0);
+    assert.ok(Math.abs(long - 38) < 0.01, `${long}`);
+});
+
 test('a fence keeps its moss, a hedge has none, and the engine is asked for each by its style', () => {
     const a = Area.create('w', 4, 'flat', 5);
     for (const style of ['rail', 'picket', 'wattle', 'hedge']) {
@@ -99,6 +162,8 @@ test('what the engine can’t build is refused, saying why', () => {
     no({ seed: 1.5 }, /whole number/);
     no({ wear: 1.2 }, /wear is 0 to 1/);
     no({ moss: -0.1 }, /moss is 0 to 1/);
+    no({ soil: 2 }, /soil is 0 to 1/);
+    no({ weeds: '1' }, /weeds is 0 to 1/);
     const at = points => ({ points });
     no(
         at([
