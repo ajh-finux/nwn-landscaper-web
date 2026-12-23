@@ -37,16 +37,7 @@ import {
     ANCHORS_MAX,
     curveProfile,
 } from './roads.js';
-import {
-    STREAM_WIDTH_MIN,
-    STREAM_DEPTH_MIN,
-    STREAM_DEPTH_MAX,
-    BANK_SLOPE,
-    lowestDryGround,
-    dryGround,
-    wetStream,
-    streamDepths,
-} from './streams.js';
+import { STREAM_WIDTH_MIN, STREAM_DEPTH_MIN, STREAM_DEPTH_MAX, BANK_SLOPE, dryGround, wetStream, streamDepths } from './streams.js';
 import {
     shapeBed,
     roughShapeDepth,
@@ -59,6 +50,7 @@ import {
     COAST_WIDTH_MAX,
     COAST_SHELF_MIN,
 } from './lakes.js';
+import { stepsOf, firstGround, withoutSteps } from './streamsteps.js';
 import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
 import { linePath, curveLine, lineHandles, sideReach } from './sides.js';
 import { CLIFF_WIDTH_MAX, CLIFF_HEIGHT_MAX, CLIFF_FALLOFF_MAX, OUTLINE_MIN } from './cliffs.js';
@@ -141,6 +133,9 @@ const sided = () => kind === 'cliff' || kind === 'forest-edge';
 const bedKind = () => kind === 'stream' || kind === 'lake' || kind === 'coast';
 /** Whether the curve being drawn goes round a closed outline (a lake's always does). */
 const closed = () => kind === 'lake' || (sided() && $('drawClosed').checked);
+/** Whether a new stream steps down slopes: what the panel's tick was set to. A saved one opens with it off, so it stays as it is
+ *  until it is asked to. */
+let newSteps = true;
 /** What a press holds: `{ kind: 'anchor' | 'in' | 'out' | 'pull', k }`, or null. */
 let drag = null;
 let hover = null;
@@ -208,6 +203,7 @@ export function refreshDraw() {
     if (draft && draft.area !== a) draft = null;
     // (undo may take away the road being reshaped)
     if (draft?.id != null && (!a.curves.some(c => c.id === draft.id) || !itemFree(a, `curve:${draft.id}`))) draft = null;
+    if (!draft) $('drawSteps').checked = newSteps;
     if (ctx.tool() !== 'draw' || !a) {
         ctx.view.setDrawOverlay(null);
         $('palette').classList.remove('draw-stream');
@@ -228,7 +224,7 @@ export function refreshDraw() {
     if (draft?.anchors.length) {
         const stone = kind === 'megalith',
             ring = closed() && draft.anchors.length >= OUTLINE_MIN,
-            anchors = sent(draft.anchors);
+            anchors = plannedSteps(a)?.anchors ?? sent(draft.anchors);
         let path = [];
         if (draft.anchors.length > 1) {
             path = stone ? stoneCirclePoints(...anchors, 64) : linePath(draft.anchors, ring);
@@ -252,12 +248,30 @@ export function refreshDraw() {
     refreshLayers();
 }
 
-/** Under a wet stream's fields: the level its water depth comes to, and how wide its trench grows where the ground along it
- *  stands higher than where it is lowest (one level for the whole stream: a section with its own water steps it down). */
+/** The steps the draft stream takes down its ground (streamsteps.js stepsOf), or null: none, or not asked for. Worked out again
+ *  only when its line, its fields or the ground change. */
+let steps = null;
+function plannedSteps(a) {
+    if (kind !== 'stream' || !$('drawWet').checked || !$('drawSteps').checked || !(draft?.anchors.length > 1)) return null;
+    const fields = { width: width(), depth: depth(), water: waterDepth() },
+        key = JSON.stringify([draft.id, a.nextCurveId, a.undoStack.length, a.redoStack.length, fields, draft.anchors]);
+    if (steps?.area !== a || steps.key !== key) steps = { area: a, key, plan: stepsOf(a, sent(draft.anchors), fields, ownStream(a)) };
+    return steps.plan;
+}
+
+/** Under a wet stream's fields: where its water steps down, or the level its water depth comes to, and how wide its trench grows
+ *  where the ground along it stands higher than where it is lowest. */
 function showStreamFit(a) {
     const note = $('drawStreamFit'),
-        low = kind === 'stream' && $('drawWet').checked ? lowestGround(a) : null;
-    note.hidden = low === null;
+        plan = plannedSteps(a),
+        low = !plan && kind === 'stream' && $('drawWet').checked ? lowestGround(a) : null;
+    note.hidden = !plan && low === null;
+    if (plan) {
+        const n = plan.levels.length - 1,
+            f = v => `${Math.round(v * 100) / 100} m`;
+        note.textContent = `Water steps down the slope in ${n} ${n === 1 ? 'place' : 'places'} (ringed), from ${f(Math.max(...plan.levels))} to ${f(Math.min(...plan.levels))}, ${f(plan.depth)} deep. Once it is cut, click it to change a step.`;
+        return;
+    }
     if (low === null) return;
     const held = wetStream(low, depth(), waterDepth()),
         path = linePath(draft.anchors, false),
@@ -267,7 +281,7 @@ function showStreamFit(a) {
     note.textContent =
         `Water at ${m(held.level)}, ${m(held.depth)} deep in its bed where the ground is lowest (${m(low)}).` +
         (rise > 0.5
-            ? ` The ground rises ${m(rise)} along it: one level holds its water, so there its banks slope up to the ground and the trench is up to ${m(width() + (2 * (high - held.level)) / BANK_SLOPE)} wide. On a slope, start a section where it steps down and give it its own water.`
+            ? ` The ground rises ${m(rise)} along it: one level holds its water, so there its banks slope up to the ground and the trench is up to ${m(width() + (2 * (high - held.level)) / BANK_SLOPE)} wide.${$('drawSteps').checked ? '' : ' Tick Step down slopes for shallower sections, each with its own water.'}`
             : '');
 }
 
@@ -483,6 +497,8 @@ function readSection() {
                 if ($('drawWet').checked) v.bank = clamp('drawSecBank', L.bank, was.bank ?? 1);
                 else if (was.bank != null) v.bank = was.bank;
                 if ($('drawWet').checked && $('drawSecLevel').value !== '') v.level = clamp('drawSecLevel', L.level, 0);
+                // (a level set by hand: the steps are the builder's from here)
+                if (v.level !== was.level) $('drawSteps').checked = false;
             }
             if ($('drawSecEase').value !== '') v.ease = clamp('drawSecEase', [0, EASE_MAX], 0);
             draft.anchors[k].section = v;
@@ -543,7 +559,7 @@ function showButtons() {
     $('drawWidth').max = sided() ? String(CLIFF_WIDTH_MAX) : kind === 'coast' ? String(COAST_WIDTH_MAX) : String(ROAD_WIDTH_MAX);
     if (forest) showTrees();
     $('drawWaterLevel').disabled = !$('drawWet').checked;
-    $('drawWaterDepth').disabled = !$('drawWet').checked;
+    $('drawWaterDepth').disabled = $('drawSteps').disabled = !$('drawWet').checked;
     $('drawWaterDepth').max = String(depth());
     $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
     steadyFields();
@@ -579,6 +595,7 @@ const FIELDS = {
         'drawWaterDepthRow',
         'drawFadeRow',
         'drawWetRow',
+        'drawStepsRow',
         'drawBedRow',
         'drawStreamNote',
         'drawStreamFit',
@@ -672,7 +689,11 @@ function setKind(k) {
  *  stream's first level, which doesn't spill at its low end where the slope runs on down past it. */
 function lowestGround(a) {
     if (!draft || draft.anchors.length < (closed() ? OUTLINE_MIN : 2)) return null;
-    if (kind === 'stream') return lowestDryGround(a, linePath(draft.anchors, false), width(), ownStream(a));
+    if (kind === 'stream') {
+        const line = sent(draft.anchors);
+        // (asked to step down, but its ground doesn't fall: one level, whatever its sections held)
+        return firstGround(a, $('drawSteps').checked ? withoutSteps(line) : line, width(), ownStream(a));
+    }
     const path = linePath(draft.anchors, closed()),
         reach = kind === 'coast' ? 1 : width() / 2 + 1,
         round = [];
@@ -769,6 +790,10 @@ export function initDrawTool(c, paintSource) {
         showButtons();
     };
     $('drawFace').onchange = showButtons;
+    $('drawSteps').onchange = () => {
+        if (draft?.id == null) newSteps = $('drawSteps').checked;
+        refreshDraw();
+    };
     $('drawOwn').onchange = showButtons;
     $('drawWet').onchange = () => {
         // (a first level from the ground under the line, once there is one)
@@ -927,6 +952,7 @@ export function drawDown(e, p) {
                 $('drawFord').checked = !!c.ford;
             }
             $('drawOwn').checked = true;
+            $('drawSteps').checked = false;
             if (bedKind()) {
                 $('drawDepth').value = c.depth;
                 $('drawWet').checked = c.level !== undefined;
@@ -1190,8 +1216,17 @@ function applyStream() {
         stream = kind === 'stream';
     // (a lake's or coast's water at the level given; a stream's in its bed, the depth given)
     if (wet && !stream && $('drawWaterLevel').value === '') $('drawWaterLevel').value = lowestGround(a);
-    const low = wet && stream ? lowestGround(a) : null,
-        held = !wet ? null : stream ? (low === null ? null : wetStream(low, depth(), waterDepth())) : { level: +$('drawWaterLevel').value };
+    const plan = plannedSteps(a),
+        low = wet && stream && !plan ? lowestGround(a) : null,
+        held = !wet
+            ? null
+            : plan
+              ? { level: plan.level, depth: plan.depth }
+              : stream
+                ? low === null
+                    ? null
+                    : wetStream(low, depth(), waterDepth())
+                : { level: +$('drawWaterLevel').value };
     if (wet && stream && !held) {
         say('The stream runs only through other water: it has no ground of its own to hold its water in.');
         return;
@@ -1210,10 +1245,12 @@ function applyStream() {
         featureKind: 'stream',
         // (a dry stream holds no water: its sections' levels are left out)
         anchors: wet
-            ? sent(draft.anchors)
+            ? (plan?.anchors ?? (stream && $('drawSteps').checked ? withoutSteps(sent(draft.anchors)) : sent(draft.anchors)))
             : sent(draft.anchors).map(p => (p.section?.level == null ? p : { ...p, section: dropLevel(p.section) })),
         ...(kind === 'stream' ? { width: roadWidth(), depth: held?.depth ?? depth() } : shapeFields()),
         ...(held && { level: held.level }),
+        // (a stepped stream changed by hand keeps how it runs down its faces)
+        ...(stream && plan && { faces: plan.faces }),
         ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
         ...(src && fade() > 0 && { fade: fade() }),
         ...(draft.id != null && { id: draft.id }),
@@ -1237,7 +1274,9 @@ function applyStream() {
     if (r.objects) ctx.view.syncObjects();
     saveSoon();
     refreshDraw();
-    say(`${was != null ? `${Noun} ${was} cut anew` : `${Noun} ${r.curve} cut`}. Click it to change it again; Ctrl+Z takes it back.`);
+    say(
+        `${was != null ? `${Noun} ${was} cut anew` : `${Noun} ${r.curve} cut`}${plan ? ', its water stepping down the slope' : ''}. Click it to change it again; Ctrl+Z takes it back.`,
+    );
 }
 
 function remove() {

@@ -240,6 +240,8 @@ export function checkStream(area, spec) {
         throw new Error("a stream's water level is a height in metres");
     if (spec.level == null && anchors.some(p => p.section?.level != null))
         throw new Error("a dry stream's sections hold no water: give the stream a water level first");
+    if (spec.faces != null && !(finite(spec.faces) && spec.faces > 0 && spec.faces <= STREAM_DEPTH_MAX + CUT_BELOW_MAX))
+        throw new Error('faces is how far ground stands over the water before the stream runs down it, in metres');
     if (!(pathLength(curvePath(anchors)) > 0)) throw new Error('a stream runs between two different points');
     return anchors;
 }
@@ -627,8 +629,13 @@ export function cutStream(
         sectioned = step && s.anchors.some(p => p.section?.level != null && p.section.level !== Math.fround(s.level)),
         // (judged on the ground beneath a levelled road it cuts through (`beneath(k)`, or undefined): a road standing over the
         // water is no fall, and the stream cuts through it as an unstepped one does)
+        // (one Draw stepped, `faces`: only from a step down to where its ground stands `faces` over its water. Past there, and over
+        // any rise, it is a canal, however shallow its water)
+        faced = sectioned && s.faces != null ? facesOf(ground, foot, levelAt, s.faces, beneath) : null,
         face = (k, v, under) =>
-            step && (sectioned || levelAt.mouth(k) >= 0) && Math.min(under, beneath?.(k) ?? Infinity) > levelAt(k) + v.depth;
+            faced && levelAt.mouth(k) < 0
+                ? faced(k)
+                : step && (sectioned || levelAt.mouth(k) >= 0) && Math.min(under, beneath?.(k) ?? Infinity) > levelAt(k) + v.depth;
     const bed = [];
     // (on a canvas made from its area, a coast's sea past that area's old edge is the band's there, worked out from the coast as
     // it is now: lakes.js frameBandOf)
@@ -686,12 +693,12 @@ export function cutStream(
     for (const [k, want] of foot) {
         if (past(k) || !cuts(k, 'bed lies')) continue;
         const under = ground.heights[k],
-            faced = face(k, shaped.at(k), under),
+            pour = face(k, shaped.at(k), under),
             // (down a mouth's face, or a section's below a step, its groove never higher than the lip over the water above: it
             // falls over it)
-            over = !faced ? null : levelAt.mouth(k) >= 0 ? levelAt.own(k) : sectioned ? pours(k) : null,
+            over = !pour ? null : levelAt.mouth(k) >= 0 ? levelAt.own(k) : sectioned ? pours(k) : null,
             lip = over !== null ? over + SILL : Infinity,
-            owned = Math.fround(Math.min(under, lip, (wet && !faced ? levelAt(k) : under) - want));
+            owned = Math.fround(Math.min(under, lip, (wet && !pour ? levelAt(k) : under) - want));
         bed.push([k, under, owned]);
         cut?.set(k, under - owned);
         ground.heights[k] = owned;
@@ -791,6 +798,26 @@ export function cutStream(
     }
     bed.band = out;
     return bed;
+}
+
+/** Whether a sample of `ground` lies on the face below a step of the stream with bed `foot`: on the step's lower side, the ground
+ *  all across the bed from the step to there over `over` metres above the water (`levelAt`: levelsOf's). */
+function facesOf(ground, foot, levelAt, over, beneath) {
+    const ends = new Map(),
+        place = k => {
+            const below = levelAt.step(k);
+            return below && !below[2] ? [below[0], Math.floor(below[1] / SPACING + 1e-3)] : null;
+        };
+    for (const k of foot.keys()) {
+        const p = place(k);
+        if (p && !(Math.min(ground.heights[k], beneath?.(k) ?? Infinity) > levelAt(k) + over))
+            ends.set(p[0], Math.min(ends.get(p[0]) ?? Infinity, p[1]));
+    }
+    // (read before the cut: it lowers the ground)
+    return k => {
+        const p = place(k);
+        return !!p && p[1] < (ends.get(p[0]) ?? Infinity);
+    };
 }
 
 /** Where stepped stream's water at one level meets its bed at a lower one, that bed rises a little over the higher water (never
@@ -1157,6 +1184,7 @@ export function validStream(c, samples, nx = 0) {
     )
         return false;
     if (c.level !== undefined && !finite(c.level)) return false;
+    if (c.faces !== undefined && !(finite(c.faces) && c.faces > 0)) return false;
     if (!Array.isArray(c.water) || !c.water.every(Number.isInteger)) return false;
     // (a coast or a stream on a canvas made from an area holds its sea or channel past the edge as bed too, and where that area
     // was: roads.js curvesOnto)

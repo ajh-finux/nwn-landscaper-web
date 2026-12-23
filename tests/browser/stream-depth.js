@@ -36,6 +36,8 @@ async function stream(points, width, depth, water, shot) {
     await ed.setInput('#drawDepth', depth);
     await ed.setInput('#drawWet', true);
     await ed.setInput('#drawWaterDepth', water);
+    // (one level: stream-steps.js has the stepped ones)
+    await ed.setInput('#drawSteps', false);
     for (const [x, y] of points) await ed.clickGround(x, y);
     const note = await L(() => document.getElementById('drawStreamFit').textContent);
     await ed.screenshot(join(out, shot));
