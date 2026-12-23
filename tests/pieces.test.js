@@ -112,6 +112,36 @@ test('rename keeps names unique and 1 to 9 characters; numbers are never given a
     assert.equal(P.cut(S(taken, 2), { x: 20, y: 0, w: 10, h: 10 }, 64, 64).made.name, 'rivl03');
 });
 
+test('what moves: a bridge that changes piece or ends up across a cut, and a wall only when all of it changes piece', () => {
+    const a = CanvasArea.create('rivl', 20, 'flat', 5, 10);
+    a.bridges = [{ id: 1, from: [105, 20], to: [115, 20], width: 4 }];
+    a.walls = [
+        {
+            id: 1,
+            points: [
+                [104, 60],
+                [116, 60],
+            ],
+            style: 'rail',
+        },
+        {
+            id: 2,
+            points: [
+                [80, 80],
+                [116, 80],
+            ],
+            style: 'coursed',
+        },
+    ];
+    const at = k => [piece(1, 0, 0, k, 10), piece(2, k, 0, 20 - k, 10)],
+        moves = (b, n) => P.whatMoves(a, at(b), at(n)).map(m => [m.label, m.from, m.to]);
+    assert.deepEqual(moves(10, 12), [
+        ['Bridge', 'rivl02', 'rivl01'],
+        ['Fence', 'rivl02', 'rivl01'],
+    ]);
+    assert.deepEqual(moves(10, 11), [['Bridge', 'rivl02', 'across']]);
+});
+
 test('what moves: entrances, placeables, creatures, baked objects and water that change piece, with their tags', () => {
     const a = CanvasArea.create('rivl', 64, 'flat', 5, 64);
     a.entrances = [{ id: 2, x: 255, y: 100 }];

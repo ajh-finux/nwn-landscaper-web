@@ -65,6 +65,10 @@ const HEADER_FIELDS = [
     'entranceNextId',
     'curves',
     'nextCurveId',
+    'bridges',
+    'nextBridgeId',
+    'walls',
+    'nextWallId',
     'settings',
     'originals',
     'groups',
@@ -229,6 +233,14 @@ export class CanvasArea extends Area {
         if (!o.curves.length) delete o.curves;
         else o.curves = curvesForSave(o.curves);
         if (o.nextCurveId <= 1) delete o.nextCurveId;
+        // (no bridges or walls: no keys, as an area's)
+        for (const [list, id] of [
+            ['bridges', 'nextBridgeId'],
+            ['walls', 'nextWallId'],
+        ]) {
+            if (!o[list].length) delete o[list];
+            if (o[id] <= 1) delete o[id];
+        }
         // (no groups: no key, as an area's)
         if (!o.groups.length) delete o.groups;
         if (!o.layers.length) delete o.layers;
@@ -361,6 +373,9 @@ export class CanvasArea extends Area {
         c.things = structuredClone(a.things).map(t => outline(moved(t)));
         c.entrances = a.entrances.map(moved);
         c.ambience = a.ambience.map(moved);
+        const by = ([x, y]) => [x + metres, y + metres];
+        c.bridges = structuredClone(a.bridges).map(b => ({ ...b, from: by(b.from), to: by(b.to), ...(b.via && { via: b.via.map(by) }) }));
+        c.walls = structuredClone(a.walls).map(w => ({ ...w, points: w.points.map(by) }));
         // The roads, onto the canvas's samples (their paint past the area's edge now the canvas's own ground).
         c.curves = curvesOnto(a, c.nx, c.ny, off);
         // (a coast's sea runs on past the band to the canvas's edge, as its ground does: its water there too)
@@ -383,6 +398,8 @@ export class CanvasArea extends Area {
             nextThingId: a.nextThingId,
             entranceNextId: a.entranceNextId,
             nextCurveId: a.nextCurveId,
+            nextBridgeId: a.nextBridgeId,
+            nextWallId: a.nextWallId,
             // (the canvas's own, for pieces cut later: the area's tag stays with the area's piece)
             settings: (({ tag, ...rest }) => structuredClone(rest))(a.settings ?? {}),
         });
@@ -443,8 +460,7 @@ export class CanvasArea extends Area {
             c = new CanvasArea(this.name, this.tiles + west + east, this.tilesY + south + north, this.canvas.ground),
             { nx, ny } = this,
             at = (i, n) => Math.min(Math.max(i, 0), n - 1);
-        for (const f of [...HEADER_FIELDS, 'underlays', 'bridges', 'nextBridgeId', 'walls', 'nextWallId'])
-            if (!['name', 'tiles', 'tilesY'].includes(f)) c[f] = structuredClone(this[f]);
+        for (const f of [...HEADER_FIELDS, 'underlays']) if (!['name', 'tiles', 'tilesY'].includes(f)) c[f] = structuredClone(this[f]);
         for (const { field, Type } of LAYERS) {
             const src = this[field];
             if (!src) continue;
