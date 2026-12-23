@@ -1066,12 +1066,14 @@ export const TOOLS = {
             'two that cross are joined too; an end within 0.9 m is put on it for you. `style`: `coursed`, ' +
             'squared stones in rows under a coping (`cap` broad or pointed), or `rough`, weathered rubble with loose stones along an ' +
             'uneven top, for old field walls; or a fence: `rail` (split rails between posts), `picket` (pointed pales), `wattle` (rods ' +
-            'woven between stakes); or `hedge`, clipped, up to 2.5 m high. These are a far smaller download than stone, but for wattle, as much as a rough wall. ' +
+            'woven between stakes), `zigzag` (split rails stacked crosswise, no posts: a frontier farm’s, about 1 m across), `buck` (poles on ' +
+            'crossed legs, for rocky or frozen ground, as wide); or `hedge`, clipped, up to 2.5 m high, or `deadhedge`, cut branches piled between ' +
+            'stakes. These are a far smaller download than stone, but for wattle and deadhedge, half and three quarters of a rough wall’s. ' +
             '`wear` slumps a wall’s top and lays fallen stones at its foot, takes rails and pales off a fence, leaves a hedge ragged; ' +
-            '`moss` grows moss on it in patches (not on a hedge); creatures can’t cross even a worn one. `soil` darkens the ground along ' +
+            '`moss` grows moss on it in patches (not on a clipped hedge); creatures can’t cross even a worn one. `soil` darkens the ground along ' +
             'its foot and `weeds` grows grass, nettles and ferns there: a little of both seats it in its field. ' +
             '`look` makes it of a ready-made set of textures to match its surroundings: for stone ' +
-            `${lookNames('stone')}; for a fence ${lookNames('wood')}; for a hedge ${lookNames('leaves')}; or \`own\`, its style’s. ` +
+            `${lookNames('stone')}; for a fence or dead hedge ${lookNames('wood')}; for a clipped hedge ${lookNames('leaves')}; or \`own\`, its style’s. ` +
             '`textures` names one to three of the game’s instead (find_game_textures; a hedge’s are its leaves, then what is behind them), and ' +
             '`brightness` makes any of them darker or lighter. It follows the ground and blocks walking all ' +
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +

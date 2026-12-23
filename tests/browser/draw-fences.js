@@ -46,16 +46,16 @@ const look = async (name, from, at) => {
     await ed.settle(6);
     await ed.screenshot(join(out, `${name}.png`));
 };
-const STYLES = ['rail', 'picket', 'wattle', 'hedge'];
+const STYLES = ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'deadhedge', 'hedge'];
 try {
-    await ed.newArea('fences', { tiles: 6 });
+    await ed.newArea('fences', { tiles: 9 });
     // (the notice about software rendering lies over the ground)
     await L(() => document.querySelector('#softGpu button')?.click());
     await ed.frameAll({ top: true });
     await ed.press('g');
     await ed.page.click('#drawWall');
-    await click(8, 54);
-    await click(24, 54);
+    await click(8, 87);
+    await click(24, 87);
     await ed.press('Enter');
     const disabled = id => ed.page.isDisabled(id);
     for (const style of STYLES) {

@@ -29,20 +29,23 @@ const LENGTH_MAX = 400;
 /** At most this many walls an area. */
 export const WALLS_MAX = 128;
 /** `coursed`: squared stones in rows under a coping (ajh's); `rough`: weathered rubble with loose stones on top; `rail`: split
- *  rails between posts; `picket`: pointed pales; `wattle`: rods woven between stakes; `hedge`: a clipped one. */
-export const WALL_STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'hedge'];
+ *  rails between posts; `picket`: pointed pales; `wattle`: rods woven between stakes; `zigzag`: split rails
+ *  stacked crosswise; `buck`: poles on crossed legs; `hedge`: a clipped one; `deadhedge`: cut branches between stakes. */
+export const WALL_STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'zigzag', 'buck', 'hedge', 'deadhedge'];
 /** The most a wall of `style` stands out of the ground (m). */
 export const heightMost = style => (style === 'hedge' ? HEDGE_HEIGHT_MAX : WALL_HEIGHT_MAX);
 /** What to call one of `style`. */
-export const wallNoun = style => (style === 'hedge' ? 'hedge' : ['rail', 'picket', 'wattle'].includes(style) ? 'fence' : 'wall');
+export const wallNoun = style =>
+    ['hedge', 'deadhedge'].includes(style) ? 'hedge' : ['coursed', 'rough'].includes(style) ? 'wall' : 'fence';
 /** What one of `style` is made of: `stone`, `wood` or `leaves`. */
 export const wallMaterial = style => (style === 'hedge' ? 'leaves' : ['coursed', 'rough'].includes(style) ? 'stone' : 'wood');
-/** The textures one of `style` is made of when it names none (the engine's STONES, ROUGH, WOOD and LEAVES). */
+/** The textures one of `style` is made of when it names none (the engine's STONES, ROUGH, WOOD, LEAVES and BRUSH). */
 export const ownTextures = style =>
     ({
         coursed: ['tts01_stone18', 'tts02_rock00', 'ttf01_rock00'],
         rough: ['tts02_rock00', 'tts01_stone18', 'ttf02_stone06'],
         hedge: ['trm02_leaves04'],
+        deadhedge: ['tno01_bark02', 'twc03_wood02', 'tno01_bark04'],
     })[style] ?? ['twc03_wood02', 'tno01_wood04', 'ttd01_wood04'];
 /** Ready-made sets of the game's textures for each material: `[name, textures]`. A hedge's are its leaves, then what is behind them. */
 export const WALL_SETS = {
