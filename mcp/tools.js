@@ -242,7 +242,7 @@ function warningsByKind(list) {
         const k = (out[w.kind] ??= { count: 0, first: [] });
         k.count++;
         const at = w.at?.map(c => round(c, 1)) ?? (w.tile && `tile ${w.tile.join(', ')}`);
-        if (k.first.length < 3) k.first.push({ ...(at && { at }), ...(w.why && { why: w.why }) });
+        if (k.first.length < 3) k.first.push({ ...(at && { at }), ...(w.why && { why: w.why.split(' (The worst')[0] }) });
     }
     return out;
 }
@@ -1099,7 +1099,8 @@ export const TOOLS = {
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
             'the game’s own doors between posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
             'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
-            'every gate and names one to slide along (gate_not_reached). ' +
+            'every gate and names one to slide along (`gates`). A gap left between two walls isn\u2019t a gate to it: keep one off the ' +
+            '10 m tile lines, and look for it among its closed_passage warnings. ' +
             'It can’t cross itself or bend tighter than it is thick. With `id` (session_info’s walls), that wall is changed: what ' +
             'you leave out stays, and `gates` is the whole list again (keep a gate’s id: its door in the module goes by it). ' +
             'remove_wall takes it away.',
