@@ -8,13 +8,14 @@
 //
 // A geomorph as the engine's API carries it (its docs/DESIGN-geomorphs.md and the set files): { id, name, kind (the area's:
 // 'underground' or 'interior'), roof, base (the height its sockets' levels count from), palette (texture ids), sockets,
-// ground: { width, heights, paint, chasm?, blend? }, lists: { objects, things, entrances, water, ambience, lights } }. The
+// ground: { width, heights, paint, chasm?, blend?, cover? }, lists: { objects, things, entrances, water, ambience, lights } }. The
 // ground's grids are a canvas block's (base64), `width` samples a side (size·16+1), rows from the south; the lists' points are
 // metres from the geomorph's south-west corner, water seeds its samples, lights a pair a tile. Nothing here reads the page:
 // commands.js applies it.
 
 import { TILE, VOID_BELOW, CAVE_ROCK, toBase64, fromBase64 } from './area.js';
 import { blendValue, secondOf, weightOf } from './blend.js';
+import { coverFrom } from './cover.js';
 
 // (16 samples a tile, area.js TILE / SPACING: written out, as area.js imports this file for validLayout)
 const PER_TILE = 16;
@@ -78,6 +79,7 @@ export function turnGround(g, turn, mirror) {
             materials: new Uint8Array(n * n),
             blend: g.blend ? new Uint16Array(n * n) : null,
             chasm: g.chasm ? new Uint8Array(n * n) : null,
+            cover: g.cover ? new Uint8Array(n * n) : null,
             lights: g.lights ? new Array(size * size) : null,
         };
     for (let j = 0; j < n; j++)
@@ -89,6 +91,7 @@ export function turnGround(g, turn, mirror) {
             out.materials[to] = g.materials[from];
             if (g.blend) out.blend[to] = g.blend[from];
             if (g.chasm) out.chasm[to] = g.chasm[from];
+            if (g.cover) out.cover[to] = g.cover[from];
         }
     if (g.lights)
         for (let ty = 0; ty < size; ty++)
@@ -134,7 +137,7 @@ const round = v => Math.round(v * 1000) / 1000;
 // --- Ground as the files carry it ---------------------------------------------------------------------------------------------
 
 /** A geomorph's `ground` (base64 grids, a canvas block's) and its `lights` (a pair a tile, or none) as arrays: { size, n,
- *  heights, materials, blend, chasm, lights }. */
+ *  heights, materials, blend, chasm, cover, lights }. */
 export function readGround(o, lights = null) {
     const n = o.width,
         size = (n - 1) / PER_TILE;
@@ -159,6 +162,7 @@ export function readGround(o, lights = null) {
         materials,
         blend,
         chasm: chasm?.length === n * n ? chasm : null,
+        cover: o.cover ? coverFrom(fromBase64(o.cover), n * n) : null,
         lights: Array.isArray(lights) && lights.length === size * size ? lights : null,
     };
 }
@@ -176,6 +180,7 @@ export function groundJSON(g) {
         out.blend = toBase64(b);
     }
     if (g.chasm?.includes(1)) out.chasm = toBase64(g.chasm);
+    if (g.cover?.some(v => v)) out.cover = toBase64(g.cover);
     return out;
 }
 
@@ -206,6 +211,7 @@ export function cutGeomorph(area, tx, ty, size) {
             materials: new Uint8Array(n * n),
             blend: new Uint16Array(n * n),
             chasm: area.chasm ? new Uint8Array(n * n) : null,
+            cover: area.cover ? new Uint8Array(n * n) : null,
             lights: area.lights ? [] : null,
         };
     const palette = [],
@@ -226,6 +232,7 @@ export function cutGeomorph(area, tx, ty, size) {
             const v = area.blend[k];
             if (v >= 256) g.blend[o] = blendValue(map(secondOf(v)), weightOf(v));
             if (g.chasm) g.chasm[o] = area.chasm[k];
+            if (g.cover) g.cover[o] = area.cover[k];
         }
     if (g.lights) for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) g.lights.push([...area.lightAt(tx + x, ty + y)]);
     const x0 = tx * TILE,
@@ -350,6 +357,7 @@ export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam
     // The rows where the square meets ground already there, as they were.
     const edges = seam ? seamEdges(area, i0, j0, n) : [];
     if (g.chasm?.includes(1)) area.chasm ??= new Uint8Array(area.nx * area.ny);
+    if (g.cover?.some(v => v)) area.cover ??= new Uint8Array(area.nx * area.ny);
     for (let j = 0; j < n; j++)
         for (let i = 0; i < n; i++) {
             const k = (j0 + j) * nx + i0 + i,
@@ -359,6 +367,7 @@ export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam
             const v = g.blend?.[o] ?? 0;
             area.blend[k] = v >= 256 ? blendValue(mat(secondOf(v)), weightOf(v)) : 0;
             if (area.chasm) area.chasm[k] = g.chasm?.[o] ?? 0;
+            if (area.cover) area.cover[k] = g.cover?.[o] ?? 0;
         }
     if (g.lights || area.lights)
         for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) area.setLight(tx + x, ty + y, g.lights?.[y * size + x] ?? [0, 0]);

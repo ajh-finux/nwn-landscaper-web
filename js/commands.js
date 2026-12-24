@@ -53,6 +53,7 @@ import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
 import { planStoneCircle } from './megalith.js';
 import { applyRule, checkRule } from './rules.js';
+import { CoverPaint, coverOk } from './cover.js';
 import { Band } from './band.js';
 import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId, curveForFile } from './layers.js';
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
@@ -277,12 +278,16 @@ export function takesStep(cmd) {
  * A brush stroke: `{ type: 'stroke', tool, radius, points: [{ x, y, dt, radius?, strength? }, ...] }` (area metres, seconds
  * since the last point; a point's own radius or strength when the builder changed them mid-stroke) and the tool's own:
  * sculpting `strength` (and `flattenTo`); paint `strength` and a `texture` with its `softness`, or a `mix` ({ textures: [{ id,
- * weight }], patch, soft, seed }); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
+ * weight }], patch, soft, seed }), and `cover` ({ kind, amount, only }, cover.js: the ground cover it paints too, 'none' taking it
+ * off, `only` leaving the texture as it is); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
  * (`keep`: the ids of the hidden objects it passes by), `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model,
  * appearance, base }]); ambience `kind`, `erase`, `density`, `wind` and `seed`.
  */
 function strokeState(area, cmd, state) {
     if (cmd.tool === 'paint') {
+        if (coverOk(cmd.cover)) state.cover = new CoverPaint(area, cmd.cover);
+        // (the ground keeps its texture: the palette gains none)
+        if (state.cover && cmd.cover.only) return;
         if (cmd.mix)
             state.mix = mixPlan(
                 cmd.mix,
@@ -322,6 +327,7 @@ function stampPoints(area, cmd, from, state) {
             });
             out.changed ||= r.added > 0 || r.removed > 0;
         } else if (cmd.tool === 'chasm') out.rect = union(out.rect, chasmStamp(area, p.x, p.y, radius, cmd.fill));
+        else if (state.cover && cmd.cover.only) out.rect = union(out.rect, coverStamp(cmd, state, p, radius));
         else {
             out.rect = union(
                 out.rect,
@@ -341,17 +347,22 @@ function stampPoints(area, cmd, from, state) {
                           state.painter,
                       ),
             );
+            if (state.cover) coverStamp(cmd, state, p, radius);
             out.band = bandStamp(area, cmd, state, p, radius, strength) || out.band;
         }
     }
     // Paint brushed over a road is the builder's: the road no longer owns it, the same texture too (roads.js).
-    if (cmd.tool === 'paint' && area.curves.length) {
+    // Cover alone grows on it too, so it does as well; taking cover off leaves it the road's.
+    if (cmd.tool === 'paint' && area.curves.length && !(cmd.cover?.only && cmd.cover.kind === 'none')) {
         const pts = cmd.points.slice(from);
         const { box, covers } = brushCover(pts, Math.max(...pts.map(p => p.radius ?? cmd.radius)));
         releaseCurves(area, box, covers);
     }
     return out;
 }
+
+/** Paints a stroke's cover at point `p`: the brush's whole width, fading in over its outer part as its texture does. */
+const coverStamp = (cmd, state, p, radius) => state.cover.stamp(p.x, p.y, radius, Math.max(0.25, cmd.mix ? 0.4 : (cmd.softness ?? 0)));
 
 /** Runs `f`, a part of an edit that moves the ground, and moves the objects standing on it with it (footing.js followFrom), a
  *  forest's trees staying its own. `run`: a stroke's state, which keeps where they stood when it began, and `bases` the command's
@@ -495,13 +506,23 @@ const HANDLERS = {
         apply(area, cmd) {
             if (!Array.isArray(cmd.points) || cmd.points.length < SHAPE_MIN) throw new Error(`a shape needs ${SHAPE_MIN} points`);
             const opts = { fade: Math.max(0, cmd.fade ?? 0), strength: cmd.strength ?? 1 };
+            let covered = null;
+            if (coverOk(cmd.cover)) {
+                const painter = new CoverPaint(area, cmd.cover);
+                covered = fillShape(area, cmd.points, { fade: opts.fade, each: (k, w) => painter.put(k, w) });
+                if (cmd.cover.only) {
+                    if (covered && cmd.cover.kind !== 'none')
+                        releaseCurves(area, covered, (i, j) => insideShape(cmd.points, i * SPACING, j * SPACING));
+                    return { rect: covered, band: false };
+                }
+            }
             if (cmd.mix)
                 opts.plan = mixPlan(
                     cmd.mix,
                     cmd.mix.textures.map(t => area.materialIndex(t.id)),
                 );
             else opts.paintIndex = area.materialIndex(cmd.texture);
-            const rect = fillShape(area, cmd.points, opts);
+            const rect = union(covered, fillShape(area, cmd.points, opts));
             if (rect) releaseCurves(area, rect, (i, j) => insideShape(cmd.points, i * SPACING, j * SPACING));
             const band = area.band,
                 past = cmd.points.some(p => p.x < 0 || p.y < 0 || p.x > area.sizeX || p.y > area.sizeY);

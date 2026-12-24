@@ -5,7 +5,9 @@
 // export hold all a person's do.
 
 import { ambienceForExport } from './ambience.js';
+import { toBase64 } from './area.js';
 import { blendForSave } from './blend.js';
+import { coverShown } from './cover.js';
 import { bandSent } from './exportsettings.js';
 import { thingsForExport } from './things.js';
 import { fallsForExport } from './waterfalls.js';
@@ -14,12 +16,13 @@ import { fallsForExport } from './waterfalls.js';
  *  `{ query, body }`. The query string has its name and simple settings (tiles, shadow, kind, roof, clearance, module, halo: its
  *  band's samples a side); the body is its heights (its band's, with one) (f32 a sample), each sample's palette index (u8), then
  *  JSON with its lists and objects (palette, water, chasm, lights, entrances, atmosphere, objects, things, settings, originals,
- *  ambience, drawn waterfalls, bridges, walls, and the blend layer when any sample has a weight). */
+ *  ambience, drawn waterfalls, bridges, walls, the blend layer when any sample has a weight, and ground cover when any is painted). */
 export function requestOf(a, extra = []) {
     // With a band, its grids (the area's in their middle): the engine's halo, drawn past the edge in the game. The chasm and the
     // water stay in the area's own samples; the engine moves them into the larger grid.
     // (An import's band left as it came stays out: bandSent.)
-    const band = bandSent(a);
+    const band = bandSent(a),
+        cover = coverShown(a);
     band?.sync(a);
     const lists = new TextEncoder().encode(
         JSON.stringify({
@@ -46,6 +49,8 @@ export function requestOf(a, extra = []) {
             export: a.export ?? undefined,
             // (in the JSON, not after the paint: an engine from before the layer reads all that follows the paint as JSON)
             blend: blendForSave(band ? band.blend : a.blend) ?? undefined,
+            // (the area's own samples; the engine thins it out past the edge)
+            cover: cover ? toBase64(cover) : undefined,
         }),
     );
     const h = band ? band.heights : a.heights,

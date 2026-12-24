@@ -5,6 +5,7 @@
 
 import { SPACING } from '../js/area.js';
 import { secondOf, weightOf } from '../js/blend.js';
+import { KINDS } from '../js/cover.js';
 import { clampRegion } from './mapview.js';
 
 /** Objects and things listed one by one, at most (the counts are whole). */
@@ -26,6 +27,7 @@ export function inspect(a, region, originals = [], pieces = new Map()) {
         wet = 0,
         steep = 0,
         chasm = 0;
+    const cover = new Map();
     const paint = new Map();
     for (let j = j0; j <= j1; j++)
         for (let i = i0; i <= i1; i++) {
@@ -41,6 +43,8 @@ export function inspect(a, region, originals = [], pieces = new Map()) {
             paint.set(first, (paint.get(first) ?? 0) + 1 - w);
             if (w > 0) paint.set(a.palette[secondOf(a.blend[k])], (paint.get(a.palette[secondOf(a.blend[k])]) ?? 0) + w);
             if (a.depth(i, j) > 0.15) wet++;
+            const grows = KINDS[(a.cover?.[k] >> 5) - 1];
+            if (grows) cover.set(grows, (cover.get(grows) ?? 0) + 1);
             if (a.isChasm(i, j)) chasm++;
             else if (!a.walkable(i, j)) steep++;
         }
@@ -60,6 +64,8 @@ export function inspect(a, region, originals = [], pieces = new Map()) {
             .map(([id, c]) => ({ id, share: round(c / Math.max(1, n), 3) }))
             .filter(t => t.share > 0)
             .sort((x, y) => y.share - x.share),
+        // (painted small plants and stones, by the share of the ground they are painted on)
+        ...(cover.size && { cover: Object.fromEntries([...cover].map(([id, c]) => [id, round(c / n, 3)])) }),
         shares: {
             water: round(wet / Math.max(1, n), 3),
             not_walkable: round(steep / Math.max(1, n), 3),

@@ -118,6 +118,19 @@ export const ICONS = {
     mixTextures: svg(
         '<path d="M9.6 9.6 H38.4 V38.4 H9.6 Z M24 9.6 V38.4 M9.6 24 H38.4 M9.6 16.8 L16.8 9.6 M24 31.2 L31.2 24 M24 38.4 L38.4 24"/>',
     ),
+    // What the brush grows (Paint's ground cover).
+    noCover: svg('<path d="M4 38 H44"/>'),
+    pebbles: svg('<path d="M4 38 C5 30 18 28 21 38 Z M25 38 C26 26 41 26 43 38 Z M17 27 C18 22 26 22 27 27 Z"/>'),
+    grassBlades: svg(
+        '<path d="M4 38 H44 M24 38 C24 28 22 18 16 10 M24 38 C24 26 28 18 34 14 M20 38 C19 30 14 24 8 22 M29 38 C30 32 35 27 41 26"/>',
+    ),
+    weeds: svg('<path d="M4 38 H44 M24 38 C14 36 8 30 7 22 C16 23 23 29 24 38 C25 29 32 23 41 22 C40 30 34 36 24 38 M24 38 V12"/>'),
+    flowers: svg(
+        '<path d="M4 38 H44 M24 38 V22 M24 32 C28 32 31 30 32 27"/><circle cx="24" cy="14" r="3"/><path d="M24 11 V5 M27 14 H33 M24 17 V22 M21 14 H15 M26.5 11.5 L30 8 M21.5 11.5 L18 8 M21.5 16.5 L18 20 M26.5 16.5 L30 20"/>',
+    ),
+    mixedCover: svg(
+        '<path d="M4 38 H44 M14 38 C14 30 12 24 7 19 M14 38 C14 30 17 25 21 23 M33 38 V24"/><circle cx="33" cy="17" r="6"/><path d="M20 38 C21 32 28 32 29 38"/>',
+    ),
     dropper: svg(
         '<path d="M9.6 38.4 L12 31.2 L26.4 16.8 L31.2 21.6 L16.8 36 Z M24 14.4 L33.6 24 M28.8 16.8 L36 9.6 L38.4 12 L31.2 19.2"/>',
     ),

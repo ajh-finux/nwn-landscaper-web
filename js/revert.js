@@ -120,8 +120,8 @@ function bandRect(band, base, area) {
 }
 
 /**
- * The samples of `rect` in grids `t` (`heights`, `materials`, `blend`, and `chasm` for the area) that differ from `base`
- * (`h`, `m`, `b`, `ch`), for `keep(i, j)` samples only (the band's: it has no chasm). Each channel (height, paint, chasm) holds a mask of the rectangle's
+ * The samples of `rect` in grids `t` (`heights`, `materials`, `blend`, and `chasm` and `cover` for the area) that differ from `base`
+ * (`h`, `m`, `b`, `ch`, `cv`), for `keep(i, j)` samples only (the band's: it has neither). Each channel (height, paint, chasm, cover) holds a mask of the rectangle's
  * samples it changed, and their values before and after, in the mask's order.
  */
 function carrySamples(t, base, rect, keep) {
@@ -130,9 +130,10 @@ function carrySamples(t, base, rect, keep) {
         bytes = (size + 7) >> 3;
     const hb = bits(base.h),
         ha = bits(t.heights),
-        chasm = keep ? null : (t.chasm ?? new Uint8Array(t.heights.length));
-    const mask = { h: new Uint8Array(bytes), p: new Uint8Array(bytes), c: new Uint8Array(bytes) };
-    const v = { hb: [], ha: [], mb: [], ma: [], bb: [], ba: [], cb: [], ca: [] };
+        chasm = keep ? null : (t.chasm ?? new Uint8Array(t.heights.length)),
+        cover = keep ? null : (t.cover ?? new Uint8Array(t.heights.length));
+    const mask = { h: new Uint8Array(bytes), p: new Uint8Array(bytes), c: new Uint8Array(bytes), v: new Uint8Array(bytes) };
+    const v = { hb: [], ha: [], mb: [], ma: [], bb: [], ba: [], cb: [], ca: [], vb: [], va: [] };
     for (let j = rect.j0, r = 0; j <= rect.j1; j++)
         for (let i = rect.i0, k = j * t.nx + i; i <= rect.i1; i++, k++, r++) {
             if (keep && !keep(i, j)) continue;
@@ -156,6 +157,11 @@ function carrySamples(t, base, rect, keep) {
                 v.cb.push(base.ch[k]);
                 v.ca.push(chasm[k]);
             }
+            if (cover && base.cv[k] !== cover[k]) {
+                mask.v[r >> 3] |= bit;
+                v.vb.push(base.cv[k]);
+                v.va.push(cover[k]);
+            }
         }
     const out = { rect: { ...rect } };
     if (v.hb.length) out.h = { mask: enc(mask.h), b: enc(Uint32Array.from(v.hb)), a: enc(Uint32Array.from(v.ha)) };
@@ -166,7 +172,8 @@ function carrySamples(t, base, rect, keep) {
             a: { m: enc(Uint8Array.from(v.ma)), bl: enc(Uint16Array.from(v.ba)) },
         };
     if (v.cb.length) out.c = { mask: enc(mask.c), b: enc(Uint8Array.from(v.cb)), a: enc(Uint8Array.from(v.ca)) };
-    return out.h || out.p || out.c ? out : null;
+    if (v.vb.length) out.v = { mask: enc(mask.v), b: enc(Uint8Array.from(v.vb)), a: enc(Uint8Array.from(v.va)) };
+    return out.h || out.p || out.c || out.v ? out : null;
 }
 
 /** Records lists `b` and `a` (as saved) by id: each record added, taken out (with its place, to put it back there) or changed
@@ -326,7 +333,14 @@ function patch(b, a) {
 /** The change `c` (carryChange's) the other way round: what a redo carries. */
 export function flip(c) {
     const swap = x => (x ? { ...x, b: x.a, a: x.b } : x);
-    const samples = g => g && { rect: g.rect, ...(g.h && { h: swap(g.h) }), ...(g.p && { p: swap(g.p) }), ...(g.c && { c: swap(g.c) }) };
+    const samples = g =>
+        g && {
+            rect: g.rect,
+            ...(g.h && { h: swap(g.h) }),
+            ...(g.p && { p: swap(g.p) }),
+            ...(g.c && { c: swap(g.c) }),
+            ...(g.v && { v: swap(g.v) }),
+        };
     const out = {};
     if (c.pal) out.pal = swap(c.pal);
     if (c.grid) out.grid = samples(c.grid);
@@ -388,7 +402,7 @@ export function revert(area, cmd) {
 
 /**
  * Puts back the samples of `g` in grids `t` (the area, or its band: `band`) where they still hold the values after: height
- * (the band's to the centimetre), paint (by texture id: `pal`'s palettes before and after) and chasm, each on its own. Returns
+ * (the band's to the centimetre), paint (by texture id: `pal`'s palettes before and after), chasm and cover, each on its own. Returns
  * how many values it wrote.
  */
 function revertSamples(area, t, g, pal, band, out) {
@@ -405,6 +419,7 @@ function revertSamples(area, t, g, pal, band, out) {
         n: 0,
     };
     const C = !band && g.c && { mask: fromBase64(g.c.mask), b: fromBase64(g.c.b), a: fromBase64(g.c.a), n: 0 };
+    const V = !band && g.v && { mask: fromBase64(g.v.mask), b: fromBase64(g.v.b), a: fromBase64(g.v.a), n: 0 };
     const h = bits(t.heights),
         f32 = new Float32Array(1),
         u32 = new Uint32Array(f32.buffer);
@@ -463,6 +478,16 @@ function revertSamples(area, t, g, pal, band, out) {
                     moved ||= now !== C.b[n];
                     out.done++;
                 } else if (now !== C.b[n]) out.kept++;
+            }
+            if (V && has(V.mask, r)) {
+                const n = V.n++,
+                    now = area.cover ? area.cover[k] : 0;
+                if (now === V.a[n]) {
+                    if (V.b[n] && !area.cover) area.cover = new Uint8Array(area.nx * area.ny);
+                    if (area.cover) area.cover[k] = V.b[n];
+                    touched ||= now !== V.b[n];
+                    out.done++;
+                } else if (now !== V.b[n]) out.kept++;
             }
             if (band || (!moved && !touched)) continue;
             out.rect = grow(out.rect, i, j);

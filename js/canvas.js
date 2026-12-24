@@ -28,13 +28,14 @@ export const NONE = 'none';
  * value a sample, little-endian in the file), and for one a block may leave out, the block file's flag and when it counts as
  * empty. The chasm mask is left out without a chasm sample, and the canvas keeps none then (`drop`), as an area does; the soft
  * paint's blend layer (the second texture in the low byte, its weight in the high one: the soft paint format of 2026-11-28)
- * without a weight. A new per-sample layer joins here like these.
+ * without a weight; painted ground cover (cover.js) without any. A new per-sample layer joins here like these.
  */
 export const LAYERS = [
     { field: 'heights', key: 'heights', Type: Float32Array },
     { field: 'materials', key: 'paint', Type: Uint8Array },
     { field: 'chasm', key: 'chasm', Type: Uint8Array, flag: 1, empty: a => !a.includes(1), drop: true },
     { field: 'blend', key: 'blend', Type: Uint16Array, flag: 2, empty: a => !a.some(v => v >= 256) },
+    { field: 'cover', key: 'cover', Type: Uint8Array, flag: 4, empty: a => !a.some(v => v), drop: true },
 ];
 
 /** Whether `name` can be a canvas's: 1 to 7 lower case letters, digits or `_` (a piece's default name adds two digits). */
@@ -345,7 +346,7 @@ export class CanvasArea extends Area {
                 c.materials[j * c.nx + i] = g.materials[k];
             }
         }
-        // The soft paint's blend layer as far as the band's (a road's soft edge past the area's edge too), the chasm the area's.
+        // The soft paint's blend layer as far as the band's (a road's soft edge past the area's edge too), the chasm and the cover the area's.
         if (a.band) {
             c.blend = new Uint16Array(c.nx * c.ny);
             for (let j = 0; j < c.ny; j++) {
@@ -357,7 +358,7 @@ export class CanvasArea extends Area {
                 }
             }
         }
-        for (const field of a.band ? ['chasm'] : ['chasm', 'blend']) {
+        for (const field of a.band ? ['chasm', 'cover'] : ['chasm', 'cover', 'blend']) {
             const src = a[field];
             if (!src) continue;
             const out = new src.constructor(c.nx * c.ny);
@@ -566,6 +567,7 @@ export class CanvasArea extends Area {
                     'materials',
                     'blend',
                     'chasm',
+                    'cover',
                     'waterLevel',
                     'surfaceLevel',
                 ].includes(f)

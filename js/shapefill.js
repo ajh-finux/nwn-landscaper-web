@@ -45,9 +45,10 @@ export function shapeArea(pts) {
  * Paints the samples of `grid` (an area or its band: `nx`, `ny`, `materials`, `blend`) inside outline `pts` (area metres; at
  * least SHAPE_MIN points, closed back to the first). `origin`: metres from the grid's first sample to the area's (the band's
  * offset). `fade`: metres over which the paint fades in from the outline (0: hard). `paintIndex`: the texture's palette index,
- * or `plan` (mix.js mixPlan) and `strength` (the share of patches painted). Returns the changed sample rectangle, or null.
+ * or `plan` (mix.js mixPlan) and `strength` (the share of patches painted), or `each(k, w)`, called for every sample inside with its
+ * weight in place of painting it (whether it changed it). Returns the changed sample rectangle, or null.
  */
-export function fillShape(grid, pts, { origin = 0, fade = 0, paintIndex, plan = null, strength = 1, painter = null }) {
+export function fillShape(grid, pts, { origin = 0, fade = 0, paintIndex, plan = null, strength = 1, painter = null, each = null }) {
     if (pts.length < SHAPE_MIN) return null;
     const P = pts.map(p => ({ x: p.x + origin, y: p.y + origin }));
     const xs = P.map(p => p.x),
@@ -95,6 +96,10 @@ export function fillShape(grid, pts, { origin = 0, fade = 0, paintIndex, plan = 
                     w = t * t * (3 - 2 * t);
                 }
                 if (w <= 0) continue;
+                if (each) {
+                    changed = each(k, w) || changed;
+                    continue;
+                }
                 if (plan) {
                     const parts = patchShares(plan, x - origin, y - origin, strength);
                     if (!parts.length) continue;
