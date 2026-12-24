@@ -8,6 +8,7 @@
 // down to the lower water (or, for a drawn fall, to level ground or its height). The view draws each column as a strip of
 // water a sample wide; the game draws the same line as a moving sheet.
 
+import { fallLands } from './entrance.js';
 import { SPACING } from './area.js';
 import * as dm from './dmath.js';
 import { hoodTop } from './entrance.js';
@@ -96,6 +97,7 @@ export function terrainOf(area) {
                 hood = entrances.length ? hoodTop(entrances, x, y, height) : null;
             return hood === null ? g : Math.max(g, hood);
         },
+        lands: (x, y, z) => entrances.length > 0 && fallLands(entrances, x, y, z),
         hood: (x, y) => entrances.length > 0 && hoodTop(entrances, x, y, height) !== null,
         water: (x, y) => {
             const i = Math.round(x / SPACING),
@@ -133,7 +135,7 @@ function peak(t, a, b) {
 /**
  * The column from area point `start` the way `dir` (unit), its water at `top`: `{ points: [[x, y, z]...], foot, wet }`, or
  * null where no water falls there. `height`: a drawn fall's (0: to level ground); undefined: a found fall, which must land in
- * lower water.
+ * lower water, or before a cave behind it.
  */
 export function march(t, start, dir, top, height) {
     const drawn = height !== undefined,
@@ -146,6 +148,8 @@ export function march(t, start, dir, top, height) {
                 cap = Math.min(z, top) + OFF_ROCK + BANK,
                 rock = k => t.ground(x - dir[1] * k * BESIDE, y + dir[0] * k * BESIDE) + OFF_ROCK;
             let f = Math.min(rock(0), cap);
+            // (before a cave it falls clear of the rock cut away beside it)
+            if (!drawn && t.lands?.(x, y, f)) return f;
             for (const k of [-1, -0.5, 0.5, 1]) if (rock(k) <= cap) f = Math.max(f, rock(k));
             return f;
         },
@@ -199,19 +203,24 @@ export function march(t, start, dir, top, height) {
                 if (ahead < g - STEP * 0.5) {
                     const lead = (Math.max(0, (t.ground(...at(d - STEP)) - g) / STEP) * LIP_SPEED * LIP_SPEED) / 9.8;
                     flight = [d - lead, z + 4.9 * dm.sq(lead / LIP_SPEED)];
+                    levelRun = 0;
                 }
                 // (a cave's hood is no ground to land on: the water runs on over it and off its lip)
                 if (Math.abs(ahead - g) < LAND_LEVEL * STEP && !t.hood?.(x, y)) {
                     ledge += STEP;
                     levelRun += STEP;
                 } else levelRun = 0;
-                if (!drawn && ledge > LEDGE_MAX) return null;
-                if (drawn && top - z >= MIN_DROP && levelRun >= LAND_RUN) {
-                    const back = d - LAND_RUN,
-                        [fx, fy] = at(back);
+                const lands = drawn || !!t.lands?.(x, y, g);
+                if (!lands && ledge > LEDGE_MAX) return null;
+                if (lands && top - z >= MIN_DROP && levelRun >= LAND_RUN) {
+                    // (where the level ground begins; on to where the water is down on it, past rock standing over it)
+                    let k = Math.round((d - LAND_RUN + OVERLAP) / STEP);
+                    const low = t.ground(...at(k * STEP - OVERLAP)) + OFF_ROCK + 0.05;
+                    while (k + 1 < line.length && line[k][2] > Math.min(low, g + OFF_ROCK + 0.05)) k++;
+                    land = k * STEP - OVERLAP;
+                    const [fx, fy] = at(land);
                     foot = [fx, fy, t.ground(fx, fy)];
-                    const keep = Math.round((back + OVERLAP) / STEP) + 1;
-                    line.length = Math.min(line.length, keep);
+                    line.length = Math.min(line.length, k + 1);
                     break;
                 }
             }

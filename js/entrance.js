@@ -601,6 +601,15 @@ export function hoodTop(entrances, x, y, height) {
     return best;
 }
 
+/** Whether (x, y), its ground at `z`, is the ground before or beside a cave behind falling water, not the rock over it: cut dry, in the way of the fall it is behind, which
+ *  lands on it as on the pool it was (landscaper's `fall_lands`). */
+export const fallLands = (entrances, x, y, z) =>
+    entrances.some(e => {
+        if ((e.closure ?? KINDS[e.kind]?.closure) !== 'water' || z > e.floor + 1) return false;
+        const [u, v] = local(e, x, y);
+        return u >= -4 && u <= e.depth + WALL && Math.abs(v) <= e.width / 2 + 4;
+    });
+
 /** The scenery's triangles in area metres: { top, rock, back, parts: { part: triangles } }, each a flat
  *  array of x, y, z (three a triangle), as landscaper builds them. */
 export function scenery(e, height) {
