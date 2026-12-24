@@ -7,7 +7,17 @@
 // The sky: a preset sets it (atmosphere.js), and the Sky row shows it and offers the others, the engine's installed
 // Landscaper skies and the module's own skyboxes.2da rows (/api/skies), with a strip of its picture (/api/sky-picture/).
 
-import { GRASS, PRESETS, WATER_LOOKS, installedSkies, setInstalledSkies, waterLook, withLook } from './atmosphere.js';
+import {
+    GRASS,
+    PRESETS,
+    WATER_LOOKS,
+    customLook,
+    installedSkies,
+    setInstalledSkies,
+    startedFrom,
+    waterLook,
+    withLook,
+} from './atmosphere.js';
 import { api } from './api.js';
 import { $, el, store } from './dom.js';
 import { edit, editLive } from './edits.js';
@@ -100,12 +110,17 @@ function showSkyRow() {
         else strip.removeAttribute('src');
     }
 
-    const p = PRESETS.find(q => q.id === a.atmosphere.preset);
+    const p = startedFrom(a.atmosphere);
     let note = '';
     if (c.sky && !installedSkies.some(s => s.id === c.sky))
         note = "This sky isn't installed here, so the area won't export: install its sky pack, or pick another.";
-    else if (p?.sky && c.row === p.skyRow && !installedSkies.some(s => s.id === p.sky))
-        note = `${p.name}'s own sky comes with the Preset skies pack (landscaper skies get preset-skies): until it is installed, the game's ${gameSkyName(c.row)}.`;
+    else if (p?.sky && !installedSkies.some(s => s.id === p.sky)) {
+        // (what the look picked without it: the engine's own sky or the game's row; another was picked by hand)
+        const own = installedSkies.find(s => s.id === c.sky && s.pack === 'landscaper' && s.preset === p.id);
+        const got = own?.name ?? (c.row === p.skyRow ? `the game's ${gameSkyName(c.row)}` : null);
+        if (got)
+            note = `${p.name}'s own sky comes with the Preset skies pack (landscaper skies get preset-skies): until it is installed, ${got}.`;
+    }
     $('skyNote').textContent = note;
     $('skyNote').hidden = !note;
     ctx.view.setSky?.($('skyPreview').checked ? skyPicture(c, skyNight, 'panorama', ctx.area().name) : null);
@@ -194,7 +209,7 @@ function skyChanged() {
 function editSky(e, change) {
     editAtmosphere(e.target, e.type === 'input', a => {
         change(a, skyNight ? a.moon : a.sun);
-        a.preset = 'custom';
+        customLook(a);
     });
     skyChanged();
 }

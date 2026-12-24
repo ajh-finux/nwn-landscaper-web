@@ -7,7 +7,7 @@
 // area's GIT on export. Blueprints (what a creature, door or sound is) are searched on the server.
 
 import { THING_COLOURS, css } from './thingcolours.js';
-import { blueprintModel, creaturePreview, itemPreview, modelPreview } from './preview.js';
+import { blueprintModel, creatureName, creaturePreview, itemPreview, modelPreview } from './preview.js';
 import { api, failure, json } from './api.js';
 import { store } from './dom.js';
 import { Transformer } from './transform.js';
@@ -272,8 +272,8 @@ export class ThingsTool {
      *  its blueprint's, asked for once a blueprint. Undefined while it is asked for (the view draws it once it is in), null when
      *  it has none (its marker is drawn). */
     modelOf(t) {
-        // (a creature: its blueprint as the server bakes it, see creatureModel)
-        if (t.kind === 'creature') return t.blueprint || t.resref ? `creature:${t.blueprint || t.resref}` : null;
+        // (a creature: its blueprint, in the look it was given, as the server bakes it: creatureModel)
+        if (t.kind === 'creature') return creatureName(t);
         if (!MODEL_KINDS.has(t.kind)) return null;
         if (t.model !== undefined) return t.model || null;
         const resref = t.blueprint || t.resref;

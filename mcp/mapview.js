@@ -3,10 +3,12 @@
 
 // The map from above, drawn here from the participant's own copy of the area in a few milliseconds: each sample's texture colour
 // (its soft blend too), shaded by the slope as a low sun from the north-west would light it, water over it by its depth, chasms
-// and a cave's rock dark, the objects and things as marks, and a grid in metres with its numbers. North is up, east to the right.
+// and a cave's rock dark, walls and bridges as lines, the objects and things as marks, and a grid in metres with its numbers. North is up, east to the right.
 
 import { SPACING } from '../js/area.js';
 import { secondOf, weightOf } from '../js/blend.js';
+import { bridgeLine } from '../js/bridgeline.js';
+import { gateSpots, wallMaterial, wallRuns } from '../js/walls.js';
 import { encodePng } from './png.js';
 
 /** The longest side of a picture, pixels, by default and at most. */
@@ -29,6 +31,10 @@ const MARKS = {
 const TRANSITION = [255, 215, 0];
 const SCENERY = [20, 70, 25];
 const PLACEABLE = [255, 150, 40];
+/** What is built: a wall by what it is made of (walls.js wallMaterial), its gates, a bridge's deck. */
+const WALLS = { stone: [215, 215, 220], wood: [150, 85, 30], leaves: [60, 200, 60] };
+const GATE = [60, 230, 230];
+const BRIDGE = [240, 200, 130];
 const WATER = [40, 90, 150];
 const ROCK = [45, 42, 40];
 const CHASM = [10, 10, 12];
@@ -123,6 +129,29 @@ export function drawMap(a, colour, { region = null, size = VIEW_SIZE, objects = 
     if (objects) {
         const rad = Math.max(1, Math.round(scale * 0.6));
         for (const o of a.objects) if (inside(o.x, o.y)) dot(o.x, o.y, o.baked === false ? PLACEABLE : SCENERY, rad);
+        const band = (path, col, m) => {
+            const pts = path.map(([x, y]) => [(x - r.x0) * scale, (r.y1 - y) * scale]),
+                half = Math.max(1, (m * scale) / 2);
+            for (const [c, w] of [
+                [[0, 0, 0], half + 1],
+                [col, half],
+            ])
+                for (let n = 1; n < pts.length; n++) thick(rgb, width, height, pts[n - 1], pts[n], c, w);
+        };
+        for (const b of a.bridges) {
+            // (its line's round ends inside the deck's)
+            const l = bridgeLine(b),
+                end = Math.min(b.width, l.length) / 2,
+                steps = Math.max(1, Math.ceil(l.length));
+            const deck = Array.from({ length: steps + 1 }, (_, n) => l.at(end + ((l.length - 2 * end) * n) / steps));
+            band(deck, BRIDGE, b.width);
+        }
+        // (over the objects: a hedge's row of trees must not hide it)
+        for (const w of a.walls) {
+            for (const run of wallRuns(w)) band(run.path, WALLS[wallMaterial(w.style)], 0.6);
+            // (an open gap stays a gap in the line)
+            for (const g of gateSpots(w)) if (g.kind !== 'gap') band(g.ends, GATE, 0.6);
+        }
     }
     if (things) {
         // (an entrance is a way to another area: marked as a door that leads there, whether it is linked yet or not)
@@ -185,6 +214,19 @@ function blendPut(rgb, w, h, x, y, c, t) {
 function line(rgb, w, h, [x0, y0], [x1, y1], c) {
     const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
     for (let s = 0; s <= n; s++) put(rgb, w, h, Math.round(x0 + ((x1 - x0) * s) / n), Math.round(y0 + ((y1 - y0) * s) / n), c);
+}
+
+/** A line from `p` to `q` (pixels), `half` a line's width each side of it. */
+function thick(rgb, w, h, p, q, c, half) {
+    const [dx, dy] = [q[0] - p[0], q[1] - p[1]],
+        len2 = dx * dx + dy * dy || 1;
+    const lo = k => Math.max(0, Math.floor(Math.min(p[k], q[k]) - half)),
+        hi = (k, most) => Math.min(most - 1, Math.ceil(Math.max(p[k], q[k]) + half));
+    for (let y = lo(1); y <= hi(1, h); y++)
+        for (let x = lo(0); x <= hi(0, w); x++) {
+            const t = Math.min(1, Math.max(0, ((x - p[0]) * dx + (y - p[1]) * dy) / len2));
+            if (Math.hypot(x - p[0] - t * dx, y - p[1] - t * dy) <= half) put(rgb, w, h, x, y, c);
+        }
 }
 
 /** Writes `text` (digits) at pixel (x, y), 2 px a font pixel, white on a dark box so it reads on any ground. */

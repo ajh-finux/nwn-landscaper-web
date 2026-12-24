@@ -5,12 +5,18 @@
 // where it holds water once cut. A bed that stays dry down part of its line is allowed (a cliff's face), so nothing refuses it.
 
 import { SPACING } from '../js/area.js';
+import { fallColumns } from '../js/falls.js';
 import { curvePath } from '../js/roads.js';
 import { lowestDryGround, wetStream } from '../js/streams.js';
 import { stepsOf, withoutSteps } from '../js/streamsteps.js';
 
 /** The shortest dry stretch worth telling (m): a fall's own face is shorter or as long as its drop. */
 const DRY_MIN = 3;
+
+/** How much of a fall must lie outside the beds for a spill (m). */
+const SPILL_MIN = 1;
+/** Spills closer together than this (m) are told as one. */
+const SPILL_APART = 4;
 
 const round = v => Math.round(v * 100) / 100;
 
@@ -68,10 +74,42 @@ export function waterAlong(area, s) {
     return { levels, dry };
 }
 
+/** Where stream `s`'s water falls out over its bank, not down its own steps: `[{ from, to, drop_m }]`. The game draws a fall there.
+ *  A fall is one when it crosses SPILL_MIN or more of dry ground outside every bed, and strays from them or lands past the next part
+ *  down (the edge of a proper one runs beside its own bed). Not off the stream's ends, where it may run over a cliff. */
+export function spillsOf(area, s) {
+    const { nx } = area,
+        own = new Set(s.bed.map(e => e[0])),
+        beds = new Set(area.curves.flatMap(c => (c.featureKind === 'stream' ? c.bed.map(e => e[0]) : []))),
+        levels = [s.level, ...s.anchors.map(p => p.section?.level)].filter(l => l != null),
+        ends = [s.anchors[0], s.anchors.at(-1)],
+        at = ([x, y]) => Math.round(y / SPACING) * nx + Math.round(x / SPACING),
+        // (more than two samples from any bed)
+        far = p => {
+            for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (beds.has(at(p) + j * nx + i)) return false;
+            return true;
+        },
+        out = [];
+    for (const c of fallColumns(area)) {
+        // (one drawn by hand is meant)
+        if (!c.step || !own.has(at(c.start)) || ends.some(e => Math.hypot(e.x - c.start[0], e.y - c.start[1]) <= s.width)) continue;
+        const dry = c.points.filter(p => !beds.has(at(p)) && Number.isNaN(area.surfaceLevel[at(p)])),
+            [a, b] = [c.points[0], c.points.at(-1)],
+            past = levels.some(l => l < a[2] - 0.1 && l > c.foot[2] + 0.1);
+        if ((dry.length / c.points.length) * Math.hypot(b[0] - a[0], b[1] - a[1]) < SPILL_MIN || !(past || dry.some(far))) continue;
+        // (one spill is many columns side by side)
+        if (out.some(o => Math.hypot(o.from.x - c.start[0], o.from.y - c.start[1]) < SPILL_APART)) continue;
+        const place = p => ({ x: round(p[0]), y: round(p[1]) });
+        out.push({ from: place(c.start), to: place(c.foot), drop_m: round(a[2] - c.foot[2]) });
+    }
+    return out;
+}
+
 /** What draw_stream says of cut stream `s`'s water; nothing for a dry one. */
 export function waterReport(area, s) {
     if (s.level == null) return {};
-    const { levels, dry } = waterAlong(area, s);
+    const { levels, dry } = waterAlong(area, s),
+        spills = spillsOf(area, s);
     return {
         water: { levels_m: levels },
         ...(dry.length && {
@@ -79,6 +117,12 @@ export function waterReport(area, s) {
             dry_note:
                 'No water lies along `dry`: the ground there stands `ground_over_water_m` over the level. Down a cliff that is right ' +
                 '(draw_waterfall pours over it); elsewhere use `water_depth`, cut deeper than that, or raise the level.',
+        }),
+        ...(spills.length && {
+            spills,
+            spills_note:
+                'Its water falls out over its bank at each `from`, down to `to`: raise the ground between them, move the step ' +
+                'below it, or use `water_depth`.',
         }),
     };
 }

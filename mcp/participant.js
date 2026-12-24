@@ -38,6 +38,10 @@ export class Participant {
         /** The others' chat since this participant came, read or not, each with when it was `heard` (ms) and in which `area`:
          *  consent.js. */
         this.said = [];
+        /** Each area's last chat message this participant heard or read (its number), so what is said there while it is away is
+         *  unread when it comes back; and the pids it has had, whose messages are its own. */
+        this.heardTo = new Map();
+        this.pids = new Set();
         this.live = false;
         this.wakers = new Set();
         this.want = null;
@@ -152,7 +156,6 @@ export class Participant {
         if (this.share.status !== 'off') await this.share.stop();
         this.want = { name };
         this.live = false;
-        this.unread = [];
         try {
             await this.share.start(this.name);
         } catch (err) {
@@ -167,12 +170,21 @@ export class Participant {
         await this.share.stop();
     }
 
-    /** Chat from the stream: a hello's history before this participant is live is read already; later, others' is unread. */
+    /** Chat from the stream. A hello's history before this participant is live is read already, but for what was said since it left
+     *  this area; later, others' is unread. */
     heard(list) {
-        if (!this.live) return;
-        const others = list.filter(m => m.pid !== this.share.pid);
+        const area = this.want?.name,
+            was = this.heardTo.get(area);
+        this.pids.add(this.share.pid);
+        if (list.length) this.heardTo.set(area, Math.max(was ?? 0, ...list.map(m => m.no)));
+        if (!this.live && was === undefined) return;
+        // (one said while it was away counts from when it was said: an old yes doesn't answer a newer question)
+        const others = list
+            .filter(m => !this.pids.has(m.pid) && (this.live || m.no > was))
+            .map(m => ({ ...m, heard: this.live ? Date.now() : Math.min(Date.now(), m.at), area }));
+        if (!others.length) return;
         this.unread.push(...others);
-        this.said.push(...others.map(m => ({ ...m, heard: Date.now(), area: this.want?.name })));
+        this.said.push(...others);
         if (this.said.length > SAID_KEEP) this.said.splice(0, this.said.length - SAID_KEEP);
         if (this.unread.length > 200) this.unread.splice(0, this.unread.length - 200);
         this.wake();

@@ -16,6 +16,7 @@ import { makeArea, START_GROUPS, startOf, startPaints, startSize } from '../js/m
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { exportProgressOf } from '../js/exportjob.js';
 import { Consent } from './consent.js';
+import { inShots, leftOutEffects } from './effects.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
 import { COVER_FULL, KINDS as COVERS } from '../js/cover.js';
@@ -28,11 +29,21 @@ import { LIGHT_COLORS, LIGHT_PRESETS, lightKind, litTiles } from '../js/lights.j
 import { CLIFF_SLOPE, distances, ruleWeights, sampleBits, slopes } from '../js/rules.js';
 import { AREA_LIVE_HEAVY, FILL_KINDS, fillLookups, liveOf, WINDS } from '../js/ambience.js';
 import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
-import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
+import { bandStreaks, emptyCells, gameCheckBody, inRock, offGround, reviewShots, steepFaces } from './review.js';
 import { rampStops, tilesMayShut } from './ways.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
-import { GRASS, installedSkies, PRESETS, setInstalledSkies, WATER_LOOKS, waterLook, withLook } from '../js/atmosphere.js';
+import {
+    customLook,
+    GRASS,
+    installedSkies,
+    PRESETS,
+    setInstalledSkies,
+    startedFrom,
+    WATER_LOOKS,
+    waterLook,
+    withLook,
+} from '../js/atmosphere.js';
 import {
     BRIDGE_WIDTH_DEFAULT,
     BRIDGE_ARCHES_MAX,
@@ -124,7 +135,9 @@ import {
 import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
+import { facesFor } from '../js/streamsteps.js';
 import { waterReport, wetFields } from './streamwater.js';
+import { stopsOf, stopsReport } from './ways.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -174,10 +187,14 @@ async function particleKinds(ctx, ids) {
 async function ambienceNow(ctx, a) {
     const count = {};
     for (const p of a.ambience) count[p.kind] = (count[p.kind] ?? 0) + 1;
-    const live = liveOf(a.ambience, await ctx.lib.particles());
+    const kinds = await ctx.lib.particles();
+    const live = liveOf(a.ambience, kinds);
+    // (the game draws mist as sheets and birds as models: a 0 beside 74 of them reads as a fault)
+    const none = kinds.filter(k => count[k.id] && !k.live.day && !k.live.night).map(k => k.id);
     return {
         placed: count,
         particles_alive: { day: Math.round(live.day), night: Math.round(live.night) },
+        ...(none.length && { cost_no_particles: `${none.join(', ')}: in the game all the same, drawn as sheets of mist or as models` }),
         ...(Math.max(live.day, live.night) > AREA_LIVE_HEAVY && {
             heavy: `over ${AREA_LIVE_HEAVY} particles an area may be heavy on slower machines`,
         }),
@@ -186,6 +203,15 @@ async function ambienceNow(ctx, a) {
 const region = z
     .object({ x0: metres, y0: metres, x1: metres, y1: metres })
     .describe('A rectangle in metres: x east, y north, from the area’s south-west corner');
+/** A region's corners given bare, without `region` round them: what an AI tries first. */
+const corners = { x0: metres.optional(), y0: metres.optional(), x1: metres.optional(), y1: metres.optional() };
+/** The rectangle of `args`: its `region`, or its bare `corners`; undefined for none. */
+function regionOf({ region: r, x0, y0, x1, y1 }) {
+    const bare = [x0, y0, x1, y1];
+    if (r || bare.every(v => v === undefined)) return r;
+    if (bare.includes(undefined)) throw new Error('a rectangle needs all four of x0, y0, x1 and y1 (metres)');
+    return { x0, y0, x1, y1 };
+}
 const texture = z.string().min(1).max(64).describe('A texture id from list_textures');
 /** Paint's Turn and Mirror (js/turn.js): how a texture is laid. Each turn or mirror of a texture is one of the area's 255. */
 const turn = z
@@ -334,10 +360,46 @@ function spread(list) {
     return { x0: round(Math.min(...xs), 1), y0: round(Math.min(...ys), 1), x1: round(Math.max(...xs), 1), y1: round(Math.max(...ys), 1) };
 }
 
+/** The settings a thing takes over its blueprint's (add_things, edit_thing). */
+const thingFields = z
+    .record(z.string().max(64), z.union([z.string().max(1024), z.number().finite(), z.boolean(), z.null()]))
+    .describe('Settings over its blueprint’s, by name: { "Appearance_Type": 242 }. null puts the blueprint’s own back');
+
+/** `was` with `fields` set over it, those given as null taken away; undefined for none. Throws at one the export would refuse. */
+async function fieldsSet(ctx, kind, was, fields) {
+    const allowed = await ctx.lib.thingFields(kind);
+    const wrong = Object.keys(fields).filter(k => allowed && !allowed.includes(k));
+    if (wrong.length) throw new Error(`a ${kind} has no ${wrong.join(', ')} to set here: ${allowed.join(', ')}`);
+    const next = Object.fromEntries(Object.entries({ ...was, ...fields }).filter(([, v]) => v !== null));
+    return Object.keys(next).length ? next : undefined;
+}
+
 /** Runs edit `cmd` and answers as edits do. */
 async function editing(ctx, cmd) {
     const a = areaOf(ctx);
     return answer(edited(a, await ctx.p.edit(cmd)));
+}
+
+/** Runs `cmd`, which draws a line (a cliff, a shore, a fall), and answers as edits do, with the `id` it is changed or taken away by. */
+async function drawing(ctx, cmd) {
+    const a = areaOf(ctx),
+        r = await ctx.p.edit(cmd),
+        v = edited(a, r);
+    if (r.changed && r.result?.curve !== undefined) v.id = r.result.curve;
+    return answer(v);
+}
+
+/** Runs `cmd`, which puts or moves records of `list` ('things', 'objects'), and answers as edits do, naming those of them (`ids`; by
+ *  default those added) that ended in a cave's wall. */
+async function placing(ctx, cmd, list, { ids: moved, baseOf } = {}) {
+    const a = areaOf(ctx),
+        v = edited(a, await ctx.p.edit(cmd));
+    const put = new Set(moved ?? v.added ?? []);
+    const stuck = v.changed ? inRock(a, { [list]: a[list].filter(o => put.has(o.id)), baseOf }) : [];
+    return answer({
+        ...v,
+        ...(stuck.length && { in_the_wall: stuck.slice(0, 20), ...(stuck.length > 20 && { in_the_wall_total: stuck.length }) }),
+    });
 }
 
 /** A failed route of the check's, plainly: where from, where to, where it stops, why, and the costly tile nearest there. */
@@ -416,16 +478,45 @@ async function skiesOf(ctx) {
     return { ours: installedSkies, game: Array.isArray(body.game) ? body.game : [] };
 }
 
+/** The looks lit by a low sun, whose skies show it by day too, and what to call such a sky. */
+const LOW_SUN = { dusk: 'an evening sky', dawn: 'an early-morning sky', golden: 'a low-sun sky' };
+
+/** What atmosphere `at`'s sky will be in the game, hour by hour: an area that is always day shows only its sky's day. */
+function skyInGame(at, skies) {
+    if (at.time === 'night') return 'its night at every hour';
+    const low = at.sky && LOW_SUN[skies.ours.find(s => s.id === at.sky)?.preset];
+    if (at.time === 'day') return low ? `${low} at every hour` : 'its day at every hour, never its dawn or dusk';
+    return low ? `${low} by day, its night by night` : 'its dawn, day, dusk and night by the game\u2019s clock';
+}
+
+/** Why area `a`'s sky doesn't go with its light, when a low sun's light is under a sky that shows plain day; else null. */
+function skyOff(a, skies) {
+    const at = a.atmosphere,
+        from = startedFrom(at)?.id;
+    if (a.enclosed() || at.time === 'night' || !LOW_SUN[from]) return null;
+    if (LOW_SUN[skies.ours.find(s => s.id === at.sky)?.preset]) return null;
+    const suits = skies.ours.find(s => s.preset === from);
+    return (
+        `the light is ${from}\u2019s, but this sky is not ${LOW_SUN[from]}: ` +
+        (suits ? `sky "${suits.id}" goes with it` : 'none that goes with it is installed here')
+    );
+}
+
 /** Atmosphere `at` as set_look says it. */
 function lookSaid(a, skies) {
-    const at = a.atmosphere;
+    const at = a.atmosphere,
+        from = at.preset === 'custom' && startedFrom(at)?.id,
+        off = skyOff(a, skies);
     const sky = at.sky
         ? (skies.ours.find(s => s.id === at.sky)?.name ?? `${at.sky} (not installed)`)
         : (skies.game.find(r => r.row === at.skyRow)?.name ?? null);
     return {
         look: at.preset,
+        ...(from && { started_from: from }),
         time: at.time,
         sky: a.enclosed() ? 'none: under a roof' : sky,
+        ...(sky && !a.enclosed() && { sky_in_game: skyInGame(at, skies) }),
+        ...(off && { sky_note: off }),
         view_distance_m: at.fogClip,
         sun: at.sun,
         moon: at.moon,
@@ -540,7 +631,8 @@ export const TOOLS = {
         title: 'Join an area',
         description:
             'Joins the live session of an area on the engine (it must be saved there), as an AI participant: everyone in it sees ' +
-            'you in their list, marked as an AI. You keep your own copy of the area from then on.',
+            'you in their list, marked as an AI. You keep your own copy of the area from then on. You leave the area you were in, and ' +
+            'its chat with it (wait_for_chat).',
         input: { area: z.string().regex(AREA_NAME).describe('The area’s name (1 to 9 lower case letters, digits or _)') },
         async run(ctx, { area }) {
             const r = await ctx.p.join(area);
@@ -772,13 +864,15 @@ export const TOOLS = {
         title: 'View the map',
         description:
             'A top-down picture of the area (or a region) drawn from your copy: ground colours from the textures, shaded by slope ' +
-            '(lit from the north-west), water blue by depth, chasms black, objects as dark green dots (orange: real placeables), ' +
+            '(lit from the north-west), water blue by depth, chasms black, walls as pale grey lines, fences brown, hedges bright green, ' +
+            'their gates cyan (an open gap is a gap in the line), bridges sand, objects as dark green dots (orange: real placeables), ' +
             'things as coloured marks (an import’s own objects too; transitions and entrances in yellow), and a grid in metres with its ' +
             'numbers. North is up, east right. Paste its revision as expected_revision to request the same settled map.',
         input: {
             region: region.optional(),
+            ...corners,
             size: z.number().int().min(64).max(VIEW_MAX).optional().describe(`Longest side in pixels (default ${VIEW_SIZE})`),
-            objects: z.boolean().optional(),
+            objects: z.boolean().optional().describe('Objects, walls and bridges (default true)'),
             things: z.boolean().optional(),
             grid: z.boolean().optional(),
             expected_revision: z
@@ -804,7 +898,7 @@ export const TOOLS = {
             const colour = await ctx.lib.coloursOf(a.palette);
             const originals = args.things === false ? [] : await originalsOf(ctx, a);
             if (stale()) throw new Error('map revision changed while preparing the view: request a new view');
-            const m = drawMap(a, colour, { ...args, originals });
+            const m = drawMap(a, colour, { ...args, region: regionOf(args), originals });
             const step = 1 / m.scale;
             return answer(
                 {
@@ -831,12 +925,14 @@ export const TOOLS = {
     inspect_region: {
         title: 'Inspect a region',
         description:
-            'Numbers for a rectangle: ground height min, max and mean, textures and ground cover by share, water, and the objects, things and an ' +
+            'Numbers for a rectangle (`x0`, `y0`, `x1`, `y1`, or the same in `region`): ground height min, max and mean, textures and ground cover by share, water, and the objects, things and an ' +
             'import’s own objects (originals) in it. An import’s baked pieces say their `kind` (tile: a tile’s fixed part, along ' +
             'its cliffs; tree, plant, rock, structure, other), `size_m` (east, north, up) and textures.',
-        input: { region },
-        async run(ctx, { region: r }) {
-            const a = areaOf(ctx);
+        input: { region: region.optional(), ...corners },
+        async run(ctx, args) {
+            const a = areaOf(ctx),
+                r = regionOf(args);
+            if (!r) throw new Error('give the rectangle: x0, y0, x1 and y1 in metres');
             const objects = a.objects.filter(
                 o =>
                     o.x >= Math.min(r.x0, r.x1) &&
@@ -893,14 +989,19 @@ export const TOOLS = {
     },
     list_placeables: {
         title: 'List placeables',
-        description: 'Models to place or scatter (trees, rocks, ruins…), searched by name. `model` is what place_objects and scatter take.',
+        description:
+            'Models to place or scatter (trees, rocks, ruins…), searched by name. `model` is what place_objects and scatter take; ' +
+            '`size_m` how big it is, [east, north, up] in metres at bearing 0 and scale 1 (a person is 1.8 m tall).',
         input: { query: z.string().max(64).optional(), limit: z.number().int().min(1).max(LIMITS.list).optional() },
         async run(ctx, { query = '', limit = 30 }) {
             const q = query.toLowerCase();
             const all = (await ctx.lib.placeableList()).filter(p => `${p.name} ${p.label} ${p.model}`.toLowerCase().includes(q));
+            const shown = all.slice(0, limit),
+                sizes = await ctx.lib.sizesOf(shown.map(p => p.model));
+            const sized = m => (sizes.get(m) ? { size_m: sizes.get(m) } : {});
             return answer({
                 total: all.length,
-                placeables: all.slice(0, limit).map(p => ({ model: p.model, name: p.name, source: p.source })),
+                placeables: shown.map(p => ({ model: p.model, name: p.name, source: p.source, ...sized(p.model) })),
             });
         },
     },
@@ -925,7 +1026,10 @@ export const TOOLS = {
     },
     list_blueprints: {
         title: 'List blueprints',
-        description: 'Blueprints of one kind of thing (creature, door, sound…), searched by name: `resref` is what add_things takes.',
+        description:
+            'Blueprints of one kind of thing (creature, door, sound…), searched by name: `resref` is what add_things takes as `blueprint`. ' +
+            'A result with a `thing` is a look, not a blueprint of its own: give add_things its `thing`’s name and fields too, or ' +
+            'the creature comes in its blueprint’s own look. A placeable’s or door’s `size_m` is [east, north, up] in metres at bearing 0.',
         input: {
             kind: z.enum(['creature', 'door', 'sound', 'encounter', 'store', 'item', 'placeable']),
             query: z.string().max(64).optional(),
@@ -934,7 +1038,13 @@ export const TOOLS = {
         async run(ctx, { kind, query = '', limit = 20 }) {
             const r = await ctx.engine.get(`/api/blueprints?kind=${kind}&q=${encodeURIComponent(query)}&limit=${limit}`);
             if (r.status !== 200) return answer({ error: r.body.error ?? `the engine answered ${r.status}` });
-            return answer(r.body);
+            if (kind !== 'placeable' && kind !== 'door') return answer(r.body);
+            const list = r.body.blueprints ?? [],
+                models = await Promise.all(list.map(b => ctx.lib.blueprintModel(kind, b.resref))),
+                sizes = await ctx.lib.sizesOf(models.filter(Boolean));
+            return answer({
+                blueprints: list.map((b, k) => ({ ...b, ...(sizes.get(models[k]) && { size_m: sizes.get(models[k]) }) })),
+            });
         },
     },
     stroke: {
@@ -1044,7 +1154,8 @@ export const TOOLS = {
             'the water running on over it; a stream drawn later goes under it, so it fords that too. Past the ' +
             'area’s edge it paints the scenery band too. A `section` on an anchor inside it gives the road from there to the next ' +
             'anchor with one its own `width` (a square, a narrowing), eased in over `ease` metres centred on the anchor; ' +
-            '`section: {}` goes back to the road’s own width.',
+            '`section: {}` goes back to the road’s own width. `stops_players` in the answer: where the edit left a road a player can’t ' +
+            'walk along, and why (by its ground alone: check_paths has the last word).',
         input: {
             anchors: z
                 .array(
@@ -1084,7 +1195,8 @@ export const TOOLS = {
         ) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
-            return editing(ctx, {
+            const before = stopsOf(a);
+            const r = await ctx.p.edit({
                 type: 'curve',
                 featureKind: 'road',
                 anchors,
@@ -1095,6 +1207,7 @@ export const TOOLS = {
                 ...(ford && { ford: true }),
                 ...(id !== undefined && { id }),
             });
+            return answer({ ...edited(a, r), ...(r.changed && { id: r.result?.curve, ...stopsReport(a, before) }) });
         },
     },
     remove_road: {
@@ -1113,7 +1226,9 @@ export const TOOLS = {
             'ground. For water, give `water_depth`: its levels are worked out from the ground, stepping down where it falls and ' +
             'pouring over each step; the answer’s `water` has them. Or set them yourself with `level`: it is cut `depth` below the ' +
             'level, like a canal, and holds water to it, only in its bed, its banks above the water sloping up to the ground at 45 ' +
-            'degrees. The answer’s `dry` lists the stretches left without water. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
+            'degrees. From a lake or a pond, `water_depth` starts at that water’s level. The answer’s `dry` lists the stretches left ' +
+            'without water, `spills` where it falls out over its bank, and `stops_players` where it left a road a player can’t walk ' +
+            'along. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
             'the line ends. Where it meets other water it joins: at one level one surface; higher, it steps down at its mouth (a ' +
             'sill 2 cm over its water, rapids under 1 m, a fall from 1 m); lower, a lake, sea, pond or the main stream it ends in ' +
             'backs up its bed. Refused, nothing changed, when the water would spill sideways out of its bed (in the area or the ' +
@@ -1125,9 +1240,9 @@ export const TOOLS = {
             'its new bed (or ford it). A stream that crosses a road with `ford` goes under that road, whenever it is drawn. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
             '`width`, `depth` and `bank` slope (a pool, a narrows), eased in over `ease` metres centred on the anchor; ' +
             '`section: {}` goes back to the stream’s own. A section’s own `level` (with water) steps the stream there: down a ' +
-            'drop of 1 m or more, it falls (the first ground past the step stands 2 cm over the water above, holding it). In a ' +
-            'stream with such levels, ground more than `depth` over its part’s level is taken for a cliff’s face: a dry groove is cut ' +
-            'down it, not a bed with water.',
+            'drop of 1 m or more, it falls (the first ground past the step stands 2 cm over the water above, holding it). Right ' +
+            'below such a step, ground more than `depth` over its part’s level is taken for a cliff’s face: a dry groove is cut down ' +
+            'it, not a bed with water. Anywhere else the bed is cut down to its level.',
         input: {
             anchors: z
                 .array(
@@ -1190,20 +1305,21 @@ export const TOOLS = {
             onArea(a, anchors, a.band?.offset ?? 0);
             if (level !== undefined && water !== undefined) throw new Error('give `level` or `water_depth`, not both');
             const own = (id !== undefined && a.curves.find(c => c.id === id)) || null;
+            const before = stopsOf(a);
             const r = await ctx.p.edit({
                 type: 'curve',
                 featureKind: 'stream',
                 anchors,
                 width,
                 depth,
-                ...(level !== undefined && { level }),
+                ...(level !== undefined && { level, faces: facesFor(anchors, depth) }),
                 ...(water !== undefined && wetFields(a, anchors, { width, depth, water }, own)),
                 ...(t !== undefined && { texture: laid(t, d, m) }),
                 ...(t !== undefined && fade > 0 && { fade }),
                 ...(id !== undefined && { id }),
             });
             const cut = r.changed && a.curves.find(c => c.id === (id ?? Math.max(...a.curves.map(x => x.id))));
-            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut) }) });
+            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut), ...stopsReport(a, before) }) });
         },
     },
     draw_lake: {
@@ -1236,7 +1352,7 @@ export const TOOLS = {
             { anchors, depth, bank = 4, profile = 'bell', floor, level, texture: t, turn: d, mirror: m, fade = SHORE_FADE, id },
         ) {
             onArea(areaOf(ctx), anchors);
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'stream',
                 shape: 'lake',
@@ -1330,7 +1446,7 @@ export const TOOLS = {
                     });
             }
             if (depth === undefined) return answer({ error: 'give depth, or floor_below_level with level' });
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'stream',
                 shape: 'coast',
@@ -1789,7 +1905,7 @@ export const TOOLS = {
         async run(ctx, { anchors, height, side = 'left', width = 8, falloff, rough, closed = false, texture: t, turn: d, mirror: m, id }) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'cliff',
                 anchors,
@@ -1856,7 +1972,7 @@ export const TOOLS = {
                 if (!row) return answer({ error: `no placeable with model ${m}: list_placeables names them` });
                 models.push({ model: m, appearance: row.row, base: await ctx.lib.base(m), share: args.shares?.[n] ?? 1 });
             }
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'forest-edge',
                 anchors: args.anchors,
@@ -1901,7 +2017,7 @@ export const TOOLS = {
         },
         async run(ctx, { anchors, height, sound, id }) {
             onArea(areaOf(ctx), anchors);
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'waterfall',
                 anchors,
@@ -2104,7 +2220,8 @@ export const TOOLS = {
         title: 'Place objects',
         description:
             'Places models (list_placeables) on the ground, each standing on its own base. `baked` (default) bakes it into the ' +
-            'tiles; false makes it a real placeable in the game (inside the area only).',
+            'tiles; false makes it a real placeable in the game (inside the area only). `in_the_wall` names any that ended wholly inside a ' +
+            'cave’s rock.',
         input: {
             objects: z
                 .array(
@@ -2123,13 +2240,15 @@ export const TOOLS = {
         },
         async run(ctx, { objects }) {
             const a = areaOf(ctx);
-            const values = [];
+            const values = [],
+                bases = new Map();
             for (const [n, o] of objects.entries()) {
                 const baked = o.baked ?? true;
                 onArea(a, [o], baked ? (a.band?.offset ?? 0) : 0);
                 const row = await ctx.lib.placeable(o.model);
                 if (!row) return answer({ error: `no placeable with model ${o.model}: list_placeables names them` });
                 const base = await ctx.lib.base(o.model);
+                bases.set(o.model, base);
                 const v = {
                     id: a.nextObjectId + n,
                     model: o.model,
@@ -2145,7 +2264,7 @@ export const TOOLS = {
                 v.z = Math.min(...pointsOnBase(v, base).map(([u, w]) => a.groundAt(u, w)));
                 values.push(v);
             }
-            return editing(ctx, { type: 'add', list: 'objects', values });
+            return placing(ctx, { type: 'add', list: 'objects', values }, 'objects', { baseOf: o => bases.get(o.model) });
         },
     },
     scatter: {
@@ -2668,6 +2787,10 @@ export const TOOLS = {
                 placeables: await ctx.lib.placeableList(),
                 flat: m => ctx.lib.model(m),
                 categoryOf: id => categories.get(id),
+                modelOf: async blueprint => {
+                    const r = await ctx.engine.get(`/api/blueprint-model?kind=placeable&resref=${encodeURIComponent(blueprint)}`);
+                    return r.status === 200 ? r.body.model : null;
+                },
             });
             const e = await ctx.p.edit({
                 type: 'ambienceFill',
@@ -2809,9 +2932,9 @@ export const TOOLS = {
         description:
             'The engine’s path check of your copy of the area, as the export runs it: a player’s clicks between places across ' +
             'it, and whether every transition and door can be walked to from the others: `all_joined`, and for each its group ' +
-            '(one group: all joined; a door counts as reached from ground within 4 m of it), the Landscaper’s own waypoints, ' +
+            '(one group: all joined; a door counts as reached from ground within 4 m of it; it says nothing of the ground between: `gates` and `cut_off_ground` do), the Landscaper’s own waypoints, ' +
             'transition triggers and entrances among them. `apart_from_most` names those cut off from the rest. `waypoints_apart` ' +
-            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `routes.long` were walked in shorter clicks; `failed_routes` says where and why others stopped, with the costly tile ([east, north], 10 m each, from 0) near there; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
+            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `routes.long` were walked in shorter clicks; `failed_routes` says where and why others stopped (`from` and `to` are the check’s own sample points, not ways to build), with the costly tile ([east, north], 10 m each, from 0) near there; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
             'gate that can\u2019t be used, where and why, or that every one can; `cut_off_ground`, walkable ground no way leads to (a cliff\u2019s top may be ' +
             'meant so; a yard isn\u2019t); `other_warnings`, the rest, by kind. Takes a few seconds; saves nothing.',
         input: {},
@@ -2915,7 +3038,10 @@ export const TOOLS = {
         title: 'Add things',
         description:
             'Adds creatures, waypoints, triggers, sounds, encounters, stores, items, doors or placeables. A kind with a blueprint ' +
-            'takes its `blueprint` resref (list_blueprints); a trigger or an encounter takes an `outline` of 3 or more corners.',
+            'takes its `blueprint` resref (list_blueprints); a trigger or an encounter takes an `outline` of 3 or more corners. ' +
+            '`fields` sets what differs from the blueprint: a creature’s look ({ "Appearance_Type": row }, as list_blueprints ' +
+            'gives it), a trigger’s LinkedTo. `name` is what players see. In a cave or an interior, `in_the_wall` names any that ended ' +
+            'in the rock or on the wall’s face, with the nearest floor: move those with edit_thing, but for what hangs on a wall.',
         input: {
             things: z
                 .array(
@@ -2932,6 +3058,7 @@ export const TOOLS = {
                             .optional(),
                         tag: z.string().max(32).optional(),
                         name: z.string().max(64).optional(),
+                        fields: thingFields.optional(),
                     }),
                 )
                 .min(1)
@@ -2957,15 +3084,19 @@ export const TOOLS = {
                 if (t.outline) v.outline = t.outline;
                 v.tag = t.tag ?? (k.blueprint ? undefined : `${t.kind === 'waypoint' ? 'WP' : 'TRG'}_${a.name}_${id}`.slice(0, 32));
                 if (v.tag === undefined) delete v.tag;
-                if (t.name) v.label = t.name;
+                if (t.name) v.name = t.name;
+                const fields = t.fields && (await fieldsSet(ctx, t.kind, {}, t.fields));
+                if (fields) v.fields = fields;
                 values.push(v);
             }
-            return editing(ctx, { type: 'add', list: 'things', values });
+            return placing(ctx, { type: 'add', list: 'things', values }, 'things');
         },
     },
     edit_thing: {
         title: 'Edit a thing',
-        description: 'Changes a thing’s tag, name, place, bearing or fields (as its blueprint names them).',
+        description:
+            'Changes a thing’s tag, name (what players see), place, bearing or fields: a creature’s look is ' +
+            '{ "Appearance_Type": row } (list_blueprints gives the rows), and the pictures follow.',
         input: {
             id: z.number().int().min(0),
             tag: z.string().max(32).optional(),
@@ -2973,7 +3104,7 @@ export const TOOLS = {
             x: metres.optional(),
             y: metres.optional(),
             bearing_deg: bearing.optional(),
-            fields: z.record(z.string().max(64), z.union([z.string().max(1024), z.number().finite(), z.boolean(), z.null()])).optional(),
+            fields: thingFields.optional(),
         },
         async run(ctx, args) {
             const a = areaOf(ctx);
@@ -2981,15 +3112,19 @@ export const TOOLS = {
             if (!t) return answer({ error: `no thing ${args.id}` });
             const next = structuredClone(t);
             if (args.tag !== undefined) next.tag = args.tag;
-            if (args.name !== undefined) next.label = args.name;
+            if (args.name !== undefined) next.name = args.name;
             if (args.x !== undefined) next.x = round(args.x);
             if (args.y !== undefined) next.y = round(args.y);
             onArea(a, [next]);
             if (args.bearing_deg !== undefined) next.bearing = rad(args.bearing_deg);
-            if (args.fields) next.fields = { ...(next.fields ?? {}), ...args.fields };
+            if (args.fields) {
+                const fields = await fieldsSet(ctx, t.kind, t.fields, args.fields);
+                if (fields) next.fields = fields;
+                else delete next.fields;
+            }
             const changes = recordChanges(['things', { id: t.id }], t, next);
             if (!changes.length) return answer({ changed: false, seq: null, error: null });
-            return editing(ctx, { type: 'set', changes });
+            return placing(ctx, { type: 'set', changes }, 'things', { ids: [t.id] });
         },
     },
     remove_things: {
@@ -3058,7 +3193,13 @@ export const TOOLS = {
                 .union([z.string().min(1).max(64), z.number().int().min(0)])
                 .optional()
                 .describe('A sky\u2019s id, row or name (list_looks)'),
-            time: z.enum(['cycle', 'day', 'night']).optional(),
+            time: z
+                .enum(['cycle', 'day', 'night'])
+                .optional()
+                .describe(
+                    'cycle: the sun\u2019s light and the sky\u2019s day, then the moon\u2019s and its night, by the game\u2019s clock. day or night: ' +
+                        'that light and that sky at every hour. An evening that stays: look dusk, time day',
+                ),
             view_distance: z.number().min(20).max(200).optional().describe('Metres the fog lets a player see'),
             sun: skyLight.optional().describe('The light by day'),
             moon: skyLight.optional().describe('The light by night'),
@@ -3131,7 +3272,7 @@ export const TOOLS = {
                 const { fog_amount, ...rest } = v;
                 at[k] = { ...at[k], ...rest, ...(fog_amount !== undefined && { fogAmount: fog_amount }) };
             }
-            if ([time, view_distance, sun, moon].some(v => v !== undefined)) at.preset = 'custom';
+            if ([time, view_distance, sun, moon].some(v => v !== undefined)) customLook(at);
             if (args.water) {
                 const { water } = WATER_LOOKS.find(l => l.id === args.water);
                 if (water) at.water = { ...water };
@@ -3373,24 +3514,28 @@ export const TOOLS = {
     },
     chat_send: {
         title: 'Chat',
-        description: 'Says something to everyone in the session (plain text). They see it marked as from an AI.',
+        description:
+            'Says something to everyone in this area’s session (plain text). They see it marked as from an AI. Each area has its own ' +
+            'chat: people in another area don’t see it, so say where you are going before you join another.',
         input: { text: z.string().min(1).max(LIMITS.chat) },
         async run(ctx, { text }) {
             const r = await ctx.p.say(text);
-            return answer(r.error ? { sent: false, error: r.error } : { sent: true, no: r.no });
+            return answer(r.error ? { sent: false, error: r.error } : { sent: true, no: r.no, area: ctx.p.area.name });
         },
     },
     wait_for_chat: {
         title: 'Wait for chat',
         description:
             'Waits until a person says something in the session’s chat (or `timeout_s` passes), then gives everything the others ' +
-            'said since you last asked. Call it again to stay in the conversation.',
+            'said since you last asked, each with its `area`. Call it again to stay in the conversation. Only the chat of the area ' +
+            'you are in is heard: what is said in one you left comes when you join it again, so go back there to wait.',
         input: { timeout_s: z.number().int().min(1).max(600).optional().describe('Seconds (default 120)') },
         async run(ctx, { timeout_s = 120 }) {
             const r = await ctx.p.waitForChat(timeout_s * 1000);
             return answer({
-                messages: r.messages.map(m => ({ by: m.by, kind: m.kind, text: m.text, at: new Date(m.at).toISOString() })),
+                messages: r.messages.map(m => ({ by: m.by, kind: m.kind, text: m.text, area: m.area, at: new Date(m.at).toISOString() })),
                 timed_out: r.timedOut,
+                listening_in: ctx.p.area?.name ?? null,
             });
         },
     },
@@ -3403,7 +3548,8 @@ export const TOOLS = {
             'the first has loaded the area’s models): look after every change. Each shot stands at `from`, `height` m above the ' +
             'ground there, and looks at `to`. A height of 1.7 is a person’s eye: judge a path, a shore or a meadow from there, ' +
             'as someone walking it sees it. 8 to 15 m is about where the game’s camera sits behind a player. Higher shows more ' +
-            'and less of what it is like to be there. It is the editor’s drawing, not the game’s: look_in_game for that.',
+            'and less of what it is like to be there. It is the editor’s drawing, not the game’s: look_in_game for that. ' +
+            'Neither draws particles or weather: `effects_not_drawn` names the flames, smoke and glows left out.',
         input: {
             shots: z
                 .array(
@@ -3441,12 +3587,15 @@ export const TOOLS = {
             } catch (err) {
                 return answer({ error: err.message });
             }
+            const aspect = (args.width ?? 1024) / (args.height ?? 640);
+            const effects = await leftOutEffects(ctx.lib, a, await placedOriginals(ctx, a), p => inShots(p, shots, aspect));
             return answer(
                 {
                     seq: ctx.p.share.seq,
                     took_s: round((Date.now() - t) / 1000, 1),
                     ...(r.complete ? {} : { note: 'some textures or models had not arrived: those may be missing from the pictures' }),
                     ...leftOut(r.undrawn),
+                    ...effects,
                     ...(ctx.looker.gl?.kind === 'software' ? { note_gl: 'no GPU: drawn in software, a few seconds a picture' } : {}),
                     shots: args.shots.map(s => ({ from: s.from, to: s.to, height: s.height ?? 1.7 })),
                 },
@@ -3716,7 +3865,7 @@ export const TOOLS = {
             'the game itself will make of the area, which no picture here shows: its sky as the module’s tables give it (a ' +
             'row with no model is no sky, only the fog’s colour), where each door and transition leads, and models the ' +
             'engine can’t load (`game`). The area’s looks to match (references) come after its pictures, to judge them ' +
-            'against (`compare_with`). `problems` lists ' +
+            'against (`compare_with`). `effects_not_drawn` names the flames and smoke its pictures lack. `problems` lists ' +
             'what it found. Look at every picture as someone standing there and say what they would object to; fix it and ' +
             'review again. Takes several seconds; saves nothing.',
         input: {},
@@ -3736,9 +3885,23 @@ export const TOOLS = {
                     boxes.set(o.model, await ctx.lib.model(o.model));
             const off = offGround(a, o => (boxes.get(o.model)?.min ? boxes.get(o.model) : null)),
                 faces = steepFaces(a, id => catalog.get(id)),
-                empty = emptyCells(a);
-            const paths = JSON.parse((await TOOLS.check_paths.run(ctx, {})).content[0].text);
-            const gc = await ctx.engine.gameCheck(a.name, gameCheckBody(a, raw));
+                empty = emptyCells(a),
+                stuck = inRock(a, { things: a.things });
+            // (the engine's two checks and the pictures at once: none needs another's answer, and each takes seconds)
+            const shots = reviewShots(a, ways, roads);
+            ctx.looker ??= new Looker(ctx.engine.base);
+            const [paths, gc, look] = await Promise.all([
+                TOOLS.check_paths.run(ctx, {}).then(r => JSON.parse(r.content[0].text)),
+                ctx.engine.gameCheck(a.name, gameCheckBody(a, raw)),
+                ctx.looker
+                    .shots(
+                        a,
+                        `${a.name}:${ctx.p.share.seq}:${ctx.p.share.pid}`,
+                        shots.map(s => ({ from: { ...s.from, height: s.height ?? 1.7 }, to: { ...s.to, height: 1.2 }, fov: 60 })),
+                        { width: 768, height: 480 },
+                    )
+                    .catch(err => ({ pictures: [], undrawn: [], error: err.message })),
+            ]);
             const game =
                 gc.status === 200
                     ? { findings: gc.body.findings ?? [], skipped: gc.body.skipped ?? [] }
@@ -3753,6 +3916,7 @@ export const TOOLS = {
             for (const [side, v] of Object.entries(streaks ?? {}))
                 if (v.streaked) problems.push(`the band past the ${side} edge is in streaks: refill_band`);
             if (off.floating) problems.push(`${off.floating} object(s) float over the ground (off_ground.worst)`);
+            if (stuck.length) problems.push(`${stuck.length} thing(s) stand in the cave's wall (in_the_wall)`);
             if (off.sunk) problems.push(`${off.sunk} object(s) are sunk into the ground (off_ground.worst)`);
             if (faces.not_rock) problems.push(`${faces.not_rock} steep face(s) have no rock on them (steep_faces.worst)`);
             if (empty.share > 0.4)
@@ -3760,24 +3924,14 @@ export const TOOLS = {
             if (paths.error) problems.push(`the path check failed: ${paths.error}`);
             else if (!paths.all_joined)
                 problems.push(`not every transition and door is joined: ${(paths.apart_from_most ?? []).join(', ')}`);
-            const shots = reviewShots(a, ways, roads);
-            ctx.looker ??= new Looker(ctx.engine.base);
-            let pictures = [],
-                undrawn = [],
-                note;
-            try {
-                const r = await ctx.looker.shots(
-                    a,
-                    `${a.name}:${ctx.p.share.seq}:${ctx.p.share.pid}`,
-                    shots.map(s => ({ from: { ...s.from, height: s.height ?? 1.7 }, to: { ...s.to, height: 1.2 }, fov: 60 })),
-                    { width: 768, height: 480 },
-                );
-                pictures = r.pictures;
-                undrawn = r.undrawn;
-                if (!r.complete) note = 'some textures or models had not arrived: those may be missing from the pictures';
-            } catch (err) {
-                note = `no pictures: ${err.message}`;
-            }
+            // (all_joined says nothing of a yard that what was planted in it shut off)
+            for (const g of Array.isArray(paths.gates) ? paths.gates : []) problems.push(`gate at ${g.at.join(', ')}: ${g.why}`);
+            for (const c of paths.cut_off_ground ?? [])
+                problems.push(`${c.m2} m² of walkable ground round ${c.at.join(', ')} can't be reached (a cliff's top may be meant so)`);
+            const { pictures, undrawn } = look;
+            let note;
+            if (look.error) note = `no pictures: ${look.error}`;
+            else if (!look.complete) note = 'some textures or models had not arrived: those may be missing from the pictures';
             // (the looks to match after the shots, at most four: what the people asked it to look like)
             const looks = picturesOf(a)
                 .filter(p => p.kind === 'look to match')
@@ -3803,8 +3957,10 @@ export const TOOLS = {
                           }
                         : {}),
                     ...leftOut(undrawn),
+                    ...(await leftOutEffects(ctx.lib, a, raw)),
                     band_streaks: streaks,
                     off_ground: off,
+                    ...(stuck.length && { in_the_wall: stuck.slice(0, 20) }),
                     steep_faces: faces,
                     empty_ground: empty,
                     paths: paths.error ? { error: paths.error } : { all_joined: paths.all_joined, apart_from_most: paths.apart_from_most },
@@ -3888,7 +4044,7 @@ export const TOOLS = {
             'The area as the game draws it (nwn-bake): `top` straight down, or from a corner at 30° (`sw` from the south-west ' +
             'looking north-east, `se`, `ne`, `nw`). Slow: the engine exports your copy first (minutes for a large area), so the ' +
             'answer says how long; call again with the same view to get the picture once it is ready. The same area and view ' +
-            'answer at once from the engine’s cache.',
+            'answer at once from the engine’s cache. It draws no particles or weather either (`effects_not_drawn`).',
         input: {
             view: z.enum(['top', 'sw', 'se', 'ne', 'nw']),
             wait_s: z.number().int().min(0).max(300).optional().describe('How long to wait for it here (default 60)'),
@@ -3916,7 +4072,14 @@ export const TOOLS = {
                 });
             if (r.status !== 200) return answer({ error: r.body.error ?? `the engine answered ${r.status}`, no_game: r.body.no_game });
             return answer(
-                { ready: true, view: r.body.view, cached: r.body.cached, took_s: round(r.body.took_s ?? 0, 1), manifest: r.body.manifest },
+                {
+                    ready: true,
+                    view: r.body.view,
+                    cached: r.body.cached,
+                    took_s: round(r.body.took_s ?? 0, 1),
+                    manifest: r.body.manifest,
+                    ...(await leftOutEffects(ctx.lib, a, await placedOriginals(ctx, a))),
+                },
                 [r.body.png],
             );
         },

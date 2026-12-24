@@ -74,8 +74,21 @@ function draw(model) {
     return thumbnail(three, camera, SIZE);
 }
 
-async function make(resref) {
-    const { key } = await api(`/api/preview/creature?resref=${encodeURIComponent(resref)}`).then(okJson);
+/** The model creature thing `t` is drawn as, by name: `creature:<blueprint>`, with `@<row>` when it wears another look
+ *  (appearance.2da) than its blueprint's; null when it has no blueprint. */
+export function creatureName(t) {
+    const resref = t.blueprint || t.resref;
+    if (!resref) return null;
+    const look = t.fields?.Appearance_Type;
+    return `creature:${resref}${look != null && look !== '' && Number.isInteger(Number(look)) ? `@${Number(look)}` : ''}`;
+}
+
+async function make(name) {
+    const [resref, look] = name.split('@');
+    const worn = look === undefined ? '' : `&look=${look}`;
+    const { key, look: drawn } = await api(`/api/preview/creature?resref=${encodeURIComponent(resref)}${worn}`).then(okJson);
+    // (an older engine answers with the blueprint's own look: no picture is better than the wrong creature)
+    if (worn && drawn !== Number(look)) throw new Error('this engine draws a blueprint in its own look only');
     // The review service's name for the picture: 64 hexadecimal digits (anything else, `../` or a `?`, would make these
     // requests to other paths of the engine).
     if (!/^[0-9a-f]{64}$/.test(key ?? '')) throw new Error('no picture');
@@ -100,8 +113,8 @@ async function make(resref) {
     return model;
 }
 
-/** The creature blueprint `resref` as a model (a group of meshes, facing north, standing on its origin), or null if it can't be
- *  shown. Shared: the map's copies and the picture use its geometry and materials, so it is never disposed. */
+/** The creature blueprint `resref` (or `resref@look`, creatureName's) as a model (a group of meshes, facing north, standing on its
+ *  origin), or null if it can't be shown. Shared: the map's copies and the picture use its geometry and materials, so it is never disposed. */
 export function creatureModel(resref) {
     if (!models.has(resref)) {
         const job = chain.then(() => make(resref)).catch(() => null);

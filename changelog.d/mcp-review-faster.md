@@ -1,0 +1,1 @@
+- An AI's review of an area is quicker: the path check, the game's check and the pictures are made at the same time.

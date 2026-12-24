@@ -1,0 +1,1 @@
+- An AI's review of an area names the gates nobody can walk through and the ground nobody can reach, as its path check does.

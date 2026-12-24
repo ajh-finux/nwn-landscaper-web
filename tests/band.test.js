@@ -10,6 +10,7 @@ import './browser.js';
 const { Area, SPACING, toBase64 } = await import('../js/area.js');
 const { Band, BAND } = await import('../js/band.js');
 const { stamp } = await import('../js/tools.js');
+const { applyCommand } = await import('../js/commands.js');
 
 /** Area `a` as editors before 0.8 saved it: its band whole, every bit of its heights. */
 const savedWhole = a => {
@@ -225,4 +226,113 @@ test('a grown band carries a detail at the edge on as a patch, not as a streak t
     assert.ok(along(grown) < 4, `grown: ${along(grown)} of ${n} samples out`);
     const k = (j + n) * grown.nx + n;
     assert.ok(grown.heights[k - 8] < grown.heights[k], 'the ground goes on falling past the edge');
+});
+
+/** Area `a`'s band grown, and its own samples: `{ band, each(fn) }`, `fn(x, y, main texture's id, rise to its steepest neighbour)`. */
+function grownOf(a) {
+    const band = Band.grown(a),
+        h = band.heights;
+    const each = fn => {
+        for (let j = 1; j < band.ny - 1; j++)
+            for (let i = 1; i < band.nx - 1; i++) {
+                if (band.inArea(i, j, a)) continue;
+                const k = j * band.nx + i,
+                    rise = Math.max(...[k - 1, k + 1, k - band.nx, k + band.nx].map(q => Math.abs(h[q] - h[k])));
+                fn((i - band.n) * SPACING, (j - band.n) * SPACING, a.palette[band.materials[k]], rise, k);
+            }
+    };
+    return { band, each };
+}
+const curve = (featureKind, xy, more) => ({ type: 'curve', featureKind, anchors: xy.map(([x, y]) => ({ x, y })), ...more });
+
+test('a grown band has no rock on its level ground from a cliff inside the area, and has it where a cliff goes on past the edge', () => {
+    const a = Area.create('bc', 6, 'flat', 5);
+    // Along the north, 12 m in, well clear of the edge; its back a long slope.
+    applyCommand(
+        a,
+        curve(
+            'cliff',
+            [
+                [8, 46],
+                [20, 43],
+                [32, 48],
+                [52, 45],
+            ],
+            { side: 'left', width: 6, height: 6, falloff: 14, texture: 'rockCliff' },
+        ),
+    );
+    assert.ok(a.materials.includes(a.materialIndex('rockCliff')), 'the cliff is painted');
+    let rock = 0;
+    grownOf(a).each((_x, _y, id) => (rock += id === 'rockCliff'));
+    assert.equal(rock, 0, 'a cliff that stays inside');
+
+    const b = Area.create('bd', 6, 'flat', 5);
+    applyCommand(
+        b,
+        curve(
+            'cliff',
+            [
+                [-30, 30],
+                [30, 30],
+                [90, 30],
+            ],
+            { side: 'left', width: 10, height: 6, falloff: 18, texture: 'rockCliff' },
+        ),
+    );
+    let beside = 0,
+        level = 0;
+    grownOf(b).each((x, y, id, rise) => {
+        if (id !== 'rockCliff') return;
+        if (x > -2 && x < 0 && Math.abs(y - 30) < 3) beside++;
+        if (rise < 0.3 * SPACING) level++;
+    });
+    assert.ok(beside > 3, `the wall goes on as rock past the edge: ${beside}`);
+    assert.equal(level, 0, 'and not over the level ground beside it');
+});
+
+test('a grown band runs a road straight on from where it meets the edge, and lays it nowhere else', () => {
+    const a = Area.create('br', 6, 'flat', 5);
+    applyCommand(
+        a,
+        curve(
+            'road',
+            [
+                [0, 20],
+                [20, 24],
+                [30, 40],
+                [60, 38],
+            ],
+            { width: 4, texture: 'gravelGrey', softness: 0 },
+        ),
+    );
+    const out = new Set();
+    grownOf(a).each((x, y, id) => {
+        if (id !== 'gravelGrey') return;
+        const west = x < 0 && Math.abs(y - 20) < 3.5,
+            east = x > a.sizeX && Math.abs(y - 38) < 3.5;
+        assert.ok(west || east, `road at ${x},${y}`);
+        out.add(x);
+    });
+    assert.ok(out.has(-SPACING) && out.has(-40) && out.has(a.sizeX + 40), 'as far as the band goes');
+});
+
+test('a grown band lays a lake’s bed on none of its dry ground', () => {
+    const a = Area.create('bl', 6, 'flat', 5);
+    applyCommand(
+        a,
+        curve(
+            'stream',
+            [
+                [10, 20],
+                [22, 12],
+                [30, 22],
+                [20, 30],
+            ],
+            { shape: 'lake', closed: true, width: 5, depth: 2, level: 4.8, texture: 'sandFine', bank: 3, shelf: 4 },
+        ),
+    );
+    assert.ok(a.materials.includes(a.materialIndex('sandFine')), 'its bed is painted');
+    let bed = 0;
+    grownOf(a).each((_x, _y, id) => (bed += id === 'sandFine'));
+    assert.equal(bed, 0);
 });

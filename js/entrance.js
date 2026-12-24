@@ -56,8 +56,34 @@ export function options(e) {
         dressing: Array.isArray(e.dressing) ? e.dressing.filter(x => DRESSING.includes(x)) : d.dressing,
     };
 }
+/** The entrances the area's own falling water covers (coverMouths): no water of their own is drawn over them. */
+const covered = new WeakSet();
 /** `e` with its options filled in (for the shape's functions below). */
-const full = e => ({ ...e, ...options(e) });
+const full = e => ({ ...e, ...options(e), ...(covered.has(e) && { closure: 'open' }) });
+/** Marks which of `entrances` closed by water a fall of the area covers, one line of its water after another past the whole
+ *  mouth: `lines`, each its points from top to foot (entrance.rs `covered`). Returns whether any changed. */
+export function coverMouths(entrances, lines) {
+    let changed = false;
+    for (const e of entrances) {
+        if (options(e).closure !== 'water') continue;
+        const hw = e.width / 2,
+            past = [];
+        for (const pts of lines) {
+            // (where it is down before the mouth's middle height, out from its face)
+            const p = pts.find(q => q[2] < e.floor + options(e).height / 2);
+            if (!p) continue;
+            const [u, v] = local(e, p[0], p[1]);
+            if (u < FACE && u > -5 && Math.abs(v) < hw + 1) past.push(v);
+        }
+        past.sort((a, b) => a - b);
+        const is = past.length > 1 && past[0] <= 0.3 - hw && past.at(-1) >= hw - 0.3 && past.every((v, k) => !k || v - past[k - 1] < 1.1);
+        if (is === covered.has(e)) continue;
+        if (is) covered.add(e);
+        else covered.delete(e);
+        changed = true;
+    }
+    return changed;
+}
 
 // The steps' rise and tread, where the level apron before the mouth ends (the steps or stair start there), and where a square
 // opening's face is (u).
@@ -551,8 +577,59 @@ const WING_BLOCKS = 10,
 /** The top of a gate's carved face over the floor (m). */
 const facadeTop = e => e.height + 1.8;
 
-/** The roof's top over the floor at (u, v): the hill round the opening blended across it. Past the rock's sides and back (out to
- *  `reach`) it runs on to the ground, a little under it. */
+/** The samples carving entrance `e` changed (its `was`), each `sample` key to the height it had, decoded once; null without. */
+const wasRead = new Map();
+const wasKey = (i, j) => j * 65536 + i;
+function wasHeights(e) {
+    if (typeof e.was !== 'string' || !e.was) return null;
+    const at = mouthSample(e),
+        key = `${at} ${e.was}`;
+    let m = wasRead.get(key);
+    if (m === undefined) {
+        try {
+            const bytes = fromBase64(e.was),
+                list = new Float32Array(bytes.buffer, 0, Math.floor(bytes.length / 4));
+            m = new Map();
+            for (let k = 0; k + 4 < list.length; k += 5) m.set(wasKey(at[0] + list[k], at[1] + list[k + 1]), list[k + 2]);
+        } catch {
+            m = null;
+        }
+        if (wasRead.size > 64) wasRead.clear();
+        wasRead.set(key, m);
+    }
+    return m;
+}
+
+/** The hill entrance `e` was cut into, as it was before: its height over the floor at (u, v), and how far (0 to 1) it is a cliff
+ *  standing over the whole mouth. Null where there was none: a mound raised round the mouth, a built one, one saved without its
+ *  ground (entrance.rs `hill`). */
+function hill(e, height) {
+    if (e.kind === 'gate' || e.kind === 'barrow' || !reach(e)) return null;
+    const was = wasHeights(e);
+    if (!was) return null;
+    const sample = (i, j) => was.get(wasKey(i, j)) ?? height(i * SPACING, j * SPACING);
+    const ground = (u, v) => {
+        const [x, y] = at(e, u, v),
+            i = Math.floor(x / SPACING),
+            j = Math.floor(y / SPACING),
+            fx = x / SPACING - i,
+            fy = y / SPACING - j;
+        const near = sample(i, j) * (1 - fx) + sample(i + 1, j) * fx,
+            far = sample(i, j + 1) * (1 - fx) + sample(i + 1, j + 1) * fx;
+        return near * (1 - fy) + far * fy - e.floor;
+    };
+    let over = Infinity;
+    for (const u of [e.depth / 2, e.depth])
+        for (const k of [-1, 0, 1]) {
+            const v = (k * e.width) / 2;
+            over = Math.min(over, ground(u, v) - under(e, u, v) - THICK);
+        }
+    const cliff = smoothstep(0, 1.5, over);
+    return cliff > 0 ? { ground, cliff } : null;
+}
+
+/** The roof's top over the floor at (u, v): the hill round the opening blended across it, or the cliff it was cut into as it was.
+ *  Past the rock's sides and back (out to `reach`) it runs on to the ground, a little under it. */
 export function top(e, u, v, height) {
     e = full(e);
     const vr = e.width / 2 + side(e),
@@ -592,16 +669,23 @@ export function top(e, u, v, height) {
         (1 - t) * left(s) +
         t * right(s) -
         ((1 - s) * (1 - t) * p00 + (1 - s) * t * p01 + s * (1 - t) * p10 + s * t * p11);
-    const roof = Math.max(coons, under(e, Math.min(u, e.depth), v) + THICK);
-    if (r === 0) return roof;
+    const rock = under(e, Math.min(u, e.depth), v) + THICK,
+        blended = Math.max(coons, rock);
+    if (r === 0) return blended;
     // (under the ground by the time it is a little past the rock, so the two never draw in the same place; and never over both the
     // ground there and where it ends: a blend across a hill higher on one side stood over the low side's ground, while over a cut the
     // hill where it ends is the higher, so it still covers the cut)
     const out = Math.min(1, Math.max(0, Math.max(u - e.depth, Math.abs(v) - vr) / r)),
         w = Math.min(1, 4 * out);
     const end = ground(u > e.depth ? u1 : u, Math.abs(v) > vr ? Math.sign(v) * vo : v),
-        cap = Math.min(roof, Math.max(ground(u, v), end));
-    return roof + (cap - roof) * w - SINK * w;
+        cap = Math.min(blended, Math.max(ground(u, v), end)),
+        roof = blended + (cap - blended) * w,
+        cliff = hill(e, height);
+    if (!cliff) return roof - SINK * w;
+    // (a cliff's own face and top: the blend bulged over the bed of a stream on it, and stood out of the face half way down)
+    const face = cliff.ground(u, v),
+        own = Math.max(face, rock) * (1 - w) + face * w;
+    return roof + (own - roof) * cliff.cliff - SINK * w;
 }
 
 /** The top of an entrance's hood at area point (x, y), the highest where hoods overlap, or null where none is: rock falling
@@ -610,10 +694,25 @@ export function top(e, u, v, height) {
 export function hoodTop(entrances, x, y, height) {
     let best = null;
     for (const e of entrances ?? []) {
-        const [u, v] = local(e, x, y);
-        if (u > e.depth || Math.abs(v) > e.width / 2 + side(e) || u < lip(e, v)) continue;
+        const [u, v] = local(e, x, y),
+            r = reach(e);
+        if (u > e.depth + r || Math.abs(v) > e.width / 2 + side(e) + r || u < lip(e, v)) continue;
         const z = e.floor + top(e, u, v, height);
+        // (past its rock it is the roof only over the cut's slanting edge, which it covers)
+        if ((u > e.depth || Math.abs(v) > e.width / 2 + side(e)) && z <= height(x, y)) continue;
         if (best === null || z > best) best = z;
+    }
+    return best;
+}
+
+/** The floor of the entrance whose rock, over its mouth or raised beside it, (x, y) is on, or null: what a fall thrown off the
+ *  edge above clears (landscaper's `mouth_floor`). */
+export function mouthFloor(entrances, x, y) {
+    let best = null;
+    for (const e of entrances ?? []) {
+        const [u, v] = local(e, x, y);
+        if (u < -2 || u > e.depth || Math.abs(v) > e.width / 2 + 2) continue;
+        if (best === null || e.floor > best) best = e.floor;
     }
     return best;
 }
@@ -1112,6 +1211,7 @@ export function reshaped(area, e, f) {
         else delete next.rise;
     }
     delete next.was;
+    delete next.cut;
     return next;
 }
 
@@ -1302,14 +1402,45 @@ export function carveKept(area, e, rock, earth) {
         earth,
     );
     const [mi, mj] = mouthSample(e);
-    const list = [];
+    const list = [],
+        cut = [];
     for (const [k, [h, m, b]] of before) {
         const i = k % n,
             j = (k - i) / n;
-        if (area.heights[k] !== h || area.materials[k] !== m || area.blend[k] !== b) list.push(i - mi, j - mj, h, m, b);
+        if (area.heights[k] === h && area.materials[k] === m && area.blend[k] === b) continue;
+        list.push(i - mi, j - mj, h, m, b);
+        cut.push(area.heights[k], area.materials[k], area.blend[k]);
     }
-    e.was = toBase64(new Uint8Array(new Float32Array(list).buffer));
+    const packed = v => toBase64(new Uint8Array(new Float32Array(v).buffer));
+    e.was = packed(list);
+    e.cut = packed(cut);
     return rect;
+}
+
+/** The samples entrance `e`'s carving changed, as it left them (its `cut`): [sample, height, paint, softness, height before, paint
+ *  before, softness before] each; null for one carved before `cut` was kept. */
+export function cutSamples(area, e) {
+    if (typeof e.was !== 'string' || typeof e.cut !== 'string') return null;
+    try {
+        const floats = s => {
+            const b = fromBase64(s);
+            return new Float32Array(b.buffer, 0, Math.floor(b.length / 4));
+        };
+        const was = floats(e.was),
+            cut = floats(e.cut),
+            [mi, mj] = mouthSample(e),
+            out = [];
+        if (was.length / 5 !== cut.length / 3) return null;
+        for (let q = 0; q * 5 < was.length; q++) {
+            const i = mi + was[q * 5],
+                j = mj + was[q * 5 + 1];
+            if (i < 0 || j < 0 || i >= area.nx || j >= area.ny) continue;
+            out.push([j * area.nx + i, ...cut.slice(q * 3, q * 3 + 3), ...was.slice(q * 5 + 2, q * 5 + 5)]);
+        }
+        return out;
+    } catch {
+        return null;
+    }
 }
 
 /** Puts back the ground entrance `e`'s carving changed (its `was`); returns the rectangle it touched, or null without one. */
@@ -1343,6 +1474,7 @@ export function uncarve(area, e) {
         j1 = Math.max(j1, j);
     }
     delete e.was;
+    delete e.cut;
     return i0 <= i1 ? { i0, i1, j0, j1 } : null;
 }
 
@@ -1415,24 +1547,49 @@ export function curtain(e, height) {
 
 /** The water over a mouth closed by it: half its width, its lines across less one, where it falls (u) and its level top over
  *  the lip's highest (entrance.rs `curtain_span`, `drop_u`, `spill_top`). */
-/** How far the water over a mouth closed by it keeps off the rock (m), as a fall does (falls.js). */
-const WATER_OFF = 0.12;
+/** How far the water over a mouth closed by it keeps off the rock (m): rock slants up between two of its points. */
+const WATER_OFF = 0.3;
+/** How much further out (m) the water over a mouth may stand from one metre across to the next. */
+const SWELL = 0.5;
+/** How near (m) to its side a line stands clear of rock as if it stood there: rock between two lines came through the sheet. */
+const NEAR = 0.4;
 /** A line of the water over a mouth (area points, top to bottom) moved out from the hill where the ground stands over it: the
  *  rock raised beside the mouth stands out past the sheet, which ran down through it; now it runs down the rock's face. Never
  *  further in lower down; its foot, under the apron, moves with the point over it (entrance.rs `off_rock`). */
 function offRock(e, height, pts) {
     const c = dm.cos(e.dir),
-        s = dm.sin(e.dir);
-    let shift = 0;
-    return pts.map(([x, y, zz]) => {
-        const z = Math.max(zz - e.floor, 0.3);
-        while (shift < 4 && height(x - c * shift, y - s * shift) - e.floor + WATER_OFF > z) shift += 0.05;
-        return [x - c * shift, y - s * shift, zz];
+        s = dm.sin(e.dir),
+        { hw, n } = spillSpan(e),
+        step = (2 * hw) / n,
+        side = local(e, pts[0][0], pts[0][1])[1],
+        inside = (x, y, z, d) => height(x - c * d, y - s * d) - e.floor + WATER_OFF > Math.max(z - e.floor, 0.3),
+        own = [],
+        shifts = pts.map(() => 0);
+    // (each line by its neighbours' shifts too, less SWELL a metre between: a line alone stepped out metres past the next, tearing
+    // the sheet's foot into rags)
+    const most = Math.ceil(4 / (SWELL * step));
+    for (let k = -most; k <= most; k += 0.25) {
+        if (k && Math.abs(side + k * step) > hw + 1) continue;
+        let shift = 0;
+        pts.forEach(([x, y, z], r) => {
+            while (shift < 4 && inside(x - s * k * step, y + c * k * step, z, shift)) shift += 0.05;
+            if (!k) own[r] = shift;
+            shifts[r] = Math.max(shifts[r], shift - SWELL * Math.max(0, Math.abs(k) * step - NEAR));
+        });
+    }
+    // (its own where rock stands further out before it)
+    return pts.map(([x, y, z], r) => {
+        const d = inside(x, y, z, shifts[r]) ? own[r] : shifts[r];
+        return [x - c * d, y - s * d, z];
     });
 }
+/** Half the width of the water over a mouth closed by it, and its lines across less one (entrance.rs `curtain_span`). */
+function spillSpan(e) {
+    const hw = e.width / 2 + 1;
+    return { hw, n: Math.ceil((2 * hw) / 0.5) };
+}
 function spill(e, height) {
-    const hw = e.width / 2 + 1,
-        n = Math.ceil((2 * hw) / 0.5),
+    const { hw, n } = spillSpan(e),
         u = (square(e) ? FACE : LIP) - 0.6;
     const clampV = v => Math.min(e.width / 2, Math.max(-e.width / 2, v));
     let t = -Infinity;

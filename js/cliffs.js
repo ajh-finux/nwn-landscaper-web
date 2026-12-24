@@ -169,23 +169,30 @@ function roughness(c, total) {
     };
 }
 
-/** How far from point (x, y) along (dx, dy) (unit) the area of `w` by `h` metres ends: Infinity from outside it. */
+/** How nearly square to a line's normal an edge must be for the line to run along it (45 degrees) rather than across it. */
+const ALONG = Math.SQRT1_2;
+
+/** How far from point (x, y) along (dx, dy) (unit), the normal of a line there, the area of `w` by `h` metres ends: Infinity
+ *  from outside it, and to an edge the line runs into rather than along: the ground between them is a corner, not a strip (a
+ *  cliff drawn on past the edge ran its face out along it there, prongs across the ground in front of the wall). */
 function toEdge(x, y, dx, dy, w, h) {
     if (x < 0 || y < 0 || x > w || y > h) return Infinity;
-    const tx = dx > 1e-9 ? (w - x) / dx : dx < -1e-9 ? -x / dx : Infinity,
-        ty = dy > 1e-9 ? (h - y) / dy : dy < -1e-9 ? -y / dy : Infinity;
+    const tx = dx > ALONG ? (w - x) / dx : dx < -ALONG ? -x / dx : Infinity,
+        ty = dy > ALONG ? (h - y) / dy : dy < -ALONG ? -y / dy : Infinity;
     return Math.min(tx, ty);
 }
 
 /**
  * For each point of `path`, how far the area's edge lies on its left and on its right (`toEdge` along the line's normal), and a
- * look-up by distance along the line: `at(s)` the point's `{ left, right }`. Without `bounds`, Infinity.
+ * look-up by distance along the line: `at(s)` the point's `{ left, right }`. Without `bounds`, Infinity. `off`: 1 for a point
+ * past the area's edge.
  */
 function edgeGaps(path, bounds) {
     const n = path.length,
         along = new Float64Array(n),
         left = new Float64Array(n).fill(Infinity),
-        right = new Float64Array(n).fill(Infinity);
+        right = new Float64Array(n).fill(Infinity),
+        off = new Uint8Array(n);
     for (let k = 1; k < n; k++) along[k] = along[k - 1] + dm.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y);
     if (bounds)
         for (let k = 0; k < n; k++) {
@@ -197,6 +204,7 @@ function edgeGaps(path, bounds) {
             // (left of the way the line runs: its normal turned a quarter anticlockwise)
             left[k] = toEdge(path[k].x, path[k].y, -dy / l, dx / l, bounds.w, bounds.h);
             right[k] = toEdge(path[k].x, path[k].y, dy / l, -dx / l, bounds.w, bounds.h);
+            off[k] = path[k].x < 0 || path[k].y < 0 || path[k].x > bounds.w || path[k].y > bounds.h ? 1 : 0;
         }
     const at = s => {
         let lo = 0,
@@ -208,7 +216,7 @@ function edgeGaps(path, bounds) {
         }
         return s - along[lo] < along[hi] - s ? lo : hi;
     };
-    return { left, right, at };
+    return { left, right, off, at };
 }
 
 /** `flags` (0 or 1 a point, STEP apart) eased over `metres` either way, so a cliff runs to the edge gradually. */
@@ -276,6 +284,8 @@ export function cliffChange(frame, c, bounds = null) {
             ),
             points,
         );
+    // (where it eases to and from the edge, no farther out than where it runs to it: a point there may have no edge beside it)
+    const gapAt = (gap, g, from) => (gaps.off[g] ? 0 : Math.min(gap[g], from + EDGE_GAP));
     // (at its ends the face lies back, at most its height across)
     const fEnd = Math.max(f0, Math.abs(H)),
         far = (both ? Math.max(fEnd, fall) : Math.max(2 * f0, fEnd)) + EDGE_GAP + SPACING;
@@ -312,7 +322,7 @@ export function cliffChange(frame, c, bounds = null) {
             // face, sheer or eased: painted where it is steep, as a line cliff's face (only a sheer side was, so a ridge with a
             // short falloff had steep sides of grass).
             const run = sign >= 0 ? backRuns[g] : frontRuns[g],
-                gap = sign >= 0 ? backGap[g] : frontGap[g],
+                gap = gapAt(sign >= 0 ? backGap : frontGap, g, backEnd),
                 end = top + moved(run, Math.max(0, gap + (sheer ? 0 : fall) - top));
             if (!(sheer || steepBack(H, fall))) {
                 w = backWeight(d, end) * wa;
@@ -337,7 +347,7 @@ export function cliffChange(frame, c, bounds = null) {
         }
         // (in front: the whole face moved out past the area's edge where it would leave a sliver there)
         const u = inner ? d : -d,
-            uo = u + moved(frontRuns[g], frontGap[g] + f0),
+            uo = u + moved(frontRuns[g], gapAt(frontGap, g, f0) + f0),
             // (from its top edge, `shift` out from the line; its foot stays a face's run out)
             uf = uo + shift,
             crest = 1 + lip * ease(1 - Math.max(0, uf) / Math.max(2, f0));
@@ -351,7 +361,7 @@ export function cliffChange(frame, c, bounds = null) {
             set(k, wf, Math.abs(uf) <= Math.max(fall, f0) + SPACING);
             continue;
         }
-        const end = top + moved(backRuns[g], Math.max(0, backGap[g] + (sheer ? 0 : fall) - top)),
+        const end = top + moved(backRuns[g], Math.max(0, gapAt(backGap, g, backEnd) + (sheer ? 0 : fall) - top)),
             wb = u <= 0 ? 1 : backWeight(u, end);
         w = wf * wb * wa;
         set(k, w, atEnd || uf <= SPACING || (sheer && Math.abs(u - end) <= f0 + SPACING), closed ? 1 : rockWeight(wa, wf));
@@ -366,7 +376,7 @@ export function cliffChange(frame, c, bounds = null) {
     return sorted;
 }
 
-/** `t` of `x`, none when `t` is 0 (`x` may be Infinity). */
+/** `t` of `x`, none when `t` is 0. */
 const moved = (t, x) => (t > 0 ? t * x : 0);
 
 /** Twice the signed area `path` (closed) goes round: above zero anticlockwise (x east, y north). */

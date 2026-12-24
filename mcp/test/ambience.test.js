@@ -59,6 +59,7 @@ test('fill puts mist on the water, says where snow belongs, and undo takes it ba
         assert.ok(!Number.isNaN(a.waterLevel[j * a.nx + i]), `mist at ${p.x}, ${p.y} is on water`);
     }
     assert.equal(r.particles_alive.day, 18 * r.placed.mist);
+    assert.equal(r.cost_no_particles, undefined);
     assert.match(r.no_place_for.snow, /where snow goes/);
     assert.deepEqual((await call('session_info')).ambience.placed, r.placed);
     await call('undo');
@@ -69,6 +70,8 @@ test('a bird stands at its point and flies with the wind, one is enough, and era
     const at = { x: 40, y: 70 };
     let r = await call('place_ambience', { kind: 'crows', points: [at], wind: 'north' });
     assert.equal(r.added, 1, JSON.stringify(r));
+    assert.deepEqual(r.particles_alive, { day: 0, night: 0 });
+    assert.match(r.cost_no_particles, /^crows: in the game all the same/);
     const p = ctx.p.area.ambience[0];
     assert.deepEqual([p.x, p.y, p.bearing], [40, 70, 1.57]);
     r = await call('place_ambience', { kind: 'crows', points: [{ x: 45, y: 70 }] });
@@ -92,4 +95,30 @@ test('an unknown kind names the ones there are, and an engine without a pack say
     ctx.lib.kinds = null;
     assert.match((await call('fill_ambience', { kinds: ['mist'] })).error, /no particle pack/);
     pack = true;
+});
+
+test('embers rise over a campfire placed as a thing, as over one placed as an object', async () => {
+    const was = engine.e.routes;
+    engine.e.routes = (method, u) => {
+        if (u.pathname === '/api/particles') return { body: { kinds: [kind('embers', { day: 9, night: 9 })] } };
+        if (u.pathname === '/api/blueprint-model')
+            return { body: { model: u.searchParams.get('resref') === 'plc_campfr' ? 'plc_i06' : null } };
+        return was(method, u);
+    };
+    const list = ctx.lib.placeableList;
+    ctx.lib.placeableList = async () => [{ model: 'plc_i06', name: 'Campfire', label: 'Campfire' }];
+    ctx.lib.kinds = null;
+    try {
+        const at = { x: 12, y: 70 };
+        await call('add_things', { things: [{ kind: 'placeable', blueprint: 'plc_campfr', ...at }] });
+        const r = await call('fill_ambience', { kinds: ['embers'] });
+        assert.equal(r.placed.embers, 1, JSON.stringify(r));
+        const p = ctx.p.area.ambience.find(p => p.kind === 'embers');
+        assert.ok(Math.hypot(p.x - at.x, p.y - at.y) < 1);
+    } finally {
+        engine.e.routes = was;
+        ctx.lib.placeableList = list;
+        ctx.lib.kinds = null;
+        await call('clear_ambience');
+    }
 });

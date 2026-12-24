@@ -40,6 +40,11 @@ test('a preset gives its own sky when installed, another made for it next, else 
     setInstalledSkies([{ id: 'red-evening', name: 'Red evening', preset: 'dusk' }, null, { name: 'no id' }]);
     assert.equal(installedSkies.length, 1, 'entries without an id are left out');
     assert.deepEqual(presetSky(dusk), { sky: 'red-evening' });
+    const evening = { id: 'ls-evening', name: 'Evening', preset: 'dusk', pack: 'landscaper' };
+    setInstalledSkies([evening]);
+    assert.deepEqual(presetSky(dusk), { sky: 'ls-evening' }, "the engine's own, with no pack");
+    setInstalledSkies([evening, { id: 'red-evening', name: 'Red evening', preset: 'dusk', pack: 'red' }]);
+    assert.deepEqual(presetSky(dusk), { sky: 'red-evening' }, "a pack's first");
     setInstalledSkies(PRESET_SKIES);
     const a = copyPreset(dusk);
     assert.equal(a.sky, 'dusk');
@@ -148,4 +153,19 @@ test("the game's grass is off in a new area and survives saving", () => {
     a.atmosphere.grass = { on: true, density: 6, height: 0.7 };
     const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
     assert.deepEqual(back.atmosphere.grass, { on: true, density: 6, height: 0.7 });
+});
+
+const { customLook, startedFrom } = await import('../js/atmosphere.js');
+
+test('a look changed by hand remembers which one it was', () => {
+    const a = copyPreset(PRESETS.find(p => p.id === 'dusk'));
+    assert.equal(startedFrom(a).id, 'dusk');
+    customLook(a);
+    customLook(a);
+    assert.deepEqual([a.preset, a.from, startedFrom(a).id], ['custom', 'dusk', 'dusk']);
+    // An imported area's light came from no look, nor did one changed before looks were remembered.
+    const imported = { preset: 'imported' };
+    customLook(imported);
+    assert.equal(startedFrom(imported), undefined);
+    assert.equal(startedFrom({ preset: 'custom' }), undefined);
 });

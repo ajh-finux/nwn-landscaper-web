@@ -292,3 +292,27 @@ test("a waterfall's water runs down the rock beside its mouth, not through it (l
     }
     assert.ok(over > 0);
 });
+
+test("a waterfall's water has no rags where a rock stands out beside it (landscaper's the same case)", () => {
+    // A pillar 2.5 m proud of the lip, a metre wide, on one side of the mouth: the water swells round it, line by line.
+    const e = { ...base, depth: 4, kind: 'waterfall' };
+    const ground = (x, y) => {
+        const [u, v] = local(e, x, y);
+        return v >= 1.6 && v <= 2.6 && u > -3.7 ? 2 : Math.min(12, Math.max(0, 4 * u));
+    };
+    const c = curtain(e, ground),
+        foot = new Map();
+    for (let k = 0; k < c.length; k += 3) {
+        const [u, v] = local(e, c[k], c[k + 1]),
+            line = v.toFixed(2);
+        if (!foot.has(line) || c[k + 2] < foot.get(line)[1]) foot.set(line, [u, c[k + 2]]);
+    }
+    const us = [...foot].sort((p, q) => p[0] - q[0]).map(([, [u]]) => u);
+    assert.ok(us.length > 8 && us.some(u => u < -3), `the water stands before the pillar: ${us}`);
+    for (let j = 1; j < us.length; j++) assert.ok(Math.abs(us[j] - us[j - 1]) < 0.3, `its foot steps: ${us}`);
+    // (nor does the pillar's side, between two lines, come through)
+    for (let k = 0; k < c.length; k += 9) {
+        const [x, y, z] = [0, 1, 2].map(q => (c[k + q] + c[k + 3 + q] + c[k + 6 + q]) / 3);
+        assert.ok(z < 0.3 || z > 1.6 || z > ground(x, y), `the pillar through the water at ${local(e, x, y)}, ${z}`);
+    }
+});

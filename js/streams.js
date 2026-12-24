@@ -1207,8 +1207,8 @@ function patches(area, below, level, heights = null) {
 
 /** The samples of each stream whose height has changed from what the stream cut it to are the builder's now, for good (even
  *  if a later edit puts the same height back): marked so (a fourth 0). After every edit that isn't a stream's. Whether any
- *  was. */
-export function releaseStreams(area) {
+ *  was. `carved(k)`: whether the height at sample `k` is as an entrance's carving left it, a cut the stream still lies under. */
+export function releaseStreams(area, carved = () => false) {
     let any = false;
     // (top first: under a stream drawn over it, as a stream into a coast's sea, the height shown is that one's, not the builder's;
     // but where that one's is the builder's, so it is in every stream under it, or taking it away would lay theirs back)
@@ -1219,7 +1219,7 @@ export function releaseStreams(area) {
         // (a levelled road drawn over the bed lies on it, as roads lie on roads: not the builder's change)
         for (const e of c.bed) {
             const k = e[0];
-            if (e[3] !== 0 && (over[k] === 2 || (!over[k] && area.heights[k] !== e[2] && !roadLevelAt(area, k)))) {
+            if (e[3] !== 0 && (over[k] === 2 || (!over[k] && area.heights[k] !== e[2] && !roadLevelAt(area, k) && !carved(k)))) {
                 e[3] = 0;
                 any = true;
             }

@@ -646,6 +646,61 @@ test('a cliff runs on to the area’s edge rather than leave a sliver of ground 
     near(bh(42.5), 5, 'its back eased down past the edge');
 });
 
+test('a cliff drawn on past the area’s edge comes out whole: no prongs in front of its wall where the line crosses the edge', () => {
+    // (each line crosses an edge or two well past 45 degrees; on its low side the ground stays from its foot on, to the edge)
+    const lines = [
+        [-30, 21, 0, 23, 20, 18, 40, 24, 70, 21],
+        [-20, 5, 20, 20, 60, 35],
+        [20, -30, 22, 0, 17, 20, 21, 40, 20, 70],
+    ];
+    const bounds = { w: 40, h: 40 },
+        n = 40 / S + 1,
+        band = 40,
+        frames = [
+            { x0: 0, y0: 0, nx: n, ny: n },
+            { x0: -band * S, y0: -band * S, nx: n + 2 * band, ny: n + 2 * band },
+        ];
+    for (const xy of lines)
+        for (const [side, falloff] of [
+            ['left', 60],
+            ['right', 60],
+            ['left', 0],
+            ['both', 0],
+        ])
+            for (const frame of frames) {
+                const anchors = [];
+                for (let q = 0; q < xy.length; q += 2) anchors.push({ x: xy[q], y: xy[q + 1] });
+                const c = { id: 1, anchors, side, width: 6, height: 6, falloff, rough: 1 },
+                    with_ = cliffChange(frame, c, bounds),
+                    without = cliffChange(frame, c);
+                // (without bounds there is no edge to run to: the wall as its line has it)
+                for (const k of new Set([...with_.keys(), ...without.keys()])) {
+                    const x = frame.x0 + (k % frame.nx) * S,
+                        y = frame.y0 + Math.floor(k / frame.nx) * S;
+                    assert.equal(with_.get(k), without.get(k), `${side} ${falloff}, line from ${xy[0]},${xy[1]}, at ${x},${y}`);
+                }
+            }
+});
+
+test('a cliff that runs along the area’s edge and then out over it fills the strip there, and no more past the edge', () => {
+    // (its low side's strip is under 5 m from x 0 to 25; then it turns out over the south edge)
+    const anchors = [
+            { x: -20, y: 4 },
+            { x: 20, y: 4 },
+            { x: 32, y: 1 },
+            { x: 60, y: -14 },
+        ],
+        frame = { x0: -25, y0: -25, nx: 145, ny: 145 },
+        add = cliffChange(frame, { id: 1, anchors, side: 'left', width: 10, height: 6, falloff: 30, rough: 0 }, { w: 40, h: 40 }),
+        at = (x, y) => add.get(Math.round((y + 25) / S) * frame.nx + Math.round((x + 25) / S)) ?? 0;
+    near(at(10, 0), 6, 'the strip is raised to the edge');
+    for (const [k, v] of add) {
+        const x = frame.x0 + (k % frame.nx) * S,
+            y = frame.y0 + Math.floor(k / frame.nx) * S;
+        if (x > 0 && x < 30 && y < -2 * 1.875 - S) assert.fail(`raised ${v} m past the edge at ${x},${y}`);
+    }
+});
+
 test('a cliff is rough by default, the same every time from its id, and its roughness turns down', () => {
     const tops = (more, id) => {
         const a = wide();

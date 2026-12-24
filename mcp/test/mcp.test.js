@@ -175,6 +175,16 @@ test("the AI's edits and the person's, made at once, end with the same area ever
     assert.equal(near.textures[0].id, 'grassMedium');
 });
 
+test('inspect_region and view_map take a rectangle’s corners bare or as a region, and say what is missing', async () => {
+    const box = { x0: 12, y0: 12, x1: 18, y1: 18 };
+    const bare = await call('inspect_region', box);
+    assert.equal(bare.error, undefined);
+    assert.deepEqual(bare, await call('inspect_region', { region: box }));
+    assert.deepEqual((await call('view_map', box)).region, box);
+    assert.match((await call('inspect_region', { x0: 1, y0: 1, x1: 5 })).error, /all four of x0, y0, x1 and y1/);
+    assert.match((await call('inspect_region')).error, /give the rectangle: x0, y0, x1 and y1/);
+});
+
 test('undo takes back only the AI’s own last change', async () => {
     const before = fingerprint(ctx.p.area);
     const r = await call('stroke', { tool: 'raise', points: [{ x: 25, y: 5 }], radius: 2, strength: 1 });
@@ -697,6 +707,40 @@ test('draw_road fords a stream: it dips onto the bed, the same for everyone; a f
     assert.equal((await call('remove_road', { id: road.id })).changed, true);
     assert.equal((await call('remove_stream', { id: info.streams.at(-1).id })).changed, true);
     await synced();
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+});
+
+test('draw_stream says where it left a road a player can’t walk along, and keeps its own levels from drying a rise', async () => {
+    const anchors = [
+        { x: 18, y: 6 },
+        { x: 18, y: 28 },
+    ];
+    const road = await call('draw_road', { anchors, width: 4, texture: 'dirt' });
+    assert.equal(road.changed, true, JSON.stringify(road));
+    assert.equal(road.stops_players, undefined);
+    const level = Math.min(...[6, 12, 18, 24, 28].flatMap(x => [11, 16, 21].map(y => ctx.p.area.groundAt(x, y)))) - 0.2,
+        s = await call('draw_stream', {
+            anchors: [
+                { x: 6, y: 16 },
+                { x: 24, y: 16, section: { level: level - 1.5 } },
+                { x: 28, y: 16 },
+            ],
+            width: 6,
+            depth: 2,
+            level,
+        });
+    assert.equal(s.changed, true, JSON.stringify(s));
+    assert.deepEqual(
+        s.stops_players?.map(p => [p.at.x, p.why]),
+        [[18, 'deep water']],
+        JSON.stringify(s),
+    );
+    const { id, faces } = ctx.p.area.curves.at(-1);
+    assert.equal(faces, 2);
+    assert.equal((await call('remove_stream', { id })).changed, true);
+    const { roads } = await call('session_info', {});
+    assert.equal((await call('remove_road', { id: roads.at(-1).id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
 });
 
