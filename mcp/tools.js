@@ -2924,9 +2924,9 @@ export const TOOLS = {
         description:
             'The engine’s path check of your copy of the area, as the export runs it: a player’s clicks between places across ' +
             'it, and whether every transition and door can be walked to from the others: `all_joined`, and for each its group ' +
-            '(one group: all joined; a door counts as reached from ground within 4 m of it), the Landscaper’s own waypoints, ' +
+            '(one group: all joined; a door counts as reached from ground within 4 m of it; it says nothing of the ground between: `gates` and `cut_off_ground` do), the Landscaper’s own waypoints, ' +
             'transition triggers and entrances among them. `apart_from_most` names those cut off from the rest. `waypoints_apart` ' +
-            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `routes.long` were walked in shorter clicks; `failed_routes` says where and why others stopped, with the costly tile ([east, north], 10 m each, from 0) near there; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
+            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `routes.long` were walked in shorter clicks; `failed_routes` says where and why others stopped (`from` and `to` are the check’s own sample points, not ways to build), with the costly tile ([east, north], 10 m each, from 0) near there; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
             'gate that can\u2019t be used, where and why, or that every one can; `cut_off_ground`, walkable ground no way leads to (a cliff\u2019s top may be ' +
             'meant so; a yard isn\u2019t); `other_warnings`, the rest, by kind. Takes a few seconds; saves nothing.',
         input: {},
@@ -3916,6 +3916,10 @@ export const TOOLS = {
             if (paths.error) problems.push(`the path check failed: ${paths.error}`);
             else if (!paths.all_joined)
                 problems.push(`not every transition and door is joined: ${(paths.apart_from_most ?? []).join(', ')}`);
+            // (all_joined says nothing of a yard that what was planted in it shut off)
+            for (const g of Array.isArray(paths.gates) ? paths.gates : []) problems.push(`gate at ${g.at.join(', ')}: ${g.why}`);
+            for (const c of paths.cut_off_ground ?? [])
+                problems.push(`${c.m2} m² of walkable ground round ${c.at.join(', ')} can't be reached (a cliff's top may be meant so)`);
             const { pictures, undrawn } = look;
             let note;
             if (look.error) note = `no pictures: ${look.error}`;
