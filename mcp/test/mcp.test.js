@@ -176,6 +176,19 @@ test("the AI's edits and the person's, made at once, end with the same area ever
     assert.equal(near.textures[0].id, 'grassMedium');
 });
 
+test('a building is placed baked, never as a placeable', async () => {
+    const inn = { model: '@building:cityinn', x: 22, y: 8 };
+    const refused = await call('place_objects', { objects: [{ ...inn, baked: false }] });
+    assert.match(refused.error, /baked only/);
+    const put = await call('place_objects', { objects: [inn] });
+    assert.ok(!put.error, put.error);
+    const { added } = put;
+    const o = ctx.p.area.objects.find(x => x.id === added[0]);
+    assert.equal(o.baked, true);
+    assert.ok(!('appearance' in o) || o.appearance === undefined);
+    assert.ok((await call('remove_objects', { ids: added })).changed);
+});
+
 test('inspect_region and view_map take a rectangle’s corners bare or as a region, and say what is missing', async () => {
     const box = { x0: 12, y0: 12, x1: 18, y1: 18 };
     const bare = await call('inspect_region', box);

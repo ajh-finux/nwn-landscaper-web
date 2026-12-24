@@ -104,6 +104,14 @@ straight down, that a click on it turns the view back to north round the same po
 metres, and that the compass stays clear of the report, the inspector and an open piece's panel, in a large and a small window.
 
 ```sh
+node tests/browser/buildings.js [OUT] [--export]   # buildings-*.png
+```
+
+`buildings.js` finds the whole buildings under Place's **building** button and alone under their source, places one with
+Placeable chosen and checks it is baked all the same, then puts every one down and screenshots them. With `--export` it exports
+the area and copies the game folder it wrote to `OUT/buildings-export`.
+
+```sh
 node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
 ```
 

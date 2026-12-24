@@ -150,6 +150,7 @@ export async function fakeEngine(area) {
                 placeables: [
                     { row: 3, label: 'Tree', name: 'Oak', model: 'plc_oak', source: 'game' },
                     { row: 4, label: 'Rock', name: 'Rock', model: 'plc_rock', source: 'game' },
+                    { row: null, label: 'Building', name: 'Inn, City', model: '@building:cityinn', source: 'buildings' },
                 ],
             });
         // (a model name the engine refuses, and one it fails on)
@@ -174,7 +175,7 @@ export async function fakeEngine(area) {
                 min: [0, 0, 0],
             });
         if (u.pathname.startsWith('/api/model/'))
-            return u.pathname.endsWith('plc_oak') || u.pathname.endsWith('plc_rock')
+            return /(plc_oak|plc_rock|cityinn)$/.test(u.pathname)
                 ? send(200, {
                       footprint: [
                           [

@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { ModelLibrary, PAGE, MIX } = await import('../js/models.js');
+const { ModelLibrary, PAGE, MIX, isBuilding } = await import('../js/models.js');
+const { defaultBoulders } = await import('../js/glbimport.js');
 
 /** A library of `list` as the engine gives it. */
 function library(list) {
@@ -239,6 +240,26 @@ test("a quick button's word matches whole words only: rock finds rocks, not a ro
         m.search('rocki').results.map(p => p.row),
         [3],
     );
+});
+
+test('buildings: a source of their own, first under their button, with no row to be a placeable by', () => {
+    const m = library([
+        { row: 1, label: 'Bird_House', name: 'Bird house', model: 'plc_bird', source: 'game' },
+        { row: 2, label: 'Rock', name: 'Rock', model: 'plc_rock', source: 'game', lamp: { color: [1, 1, 1] } },
+        { row: null, label: 'Building', name: 'Inn, City', model: '@building:cityinn', source: 'buildings' },
+        { row: null, label: 'Building', name: 'City House, Stone', model: '@building:cityhse5', source: 'buildings' },
+    ]);
+    const names = (q, o) => m.search(q, o).results.map(p => p.name);
+    assert.deepEqual(names('building'), ['Inn, City', 'City House, Stone', 'Bird house']);
+    assert.deepEqual(names('building', { source: 'buildings' }), ['Inn, City', 'City House, Stone']);
+    assert.deepEqual(names('rock'), ['Rock']);
+    assert.deepEqual(m.sources(), [
+        { source: 'game', count: 2 },
+        { source: 'buildings', count: 2 },
+    ]);
+    assert.ok(isBuilding('@building:cityinn') && !isBuilding('plc_rock') && !isBuilding(undefined));
+    // Its name says stone, but it is no boulder.
+    assert.deepEqual(defaultBoulders(m.list), ['plc_rock']);
 });
 
 test('a quick button finds what a thing is, not what it shows or stands on (#254)', () => {

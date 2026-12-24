@@ -1053,7 +1053,8 @@ export const TOOLS = {
     list_placeables: {
         title: 'List placeables',
         description:
-            'Models to place or scatter (trees, rocks, ruins…), searched by name. `model` is what place_objects and scatter take; ' +
+            'Models to place or scatter (trees, rocks, ruins, whole buildings…), searched by name. `model` is what place_objects and ' +
+            'scatter take (source `buildings`, found by “building”: baked only, no opening door, lights or smoke); ' +
             '`size_m` how big it is, [east, north, up] in metres at bearing 0 and scale 1 (a person is 1.8 m tall).',
         input: { query: z.string().max(64).optional(), limit: z.number().int().min(1).max(LIMITS.list).optional() },
         async run(ctx, { query = '', limit = 30 }) {
@@ -2049,7 +2050,7 @@ export const TOOLS = {
             for (const [n, m] of args.models.entries()) {
                 const row = await ctx.lib.placeable(m);
                 if (!row) return answer({ error: `no placeable with model ${m}: list_placeables names them` });
-                models.push({ model: m, appearance: row.row, base: await ctx.lib.base(m), share: args.shares?.[n] ?? 1 });
+                models.push({ model: m, appearance: row.row ?? undefined, base: await ctx.lib.base(m), share: args.shares?.[n] ?? 1 });
             }
             return drawing(ctx, {
                 type: 'curve',
@@ -2327,12 +2328,13 @@ export const TOOLS = {
                 onArea(a, [o], baked ? (a.band?.offset ?? 0) : 0);
                 const row = await ctx.lib.placeable(o.model);
                 if (!row) return answer({ error: `no placeable with model ${o.model}: list_placeables names them` });
+                if (!baked && row.row == null) return answer({ error: `${o.model} is baked only: the game has no placeable of it` });
                 const base = await ctx.lib.base(o.model);
                 bases.set(o.model, base);
                 const v = {
                     id: a.nextObjectId + n,
                     model: o.model,
-                    appearance: row.row,
+                    appearance: row.row ?? undefined,
                     x: o.x,
                     y: o.y,
                     z: 0,
@@ -2378,7 +2380,7 @@ export const TOOLS = {
             for (const m of args.erase ? [] : args.models) {
                 const row = await ctx.lib.placeable(m);
                 if (!row) return answer({ error: `no placeable with model ${m}: list_placeables names them` });
-                models.push({ model: m, appearance: row.row, base: await ctx.lib.base(m) });
+                models.push({ model: m, appearance: row.row ?? undefined, base: await ctx.lib.base(m) });
             }
             return editing(ctx, {
                 type: 'stroke',
@@ -2605,7 +2607,7 @@ export const TOOLS = {
                 for (const m of args.models) {
                     const row = await ctx.lib.placeable(m);
                     if (!row) return answer({ error: `no placeable with model ${m}: list_placeables names them` });
-                    models.push({ model: m, appearance: row.row, base: await ctx.lib.base(m) });
+                    models.push({ model: m, appearance: row.row ?? undefined, base: await ctx.lib.base(m) });
                 }
                 Object.assign(cmd, {
                     models,
@@ -3915,7 +3917,7 @@ export const TOOLS = {
                 const list = [];
                 for (const m of wanted) {
                     const row = await ctx.lib.placeable(m);
-                    if (row) list.push({ model: m, appearance: row.row, base: await ctx.lib.base(m), share: 1 });
+                    if (row) list.push({ model: m, appearance: row.row ?? undefined, base: await ctx.lib.base(m), share: 1 });
                 }
                 if (list.length) plants = { models: list, min: 0.8, max: 1.25 };
             }
@@ -3931,7 +3933,7 @@ export const TOOLS = {
                 for (const m of wanted) {
                     const flat = await ctx.lib.model(m);
                     const [row, size] = [await ctx.lib.placeable(m), rockSize(flat)];
-                    if (row && size) list.push({ model: m, appearance: row.row, texture: flat.groups?.[0]?.[0], ...size });
+                    if (row && size) list.push({ model: m, appearance: row.row ?? undefined, texture: flat.groups?.[0]?.[0], ...size });
                 }
                 const kept = args.rocks ? list : fitRocks(list);
                 for (const r of kept) r.colour = r.texture ? await ctx.lib.textureColour(r.texture) : null;

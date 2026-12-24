@@ -28,7 +28,14 @@ const ODD_ROCKS =
 export function defaultBoulders(list) {
     const seen = new Set();
     return list
-        .filter(p => LOOSE_ROCK.test(p.name ?? '') && !ODD_ROCKS.test(p.name ?? '') && !seen.has(p.model) && seen.add(p.model))
+        .filter(
+            p =>
+                p.source !== 'buildings' &&
+                LOOSE_ROCK.test(p.name ?? '') &&
+                !ODD_ROCKS.test(p.name ?? '') &&
+                !seen.has(p.model) &&
+                seen.add(p.model),
+        )
         .slice(0, ROCKS_LOOKED_AT)
         .map(p => p.model);
 }
