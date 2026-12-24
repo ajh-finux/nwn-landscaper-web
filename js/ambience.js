@@ -580,6 +580,28 @@ function crests(g, spacing, rand, category, run, rise) {
 /** The kinds Fill has a rule for. */
 export const FILL_KINDS = Object.keys(RULES);
 
+/** What Fill reads of `area` beyond its ground, as an ambienceFill edit carries it (commands.js): its placeables' names (trees,
+ *  fires), its trees' crowns and its textures' categories. `placeables`: the engine's list; `flat(model)`: a model's shape (its
+ *  `min` and `max`), for the trees' sizes; `categoryOf(id)`: a texture's category. */
+export async function fillLookups(area, { placeables, flat, categoryOf }) {
+    const all = new Map(placeables.map(p => [p.model, `${p.name} ${p.label} ${p.model}`]));
+    const names = {},
+        crowns = {},
+        categories = {};
+    const used = [...new Set(area.objects.map(o => o.model))];
+    for (const m of used) if (all.has(m)) names[m] = all.get(m);
+    await Promise.all(
+        used
+            .filter(m => isTreeName(names[m] ?? m ?? ''))
+            .map(async m => {
+                const f = await flat(m).catch(() => null);
+                if (f) crowns[m] = Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1]) / 2;
+            }),
+    );
+    for (const id of area.palette) categories[id] = categoryOf(id) ?? '';
+    return { names, crowns, categories };
+}
+
 /** A random number generator from `seed`: the same numbers for the same seed (mulberry32), for tests and repeatable fills. */
 export function seeded(seed) {
     let s = seed >>> 0;

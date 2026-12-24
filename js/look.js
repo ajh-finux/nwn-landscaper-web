@@ -11,6 +11,7 @@ import { blueprintModel, creatureModel } from './preview.js';
 import { View } from './view.js';
 import { TextureLibrary } from './textures.js';
 import { ModelLibrary } from './models.js';
+import { kindsOf } from './ambience.js';
 import { chosenSky, skyPicture } from './sky.js';
 import { api, json } from './api.js';
 
@@ -24,6 +25,8 @@ const ready = (async () => {
     await api('/api/me');
     if (await library.load()) view.setLibrary(library);
     await models.load();
+    const pack = await api('/api/particles');
+    if (pack.ok) view.setAmbienceKinds(kindsOf(await json(pack)));
 })();
 
 /** The kinds of thing a player sees, each drawn as its model. The rest (waypoints, sounds, triggers) shows nothing in the game. */

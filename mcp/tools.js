@@ -25,6 +25,7 @@ import { Looker } from './look.js';
 import { TILE } from '../js/area.js';
 import { LIGHT_COLORS, LIGHT_PRESETS, lightKind, litTiles } from '../js/lights.js';
 import { CLIFF_SLOPE, distances, ruleWeights, sampleBits, slopes } from '../js/rules.js';
+import { AREA_LIVE_HEAVY, FILL_KINDS, fillLookups, liveOf, WINDS } from '../js/ambience.js';
 import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
 import { rampStops, tilesMayShut } from './ways.js';
@@ -153,6 +154,34 @@ const SHORE_FADE = 2;
 const range = z
     .object({ min: z.number().finite().optional(), max: z.number().finite().optional(), soft: z.number().min(0).max(100).optional() })
     .describe('A range: min and/or max, and soft, how far inside its ends the edit eases in (same unit)');
+/** The wind of the kinds that blow (js/ambience.js WINDS): its bearing by the compass word it blows towards. */
+const windOf = word => WINDS.find(([name]) => name === word)?.[1] ?? 0;
+const blows = z
+    .enum(WINDS.map(([name]) => name))
+    .optional()
+    .describe('Where the wind blows towards: snow and sand blow and geese and crows fly that way (default east)');
+const thick = z.number().min(0.25).max(3).optional().describe('How close together, 1 as the kind is meant to be (default)');
+/** The particle pack's kinds, those of `ids` when given. Throws when there is no pack, or no such kind. */
+async function particleKinds(ctx, ids) {
+    const kinds = await ctx.lib.particles();
+    if (!kinds.length) throw new Error('this engine has no particle pack');
+    const not = ids?.find(id => !kinds.some(k => k.id === id));
+    if (not !== undefined) throw new Error(`no kind ${not}: there are ${kinds.map(k => k.id).join(', ')}`);
+    return ids ? kinds.filter(k => ids.includes(k.id)) : kinds;
+}
+/** The area's ambience for an answer: placements by kind, the particles alive, and whether that may be heavy. */
+async function ambienceNow(ctx, a) {
+    const count = {};
+    for (const p of a.ambience) count[p.kind] = (count[p.kind] ?? 0) + 1;
+    const live = liveOf(a.ambience, await ctx.lib.particles());
+    return {
+        placed: count,
+        particles_alive: { day: Math.round(live.day), night: Math.round(live.night) },
+        ...(Math.max(live.day, live.night) > AREA_LIVE_HEAVY && {
+            heavy: `over ${AREA_LIVE_HEAVY} particles an area may be heavy on slower machines`,
+        }),
+    };
+}
 const region = z
     .object({ x0: metres, y0: metres, x1: metres, y1: metres })
     .describe('A rectangle in metres: x east, y north, from the area’s south-west corner');
@@ -646,6 +675,7 @@ export const TOOLS = {
                         ford: !!c.ford,
                         anchors: c.anchors,
                     })),
+                ...(a.ambience.length > 0 && { ambience: await ambienceNow(ctx, a) }),
                 lakes: a.curves
                     .filter(c => c.shape === 'lake')
                     .map(c => ({
@@ -2585,6 +2615,106 @@ export const TOOLS = {
         async run(ctx) {
             if (!areaOf(ctx).band) return answer({ error: 'this area has no band (a cave or an interior has none)' });
             return editing(ctx, { type: 'bandFill' });
+        },
+    },
+    fill_ambience: {
+        title: 'Fill with ambience',
+        description:
+            'Puts particles where the area calls for them, as the Ambience tool’s Fill does, in place of those kinds’ earlier ones: ' +
+            '`mist` on water, `waterfall` and `rapids` spray where water drops, `leaves` under trees, `fireflies` on grass by water ' +
+            '(night only), `motes` and `shafts` of light in gaps between trees and at cave mouths (day only), `sand` on dune crests, ' +
+            '`snow` on snowy ridges, `groundfog` in hollows, `embers` over fires. Fill last, once the ground, water and trees stand. ' +
+            'Every draw_waterfall has its spray already. Pick the kinds that suit the place, not all. Birds: place_ambience. look_around ' +
+            'only sketches particles and birds, as soft dots; the game draws them properly.',
+        input: {
+            kinds: z.array(z.enum(FILL_KINDS)).min(1),
+            density: thick,
+            wind: blows,
+            seed: z.number().int().min(0).optional().describe('The same seed fills the same'),
+        },
+        async run(ctx, { kinds, density = 1, wind, seed }) {
+            const a = areaOf(ctx);
+            const ids = [...new Set(kinds)];
+            const chosen = await particleKinds(ctx, ids);
+            const categories = new Map((await ctx.lib.textures()).map(t => [t.id, t.category]));
+            const lookups = await fillLookups(a, {
+                placeables: await ctx.lib.placeableList(),
+                flat: m => ctx.lib.model(m),
+                categoryOf: id => categories.get(id),
+            });
+            const e = await ctx.p.edit({
+                type: 'ambienceFill',
+                kinds: ids,
+                known: ids,
+                density,
+                wind: windOf(wind),
+                seed: seed ?? Math.floor(Math.random() * 2 ** 31),
+                ...lookups,
+            });
+            const now = await ambienceNow(ctx, a);
+            const none = chosen.filter(k => !now.placed[k.id]);
+            return answer({
+                ...edited(a, e),
+                ...now,
+                ...(none.length && { no_place_for: Object.fromEntries(none.map(k => [k.id, `it belongs: ${k.where}`])) }),
+            });
+        },
+    },
+    place_ambience: {
+        title: 'Place ambience',
+        description:
+            'Places one kind of particles, or birds, at `points`: one at each, or with a `radius` a few scattered round it. Birds are ' +
+            'placed only so, and one is enough: `murmuration` (starlings, best at dusk), `skein` (geese in a V), `crows`, `hawk`. ' +
+            'The game’s camera can’t look above level, so put them 50 to 80 m from where players stand, across a valley or a lake. ' +
+            'None lands nearer another of its kind than the kind’s own spacing. `erase` takes away the kind’s within `radius`.',
+        input: {
+            kind: z
+                .string()
+                .min(1)
+                .max(32)
+                .describe(`${FILL_KINDS.join(', ')}, murmuration, skein, crows or hawk`),
+            points: z.array(point).min(1).max(256),
+            radius: z.number().min(0).max(50).optional().describe('Metres (default 0: at the point itself)'),
+            density: thick,
+            wind: blows,
+            erase: z.boolean().optional(),
+        },
+        async run(ctx, { kind, points, radius: r = 0, density = 1, wind, erase }) {
+            const a = areaOf(ctx);
+            onArea(a, points);
+            await particleKinds(ctx, [kind]);
+            const had = a.ambience.length;
+            const e = await ctx.p.edit({
+                type: 'stroke',
+                tool: 'ambience',
+                radius: r,
+                kind,
+                erase: !!erase,
+                density,
+                wind: windOf(wind),
+                seed: Math.floor(Math.random() * 2 ** 31),
+                points: points.map(p => ({ x: p.x, y: p.y })),
+            });
+            const by = a.ambience.length - had;
+            return answer({
+                ...edited(a, e),
+                ...(erase ? { removed: -by } : { added: by }),
+                ...(!by && { note: erase ? `no ${kind} there` : `one is too near already, or it is rock or a chasm` }),
+                ...(await ambienceNow(ctx, a)),
+            });
+        },
+    },
+    clear_ambience: {
+        title: 'Clear ambience',
+        description: 'Takes away every placement of `kinds` of particles and birds, or all of them. The spray draw_waterfall brings stays.',
+        input: { kinds: z.array(z.string().min(1).max(32)).min(1).optional() },
+        async run(ctx, { kinds }) {
+            const a = areaOf(ctx);
+            const had = a.ambience.length;
+            const ids = kinds ?? [...new Set(a.ambience.map(p => p.kind))];
+            if (!had) return answer({ changed: false, removed: 0, note: 'the area has no ambience' });
+            const e = await ctx.p.edit({ type: 'ambienceClear', kinds: ids });
+            return answer({ ...edited(a, e), removed: had - a.ambience.length, ...(await ambienceNow(ctx, a)) });
         },
     },
     move_originals: {
