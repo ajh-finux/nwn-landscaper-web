@@ -159,6 +159,12 @@ test('a flame burns in the states its model says: a static placeable’s is stil
     assert.equal(of({ fields: { Static: 1 }, state: 'on' }, undefined, { fields: { Static: 0 } }), true);
     assert.equal(of({ state: 'off', fields: { Static: 0 } }), false);
     assert.equal(of({ kind: 'door' }, { state: 'default', static: true }), true);
+    const lantern = (t, blueprint, edited) => runsIn({ states: ['on'] }, stateOf({ kind: 'placeable', ...t }, blueprint, edited));
+    assert.equal(lantern({}, { state: 'default' }), false);
+    assert.equal(lantern({ fields: { AnimationState: 4 } }, { state: 'default' }), true, 'lit by the builder');
+    assert.equal(lantern({ fields: { AnimationState: 5 } }, { state: 'on' }), false, 'and put out');
+    assert.equal(lantern({ fields: { AnimationState: 4 } }, { state: 'default', static: true }), false, 'a static one never burns');
+    assert.equal(lantern({ state: 'off' }, undefined, { fields: { AnimationState: 4 } }), true, 'an original lit');
     assert.equal(runsIn({}, 'still'), true, 'an older engine doesn’t say');
 });
 

@@ -13,6 +13,7 @@ import { scriptPicker } from './scripts.js';
 import { ask } from './ask.js';
 import { api, failure, json } from './api.js';
 import { $ } from './dom.js';
+import { STARTS } from './emitters.js';
 
 /** The blueprint file type of each kind the builder can make their own of. */
 const EXT = { creature: 'utc', item: 'uti', placeable: 'utp', door: 'utd', store: 'utm' };
@@ -111,6 +112,7 @@ const NAMES = {
         ['Appearance', 'Appearance', 'The placeable'],
         ['Static', 'Static (scenery only: nothing can be done with it)', 'Behaviour'],
         ['Useable', 'Can be used', 'Behaviour'],
+        ['AnimationState', 'Starts (needs Static off)', 'Behaviour'],
         ['Plot', "Plot (can't be hurt)", 'Behaviour'],
         ['HasInventory', 'Holds items', 'Behaviour'],
         ['Conversation', 'Conversation', 'Behaviour'],
@@ -359,13 +361,15 @@ ThingsTool.prototype.bpEdit = async function (ext, resref) {
         const span = document.createElement('span');
         span.textContent = text;
         const long = f.type === 'l' && /Description/.test(label);
-        const input = document.createElement(long ? 'textarea' : 'input');
+        const starts = label === 'AnimationState';
+        const input = document.createElement(long ? 'textarea' : starts ? 'select' : 'input');
         const bool = BOOLS.has(label) && 'bhiwd'.includes(f.type);
-        if (!long) input.type = bool ? 'checkbox' : f.type === 's' || f.type === 'l' || f.type === 'r' ? 'text' : 'number';
+        if (starts) for (const [v, text] of STARTS) input.add(new Option(text, String(v)));
+        else if (!long) input.type = bool ? 'checkbox' : f.type === 's' || f.type === 'l' || f.type === 'r' ? 'text' : 'number';
         if (long) input.rows = 3;
         if (f.type === 'f') input.step = 'any';
         if (bool) input.checked = !!Number(f.value);
-        else input.value = f.value ?? '';
+        else input.value = f.value ?? (starts ? '0' : '');
         if (f.type === 'r') input.maxLength = 16;
         input.onchange = async () => {
             const r = await api(`/api/new-blueprint-edit?ext=${ext}&resref=${encodeURIComponent(resref)}`, {
