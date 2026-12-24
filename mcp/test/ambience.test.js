@@ -93,3 +93,29 @@ test('an unknown kind names the ones there are, and an engine without a pack say
     assert.match((await call('fill_ambience', { kinds: ['mist'] })).error, /no particle pack/);
     pack = true;
 });
+
+test('embers rise over a campfire placed as a thing, as over one placed as an object', async () => {
+    const was = engine.e.routes;
+    engine.e.routes = (method, u) => {
+        if (u.pathname === '/api/particles') return { body: { kinds: [kind('embers', { day: 9, night: 9 })] } };
+        if (u.pathname === '/api/blueprint-model')
+            return { body: { model: u.searchParams.get('resref') === 'plc_campfr' ? 'plc_i06' : null } };
+        return was(method, u);
+    };
+    const list = ctx.lib.placeableList;
+    ctx.lib.placeableList = async () => [{ model: 'plc_i06', name: 'Campfire', label: 'Campfire' }];
+    ctx.lib.kinds = null;
+    try {
+        const at = { x: 12, y: 70 };
+        await call('add_things', { things: [{ kind: 'placeable', blueprint: 'plc_campfr', ...at }] });
+        const r = await call('fill_ambience', { kinds: ['embers'] });
+        assert.equal(r.placed.embers, 1, JSON.stringify(r));
+        const p = ctx.p.area.ambience.find(p => p.kind === 'embers');
+        assert.ok(Math.hypot(p.x - at.x, p.y - at.y) < 1);
+    } finally {
+        engine.e.routes = was;
+        ctx.lib.placeableList = list;
+        ctx.lib.kinds = null;
+        await call('clear_ambience');
+    }
+});

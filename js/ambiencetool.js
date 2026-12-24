@@ -5,6 +5,7 @@
 // wind, and the particles the area keeps alive. The rules and the brush are ambience.js's; the stroke is strokes.js's.
 
 import { AREA_LIVE_HEAVY, WINDS, FILL_KINDS, fillLookups, kindsOf, liveOf } from './ambience.js';
+import { blueprintModel } from './preview.js';
 import { edit } from './edits.js';
 import { api, json, engine, NEEDS_ENGINE } from './api.js';
 import { $, el } from './dom.js';
@@ -135,7 +136,12 @@ export function showAmbienceTool() {
 async function lookupsOf(a) {
     const models = ctx.models();
     await models.load();
-    return fillLookups(a, { placeables: models.list, flat: m => models.flat(m), categoryOf: id => ctx.library.byId.get(id)?.category });
+    return fillLookups(a, {
+        placeables: models.list,
+        flat: m => models.flat(m),
+        categoryOf: id => ctx.library.byId.get(id)?.category,
+        modelOf: blueprint => blueprintModel('placeable', blueprint),
+    });
 }
 
 /** The edit an ambience stroke makes (commands.js): the brush kind's placements added, or (Shift's `erase`) cleared, at the

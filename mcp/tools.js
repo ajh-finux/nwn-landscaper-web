@@ -2707,6 +2707,10 @@ export const TOOLS = {
                 placeables: await ctx.lib.placeableList(),
                 flat: m => ctx.lib.model(m),
                 categoryOf: id => categories.get(id),
+                modelOf: async blueprint => {
+                    const r = await ctx.engine.get(`/api/blueprint-model?kind=placeable&resref=${encodeURIComponent(blueprint)}`);
+                    return r.status === 200 ? r.body.model : null;
+                },
             });
             const e = await ctx.p.edit({
                 type: 'ambienceFill',
