@@ -96,6 +96,14 @@ test('the geese and crows fly along the wind, and the hawk keeps no bearing', ()
     assert.equal(by.hawk.bearing, undefined);
 });
 
+test('a small still pool gets some mist, whatever the seed; a puddle need not', () => {
+    const pool = r => flood(area(8, { height: (x, y) => (Math.hypot(x - 41, y - 37) < r ? 3 : 5) }), 41, 37, 4.5);
+    const seeds = [...Array(12).keys()],
+        none = r => seeds.filter(k => !propose(pool(r), 'mist', { density: 0.5, rand: seeded(k + 1) }).length).length;
+    assert.equal(none(5), 0);
+    assert.ok(none(1) > 0);
+});
+
 test('mist lies on the water, at its surface, more of it far from the shore', () => {
     const a = lake();
     const mist = propose(a, 'mist', { density: 4, rand: seeded(1) });

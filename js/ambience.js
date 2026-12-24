@@ -472,6 +472,53 @@ function thin(points, spacing, rand) {
     return kept;
 }
 
+/** The least a pool's middle lies from its shore (m) for mist of its own: less is a puddle, or a brook. */
+const POOL_MIN = 2;
+
+/** Each body of still water of `g` (a Ground) wide enough for mist, by its widest place: `{ x, y, holds(point) }`. */
+function pools(g) {
+    const a = g.area,
+        nx = a.nx,
+        body = new Int32Array(nx * a.ny),
+        out = [];
+    for (let k0 = 0; k0 < body.length; k0++) {
+        if (body[k0] || !g.wet(k0 % nx, Math.floor(k0 / nx))) continue;
+        const n = out.length + 1,
+            todo = [k0];
+        body[k0] = n;
+        let widest = k0;
+        while (todo.length) {
+            const k = todo.pop(),
+                i = k % nx,
+                j = (k - i) / nx;
+            if (g.toShore[k] > g.toShore[widest]) widest = k;
+            for (const [p, q] of [
+                [i + 1, j],
+                [i - 1, j],
+                [i, j + 1],
+                [i, j - 1],
+            ]) {
+                const m = q * nx + p;
+                if (p < 0 || q < 0 || p >= nx || q >= a.ny || body[m] || !g.wet(p, q)) continue;
+                body[m] = n;
+                todo.push(m);
+            }
+        }
+        out.push({ widest, n });
+    }
+    const placed = p => {
+        const { i, j } = a.sampleAt(p.x, p.y);
+        return body[j * nx + i];
+    };
+    return out
+        .filter(({ widest }) => g.toShore[widest] >= POOL_MIN && !g.steepBed(widest % nx, Math.floor(widest / nx)))
+        .map(({ widest, n }) => ({
+            x: (widest % nx) * SPACING,
+            y: Math.floor(widest / nx) * SPACING,
+            holds: p => placed(p) === n,
+        }));
+}
+
 /** Fill's rules (the design's "Placing them"): by kind id, where on `g` (a Ground) a kind belongs, as points `{ x, y, bearing? }`
  *  about `spacing` metres apart. */
 const RULES = {
@@ -485,6 +532,8 @@ const RULES = {
             const wide = Math.min(Math.max(g.toShore[j * a.nx + i] / WIDE, 0.15), 1);
             if (rand() < wide * (g.steepBed(i, j) ? 0.3 : 1)) out.push({ x, y });
         }
+        // (a pool smaller than the spread's cells is often missed by all of it: one at its middle)
+        for (const p of pools(g)) if (!out.some(q => p.holds(q))) out.push({ x: p.x, y: p.y });
         return out;
     },
     // At the foot of a drop between two bodies of water.
