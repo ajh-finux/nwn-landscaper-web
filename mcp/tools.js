@@ -61,6 +61,7 @@ import {
     withGate,
 } from '../js/walls.js';
 import { readFile } from 'node:fs/promises';
+import { descentPlan } from '../js/tools.js';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
 import { json, request } from './engine.js';
 import {
@@ -1883,6 +1884,65 @@ export const TOOLS = {
             return answer(v);
         },
     },
+    draw_descent: {
+        title: 'Cut a descent',
+        description:
+            'In a cave or an interior: a way down of several floors, as the editor\u2019s Descent tool cuts it, over the whole tiles of the ' +
+            'box from `from` to `to`. Halls lie side by side along the box\u2019s longer side, each `drop` m under the last, joined by a walkable ' +
+            'ramp at alternating ends. Each floor takes 20 m across the box, and the halls 40 m of length at least. The first hall is at ' +
+            'the ground\u2019s height there, or the cave\u2019s floor where it is still rock, so a passage dug to it meets it level. ' +
+            'What is in the box is cut through: plan rooms, water and entrances round it, or in its halls after. ' +
+            'The answer lists the halls from the top down, with their floors.',
+        input: {
+            from: point,
+            to: point,
+            floors: z.number().int().min(2).max(12).optional().describe('How many (default: as many as the box has room for, 6 at most)'),
+            drop: z.number().min(1).max(20).optional().describe('Metres from a floor to the next (default 5, a 14 degree ramp)'),
+            from_far_side: z.boolean().optional().describe('Start at the north (or east) side of the box; default the south (or west) one'),
+            headroom: z
+                .number()
+                .min(2)
+                .max(20)
+                .optional()
+                .describe('The ceiling over the floor, metres, in the whole area (default: the area\u2019s own, else 4)'),
+            texture: texture.optional().describe('A texture id from list_textures for the floors; none: they keep the rock\u2019s'),
+        },
+        async run(ctx, { from, to, floors, drop = 5, from_far_side = false, headroom, texture: t }) {
+            const a = areaOf(ctx);
+            if (!a.enclosed()) return answer({ error: 'descents are cut in a cave or an interior; this area is a surface' });
+            onArea(a, [from, to]);
+            const box = descentPlan(a, from, to, { floors: 2, drop }).box;
+            const across = Math.min(box.x1 - box.x0, box.y1 - box.y0);
+            const cmd = {
+                type: 'descent',
+                from,
+                to,
+                floors: floors ?? Math.max(2, Math.min(6, Math.floor(across / 20))),
+                drop,
+                flip: from_far_side,
+                headroom: headroom ?? a.clearance ?? 4,
+                ...(t && { texture: t }),
+            };
+            // (asked first: one that can't be made is no edit)
+            const plan = descentPlan(a, from, to, cmd);
+            if (plan.error) return answer({ changed: false, error: plan.error });
+            const r = await ctx.p.edit(cmd);
+            return answer({
+                ...edited(a, r),
+                ...(r.changed && {
+                    ramp_degrees: Math.round(plan.degrees),
+                    headroom_m: cmd.headroom,
+                    halls: plan.halls.map(({ rect, floor }) => ({
+                        floor_m: round(floor),
+                        x0: round(rect.x0),
+                        y0: round(rect.y0),
+                        x1: round(rect.x1),
+                        y1: round(rect.y1),
+                    })),
+                }),
+            });
+        },
+    },
     water_add: {
         title: 'Add water',
         description: 'A body of water filling the hollow round (x, y) up to `level` m (default: 0.5 m over the ground there).',
@@ -3426,6 +3486,15 @@ const THING_KINDS = [
     { kind: 'placeable', blueprint: true },
 ];
 
+/** Throws when `args` paint with a texture neither the library nor the area has: it would draw grey, and fail the export. */
+async function knownTextures(ctx, { texture: t }) {
+    if (t === undefined) return;
+    const library = (await ctx.lib.textures()).map(x => x.id);
+    const has = new Set([...library, ...(ctx.p.area?.palette ?? [])]);
+    // (an engine that gave no library is not asked to know one)
+    if (library.length && !has.has(t) && !has.has(turnOf(t).id)) throw new Error(`no texture ${t}: list_textures names them`);
+}
+
 /** Runs tool `name` with `args`, checked against its own input first (as the MCP server checks them), as the MCP server does:
  *  for the tests, and for the server itself. */
 export async function callTool(ctx, name, args = {}) {
@@ -3434,6 +3503,7 @@ export async function callTool(ctx, name, args = {}) {
     const parsed = z.object(t.input).strict().safeParse(args);
     if (!parsed.success) return answer({ error: `bad input: ${z.prettifyError(parsed.error)}` });
     try {
+        await knownTextures(ctx, parsed.data);
         return await t.run(ctx, parsed.data);
     } catch (err) {
         return answer({ changed: false, seq: null, error: err.message });

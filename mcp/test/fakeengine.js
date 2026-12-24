@@ -59,6 +59,8 @@ export async function fakeEngine(area) {
                 textures: [
                     { id: 'grassMedium', name: 'Medium grass', category: 'Grass', swatch: 'grassMedium_128.png' },
                     { id: 'dirt', name: 'Dirt', category: 'Dirt', swatch: 'dirt_128.png' },
+                    { id: 'sand', name: 'Sand', category: 'Sand', swatch: 'sand_128.png' },
+                    { id: 'rock', name: 'Rock', category: 'Rock', swatch: 'rock_128.png' },
                 ],
             });
         if (u.pathname.startsWith('/textures/')) {
