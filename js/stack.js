@@ -519,9 +519,9 @@ function layStack(area, before, after, id, fixed, retry, now) {
         try {
             bodies = streamBodies(ground, s, k => roadLevelAt(ground, k), j);
         } catch (e) {
-            // (one the change doesn't reach keeps its water as it was; one joined to other water too, if it couldn't hold it
-            // before the change either: else nothing at all could be drawn in its area until that is mended)
-            if (!mine && !cut.has(s.id) && !near && (!joined.has(s.id) || failedBefore(s.id))) continue;
+            // (one the change doesn't reach keeps its water as it was, and so does one that couldn't hold it before the change
+            // either: else nothing could be drawn, moved or removed near it until that is mended)
+            if (!mine && ((!cut.has(s.id) && !near && !joined.has(s.id)) || failedBefore(s.id))) continue;
             // (the curve being drawn has no number yet to the builder)
             if (e.curve && e.curve.id === id && N) throw new Error(`the ${curveNoun(N)}${e.message.slice(curveName(N).length)}`);
             if (mine || e.curve) throw e;
