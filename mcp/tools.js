@@ -115,6 +115,7 @@ import {
 import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
+import { waterReport, wetFields } from './streamwater.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -860,9 +861,10 @@ export const TOOLS = {
         description:
             'Cuts a stream bed `width` metres wide along a smooth curve through `anchors` (as draw_road’s), `depth` metres deep at ' +
             'its line and shallowing to nothing at its banks, as the Draw tool’s Stream does. Dry, it is cut that far below the ' +
-            'ground; with `level`, it is cut that far below the level, like a canal, and holds water to it, only in its bed, its ' +
-            'banks above the water sloping up to the ground at 45 degrees. The ' +
-            'ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
+            'ground. For water, give `water_depth`: its levels are worked out from the ground, stepping down where it falls and ' +
+            'pouring over each step; the answer’s `water` has them. Or set them yourself with `level`: it is cut `depth` below the ' +
+            'level, like a canal, and holds water to it, only in its bed, its banks above the water sloping up to the ground at 45 ' +
+            'degrees. The answer’s `dry` lists the stretches left without water. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
             'the line ends. Where it meets other water it joins: at one level one surface; higher, it steps down at its mouth (a ' +
             'sill 2 cm over its water, rapids under 1 m, a fall from 1 m); lower, a lake, sea, pond or the main stream it ends in ' +
             'backs up its bed. Refused, nothing changed, when the water would spill sideways out of its bed (in the area or the ' +
@@ -874,7 +876,9 @@ export const TOOLS = {
             'its new bed (or ford it). A stream that crosses a road with `ford` goes under that road, whenever it is drawn. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
             '`width`, `depth` and `bank` slope (a pool, a narrows), eased in over `ease` metres centred on the anchor; ' +
             '`section: {}` goes back to the stream’s own. A section’s own `level` (with water) steps the stream there: down a ' +
-            'drop of 1 m or more, it falls (the first ground past the step stands 2 cm over the water above, holding it).',
+            'drop of 1 m or more, it falls (the first ground past the step stands 2 cm over the water above, holding it). In a ' +
+            'stream with such levels, ground more than `depth` over its part’s level is taken for a cliff’s face: a dry groove is cut ' +
+            'down it, not a bed with water.',
         input: {
             anchors: z
                 .array(
@@ -910,6 +914,15 @@ export const TOOLS = {
             width: z.number().min(1.25).max(30).describe('Metres (1.25 to 30)'),
             depth: z.number().min(0.25).max(10).describe('Metres (0.25 to 10)'),
             level: z.number().min(-1000).max(1000).optional().describe('The water’s height in metres; none: a dry bed'),
+            water_depth: z
+                .number()
+                .min(0.25)
+                .max(10)
+                .optional()
+                .describe(
+                    'Instead of `level`: metres of water in the bed (at most `depth`), its levels worked out from the ground; the ' +
+                        'sections’ own levels are left out',
+                ),
             texture: texture.optional().describe('A texture id from list_textures to paint the bed with; none: no paint'),
             turn,
             mirror,
@@ -921,19 +934,27 @@ export const TOOLS = {
                 .describe('Metres over which the bed’s paint fades at its banks (default 1; at most half its width)'),
             id: z.number().int().min(1).optional().describe('A stream to cut anew'),
         },
-        async run(ctx, { anchors, width, depth, level, texture: t, turn: d, mirror: m, fade = Math.min(BED_FADE, width / 2), id }) {
-            onArea(areaOf(ctx), anchors);
-            return editing(ctx, {
+        async run(ctx, input) {
+            const { anchors, width, depth, level, water_depth: water, texture: t, turn: d, mirror: m, id } = input,
+                { fade = Math.min(BED_FADE, width / 2) } = input,
+                a = areaOf(ctx);
+            onArea(a, anchors, a.band?.offset ?? 0);
+            if (level !== undefined && water !== undefined) throw new Error('give `level` or `water_depth`, not both');
+            const own = (id !== undefined && a.curves.find(c => c.id === id)) || null;
+            const r = await ctx.p.edit({
                 type: 'curve',
                 featureKind: 'stream',
                 anchors,
                 width,
                 depth,
                 ...(level !== undefined && { level }),
+                ...(water !== undefined && wetFields(a, anchors, { width, depth, water }, own)),
                 ...(t !== undefined && { texture: laid(t, d, m) }),
                 ...(t !== undefined && fade > 0 && { fade }),
                 ...(id !== undefined && { id }),
             });
+            const cut = r.changed && a.curves.find(c => c.id === (id ?? Math.max(...a.curves.map(x => x.id))));
+            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut) }) });
         },
     },
     draw_lake: {
