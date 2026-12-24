@@ -8,7 +8,7 @@
 
 import { Area, SPACING, TILE } from './area.js';
 import { generateHeightMap } from './noise.js';
-import { validCurves, curvesOnto } from './roads.js';
+import { validCurves, curvesOnto, curvesResized } from './roads.js';
 import { streamBodies, curvesForSave, curvesFromSave } from './streams.js';
 import { tidy as tidyGroups } from './groups.js';
 import { tidy as tidyLayers } from './layers.js';
@@ -65,6 +65,10 @@ const HEADER_FIELDS = [
     'entranceNextId',
     'curves',
     'nextCurveId',
+    'bridges',
+    'nextBridgeId',
+    'walls',
+    'nextWallId',
     'settings',
     'originals',
     'groups',
@@ -229,6 +233,14 @@ export class CanvasArea extends Area {
         if (!o.curves.length) delete o.curves;
         else o.curves = curvesForSave(o.curves);
         if (o.nextCurveId <= 1) delete o.nextCurveId;
+        // (no bridges or walls: no keys, as an area's)
+        for (const [list, id] of [
+            ['bridges', 'nextBridgeId'],
+            ['walls', 'nextWallId'],
+        ]) {
+            if (!o[list].length) delete o[list];
+            if (o[id] <= 1) delete o[id];
+        }
         // (no groups: no key, as an area's)
         if (!o.groups.length) delete o.groups;
         if (!o.layers.length) delete o.layers;
@@ -361,23 +373,13 @@ export class CanvasArea extends Area {
         c.things = structuredClone(a.things).map(t => outline(moved(t)));
         c.entrances = a.entrances.map(moved);
         c.ambience = a.ambience.map(moved);
+        const by = ([x, y]) => [x + metres, y + metres];
+        c.bridges = structuredClone(a.bridges).map(b => ({ ...b, from: by(b.from), to: by(b.to), ...(b.via && { via: b.via.map(by) }) }));
+        c.walls = structuredClone(a.walls).map(w => ({ ...w, points: w.points.map(by) }));
         // The roads, onto the canvas's samples (their paint past the area's edge now the canvas's own ground).
         c.curves = curvesOnto(a, c.nx, c.ny, off);
         // (a coast's sea runs on past the band to the canvas's edge, as its ground does: its water there too)
-        let nextId = Math.max(0, ...c.water.map(w => w.id ?? 0)) + 1;
-        for (const s of c.curves)
-            if (s.frame && s.level != null) {
-                let bodies;
-                try {
-                    bodies = streamBodies(c, s);
-                } catch {
-                    continue; // (its water as the area had it, the band's)
-                }
-                const gone = new Set(s.water);
-                c.water = c.water.filter(w => !gone.has(w.id));
-                s.water = bodies.map(() => nextId++);
-                c.water.push(...bodies.map((b, n) => ({ ...b, bounds: [...b.bounds], id: s.water[n] })));
-            }
+        for (const s of c.curves) if (s.frame) floodAgain(c, s);
         // The saved groups, but an imported object: those stay with the area's piece, which the canvas doesn't show (groups.js).
         c.groups = a.groups.map(g => ({ ...g, members: g.members.filter(m => !m.startsWith('original:')) }));
         tidyGroups(c);
@@ -396,6 +398,8 @@ export class CanvasArea extends Area {
             nextThingId: a.nextThingId,
             entranceNextId: a.entranceNextId,
             nextCurveId: a.nextCurveId,
+            nextBridgeId: a.nextBridgeId,
+            nextWallId: a.nextWallId,
             // (the canvas's own, for pieces cut later: the area's tag stays with the area's piece)
             settings: (({ tag, ...rest }) => structuredClone(rest))(a.settings ?? {}),
         });
@@ -418,6 +422,117 @@ export class CanvasArea extends Area {
         c.markAll();
         c.floodWater();
         return c;
+    }
+
+    /** Why the canvas can't have `sides` (resized) more tiles, or null when it can: its size, or the pieces it would cut. */
+    whyNotResize({ west, east, south, north }) {
+        const sides = [west, east, south, north],
+            tiles = this.tiles + west + east,
+            tilesY = this.tilesY + south + north;
+        if (!sides.every(Number.isInteger)) return 'Each side is a whole number of tiles.';
+        if (!sides.some(v => v)) return 'Nothing to change yet: every side is 0.';
+        if (Math.min(tiles, tilesY) < MIN_TILES || Math.max(tiles, tilesY) > MAX_TILES)
+            return `That makes it ${tiles}×${tilesY} tiles: a canvas is ${MIN_TILES} to ${MAX_TILES} each way.`;
+        const cut = this.canvas.pieces.filter(
+            p => p.x + west < 0 || p.y + south < 0 || p.x + west + p.w > tiles || p.y + south + p.h > tilesY,
+        );
+        if (!cut.length) return null;
+        const names = cut.map(p => p.name).join(', ');
+        return `That would cut into ${names}: take ${cut.length > 1 ? 'those pieces' : 'that piece'} out in Pieces mode first, or leave ${cut.length > 1 ? 'them' : 'it'} room.`;
+    }
+
+    /**
+     * The canvas with `west`, `east`, `south` and `north` tiles more on each side, fewer where negative (File, Resize canvas): a
+     * new CanvasArea, this one left as it was. Everything keeps its place on the ground. Room added carries the edge outward, as
+     * the engine carries a canvas's edge, so the pieces along it look as they did. What lies past a side taken in is left out:
+     * `{ canvas, lost }`, `lost` how many `objects`, `things`, `entrances`, `effects`, `bridges` and `walls` went, and the drawn
+     * curves let go of or gone (curvesResized). Throws where whyNotResize says why not.
+     */
+    resized(sides) {
+        const why = this.whyNotResize(sides);
+        if (why) throw new Error(why);
+        const { west, east, south, north } = sides,
+            t = TILE / SPACING,
+            di = west * t,
+            dj = south * t,
+            mx = west * TILE,
+            my = south * TILE,
+            c = new CanvasArea(this.name, this.tiles + west + east, this.tilesY + south + north, this.canvas.ground),
+            { nx, ny } = this,
+            at = (i, n) => Math.min(Math.max(i, 0), n - 1);
+        for (const f of [...HEADER_FIELDS, 'underlays']) if (!['name', 'tiles', 'tilesY'].includes(f)) c[f] = structuredClone(this[f]);
+        for (const { field, Type } of LAYERS) {
+            const src = this[field];
+            if (!src) continue;
+            const out = new Type(c.nx * c.ny);
+            for (let j = 0; j < c.ny; j++) {
+                const row = at(j - dj, ny) * nx;
+                for (let i = 0; i < c.nx; i++) out[j * c.nx + i] = src[row + at(i - di, nx)];
+            }
+            c[field] = out;
+        }
+        dropEmpty(c);
+        // (only a side taken in leaves anything out: an object may stand a little past an edge that stays)
+        const on = (x, y) => !((west < 0 && x < 0) || (south < 0 && y < 0) || (east < 0 && x > c.sizeX) || (north < 0 && y > c.sizeY)),
+            lost = {},
+            keep = (name, list, points, move) => {
+                const kept = list.map(move).filter(o => points(o).every(([x, y]) => on(x, y)));
+                lost[name] = list.length - kept.length;
+                return kept;
+            },
+            moved = p => ({ ...p, x: p.x + mx, y: p.y + my }),
+            point = ([x, y]) => [x + mx, y + my],
+            place = p => [[p.x, p.y]];
+        c.objects = keep('objects', c.objects, place, moved);
+        c.things = keep(
+            'things',
+            c.things,
+            o => [[o.x, o.y], ...(Array.isArray(o.outline) ? o.outline : [])],
+            o => ({ ...moved(o), ...(Array.isArray(o.outline) && { outline: o.outline.map(point) }) }),
+        );
+        c.entrances = keep('entrances', c.entrances, place, moved);
+        c.ambience = keep('effects', c.ambience, place, moved);
+        c.bridges = keep(
+            'bridges',
+            c.bridges,
+            b => [b.from, b.to],
+            b => ({ ...b, from: point(b.from), to: point(b.to), ...(b.via && { via: b.via.map(point) }) }),
+        );
+        c.walls = keep(
+            'walls',
+            c.walls,
+            w => w.points,
+            w => ({ ...w, points: w.points.map(point) }),
+        );
+        c.underlays = c.underlays.map(moved);
+        const there = new Set(c.objects.map(o => o.id)),
+            was = new Set(this.objects.map(o => o.id)),
+            curves = curvesResized(this.curves, this, c, di, dj, id => there.has(id) || !was.has(id));
+        c.curves = curves.curves;
+        lost.letGo = curves.letGo;
+        lost.gone = curves.gone;
+        resizeWater(this, c, di, dj);
+        // (a sea, or a stream that ran out past its old area, goes on over the room beyond the edge it reached)
+        const edge = k => k < nx || k >= nx * (ny - 1) || k % nx === 0 || k % nx === nx - 1,
+            reached = new Set(this.curves.filter(r => r.bed?.some(([k]) => edge(k))).map(r => r.id));
+        for (const s of c.curves) if (reached.has(s.id) && (s.frame || s.shape === 'coast')) floodAgain(c, s);
+        if (this.lights) {
+            c.lights = Array.from({ length: c.tiles * c.tilesY }, (_, k) => {
+                const tx = (k % c.tiles) - west,
+                    ty = Math.floor(k / c.tiles) - south;
+                return tx >= 0 && ty >= 0 && tx < this.tiles && ty < this.tilesY ? [...this.lights[ty * this.tiles + tx]] : [0, 0];
+            });
+        }
+        tidyGroups(c);
+        tidyLayers(c);
+        Object.assign(c.canvas, {
+            tagPrefix: this.canvas.tagPrefix,
+            pieces: this.canvas.pieces.map(p => ({ ...structuredClone(p), x: p.x + west, y: p.y + south })),
+            pieceNextId: this.canvas.pieceNextId,
+        });
+        c.markAll();
+        c.floodWater();
+        return { canvas: c, lost };
     }
 
     /** The canvas from its header (the engine's `GET /api/canvas` answer: `header`, `version`, `blocks`) and its blocks' files
@@ -486,6 +601,69 @@ export class CanvasArea extends Area {
         c.canvas.savedHeader = JSON.stringify(c.header());
         return c;
     }
+}
+
+/** Fills stream or coast `s` of canvas `c` again, its bed having grown past the edge it reached; as it was when it can't be. */
+function floodAgain(c, s) {
+    if (s.level == null) return;
+    let bodies;
+    try {
+        bodies = streamBodies(c, s);
+    } catch {
+        return; // (its water as it was)
+    }
+    let nextId = Math.max(0, ...c.water.map(w => w.id ?? 0)) + 1;
+    const gone = new Set(s.water);
+    c.water = c.water.filter(w => !gone.has(w.id));
+    s.water = bodies.map(() => nextId++);
+    c.water.push(...bodies.map((b, n) => ({ ...b, bounds: [...b.bounds], id: s.water[n] })));
+}
+
+/**
+ * Gives canvas `c` the water of `old`, whose sample (i, j) is its (i + di, j + dj). A body the new edge cuts may lose the sample
+ * it is filled from, or fall into parts: each part left is filled from one of its own (the first keeps the body's id), and the
+ * curves that hold it name them all.
+ */
+function resizeWater(old, c, di, dj) {
+    const { nx, ny } = c,
+        inside = (i, j) => i >= 0 && j >= 0 && i < nx && j < ny,
+        wet = new Uint8Array(old.nx * old.ny),
+        part = new Uint8Array(nx * ny),
+        parts = new Map();
+    let nextId = Math.max(0, ...old.water.map(w => w.id ?? 0)) + 1;
+    c.water = [];
+    for (const w of old.water) {
+        const body = { ...w, i: w.i + di, j: w.j + dj },
+            b = w.bounds?.map((v, n) => v + (n % 2 ? dj : di));
+        if (b) body.bounds = [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(nx - 1, b[2]), Math.min(ny - 1, b[3])];
+        const whole = b ? inside(b[0], b[1]) && inside(b[2], b[3]) : inside(di, dj) && inside(di + old.nx - 1, dj + old.ny - 1);
+        if (whole) {
+            c.water.push(body);
+            continue;
+        }
+        const seen = [],
+            filled = [],
+            made = [];
+        old.flood(w, wet, k => seen.push(k));
+        // (its own sample first, so the part holding it keeps it)
+        for (const k of [w.j * old.nx + w.i, ...seen]) {
+            const i = (k % old.nx) + di,
+                j = Math.floor(k / old.nx) + dj;
+            if (!wet[k] || !inside(i, j) || part[j * nx + i]) continue;
+            const one = { ...body, i, j, ...(made.length && w.id != null && { id: nextId++ }) };
+            c.flood(one, part, m => filled.push(m));
+            made.push(one);
+        }
+        for (const k of seen) wet[k] = 0;
+        for (const m of filled) part[m] = 0;
+        c.water.push(...made);
+        if (w.id != null)
+            parts.set(
+                w.id,
+                made.map(m => m.id),
+            );
+    }
+    if (parts.size) c.curves = c.curves.map(r => (r.water ? { ...r, water: r.water.flatMap(id => parts.get(id) ?? [id]) } : r));
 }
 
 /** Drops canvas `c`'s layers it keeps none of when they are empty everywhere (`drop`), as an area keeps no chasm mask without

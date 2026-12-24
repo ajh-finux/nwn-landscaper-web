@@ -22,6 +22,7 @@ import { Looker } from './look.js';
 import { CLIFF_SLOPE, distances, ruleWeights, sampleBits, slopes } from '../js/rules.js';
 import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
+import { rampStops, tilesMayShut } from './ways.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
 import {
@@ -1635,7 +1636,10 @@ export const TOOLS = {
         title: 'Ramp',
         description:
             'A ramp from `from` to `to`: up or down by `rise` m (default: to the ground at `to`), kept walkable unless told not, ' +
-            '`width` m wide, stairs of `step` m when given, `carve` to cut into the ground as well as fill.',
+            '`width` m wide, stairs of `step` m when given, `carve` to cut into the ground as well as fill. The outer metre of its ' +
+            'width slopes into the ground beside it. ' +
+            '`not_walkable` in the answer says where a player would be stopped on it or getting on and off it: undo and lay it ' +
+            'longer, wider (5 m at least up a cliff) or elsewhere.',
         input: {
             from: point,
             to: point,
@@ -1646,17 +1650,33 @@ export const TOOLS = {
             carve: z.boolean().optional(),
         },
         async run(ctx, args) {
-            onArea(areaOf(ctx), [args.from, args.to]);
-            return editing(ctx, {
+            const a = areaOf(ctx);
+            onArea(a, [args.from, args.to]);
+            const width = args.width ?? 6,
+                ground = a.heightAt(args.to.x, args.to.y);
+            const r = await ctx.p.edit({
                 type: 'ramp',
                 from: args.from,
                 to: args.to,
                 rise: args.rise ?? null,
                 keepWalkable: args.keep_walkable ?? true,
-                width: args.width ?? 6,
+                width,
                 step: args.step ?? null,
                 carve: args.carve ?? true,
             });
+            const v = edited(a, r);
+            if (r.changed) {
+                const plan = r.result?.plan;
+                if (plan?.eased && args.rise === undefined && Math.abs(plan.hB - ground) > 0.3)
+                    v.note = `eased to stay walkable: it ends at ${round(plan.hB)} m, not at the ground's ${round(ground)} m`;
+                const stops = rampStops(a, args.from, args.to, width);
+                if (!stops.length && tilesMayShut(a, args.from, args.to, width))
+                    v.check =
+                        'between drops, the game\u2019s tiles may shut a ramp under 8 m wide that runs at an angle or beside a 10 m tile ' +
+                        'line: make it 8 m wide, or lay it straight along x or y in the middle of a row of tiles (5, 15, 25...), and check_paths';
+                if (stops.length) v.not_walkable = stops.map(s => ({ at: { x: round(s.at.x, 1), y: round(s.at.y, 1) }, why: s.why }));
+            }
+            return answer(v);
         },
     },
     water_add: {

@@ -13,6 +13,8 @@ import { store } from './dom.js';
 import { Transformer } from './transform.js';
 import { edit, editLive } from './edits.js';
 import { keymap } from './keys.js';
+import { importName } from './tilefits.js';
+import { doorwayAt, doorwayOf, doorwayUnder, frame, free, roomWallAt } from './doorways.js';
 
 const KINDS = [
     { id: 'creature', kind: 'creature', label: 'Creature', blueprint: true, bearing: true },
@@ -88,17 +90,21 @@ export class ThingsTool {
         this.selectedKey = null;
         this.results = [];
         this.seq = 0;
+        // An imported area's doorways, and the area and import they are of (doorways.js).
+        this.doorways = [];
+        this.doorwaysOf = null;
         // The selected door's or placeable's handles: what they move (`handle`, see syncHandle) and the Place tool's code for them.
         this.handle = null;
         this.handleFor = null;
         this.modelNames = new Map();
         ctx.view.thingModel = t => this.modelOf(t);
+        ctx.view.doorSill = t => this.sill(t);
         this.transformer = new Transformer({
             view: ctx.view,
             area: () => this.area(),
             selected: () => this.handle,
             flat: async () => null,
-            settle: o => this.area().floorAt(o.x, o.y),
+            settle: o => this.sill(o) ?? this.area().floorAt(o.x, o.y),
             command: o => this.handleCommand(o),
             moved: (h, o) => {
                 Object.assign(h, { x: o.x, y: o.y, z: o.z, bearing: o.bearing });
@@ -187,6 +193,7 @@ export class ThingsTool {
 
     /** An imported area's own objects (the server reads them from the kept original). */
     async loadOriginals() {
+        this.loadDoorways();
         const a = this.area();
         this.originals = [];
         this.toolset = [];
@@ -294,7 +301,7 @@ export class ThingsTool {
         const t = a && this.active && !this.draft && !this.ctx.readOnly?.() ? (this.selected() ?? this.selectedGhost()) : null;
         const on = t && MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3) ? t : null;
         const who = on ? (on.key ?? `#${on.id}`) : null;
-        const where = on && { x: on.x, y: on.y, z: a.floorAt(on.x, on.y), bearing: on.bearing ?? 0 };
+        const where = on && { kind: on.kind, x: on.x, y: on.y, z: this.sill(on) ?? a.floorAt(on.x, on.y), bearing: on.bearing ?? 0 };
         if (who !== this.handleFor) {
             this.handleFor = who;
             this.handle = on ? { ...where, scale: 1, id: on.key ? null : on.id, key: on.key ?? null } : null;
@@ -340,6 +347,7 @@ export class ThingsTool {
         this.ctx.onActive?.();
         this.loadMeta();
         this.loadLinks();
+        this.loadDoorways();
         this.refresh();
         this.search();
     }
@@ -474,6 +482,77 @@ export class ThingsTool {
         return this._previews;
     }
 
+    // --- Doorways ----------------------------------------------------------------------------------------------------------
+
+    /** Reads the doorways of the area's import, once each time the tool opens on it (a tile may have been swapped since). */
+    async loadDoorways() {
+        const a = this.area(),
+            name = importName(a);
+        if (this.doorwaysOf !== a) this.doorways = [];
+        this.doorwaysOf = a;
+        if (!name) return;
+        try {
+            const r = await api(`/api/import-doors?name=${encodeURIComponent(name)}`);
+            if (!r.ok || this.area() !== a) return;
+            this.doorways = (await r.json()).doors ?? [];
+            // (doors in them go to their height)
+            if (this.doorways.length) this.refresh();
+        } catch {
+            /* a door goes where it is clicked */
+        }
+    }
+
+    /** The height of the doorway door `t` stands in, or null. */
+    sill(t) {
+        return t.kind === 'door' && this.doorwaysOf === this.area() ? (doorwayOf(this.doorways, t)?.z ?? null) : null;
+    }
+
+    /** The doorways with no door in them but `but` (a thing's id or an original's key). */
+    freeDoorways(but = null) {
+        if (this.doorwaysOf !== this.area() || !this.doorways.length) return [];
+        const doors = [...this.area().things, ...this.markers()].filter(t => t.kind === 'door' && (t.key ?? t.id) !== but);
+        return free(this.doorways, doors);
+    }
+
+    /** Where a door pointed at with event `e`, over ground point `p`, hangs: the doorway under the pointer or beside `p`, else the
+     *  room's wall there; null for the open ground. */
+    hangs(p, e) {
+        const list = this.freeDoorways(),
+            view = this.ctx.view;
+        return (
+            (list.length && doorwayUnder(list, e.clientX, e.clientY, (x, y, z) => view.screenAt(x, y, z))) ||
+            (p && (doorwayAt(list, p) ?? roomWallAt(this.area(), p)))
+        );
+    }
+
+    /** The pointer's look over `p` (null: off the ground; event `e`), nothing held. With a door to place, lights the doorways and
+     *  the one it would hang in. */
+    cursor(p, e) {
+        const view = this.ctx.view,
+            hit = view.pickThing(e.clientX, e.clientY) != null,
+            door = !hit && !this.draft && this.armed.kind === 'door' && this.blueprint;
+        const at = door && this.hangs(p, e);
+        view.setSpots(
+            door
+                ? {
+                      others: this.freeDoorways()
+                          .filter(d => d !== at)
+                          .map(frame),
+                      at: at ? frame(at) : null,
+                  }
+                : null,
+        );
+        if (hit || at) return 'pointer';
+        return p && (this.draft || !this.armed.blueprint || this.blueprint) ? 'crosshair' : '';
+    }
+
+    /** `at` (`{ x, y, bearing? }`), where a drag has door `t`, moved into the doorway or onto the room's wall beside it. */
+    hung(t, at) {
+        const to = doorwayAt(this.freeDoorways(t.key ?? t.id), at) ?? roomWallAt(this.area(), at, t.bearing ?? 0);
+        this.ctx.view.setSpots(to ? { at: frame(to) } : null);
+        return to ? { ...at, x: round(to.x), y: round(to.y), bearing: round(to.bearing, 3) } : at;
+    }
+
     // --- The mouse ---------------------------------------------------------------------------------------------------
 
     /** A press on the terrain at `p` ({x, y}); true if it started something that follows the mouse. */
@@ -515,7 +594,7 @@ export class ThingsTool {
         if (!this.draft && hit != null) {
             const t = area.things.find(x => x.id === hit);
             this.select(hit);
-            this.drag = { t, from: p, x: t.x, y: t.y, outline: t.outline?.map(q => [...q]) };
+            this.drag = { t, from: p, x: t.x, y: t.y, bearing: t.bearing ?? 0, outline: t.outline?.map(q => [...q]) };
             return true;
         }
         const k = this.armed;
@@ -542,6 +621,15 @@ export class ThingsTool {
         }
         if (k.blueprint && !this.blueprint) {
             this.ctx.say(`Pick a ${k.label.toLowerCase()} below first.`);
+            return false;
+        }
+        const to = k.kind === 'door' ? this.hangs(p, e) : null;
+        if (to) {
+            // (in a doorway it already faces the right way: no drag to turn it)
+            const t = { ...this.make(k, { x: round(to.x), y: round(to.y) }), bearing: round(to.bearing, 3) };
+            this.select(edit(area, { type: 'add', list: 'things', values: [t] }).added[0].id);
+            this.ctx.view.setSpots(null);
+            this.changed();
             return false;
         }
         // (its drag turns it, in the same edit)
@@ -582,7 +670,9 @@ export class ThingsTool {
         }
         const shifted = () => d.outline?.map(([x, y]) => [round(clamp(x + dx, a.sizeX)), round(clamp(y + dy, a.sizeY))]);
         if (d.orig) {
-            const at = { x: round(clamp(d.x + dx, a.sizeX)), y: round(clamp(d.y + dy, a.sizeY)), bearing: d.bearing };
+            const g = this.ghosts().find(x => x.key === d.orig),
+                to = { x: round(clamp(d.x + dx, a.sizeX)), y: round(clamp(d.y + dy, a.sizeY)), bearing: d.bearing },
+                at = g?.kind === 'door' ? this.hung({ key: d.orig, bearing: d.bearing }, to) : to;
             // A reshaped outline moves with it (without one, ghosts() shifts the imported shape).
             if (d.outline) at.outline = shifted();
             return { type: 'set', changes: [{ path: ['originals', 'moved', d.orig], value: at }] };
@@ -591,7 +681,12 @@ export class ThingsTool {
             if (Math.hypot(p.x - d.t.x, p.y - d.t.y) <= 0.5) return null;
             return { type: 'add', list: 'things', values: [{ ...d.t, bearing: round(Math.atan2(p.y - d.t.y, p.x - d.t.x), 3) }] };
         }
-        const at = { x: round(clamp(d.x + dx, a.sizeX)), y: round(clamp(d.y + dy, a.sizeY)) };
+        const to = {
+                x: round(clamp(d.x + dx, a.sizeX)),
+                y: round(clamp(d.y + dy, a.sizeY)),
+                ...(d.t.kind === 'door' && { bearing: d.bearing }),
+            },
+            at = d.t.kind === 'door' ? this.hung({ id: d.t.id, bearing: d.bearing }, to) : to;
         if (d.outline) at.outline = shifted();
         return { type: 'set', changes: Object.entries(at).map(([f, value]) => ({ path: ['things', { id: d.t.id }, f], value })) };
     }
@@ -674,6 +769,7 @@ export class ThingsTool {
         const d = this.drag;
         if (!d) return;
         this.drag = null;
+        this.ctx.view.setSpots(null);
         if (d.began) {
             d.live?.end();
             this.changed();

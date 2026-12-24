@@ -57,6 +57,7 @@
                 <button type="button" class="menu-item" id="btnNewCanvas" title="A landscape larger than one area, to cut into areas later"><span>New canvas…</span></button>
                 <button type="button" class="menu-item" id="btnOpenCanvas" title="Open one of your canvases"><span>Open canvas…</span></button>
                 <button type="button" class="menu-item" id="btnCanvasFromArea" title="A canvas round the area open, which becomes its first piece: the area itself is left as it is"><span>Make a canvas from this area…</span></button>
+                <button type="button" class="menu-item" id="btnResizeCanvas" disabled title="Add tiles to the sides of the canvas open, or take some off"><span>Resize canvas…</span></button>
                 <button type="button" class="menu-item" id="btnVersion" hidden title="Keep this version of the area in the team's history (autosave doesn't)"><span>Save version</span></button>
                 <button type="button" class="menu-item" id="btnDelete" title="Delete the area open: it leaves your areas, and its last copy is kept to bring back"><span>Delete area…</span></button>
                 <button type="button" class="menu-item" id="btnInvite" hidden title="Let other team users edit the area open with you, live, in your workspace"><span>Invite…</span></button>
@@ -578,10 +579,20 @@
             </div>
             <div id="entranceList"></div>
         </section>
-        <section id="palette" class="side-panel" hidden>
-            <h3 id="paletteTitle">Textures</h3>
+        <section id="palette" class="side-panel" aria-label="Textures" hidden>
+            <div id="drawKinds" class="tiles" role="group" aria-label="What Draw draws" hidden>
+                <button id="drawRoad" type="button" class="active" aria-pressed="true" title="A road painted along a curve"><span class="icon" data-icon="road"></span><span>Road</span></button>
+                <button id="drawStream" type="button" aria-pressed="false" title="A stream bed cut along a curve, dry or holding water"><span class="icon" data-icon="stream"></span><span>Stream</span></button>
+                <button id="drawLake" type="button" aria-pressed="false" title="A lake bed cut inside a closed outline, dry or holding water"><span class="icon" data-icon="lake"></span><span>Lake</span></button>
+                <button id="drawCoast" type="button" aria-pressed="false" title="A sea bed cut on one side of a curve: a shelf, then deeper"><span class="icon" data-icon="coast"></span><span>Coast</span></button>
+                <button id="drawCliff" type="button" aria-pressed="false" title="The ground on one side of a curve raised, or a plateau inside an outline"><span class="icon" data-icon="cliff"></span><span>Cliff</span></button>
+                <button id="drawForest" aria-label="Forest edge" type="button" aria-pressed="false" title="Trees (Scatter's mix) along a curve, or all over the inside of an outline"><span class="icon" data-icon="forestEdge"></span><span>Forest</span></button>
+                <button id="drawFall" aria-label="Waterfall" type="button" aria-pressed="false" title="A waterfall poured over a line you draw on the lip of a drop"><span class="icon" data-icon="waterfall"></span><span>Falls</span></button>
+                <button id="drawMegalith" type="button" aria-pressed="false" title="A circle of standing stones round a centre you click, as one group"><span class="icon" data-icon="megalith"></span><span>Megalith</span></button>
+                <button id="drawBridge" type="button" aria-pressed="false" title="A bridge from one bank to the other, which creatures walk over (and under, where there is ground)"><span class="icon" data-icon="bridge"></span><span>Bridge</span></button>
+                <button id="drawWall" type="button" aria-pressed="false" title="A stone wall, a fence or a hedge along a curve or round a ring, which creatures can't walk through"><span class="icon" data-icon="wall"></span><span>Wall</span></button>
+            </div>
             <div id="drawBox" hidden>
-                <div class="chips" role="group" aria-label="What Draw draws"><button id="drawRoad" type="button" class="active" aria-pressed="true" title="A road painted along a curve">Road</button><button id="drawStream" type="button" aria-pressed="false" title="A stream bed cut along a curve, dry or holding water">Stream</button><button id="drawLake" type="button" aria-pressed="false" title="A lake bed cut inside a closed outline, dry or holding water">Lake</button><button id="drawCoast" type="button" aria-pressed="false" title="A sea bed cut on one side of a curve: a shelf, then deeper">Coast</button><button id="drawCliff" type="button" aria-pressed="false" title="The ground on one side of a curve raised, or a plateau inside an outline">Cliff</button><button id="drawForest" type="button" aria-pressed="false" title="Trees (Scatter's mix) along a curve, or all over the inside of an outline">Forest edge</button><button id="drawFall" type="button" aria-pressed="false" title="A waterfall poured over a line you draw on the lip of a drop">Waterfall</button><button id="drawMegalith" type="button" aria-pressed="false" title="A circle of standing stones round a centre you click, as one group">Megalith</button><button id="drawBridge" type="button" aria-pressed="false" title="A bridge from one bank to the other, which creatures walk over (and under, where there is ground)">Bridge</button><button id="drawWall" type="button" aria-pressed="false" title="A stone wall, a fence or a hedge along a curve or round a ring, which creatures can't walk through">Wall</button></div>
                 <div id="drawFields">
                     <div id="drawStoneFields" hidden>
                         <p class="note">Click the centre, then the rim. Check the preview and press Enter to place an editable stone group. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#stone-circles" target="_blank" rel="noopener" title="Stone circles in the handbook" aria-label="Stone circles in the handbook">?</a></p>
@@ -615,24 +626,26 @@
                     </div>
                     <div id="drawWallFields" hidden>
                         <div class="numgrid">
-                            <label title="Coursed: squared stones in rows under a coping. Rough: weathered rubble with loose stones along the top, as in the Yorkshire Dales. Zigzag rail: split rails stacked crosswise, with no posts. Buck and rail: poles on crossed legs. Dead hedge: cut branches between stakes. Fences and hedges are a far smaller download than stone, but for wattle and dead hedge, half as much as a rough wall and three quarters"><span>Style</span><select id="drawWallStyle"><optgroup label="Stone wall"><option value="coursed">Coursed</option><option value="rough">Rough</option></optgroup><optgroup label="Fence"><option value="rail">Post and rail</option><option value="picket">Picket</option><option value="wattle">Wattle</option><option value="zigzag">Zigzag rail</option><option value="buck">Buck and rail</option></optgroup><optgroup label="Hedge"><option value="hedge">Clipped hedge</option><option value="deadhedge">Dead hedge</option></optgroup></select></label>
+                            <label class="wide" title="Coursed: squared stones in rows under a coping. Rough: weathered rubble with loose stones along the top, as in the Yorkshire Dales. Zigzag rail: split rails stacked crosswise, with no posts. Buck and rail: poles on crossed legs. Dead hedge: cut branches between stakes. Fences and hedges are a far smaller download than stone, but for wattle and dead hedge, half as much as a rough wall and three quarters"><span>Style</span><select id="drawWallStyle"><optgroup label="Stone wall"><option value="coursed">Coursed</option><option value="rough">Rough</option></optgroup><optgroup label="Fence"><option value="rail">Post and rail</option><option value="picket">Picket</option><option value="wattle">Wattle</option><option value="zigzag">Zigzag rail</option><option value="buck">Buck and rail</option></optgroup><optgroup label="Hedge"><option value="hedge">Clipped hedge</option><option value="deadhedge">Dead hedge</option></optgroup></select></label>
                             <label title="How far it stands out of the ground: 0.6 to 1.8 m, a clipped hedge up to 2.5"><span>Height <small>m</small></span><input id="drawWallHeight" type="number" min="0.6" max="1.8" step="0.1" value="1.2"></label>
                             <label title="The stones set on edge along a coursed wall's top"><span>Coping</span><select id="drawWallCap"><option value="broad">Broad</option><option value="pointed">Pointed</option></select></label>
-                            <label title="How broken down it is: a wall slumps and sheds stones, a fence loses rails and leans, a hedge grows ragged. Creatures still can't cross it"><span>Wear <small>%</small></span><input id="drawWallWear" type="number" min="0" max="100" step="10" value="0"></label>
-                            <label title="How mossy it is: moss grows in patches, most on its top and near the ground. A clipped hedge has none"><span>Moss <small>%</small></span><input id="drawWallMoss" type="number" min="0" max="100" step="10" value="0"></label>
-                            <label title="Dark, damp soil on the ground along its foot, splashed up its lowest stones or posts"><span>Soil <small>%</small></span><input id="drawWallSoil" type="number" min="0" max="100" step="10" value="0"></label>
-                            <label title="Grass, nettles, ferns and a few flowers growing at its foot, on both sides, in patches. They don't block walking"><span>Weeds <small>%</small></span><input id="drawWallWeeds" type="number" min="0" max="100" step="10" value="0"></label>
-                            <label title="How bright its stone, wood or leaves are: 100 is as their pictures are, less is darker. Its moss and weeds stay as they are"><span>Bright <small>%</small></span><input id="drawWallBrightness" type="number" min="40" max="160" step="10" value="100"></label>
                         </div>
+                        <label class="check" title="The last point joins the first: a fold or a garden"><input type="checkbox" id="drawWallClosed"> Closed ring</label>
+                        <label class="check" title="It turns at once at every point, with cornerstones, instead of in a curve"><input type="checkbox" id="drawWallCorners"> Corners at its points</label>
+                        <div class="acts"><button id="drawWallCorner" type="button" aria-pressed="false" disabled title="A corner at the chosen point, or a curve through it: click a point of the open wall first">Corner</button></div>
+                        <h4 id="drawGateLabel">Gates</h4>
+                        <div class="tiles four" role="group" aria-labelledby="drawGateLabel"><button id="drawGateField" type="button" aria-pressed="false" title="A pair of barred farm gates, 3.7 m wide"><span class="icon" data-icon="gateField"></span><span>Field</span></button><button id="drawGateGarden" type="button" aria-pressed="false" title="A boarded gate with an arched top, 2 m wide"><span class="icon" data-icon="gateGarden"></span><span>Garden</span></button><button id="drawGateIron" type="button" aria-pressed="false" title="A pair of iron gates taller than the wall, 2 m wide"><span class="icon" data-icon="gateIron"></span><span>Iron</span></button><button id="drawGateGap" type="button" aria-pressed="false" title="A way through 2 m wide, with nothing in it"><span class="icon" data-icon="gateGap"></span><span>Gap</span></button></div>
+                        <div class="acts" id="drawGateChosen" hidden><button id="drawGateFlip" type="button" aria-pressed="false" title="Opens the chosen gate to the other side of the wall"><span class="icon" data-icon="swap"></span><span>Other way</span></button><button id="drawGateDelete" type="button" title="Closes the wall again where the chosen gate is (Delete)"><span class="icon" data-icon="bin"></span><span>Delete gate</span></button></div>
                         <h4 id="drawWallLookLabel">Stone</h4>
                         <div class="wall-looks" id="drawWallLooks" role="group" aria-labelledby="drawWallLookLabel"></div>
                         <input type="hidden" id="drawWallTextures" value="">
-                        <label class="check" title="The last point joins the first: a fold or a garden"><input type="checkbox" id="drawWallClosed"> Closed ring</label>
-                        <label class="check" title="It turns at once at every point, with cornerstones, instead of in a curve"><input type="checkbox" id="drawWallCorners"> Corners at its points</label>
-                        <div class="chips"><button id="drawWallCorner" type="button" aria-pressed="false" disabled title="A corner at the chosen point, or a curve through it: click a point of the open wall first">Corner</button><button id="drawWallSeed" type="button" title="Builds the open one another way: other stones, other timbers, other leaves">Reshuffle</button></div>
-                        <h4 id="drawGateLabel">Gates</h4>
-                        <div class="chips" role="group" aria-labelledby="drawGateLabel"><button id="drawGateField" type="button" aria-pressed="false" title="A pair of barred farm gates, 3.7 m wide">Field</button><button id="drawGateGarden" type="button" aria-pressed="false" title="A boarded gate with an arched top, 2 m wide">Garden</button><button id="drawGateIron" type="button" aria-pressed="false" title="A pair of iron gates taller than the wall, 2 m wide">Iron</button><button id="drawGateGap" type="button" aria-pressed="false" title="A way through 2 m wide, with nothing in it">Gap</button></div>
-                        <div class="chips" id="drawGateChosen" hidden><button id="drawGateFlip" type="button" aria-pressed="false" title="Opens the chosen gate to the other side of the wall">Other way</button><button id="drawGateDelete" type="button" title="Closes the wall again where the chosen gate is (Delete)">Delete gate</button></div>
+                            <div class="slide" title="How bright its stone, wood or leaves are: 100 is as their pictures are, less is darker. Its moss and weeds stay as they are"><label for="drawWallBrightness">Bright <small>%</small></label><input id="drawWallBrightness" type="number" min="40" max="160" step="10" value="100"><input id="drawWallBrightnessSlide" type="range" tabindex="-1" aria-hidden="true" min="40" max="160" step="10" value="100"></div>
+                        <h4>Age and growth</h4>
+                            <div class="slide" title="How broken down it is: a wall slumps and sheds stones, a fence loses rails and leans, a hedge grows ragged. Creatures still can't cross it"><label for="drawWallWear">Wear <small>%</small></label><input id="drawWallWear" type="number" min="0" max="100" step="10" value="0"><input id="drawWallWearSlide" type="range" tabindex="-1" aria-hidden="true" min="0" max="100" step="10" value="0"></div>
+                            <div class="slide" title="How mossy it is: moss grows in patches, most on its top and near the ground. A clipped hedge has none"><label for="drawWallMoss">Moss <small>%</small></label><input id="drawWallMoss" type="number" min="0" max="100" step="10" value="0"><input id="drawWallMossSlide" type="range" tabindex="-1" aria-hidden="true" min="0" max="100" step="10" value="0"></div>
+                            <div class="slide" title="Dark, damp soil on the ground along its foot, splashed up its lowest stones or posts"><label for="drawWallSoil">Soil <small>%</small></label><input id="drawWallSoil" type="number" min="0" max="100" step="10" value="0"><input id="drawWallSoilSlide" type="range" tabindex="-1" aria-hidden="true" min="0" max="100" step="10" value="0"></div>
+                            <div class="slide" title="Grass, nettles, ferns and a few flowers growing at its foot, on both sides, in patches. They don't block walking"><label for="drawWallWeeds">Weeds <small>%</small></label><input id="drawWallWeeds" type="number" min="0" max="100" step="10" value="0"><input id="drawWallWeedsSlide" type="range" tabindex="-1" aria-hidden="true" min="0" max="100" step="10" value="0"></div>
+                        <div class="acts"><button id="drawWallSeed" type="button" title="Builds the open one another way: other stones, other timbers, other leaves">Reshuffle</button></div>
                     </div>
                     <div class="numgrid">
                         <label id="drawWidthRow" title="Road and stream: across. Cliff and forest edge: the strip beside the line"><span>Width <small>m</small></span><input id="drawWidth" type="number" min="1" max="30" step="0.5" value="4"></label>
@@ -681,7 +694,7 @@
                     <label title="New curves go in this layer (yours only)">Draw into <select id="layerActive"><option value="">No layer</option></select></label>
                     <div id="layerList" class="layer-list"></div>
                     <p class="note" id="layerInfo" role="status"></p>
-                    <div class="chips">
+                    <div class="acts">
                         <button type="button" id="layerNew" title="A new layer on top; the curve open in Draw goes in it">New layer</button>
                         <button type="button" id="layerOut" title="Take the curve open in Draw out of its layer">Out of layer</button>
                         <button type="button" id="layerImport" title="Read a layer file (.ls-layer.json) into this area as a new layer">Import layer…</button>
@@ -689,34 +702,34 @@
                     <input type="file" id="layerFile" accept=".json,application/json" hidden>
                 </section>
             </div>
-            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPickMix" type="button" title="Click the ground: the textures under the brush become the mix, weighed by how much of the ground each covers (Shift+I)">Pick the mix</button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first">Replace…</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
-            <div id="replaceRow" hidden>
-                <p id="replaceNote" class="note" role="status"></p>
-                <div class="slider"><label for="replaceFade" title="How far the new paint fades out over the ground beside it, so it meets other textures softly: 0 keeps their edges as they are">Soft edge</label> <output id="replaceFadeOut" for="replaceFade"></output>
-                    <input type="range" id="replaceFade" min="0" max="10" step="0.25" value="2"></div>
-            </div>
-            <div id="paintModes" class="chips" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag">Brush</button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes">Fill a shape</button></div>
-            <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
             <div id="mixPanelWrap" class="mix">
-                <div class="chips" role="group" aria-label="What the brush paints"><button id="paintOne" type="button" title="The brush paints the texture you click">One texture</button><button id="paintMix" type="button" title="The brush paints a blend of several textures in patches (Shift-click a texture to start one)">Mix</button></div>
+                <div class="paint-modes">
+                    <div id="paintModes" class="tiles two" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag"><span class="icon" data-icon="brush"></span><span>Brush</span></button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes"><span class="icon" data-icon="shape"></span><span>Fill a shape</span></button></div>
+                    <div class="tiles two" role="group" aria-label="What the brush paints"><button id="paintOne" type="button" title="The brush paints the texture you click"><span class="icon" data-icon="oneTexture"></span><span>One texture</span></button><button id="paintMix" type="button" title="The brush paints a blend of several textures in patches (Shift-click a texture to start one)"><span class="icon" data-icon="mixTextures"></span><span>Mix</span></button></div>
+                </div>
                 <div id="mixPanel" hidden>
-                    <p class="note">Click textures to put them in or take them out (Shift-pick adds one from the ground). Cover: how much ground it paints.</p>
+                    <p class="note">Click textures to put them in or take them out.</p>
                     <div id="mixStrip" class="mix-strip"></div>
                     <div class="slider"><label for="mixPatch">Patch size</label> <output id="mixPatchOut"></output>
                         <input type="range" id="mixPatch" min="1" max="20" step="0.5" value="4"></div>
                     <div class="mix-options">
                         <label class="check" title="The mix thins out toward the brush's rim, so a stroke has no hard edge"><input type="checkbox" id="mixSoft" checked> Soft edge</label>
-                        <span><button type="button" id="mixShuffle" title="Lay the patches out anew for the next strokes">Reshuffle</button>
-                        <button type="button" id="mixClear" title="Take every texture out of the mix">Clear</button></span>
+                        <span class="acts"><button type="button" id="mixShuffle" title="Lay the patches out anew for the next strokes">Reshuffle</button><button type="button" id="mixClear" title="Take every texture out of the mix">Clear</button></span>
                     </div>
                 </div>
+                <div class="texture-find"><input id="paletteSearch" type="search" placeholder="Search…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false"><select id="paletteKind" aria-label="Which textures to show" title="Shows one kind of texture, or those this area has"><option value="">All kinds</option></select></div>
             </div>
-            <div id="paintTurnRow" class="paint-turn"><div class="paint-turn-head"><span class="paint-turn-name">Turn</span><label class="check" title="Lay the texture mirrored, left for right. Each turn or mirror of a texture is one of the area's 255 textures"><input type="checkbox" id="paintMirror"> Mirror</label></div>
-                <div class="chips" role="group" aria-label="How the texture is turned"><button id="paintTurn0" type="button" class="active" aria-pressed="true" title="Lay the texture as it comes">0°</button><button id="paintTurn90" type="button" aria-pressed="false" title="Lay the texture a quarter turn clockwise">90°</button><button id="paintTurn180" type="button" aria-pressed="false" title="Lay the texture upside down">180°</button><button id="paintTurn270" type="button" aria-pressed="false" title="Lay the texture a quarter turn anticlockwise">270°</button></div></div>
-            <input id="paletteSearch" type="search" placeholder="Search textures…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false">
+            <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
+            <div class="acts paint-acts"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)"><span class="icon" data-icon="dropper"></span><span>Pick from the ground</span></button><button id="btnPickMix" type="button" title="Click the ground: the textures under the brush become the mix, weighed by how much of the ground each covers (Shift+I)"><span class="icon" data-icon="dropperMix"></span><span>Pick the mix</span></button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first"><span class="icon" data-icon="swap"></span><span>Replace…</span></button><button id="btnPacks" type="button" title="Texture packs to add to the library"><span class="icon" data-icon="addPack"></span><span>Get more textures…</span></button></div>
+            <div id="replaceRow" hidden>
+                <p id="replaceNote" class="note" role="status"></p>
+                <div class="slider"><label for="replaceFade" title="How far the new paint fades out over the ground beside it, so it meets other textures softly: 0 keeps their edges as they are">Soft edge</label> <output id="replaceFadeOut" for="replaceFade"></output>
+                    <input type="range" id="replaceFade" min="0" max="10" step="0.25" value="2"></div>
+            </div>
+            <div id="paintTurnRow" class="paint-turn"><span class="paint-turn-name">Turn</span><div class="seg" role="group" aria-label="How the texture is turned"><button id="paintTurn0" type="button" class="active" aria-pressed="true" title="Lay the texture as it comes">0°</button><button id="paintTurn90" type="button" aria-pressed="false" title="Lay the texture a quarter turn clockwise">90°</button><button id="paintTurn180" type="button" aria-pressed="false" title="Lay the texture upside down">180°</button><button id="paintTurn270" type="button" aria-pressed="false" title="Lay the texture a quarter turn anticlockwise">270°</button></div><label class="check" title="Lay the texture mirrored, left for right. Each turn or mirror of a texture is one of the area's 255 textures"><input type="checkbox" id="paintMirror"> Mirror</label></div>
             <p id="paletteNoMatch" class="note" hidden>No texture matches.</p>
             <div id="paletteBody"></div>
-            <div class="row-buttons" id="drawButtons" hidden><button type="button" id="drawApply" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Take the road away: the ground under it comes back, but where it was painted over (Delete)">Delete road</button></div>
+            <div class="row-buttons" id="drawButtons" hidden><button type="button" id="drawApply" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Delete road (Delete)" aria-label="Delete road"><span class="icon" data-icon="bin"></span></button></div>
         </section>
         <section id="openPanel" class="open-panel" hidden aria-label="The open piece on the canvas">
             <h3>On the canvas</h3>
@@ -1022,6 +1035,24 @@
             <div id="canvasList" class="open-list" hidden></div>
             <p class="note" id="canvasMsg"></p>
             <div class="dialog-buttons"><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="button" class="primary" id="canvasGo">Create</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="resizeDialog" aria-labelledby="resizeTitle">
+        <form method="dialog">
+            <h2 id="resizeTitle">Resize canvas</h2>
+            <p class="note">Tiles to add to each side, or to take off with a minus (−4). What is on the canvas stays where it is on the ground, and new room carries on from the edge's ground.</p>
+            <p class="note">Changing the west or south side moves the canvas's corner: crossings between pieces then get new tags, so publish the pieces again together.</p>
+            <div class="resize-sides">
+                <label class="north">North <input id="resizeNorth" type="number" min="-125" max="125" step="1" value="0"></label>
+                <label class="west">West <input id="resizeWest" type="number" min="-125" max="125" step="1" value="0"></label>
+                <svg id="resizeMap" role="img" aria-label="The canvas as it is, dashed, and as it would be"></svg>
+                <label class="east">East <input id="resizeEast" type="number" min="-125" max="125" step="1" value="0"></label>
+                <label class="south">South <input id="resizeSouth" type="number" min="-125" max="125" step="1" value="0"></label>
+            </div>
+            <p class="note" id="resizeSize" aria-live="polite"></p>
+            <p class="note" id="resizeMsg" aria-live="polite"></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="button" class="primary" id="resizeGo">Resize</button></div>
         </form>
     </dialog>
 

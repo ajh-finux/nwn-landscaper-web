@@ -1326,3 +1326,103 @@ export function curvesOnto(area, nx, ny, off) {
         return out;
     });
 }
+
+/**
+ * A canvas's curves on the canvas at another size (canvas.js resized): sample (i, j) of its grid `from` ({ nx, ny }) is
+ * (i + di, j + dj) of `to`, and its edge samples are carried out over the room added beside them, owned there as at the edge,
+ * so lifting a curve puts that ground back too. `trees(id)`: whether forest tree object `id` is still there. `{ curves, letGo,
+ * gone }`: the records; the names of those the new edge cuts that can't go on as they are (a lake, or a stream whose own water
+ * would reach the edge: their ground and water stay as plain ground and water); and of those with nothing left on it.
+ */
+export function curvesResized(curves, from, to, di, dj, trees = () => true) {
+    const out = { curves: [], letGo: [], gone: [] },
+        mx = di * SPACING,
+        my = dj * SPACING,
+        samples = to.nx * to.ny;
+    // (what an edge row or column becomes: itself and the room beyond it; the rest: itself, when it is still there)
+    const span = (i, n, m, d, carry) => {
+        const lo = carry && i === 0 ? 0 : i + d,
+            hi = carry && i === n - 1 ? m - 1 : i + d;
+        return lo < 0 || hi > m - 1 ? [0, -1] : [lo, hi];
+    };
+    const onto = (entries, carry) => {
+        const all = [];
+        let lost = 0;
+        for (const [k, ...rest] of entries) {
+            const i = k % from.nx,
+                [i0, i1] = span(i, from.nx, to.nx, di, carry),
+                [j0, j1] = span((k - i) / from.nx, from.ny, to.ny, dj, carry);
+            if (i1 < i0 || j1 < j0) lost++;
+            for (let y = j0; y <= j1; y++) for (let x = i0; x <= i1; x++) all.push([y * to.nx + x, ...rest]);
+        }
+        return { all: all.sort((p, q) => p[0] - q[0]), lost };
+    };
+    const moved = (c, carry) => {
+        const rec = { ...c, anchors: c.anchors.map(p => ({ ...p, x: p.x + mx, y: p.y + my })) };
+        let had = 0,
+            left = 0,
+            cut = false;
+        if (c.frame) {
+            const [i0, j0, nx, ny] = c.frame,
+                x0 = Math.max(0, i0 + di),
+                y0 = Math.max(0, j0 + dj),
+                f = [x0, y0, Math.min(to.nx, i0 + di + nx) - x0, Math.min(to.ny, j0 + dj + ny) - y0];
+            if (f[2] >= 2 && f[3] >= 2) rec.frame = f;
+            else {
+                delete rec.frame;
+                cut = c.shape !== 'coast';
+            }
+        }
+        if (c.bed) {
+            const { all, lost } = onto(c.bed, carry);
+            rec.bed = all;
+            had += c.bed.length;
+            left += all.length;
+            // (a coast's sea may end at a canvas's edge, and what ran out past the area a stream came from; not a lake, nor a
+            // stream's own water: streams.js streamBodies)
+            const inside = k => {
+                const f = c.frame,
+                    i = k % from.nx,
+                    j = (k - i) / from.nx;
+                return !f || (i >= f[0] && j >= f[1] && i < f[0] + f[2] && j < f[1] + f[3]);
+            };
+            if (lost && c.shape !== 'coast' && (c.level != null || c.shape))
+                cut ||= c.shape === 'lake' || c.bed.some(([k]) => inside(k) && onto([[k]], false).lost);
+        }
+        if (c.lip) {
+            rec.lip = c.lip.map(([x, y]) => [x + mx, y + my]);
+            const on = rec.lip.filter(([x, y]) => x >= 0 && y >= 0 && x <= (to.nx - 1) * SPACING && y <= (to.ny - 1) * SPACING);
+            had += rec.lip.length;
+            left += on.length;
+            cut ||= on.length > 0 && on.length < rec.lip.length;
+        }
+        if (c.trees) {
+            rec.trees = c.trees.filter(t => trees(t[0])).map(([id, x, y, ...rest]) => [id, x + mx, y + my, ...rest]);
+            had += c.trees.length;
+            left += rec.trees.length;
+        }
+        for (const L of [LAYERS.paint, LAYERS.heights]) {
+            const o = owned(c, L);
+            if (!o) continue;
+            const { all } = onto(
+                o.keys.map((k, n) => [k, o.under[n], o.own[n]]),
+                carry,
+            );
+            had += o.keys.length;
+            left += all.length;
+            const v = L.store.encode({ keys: all.map(e => e[0]), under: all.map(e => e[1]), own: all.map(e => e[2]) });
+            if (v === undefined) delete rec[L.key];
+            else rec[L.key] = v;
+        }
+        return { rec, cut, empty: had > 0 && !left };
+    };
+    for (const c of curves) {
+        let m = moved(c, true);
+        // (a bed carried over the new room may be more than a stream may hold: then only its own)
+        if (!m.cut && !m.empty && !validCurves([m.rec], samples, 0, to.nx)) m = moved(c, false);
+        if (m.empty) out.gone.push(curveName(c));
+        else if (m.cut || !validCurves([m.rec], samples, 0, to.nx)) out.letGo.push(curveName(c));
+        else out.curves.push(m.rec);
+    }
+    return out;
+}

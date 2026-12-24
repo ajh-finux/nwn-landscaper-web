@@ -33,7 +33,7 @@ export const TOOLS = {
     entrance: {
         label: 'Entrance',
         key: '7',
-        hint: 'Click a slope to carve a cave entrance (a door to link in the toolset); brush size is its width; Shift-click one to remove it',
+        hint: 'Click a slope to carve a cave entrance (a door to link in the toolset), its kind and size from the panel; Shift-click one to remove it',
     },
     light: {
         label: 'Light',

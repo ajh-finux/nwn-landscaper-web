@@ -96,6 +96,46 @@ export async function showEntrances() {
 // Entrances: a click on a slope carves one facing into it (where it
 // rises); on flat ground, facing away from the camera. Shift removes the
 // one clicked (its carving stays: Undo takes it back).
+/** The entrance a press at `p` would carve, from the panel's fields `f`: entrance.js plan's answer with them, or null in a cave's
+ *  rock (the void), where none starts. */
+function planAt(p) {
+    const a = ctx.area(),
+        s = a.sampleAt(p.x, p.y);
+    if (a.void(s.i, s.j)) return null;
+    const f = fields();
+    let dir = facing(a, p, f.approach);
+    if (dir === null) {
+        // (on flat ground, and a sinkhole or a stair down anywhere: facing away from the camera)
+        const c = ctx.view.camera.position;
+        dir = Math.atan2(a.sizeY - c.z - p.y, c.x - p.x) + Math.PI;
+    }
+    // Its kind, size and options from the panel; inside one tile, for the game's pathfinding; the floor where it lands.
+    return { ...plan(a, p, dir, f), f };
+}
+
+/** The pointer's look over `p` (null: off the ground) with the Entrance tool, nothing held. Lights the mouth a press would carve,
+ *  red where none fits. */
+export function entranceCursor(p, e) {
+    const a = ctx.area();
+    if (!p || a.beyond(p.x, p.y)) {
+        ctx.view.setSpots(null);
+        return '';
+    }
+    if (nearestEntrance(a.entrances, p.x, p.y, ...(e.shiftKey ? [] : [2.5]))) {
+        ctx.view.setSpots(null);
+        return 'pointer';
+    }
+    const to = e.shiftKey ? null : planAt(p);
+    if (!to) {
+        ctx.view.setSpots(null);
+        return e.shiftKey ? '' : 'not-allowed';
+    }
+    const { x, y, dir, width, height, floor } = to.entrance,
+        ends = [-width / 2, width / 2].map(s => [x - Math.sin(dir) * s, y + Math.cos(dir) * s]);
+    ctx.view.setSpots({ at: { ends, z: floor, height }, bad: !!to.refused });
+    return to.refused ? 'not-allowed' : 'crosshair';
+}
+
 /** The Entrance tool's press on the ground at `p` (metres): adds a cave entrance there, or with Shift removes the nearest.
  *  `e` is the pointer event. */
 export function entranceDown(e, p) {
@@ -119,21 +159,12 @@ export function entranceDown(e, p) {
         return;
     }
     if (openId != null) closeEntrance();
-    // In a cave: on the floor beside a wall, not on the rock (the void).
-    const c = a.sampleAt(p.x, p.y);
-    if (a.void(c.i, c.j)) {
+    const planned = planAt(p);
+    if (!planned) {
         say('In a cave, click the floor right beside a wall: the entrance is carved into that wall.');
         return;
     }
-    const f = fields();
-    let dir = facing(a, p, f.approach);
-    if (dir === null) {
-        // (on flat ground, and a sinkhole or a stair down anywhere: facing away from the camera)
-        const c = ctx.view.camera.position;
-        dir = Math.atan2(a.sizeY - c.z - p.y, c.x - p.x) + Math.PI;
-    }
-    // Its kind, size and options from the panel; inside one tile, for the game's pathfinding; the floor where it lands.
-    const { entrance: ent, moved, refused, asked } = plan(a, p, dir, f);
+    const { entrance: ent, moved, refused, asked, f } = planned;
     ctx.view.setFitMarks(refused?.fits ?? []);
     if (refused) {
         say(refusal(refused.fits));

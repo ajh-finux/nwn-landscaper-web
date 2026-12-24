@@ -288,7 +288,8 @@ const MARKER_PARTS = {
         { geo: k => new THREE.ConeGeometry(0.55 * k, 0.5 * k, 4), y: 1.15 },
     ],
     item: [{ geo: k => new THREE.OctahedronGeometry(0.28 * k), y: 0.45 }],
-    door: [{ geo: k => new THREE.BoxGeometry(0.15 * k, 2 * k, 1.1 * k), y: 1 }],
+    // (along its facing, as the game's door models lie)
+    door: [{ geo: k => new THREE.BoxGeometry(1.1 * k, 2 * k, 0.15 * k), y: 1, turns: true }],
     placeable: [{ geo: k => new THREE.BoxGeometry(0.55 * k, 0.55 * k, 0.55 * k), y: 0.28 }],
 };
 const OTHER_MARKER = [{ geo: k => new THREE.SphereGeometry(0.3 * k, 8, 6), y: 0.5, fixed: true }];
@@ -332,6 +333,10 @@ function underlayMesh() {
     mesh.visible = false;
     return mesh;
 }
+
+/** Where a thing about to be placed goes, and where it can't (setSpots). */
+const SPOT = 0xffd23f,
+    SPOT_BAD = 0xff5a4a;
 
 /** The 3D view in `container`: the ground, objects, water, things and markers of the area, the camera, and picking with the
  *  pointer. */
@@ -2309,13 +2314,13 @@ export class View {
         };
 
         /** A marker of the kind's own shape standing at `p`; every part picks as `id`. */
-        const marker = (kind, p, c, sel, ghost, id) => {
+        const marker = (kind, p, c, sel, ghost, id, bearing = 0) => {
             const grow = sel ? 1.25 : 1,
                 k = grow * MARKER_SIZE;
             for (const part of MARKER_PARTS[kind] ?? OTHER_MARKER) {
                 const matrix = new THREE.Matrix4().compose(
                     new THREE.Vector3(p.x, p.y + (part.fixed ? part.y : part.y * k), p.z),
-                    new THREE.Quaternion().setFromEuler(new THREE.Euler(...(part.rot ?? [0, 0, 0]))),
+                    new THREE.Quaternion().setFromEuler(new THREE.Euler(...(part.rot ?? [0, part.turns ? bearing : 0, 0]))),
                     new THREE.Vector3(grow, grow, grow),
                 );
                 batch(shape(part.geo), ghost, matrix, c, id);
@@ -2345,9 +2350,12 @@ export class View {
             // (one standing on a dock, a bridge or an upper floor, as the game keeps it: at its own height, not on the ground under it;
             // nearer the ground it follows the ground, which an export moves it with)
             if (!hasOutline && Number.isFinite(t.z) && t.z > p.y + ABOVE_GROUND) p.y = t.z;
+            // (a door in an imported doorway at the doorway's height, as the export hangs it)
+            const sill = t.kind === 'door' ? this.doorSill?.(t) : null;
+            if (sill != null) p.y = sill;
             // A door or placeable as its model, once it is in (its marker until then, and when it has none).
             if (!hasOutline && models.put(t, id, p, sel, ghost)) return;
-            marker(t.kind, p, c, sel, ghost, id);
+            marker(t.kind, p, c, sel, ghost, id, t.bearing);
             if (hasOutline) {
                 const key = `${this.groundVersion}|${id}|${sel}|${ghost}|${c.getHexString()}|${t.outline.join(';')}`;
                 let meshes = before.get(key);
@@ -3483,6 +3491,61 @@ export class View {
             this.scene.add(dots);
             this.drawLines.push(dots);
         }
+    }
+
+    /** Where what is about to be placed can go: `at` lit (yellow; red when `bad`), `others` faint. Each is `{ ends: [[x, y], [x, y]],
+     *  z?, height }`, an upright opening between two points, on the ground there unless `z`. Null hides them. */
+    setSpots(o) {
+        const key = o ? JSON.stringify([this.groundVersion, o]) : null;
+        if (key === (this.spotsKey ?? null)) return;
+        this.spotsKey = key;
+        for (const m of this.spotMeshes ?? []) {
+            this.scene.remove(m);
+            m.geometry.dispose();
+            m.material.dispose();
+        }
+        this.spotMeshes = [];
+        if (!o) return;
+        const corners = s => {
+            const foot = s.ends.map(([x, y]) => new THREE.Vector3(x, s.z ?? this.area.groundAt(x, y), this.area.sizeY - y)),
+                up = new THREE.Vector3(0, s.height, 0);
+            return [foot[0], foot[1], foot[1].clone().add(up), foot[0].clone().add(up)];
+        };
+        const put = (mesh, order) => {
+            mesh.renderOrder = order;
+            this.scene.add(mesh);
+            this.spotMeshes.push(mesh);
+        };
+        const outline = (spots, color, opacity) => {
+            const pts = spots.map(corners).flatMap(c => c.flatMap((q, k) => [q, c[(k + 1) % 4]]));
+            if (!pts.length) return;
+            put(
+                new THREE.LineSegments(
+                    new THREE.BufferGeometry().setFromPoints(pts),
+                    new THREE.LineBasicMaterial({ color, opacity, depthTest: false, transparent: true }),
+                ),
+                3,
+            );
+        };
+        outline(o.others ?? [], SPOT, 0.45);
+        if (!o.at) return;
+        const color = o.bad ? SPOT_BAD : SPOT,
+            [a, b, c, d] = corners(o.at);
+        put(
+            new THREE.Mesh(
+                new THREE.BufferGeometry().setFromPoints([a, b, c, a, c, d]),
+                new THREE.MeshBasicMaterial({
+                    color,
+                    opacity: 0.35,
+                    side: THREE.DoubleSide,
+                    depthTest: false,
+                    depthWrite: false,
+                    transparent: true,
+                }),
+            ),
+            3,
+        );
+        outline([o.at], color, 1);
     }
 
     /** Where area point (x, y) on the ground (or `z` metres up) is on the page, in pixels as a pointer event gives them, or null

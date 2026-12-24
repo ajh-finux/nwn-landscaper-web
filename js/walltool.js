@@ -55,6 +55,11 @@ let hover = null;
 let shown = null;
 /** The kind of gate the next click on the open wall puts in it, or null. */
 let placing = null;
+/** No gate waits for its place, nor is one lit. */
+function disarm() {
+    placing = null;
+    ctx?.view.setSpots?.(null);
+}
 
 const copy = points => points.map(p => [...p]);
 const savedWall = () => (open?.id == null ? null : (ctx.area()?.walls.find(w => w.id === open.id) ?? null));
@@ -188,7 +193,17 @@ function styleFields() {
     $('drawWallCap').disabled = style !== 'coursed';
     $('drawWallMoss').disabled = style === 'hedge';
     $('drawWallHeight').max = heightMost(style);
+    showSliders();
     lookTiles();
+}
+
+/** The numbers of the panel that have a slider beside them. */
+const SLIDERS = ['drawWallWear', 'drawWallMoss', 'drawWallSoil', 'drawWallWeeds', 'drawWallBrightness'];
+function showSliders() {
+    for (const id of SLIDERS) {
+        $(`${id}Slide`).value = $(id).value;
+        $(`${id}Slide`).disabled = $(id).disabled;
+    }
 }
 
 const opened = w => ({
@@ -208,7 +223,7 @@ const sentence = err => `${err.message[0].toUpperCase()}${err.message.slice(1)}.
 const KEYS = 'Drag it or a point · Shift+click adds or removes a point · Delete, Esc';
 
 function openWall(w) {
-    placing = null;
+    disarm();
     open = opened(w);
     showFields(w);
     say(`${named(w)}, ${Math.round(wallLength(w))} m. ${KEYS}`);
@@ -353,6 +368,46 @@ function down(e, p) {
     return true;
 }
 
+/** Where the gate chosen in the panel goes in the open wall with the pointer at `p` (event `e`): `{ at, bad? }` as the view shows
+ *  it (`why` it can't go there), or null off the wall. */
+function landing(p, e) {
+    const m = ctx.view.pickWall?.(e.clientX, e.clientY) ?? null,
+        w = made(),
+        q = m ?? p;
+    if (!q || !(m ? m.id === open.id : nearestOnWall(w, q).distance <= 0.6)) return null;
+    const gate = { id: nextGateId(w), kind: placing, at: nearestOnWall(w, q).at },
+        spot = x => ({ ends: gateSpots(x).find(s => s.id === gate.id).ends, height: w.height });
+    try {
+        return { at: spot(withGate(w, gate)) };
+    } catch (err) {
+        return { at: spot({ ...w, gates: [...(w.gates ?? []), gate] }), bad: true, why: sentence(err) };
+    }
+}
+
+/** The pointer's look over `p` (event `e`), nothing held: what a press there would do. Lights where a gate chosen would go. */
+function cursor(p, e) {
+    if (open && placing) {
+        const to = landing(p, e);
+        ctx.view.setSpots?.(to && { at: to.at, bad: to.bad });
+        say(to?.why ?? PLACE);
+        return !to ? 'default' : to.bad ? 'not-allowed' : 'pointer';
+    }
+    ctx.view.setSpots?.(null);
+    const m = ctx.view.pickWall?.(e.clientX, e.clientY) ?? null;
+    if (open) {
+        const drawing = open.id == null;
+        if (pointAt(e) >= 0) return 'grab';
+        if (!drawing && (m || p)) {
+            if (gateAt(made(), m?.id === open.id ? m : (p ?? m))) return 'grab';
+            if (m ? m.id === open.id : open.points.length > 1 && nearestOnWall(made(), p).distance <= 0.6)
+                return e.shiftKey ? 'copy' : 'move';
+        }
+        if (drawing) return 'crosshair';
+    }
+    if (m || (p && wallAt(ctx.area().walls, p))) return 'pointer';
+    return open ? 'default' : 'crosshair';
+}
+
 function move(p, e) {
     if (!drag) {
         hover = open?.id == null && open?.points.length && p ? { x: p.x, y: p.y } : null;
@@ -416,7 +471,7 @@ function addGate(p) {
     const w = made(),
         gate = { id: nextGateId(w), kind: placing, at: nearestOnWall(w, p).at };
     if (!setGate(gate)) return;
-    placing = null;
+    disarm();
     open.gate = gate.id;
     apply();
 }
@@ -449,15 +504,18 @@ function removeGate() {
     apply();
 }
 
-/** What to say when the chosen gate of `w` hangs off the ground at one end, or null: a leaf is level whatever the slope. */
+/** The steepest slope a gate follows, as metres up a metre along (20 degrees: the engine's TILT_MOST). */
+const GATE_SLOPE = 0.364;
+/** What to say when the chosen gate of `w` hangs off the ground at one end, or null: on a slope steeper than a gate follows. */
 function hangs(a, w) {
     const spot = gateSpots(w).find(s => s.id === open.gate);
     if (!spot || spot.kind === 'gap') return null;
     const [l, r] = spot.ends.map(([x, y]) => a.groundAt(x, y)),
-        off = Math.abs(l - r) / 2;
+        [p, q] = spot.ends,
+        off = (Math.abs(l - r) - GATE_SLOPE * Math.hypot(q[0] - p[0], q[1] - p[1])) / 2;
     return off < 0.15
         ? null
-        : `Gate ${spot.id} hangs level, ${Math.round(off * 100)} cm off this slope at one end: flatten the ground under it (Flatten, 4).`;
+        : `Gate ${spot.id} is ${Math.round(off * 100)} cm off the ground at one end: this slope is too steep for it. Flatten the ground under it (Flatten, 4).`;
 }
 
 /** The panel's gate buttons as the open wall and its chosen gate have them. */
@@ -533,7 +591,7 @@ function close() {
     open = null;
     drag = null;
     hover = null;
-    placing = null;
+    disarm();
 }
 
 /** Enter, Backspace, Delete and Escape with a wall open. Whether `e` was one of them. */
@@ -541,7 +599,7 @@ function key(e) {
     if (!open || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === 'Enter') apply();
     else if (e.key === 'Escape') {
-        if (placing) placing = null;
+        if (placing) disarm();
         else if (open.gate != null) open.gate = null;
         else close();
         say('');
@@ -609,6 +667,14 @@ export function initWallTool(c) {
     };
     for (const field of ['Style', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Textures', 'Brightness', 'Closed'])
         $(`drawWall${field}`).onchange = changed;
+    for (const id of SLIDERS) {
+        const slide = $(`${id}Slide`);
+        slide.oninput = () => {
+            $(id).value = slide.value;
+        };
+        // (once it is let go: each change builds the wall again)
+        slide.onchange = changed;
+    }
     $('drawWallSeed').onclick = () => {
         if (!open) {
             say('Click a wall first: this builds it another way.');
@@ -634,7 +700,9 @@ export function initWallTool(c) {
             if (gate) {
                 if (gate.kind !== kind && setGate({ ...gate, kind })) apply();
             } else {
-                placing = placing === kind ? null : kind;
+                const now = placing === kind ? null : kind;
+                disarm();
+                placing = now;
                 say(placing ? PLACE : '');
             }
             ctx.refresh();
@@ -655,6 +723,7 @@ export function initWallTool(c) {
 export const wallTool = {
     down,
     move,
+    cursor,
     up,
     key,
     apply,

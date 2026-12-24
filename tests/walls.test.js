@@ -268,7 +268,14 @@ function tool(a) {
         document.getElementById(id).value = value;
     document.getElementById('drawWallClosed').checked = false;
     document.getElementById('drawWallCorners').checked = false;
-    const view = { screenAt: (x, y) => ({ x: x * 20, y: 1000 - y * 20 }), updateWalls: async () => {} };
+    let spots = null;
+    const view = {
+        screenAt: (x, y) => ({ x: x * 20, y: 1000 - y * 20 }),
+        updateWalls: async () => {},
+        setSpots: o => {
+            spots = o;
+        },
+    };
     initWallTool({ area: () => a, view, refresh() {} });
     wallTool.close();
     const e = (x, y, more) => ({ clientX: x * 20, clientY: 1000 - y * 20, ...more });
@@ -283,6 +290,7 @@ function tool(a) {
             wallTool.up();
         },
         key: k => wallTool.key({ key: k }),
+        spots: () => spots,
     };
 }
 
@@ -425,6 +433,47 @@ test('gates stand where there is room for them, and are saved and sent with thei
     assert.deepEqual(Area.fromJSON(JSON.parse(json(a))).walls, a.walls);
 });
 
+test("a gate chosen lights where it goes on the open wall, red where it can't, and the pointer says so", () => {
+    const a = flat(),
+        t = tool(a),
+        over = (x, y) => {
+            const look = wallTool.cursor({ x, y }, { clientX: x * 20, clientY: 1000 - y * 20 });
+            return [look, t.spots()];
+        };
+    applyCommand(a, { type: 'wall', wall: straight() });
+    assert.equal(over(15, 5)[0], 'pointer', 'a wall to open');
+    assert.equal(over(15, 12)[0], 'crosshair');
+    t.click(15, 5);
+    assert.deepEqual(over(15, 5), ['move', null]);
+    assert.equal(over(...a.walls[0].points[0])[0], 'grab');
+    document.getElementById('drawGateField').onclick();
+    const [look, spots] = over(15, 5);
+    assert.equal(look, 'pointer');
+    assert.ok(!spots.bad && Math.abs((spots.at.ends[0][0] + spots.at.ends[1][0]) / 2 - 15) < 0.1);
+    assert.deepEqual(over(15, 9), ['default', null]);
+    t.click(15, 5);
+    assert.equal(t.spots(), null, 'gone once it is placed');
+    // (a wall too short for a field gate)
+    t.key('Escape');
+    t.key('Escape');
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...straight(),
+            points: [
+                [5, 15],
+                [9, 15],
+            ],
+        },
+    });
+    t.click(7, 15);
+    document.getElementById('drawGateField').onclick();
+    assert.equal(over(7, 15)[0], 'not-allowed');
+    assert.equal(t.spots().bad, true);
+    t.key('Escape');
+    assert.equal(t.spots(), null);
+});
+
 test('a gate is put in the open wall, slid, changed, turned and taken out, each one step', () => {
     const a = flat(),
         t = tool(a),
@@ -468,16 +517,24 @@ test('a gate is put in the open wall, slid, changed, turned and taken out, each 
     assert.equal(a.walls.length, 0);
 });
 
-test('a gate put on a slope says how far it hangs off it', () => {
+test('a gate put on a slope too steep for it says how far it is off the ground', () => {
     const a = flat(),
         t = tool(a),
         said = () => document.getElementById('statusMsg').textContent;
-    for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + 0.2 * i * 0.625;
+    const slope = by => {
+        for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + by * i * 0.625;
+    };
+    slope(0.2);
     applyCommand(a, { type: 'wall', wall: straight() });
     t.click(15, 5);
     document.getElementById('drawGateField').onclick();
     t.click(15, 5);
-    assert.match(said(), /Gate 1 hangs level, 4\d cm off this slope/);
+    assert.doesNotMatch(said(), /off the ground/, 'it follows a gentle one');
+    t.key('Delete');
+    slope(0.6);
+    document.getElementById('drawGateField').onclick();
+    t.click(15, 5);
+    assert.match(said(), /Gate 1 is 5\d cm off the ground at one end/);
 });
 
 /** A garden 10 m by 8, square at its four corners. */
@@ -712,4 +769,22 @@ test('corners are made with the pointer: at every point drawn, or at the one cho
     t.key('Enter');
     assert.deepEqual(a.walls[1].corners, [1]);
     assert.ok(nearestOnWall(a.walls[0], { x: a.walls[1].points[3][0], y: a.walls[1].points[3][1] }).distance < 0.002);
+});
+
+test('a slider and its number are one setting, and the wall follows once the slider is let go', () => {
+    const a = flat(),
+        t = tool(a),
+        $ = id => document.getElementById(id);
+    applyCommand(a, { type: 'wall', wall: straight() });
+    t.click(15, 5);
+    $('drawWallWear').value = '40';
+    $('drawWallWear').onchange();
+    assert.equal(a.walls[0].wear, 0.4);
+    assert.equal(+$('drawWallWearSlide').value, 40);
+    $('drawWallWearSlide').value = '70';
+    $('drawWallWearSlide').oninput();
+    assert.equal(+$('drawWallWear').value, 70);
+    assert.equal(a.walls[0].wear, 0.4, 'still held');
+    $('drawWallWearSlide').onchange();
+    assert.equal(a.walls[0].wear, 0.7);
 });
