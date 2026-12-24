@@ -579,8 +579,7 @@
             </div>
             <div id="entranceList"></div>
         </section>
-        <section id="palette" class="side-panel" hidden>
-            <h3 id="paletteTitle">Textures</h3>
+        <section id="palette" class="side-panel" aria-label="Textures" hidden>
             <div id="drawKinds" class="tiles" role="group" aria-label="What Draw draws" hidden>
                 <button id="drawRoad" type="button" class="active" aria-pressed="true" title="A road painted along a curve"><span class="icon" data-icon="road"></span><span>Road</span></button>
                 <button id="drawStream" type="button" aria-pressed="false" title="A stream bed cut along a curve, dry or holding water"><span class="icon" data-icon="stream"></span><span>Stream</span></button>
@@ -703,31 +702,31 @@
                     <input type="file" id="layerFile" accept=".json,application/json" hidden>
                 </section>
             </div>
-            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPickMix" type="button" title="Click the ground: the textures under the brush become the mix, weighed by how much of the ground each covers (Shift+I)">Pick the mix</button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first">Replace…</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
-            <div id="replaceRow" hidden>
-                <p id="replaceNote" class="note" role="status"></p>
-                <div class="slider"><label for="replaceFade" title="How far the new paint fades out over the ground beside it, so it meets other textures softly: 0 keeps their edges as they are">Soft edge</label> <output id="replaceFadeOut" for="replaceFade"></output>
-                    <input type="range" id="replaceFade" min="0" max="10" step="0.25" value="2"></div>
-            </div>
-            <div id="paintModes" class="chips" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag">Brush</button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes">Fill a shape</button></div>
-            <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
             <div id="mixPanelWrap" class="mix">
-                <div class="chips" role="group" aria-label="What the brush paints"><button id="paintOne" type="button" title="The brush paints the texture you click">One texture</button><button id="paintMix" type="button" title="The brush paints a blend of several textures in patches (Shift-click a texture to start one)">Mix</button></div>
+                <div class="paint-modes">
+                    <div id="paintModes" class="tiles two" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag"><span class="icon" data-icon="brush"></span><span>Brush</span></button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes"><span class="icon" data-icon="shape"></span><span>Fill a shape</span></button></div>
+                    <div class="tiles two" role="group" aria-label="What the brush paints"><button id="paintOne" type="button" title="The brush paints the texture you click"><span class="icon" data-icon="oneTexture"></span><span>One texture</span></button><button id="paintMix" type="button" title="The brush paints a blend of several textures in patches (Shift-click a texture to start one)"><span class="icon" data-icon="mixTextures"></span><span>Mix</span></button></div>
+                </div>
                 <div id="mixPanel" hidden>
-                    <p class="note">Click textures to put them in or take them out (Shift-pick adds one from the ground). Cover: how much ground it paints.</p>
+                    <p class="note">Click textures to put them in or take them out.</p>
                     <div id="mixStrip" class="mix-strip"></div>
                     <div class="slider"><label for="mixPatch">Patch size</label> <output id="mixPatchOut"></output>
                         <input type="range" id="mixPatch" min="1" max="20" step="0.5" value="4"></div>
                     <div class="mix-options">
                         <label class="check" title="The mix thins out toward the brush's rim, so a stroke has no hard edge"><input type="checkbox" id="mixSoft" checked> Soft edge</label>
-                        <span><button type="button" id="mixShuffle" title="Lay the patches out anew for the next strokes">Reshuffle</button>
-                        <button type="button" id="mixClear" title="Take every texture out of the mix">Clear</button></span>
+                        <span class="acts"><button type="button" id="mixShuffle" title="Lay the patches out anew for the next strokes">Reshuffle</button><button type="button" id="mixClear" title="Take every texture out of the mix">Clear</button></span>
                     </div>
                 </div>
+                <div class="texture-find"><input id="paletteSearch" type="search" placeholder="Search…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false"><select id="paletteKind" aria-label="Which textures to show" title="Shows one kind of texture, or those this area has"><option value="">All kinds</option></select></div>
             </div>
-            <div id="paintTurnRow" class="paint-turn"><div class="paint-turn-head"><span class="paint-turn-name">Turn</span><label class="check" title="Lay the texture mirrored, left for right. Each turn or mirror of a texture is one of the area's 255 textures"><input type="checkbox" id="paintMirror"> Mirror</label></div>
-                <div class="chips" role="group" aria-label="How the texture is turned"><button id="paintTurn0" type="button" class="active" aria-pressed="true" title="Lay the texture as it comes">0°</button><button id="paintTurn90" type="button" aria-pressed="false" title="Lay the texture a quarter turn clockwise">90°</button><button id="paintTurn180" type="button" aria-pressed="false" title="Lay the texture upside down">180°</button><button id="paintTurn270" type="button" aria-pressed="false" title="Lay the texture a quarter turn anticlockwise">270°</button></div></div>
-            <input id="paletteSearch" type="search" placeholder="Search textures…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false">
+            <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
+            <div class="acts paint-acts"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)"><span class="icon" data-icon="dropper"></span><span>Pick from the ground</span></button><button id="btnPickMix" type="button" title="Click the ground: the textures under the brush become the mix, weighed by how much of the ground each covers (Shift+I)"><span class="icon" data-icon="dropperMix"></span><span>Pick the mix</span></button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first"><span class="icon" data-icon="swap"></span><span>Replace…</span></button><button id="btnPacks" type="button" title="Texture packs to add to the library"><span class="icon" data-icon="addPack"></span><span>Get more textures…</span></button></div>
+            <div id="replaceRow" hidden>
+                <p id="replaceNote" class="note" role="status"></p>
+                <div class="slider"><label for="replaceFade" title="How far the new paint fades out over the ground beside it, so it meets other textures softly: 0 keeps their edges as they are">Soft edge</label> <output id="replaceFadeOut" for="replaceFade"></output>
+                    <input type="range" id="replaceFade" min="0" max="10" step="0.25" value="2"></div>
+            </div>
+            <div id="paintTurnRow" class="paint-turn"><span class="paint-turn-name">Turn</span><div class="seg" role="group" aria-label="How the texture is turned"><button id="paintTurn0" type="button" class="active" aria-pressed="true" title="Lay the texture as it comes">0°</button><button id="paintTurn90" type="button" aria-pressed="false" title="Lay the texture a quarter turn clockwise">90°</button><button id="paintTurn180" type="button" aria-pressed="false" title="Lay the texture upside down">180°</button><button id="paintTurn270" type="button" aria-pressed="false" title="Lay the texture a quarter turn anticlockwise">270°</button></div><label class="check" title="Lay the texture mirrored, left for right. Each turn or mirror of a texture is one of the area's 255 textures"><input type="checkbox" id="paintMirror"> Mirror</label></div>
             <p id="paletteNoMatch" class="note" hidden>No texture matches.</p>
             <div id="paletteBody"></div>
             <div class="row-buttons" id="drawButtons" hidden><button type="button" id="drawApply" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Delete road (Delete)" aria-label="Delete road"><span class="icon" data-icon="bin"></span></button></div>

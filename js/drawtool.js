@@ -663,13 +663,14 @@ function showTrees() {
 
 /** Draws `k` (a curve kind) from now on; a curve under way of another kind is dropped. */
 function setKind(k) {
+    // (the lit one too: back up to its settings)
+    $('palette').scrollTop = 0;
     if (k === kind) return;
     if (draft) cancelDraw();
     closeBuilt();
     kind = k;
     refreshDraw();
     showButtons();
-    $('palette').scrollTop = 0;
 }
 
 /** The lowest ground along the draft's line and round its ends (a bank's width and a metre out), to the 10 cm below: a
