@@ -17,7 +17,7 @@
 // A cliff is a change added to the ground beneath it (cliffChange: sample to metres), a layer in the curves' height stack
 // (stack.js) as a levelled road is, its heights kept the same way (roads.js, `heights` and past the area's edge `bandHeights`):
 // moving or removing it puts back what was beneath it where it still shows what the cliff put there, and lays the curves over it
-// again; a height changed by hand since is the builder's. With a `texture` or a `mix`, it paints its face (the steep ground of
+// again; what the builder did to a height by hand since stays, on the ground without the cliff's lift. With a `texture` or a `mix`, it paints its face (the steep ground of
 // its face, not the slope behind its top), owned as a road's paint is (`runs`, `bandRuns`).
 
 import { SPACING } from './area.js';

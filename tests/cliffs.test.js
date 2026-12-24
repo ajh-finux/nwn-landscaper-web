@@ -148,7 +148,7 @@ test('cliffChange is the same on any frame: the area, or a part of the band roun
     assert.equal(area.size, off.size);
 });
 
-test('moving a cliff puts back the heights it left; a height changed by hand since stays; removing it gives the ground back', () => {
+test('moving a cliff puts back the heights it left; a hand raise since stays, without the cliff under it; removing it gives the ground back', () => {
     const a = flat(),
         was = heights(a);
     applyCommand(a, cliff());
@@ -168,7 +168,7 @@ test('moving a cliff puts back the heights it left; a height changed by hand sin
     );
     near(h(a, 20, 22), 5, 'the old top comes down');
     near(h(a, 20, 32), 9, 'the new one is up');
-    assert.equal(h(a, 15, 23), mine, 'the hand raise stays');
+    near(h(a, 15, 23), mine - 4, 'the hand raise stays, the top under it comes down');
     applyCommand(a, { type: 'curveRemove', id: 1 });
     near(h(a, 20, 32), 5, 'removed: down');
     assert.equal(a.curves.length, 0);
@@ -178,6 +178,24 @@ test('moving a cliff puts back the heights it left; a height changed by hand sin
     applyCommand(b, cliff({ id: 1, side: 'both', closed: false, height: 3 }));
     applyCommand(b, { type: 'curveRemove', id: 1 });
     assert.equal(heights(b), was);
+});
+
+test('a cliff redrawn over ground smoothed since stands on that ground, not on itself; removed, it leaves no part of itself', () => {
+    const a = flat(),
+        top = () => Math.max(...a.heights);
+    applyCommand(a, cliff({ height: 12 }));
+    const tall = top();
+    // Smoothed along its foot and face, and a strip of its top flattened to the ground.
+    const points = [];
+    for (let x = 4; x <= 36; x += 2) points.push({ x, y: 19, dt: 0.2 });
+    applyCommand(a, { type: 'stroke', tool: 'smooth', radius: 4, strength: 1, points });
+    applyCommand(a, { type: 'stroke', tool: 'flatten', radius: 1.5, strength: 1, flattenTo: 5, points: [{ x: 12, y: 24, dt: 3 }] });
+    for (let n = 0; n < 3; n++) applyCommand(a, cliff({ id: 1, height: 12, rough: n / 2 }));
+    assert.ok(top() < tall + 1, `${top()} m after redraws, ${tall} m before`);
+    assert.ok(h(a, 12, 24) >= 5, 'no pit where it was flattened');
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    assert.ok(top() < 5 + 4, `${top()} m left`);
+    assert.ok(Math.min(...a.heights) > 5 - 4);
 });
 
 test('undo and redo take a cliff back and bring it again', () => {
