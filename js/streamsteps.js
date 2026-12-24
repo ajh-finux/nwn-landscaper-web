@@ -224,6 +224,13 @@ export function withoutSteps(anchors) {
     return out;
 }
 
+/** How far over their water the levels a stream's sections are given run down a face (streams.js `faces`), null with none: only
+ *  below a step. Without it any rise that deep along the line was taken for a cliff, and left dry with the water stopped at it. */
+export function facesFor(anchors, depth) {
+    const parts = anchors.slice(1, -1).flatMap(p => p.section ?? []);
+    return parts.some(v => v.level != null) ? Math.max(depth, ...parts.map(v => v.depth ?? 0)) : null;
+}
+
 /** `anchors` with a section holding water at `level` starting `at` metres along their line, for each of `steps` (`{ at, level }`,
  *  ascending): at a point within 0.3 m of there, or a new one, the line running as it did. */
 function withSteps(anchors, steps) {

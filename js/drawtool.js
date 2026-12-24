@@ -50,7 +50,7 @@ import {
     COAST_WIDTH_MAX,
     COAST_SHELF_MIN,
 } from './lakes.js';
-import { stepsOf, firstGround, withoutSteps } from './streamsteps.js';
+import { stepsOf, facesFor, firstGround, withoutSteps } from './streamsteps.js';
 import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
 import { linePath, curveLine, lineHandles, sideReach } from './sides.js';
 import { CLIFF_WIDTH_MAX, CLIFF_HEIGHT_MAX, CLIFF_FALLOFF_MAX, OUTLINE_MIN } from './cliffs.js';
@@ -1246,6 +1246,9 @@ function applyStream() {
         say(src.error);
         return;
     }
+    // (a stepped stream changed by hand keeps how it runs down its faces; one given its levels by hand runs down below each step)
+    const byHand = stream && wet && !plan && !$('drawSteps').checked && ownStream(a)?.faces == null,
+        faces = plan?.faces ?? (byHand ? facesFor(sent(draft.anchors), held.depth) : null);
     const cmd = {
         type: 'curve',
         featureKind: 'stream',
@@ -1255,8 +1258,7 @@ function applyStream() {
             : sent(draft.anchors).map(p => (p.section?.level == null ? p : { ...p, section: dropLevel(p.section) })),
         ...(kind === 'stream' ? { width: roadWidth(), depth: held?.depth ?? depth() } : shapeFields()),
         ...(held && { level: held.level }),
-        // (a stepped stream changed by hand keeps how it runs down its faces)
-        ...(stream && plan && { faces: plan.faces }),
+        ...(faces != null && { faces }),
         ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
         ...(src && fade() > 0 && { fade: fade() }),
         ...(draft.id != null && { id: draft.id }),

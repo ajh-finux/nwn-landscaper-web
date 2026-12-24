@@ -135,7 +135,8 @@ import {
 import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
-import { facesFor, waterReport, wetFields } from './streamwater.js';
+import { facesFor } from '../js/streamsteps.js';
+import { waterReport, wetFields } from './streamwater.js';
 import { stopsOf, stopsReport } from './ways.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */

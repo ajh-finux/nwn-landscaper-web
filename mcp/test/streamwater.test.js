@@ -11,7 +11,8 @@ import '../modules.js';
 
 const { Area } = await import('../../js/area.js');
 const { applyCommand } = await import('../../js/commands.js');
-const { facesFor, waterReport, wetFields } = await import('../streamwater.js');
+const { waterReport, wetFields } = await import('../streamwater.js');
+const { facesFor } = await import('../../js/streamsteps.js');
 
 /** Ground `f(y)` metres high, 80 m a side. */
 function ground(f) {
