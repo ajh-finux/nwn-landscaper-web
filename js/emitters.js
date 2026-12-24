@@ -93,12 +93,26 @@ export function aliveOf(e, share = 1) {
     return { n, period: n / rate };
 }
 
+/** The states a placeable can start in (its field `AnimationState`): [value, the name a builder reads, the engine's name]. */
+export const STARTS = [
+    [0, 'Default', 'default'],
+    [4, 'On', 'on'],
+    [5, 'Off', 'off'],
+    [1, 'Open', 'open'],
+    [2, 'Closed', 'close'],
+    [3, 'Destroyed', 'default'],
+];
+
 /** The state the game shows placeable or door `t` in (the engine's names, an effect's `states`): `still` for a static placeable, as the
  *  game plays none of its animations. `blueprint`: what the engine says of its blueprint (`{ state, static }`), `edited` an original's
  *  changes. */
 export function stateOf(t, blueprint, edited) {
     const fixed = edited?.fields?.Static ?? t.fields?.Static ?? blueprint?.static;
-    return t.kind === 'placeable' && Number(fixed) ? 'still' : (t.state ?? blueprint?.state ?? 'default');
+    if (t.kind !== 'placeable') return t.state ?? blueprint?.state ?? 'default';
+    if (Number(fixed)) return 'still';
+    const starts = edited?.fields?.AnimationState ?? t.fields?.AnimationState;
+    if (starts == null || starts === '') return t.state ?? blueprint?.state ?? 'default';
+    return STARTS.find(([v]) => v === Number(starts))?.[2] ?? 'default';
 }
 
 /** Whether `effect` runs in `state` in the game (an engine from before `states` doesn't say). */

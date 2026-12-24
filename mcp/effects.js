@@ -83,6 +83,8 @@ export async function leftOutEffects(lib, a, own, { seen = () => true, drawn = f
     if (list.some(e => e.static))
         notes.push('`static`: the game shows none for these: it animates no static placeable. Set its field `Static` to 0 and it burns.');
     if (list.some(e => e.unlit))
-        notes.push('`unlit`: the game shows none for these: their blueprint starts them unlit. Pick another that burns.');
+        notes.push(
+            '`unlit`: the game shows none for these: they start unlit. Set their fields to { "AnimationState": 4, "Static": 0 } and they burn.',
+        );
     return { effects_not_drawn: list, effects_note: notes.join(' ') };
 }

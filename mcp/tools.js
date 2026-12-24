@@ -3174,7 +3174,7 @@ export const TOOLS = {
             'Adds creatures, waypoints, triggers, sounds, encounters, stores, items, doors or placeables. A kind with a blueprint ' +
             'takes its `blueprint` resref (list_blueprints); a trigger or an encounter takes an `outline` of 3 or more corners. ' +
             '`fields` sets what differs from the blueprint: a creature’s look ({ "Appearance_Type": row }, as list_blueprints ' +
-            'gives it), a trigger’s LinkedTo. `name` is what players see. In a cave or an interior, `in_the_wall` names any that ended ' +
+            'gives it), a trigger’s LinkedTo, a torch lit with { "AnimationState": 4, "Static": 0 } (5 is off, 1 open, 2 closed). `name` is what players see. In a cave or an interior, `in_the_wall` names any that ended ' +
             'in the rock or on the wall’s face, with the nearest floor: move those with edit_thing, but for what hangs on a wall.',
         input: {
             things: z
@@ -3715,7 +3715,7 @@ export const TOOLS = {
             'The flames, smoke and glows of placeables, doors and objects placed with `baked: false` are drawn, held at one moment, so a lit ' +
             'torch looks lit; look_in_game draws none. The light a lamp or torch throws on the ground and walls is in the game only: ' +
             'round one it is brighter there. `effects_not_drawn` names those left out: an object baked into the ground loses its ' +
-            'flame in the game too, and some torches burn only when their field `Static` is 0. No weather is drawn.',
+            'flame in the game too, and some torches burn only with the fields { "AnimationState": 4, "Static": 0 } (on, not static). No weather is drawn.',
         input: {
             shots: z
                 .array(

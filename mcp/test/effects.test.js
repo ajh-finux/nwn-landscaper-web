@@ -92,7 +92,12 @@ test('a torch the game leaves dark is named as such: static, or placed unlit', a
     };
     const a = {
         objects: [],
-        things: [thing('wall', 1, 1), { ...thing('wall', 2, 2), fields: { Static: 0 } }, thing('post', 3, 3)],
+        things: [
+            thing('wall', 1, 1),
+            { ...thing('wall', 2, 2), fields: { Static: 0 } },
+            thing('post', 3, 3),
+            { ...thing('post', 4, 4), fields: { AnimationState: 4 } },
+        ],
     };
     const r = await leftOutEffects(lib, a, [{ kind: 'placeable', model: 'post', resref: 'post', state: 'on', x: 9, y: 9 }], {
         drawn: true,
@@ -104,7 +109,7 @@ test('a torch the game leaves dark is named as such: static, or placed unlit', a
             ['placeable post', [[3, 3]], false, true],
         ],
     );
-    assert.match(r.effects_note, /`Static` to 0.*Pick another/);
+    assert.match(r.effects_note, /`Static` to 0.*"AnimationState": 4/);
 });
 
 test('nothing burning: nothing said', async () => {

@@ -9,6 +9,7 @@
 
 import { ThingsTool } from './things.js';
 import { creaturePreview } from './preview.js';
+import { STARTS } from './emitters.js';
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
 import { conversationPicker } from './dialogs.js';
@@ -93,6 +94,7 @@ const FRIENDLY = {
     Will: 'Will save',
     Static: 'Static (only scenery)',
     Useable: 'Can be used',
+    AnimationState: 'Starts',
     Cursor: 'Cursor over it',
     HighlightHeight: 'Highlight height',
     DifficultyIndex: 'Difficulty (0 very easy to 4 impossible)',
@@ -213,6 +215,12 @@ ThingsTool.prototype.renderOriginals = function () {
  *  values, from blueprintFields) is known; a setting the blueprint doesn't have is off in the game. */
 const blueprintsChoice = (fields, f) => (fields ? `The blueprint's (${fields[f] ? 'on' : 'off'})` : "The blueprint's");
 
+/** The same for the state it starts in. */
+const blueprintsStart = fields =>
+    fields
+        ? `The blueprint's (${(STARTS.find(([v]) => v === (fields.AnimationState ?? 0)) ?? STARTS[0])[1].toLowerCase()})`
+        : "The blueprint's";
+
 /** What a box left to the blueprint shows in grey: the blueprint's own value, or nothing when it has none. */
 const blueprintsValue = (fields, f) => (fields && fields[f] !== undefined && fields[f] !== '' ? String(fields[f]) : '');
 
@@ -229,7 +237,7 @@ ThingsTool.prototype.showBlueprintValues = function (key, fields) {
             const row = fields?.TrapFlag ? fields.TrapType : undefined,
                 name = row === undefined ? 'none' : (this.lists?.traps?.find(tr => tr.row === row)?.name ?? `row ${row}`);
             e.text = fields ? `The blueprint's (${name})` : "The blueprint's";
-        } else e.text = blueprintsChoice(fields, f);
+        } else e.text = f === 'AnimationState' ? blueprintsStart(fields) : blueprintsChoice(fields, f);
     }
 };
 
@@ -500,6 +508,22 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 sel.value = t.fields.TrapType !== undefined ? String(t.fields.TrapType) : '';
                 sel.onchange = () => {
                     setv(sel.value === '' ? undefined : +sel.value);
+                    this.propsChanged();
+                };
+                into(label(f.label), sel);
+            } else if (f.label === 'AnimationState') {
+                const sel = document.createElement('select');
+                sel.dataset.keep = String(t.id);
+                if (bpKey) sel.add(fromBlueprint(new Option(blueprintsStart(bpFields), ''), f));
+                for (const [v, text] of STARTS) sel.add(new Option(text, String(v)));
+                sel.value = String(t.fields.AnimationState ?? (bpKey ? '' : 0));
+                sel.onchange = () => {
+                    setv(sel.value === '' ? undefined : +sel.value);
+                    // (the game animates no static placeable, so most static torches stay dark whatever their state)
+                    if (sel.value === '4' && Number(t.fields.Static ?? bpFields?.Static)) {
+                        t.fields.Static = 0;
+                        this.ctx.say('Static is off now: the game doesn’t animate a static placeable.');
+                    }
                     this.propsChanged();
                 };
                 into(label(f.label), sel);
