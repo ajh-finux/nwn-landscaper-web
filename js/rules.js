@@ -372,7 +372,7 @@ function replaceTexture(a, cmd, weights, rect, touch) {
     const partsAt = (x, y) => one ?? patchShares(plan, x, y, 1).map(([q, s]) => [plan.indices[q], s]);
     const fade = Math.max(0, cmd.fade ?? 0);
     const band = a.band,
-        plain = !cmd.where && !cmd.noise && !cmd.region && !cmd.keep;
+        plain = !Object.keys(cmd.where ?? {}).length && !cmd.noise && !cmd.region && !cmd.keep;
     let past = false;
     if (band && plain) {
         // (its middle the area's as it is before, so the fade reaches across the edge both ways)

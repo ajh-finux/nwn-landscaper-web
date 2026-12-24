@@ -234,16 +234,19 @@ export function emptyCells(a) {
             const paint = new Map();
             let n = 0,
                 wet = 0,
+                rock = 0,
                 faces = 0;
             for (let j = j0; j <= j1; j++)
                 for (let i = i0; i <= i1; i++) {
                     const k = j * a.nx + i;
                     n++;
+                    if (a.void(i, j)) rock++;
                     if (a.depth(i, j) > 0.1) wet++;
                     if (steep[k] >= FACE) faces++;
                     paint.set(a.materials[k], (paint.get(a.materials[k]) ?? 0) + 1);
                 }
-            if (wet > n / 2 || faces > n / 4) continue;
+            // (a cave's solid rock is no land)
+            if (wet > n / 2 || rock > n / 2 || faces > n / 4) continue;
             land++;
             const top = Math.max(...paint.values());
             if (top / n >= ONE_TEXTURE && !has.has(`${cx},${cy}`)) empty.push([cx * CELL + CELL / 2, cy * CELL + CELL / 2]);
@@ -274,6 +277,8 @@ const HALLS = 6;
 const HALL_APART = 14;
 /** How far (m) from a wall or an entrance its picture is taken. */
 const WALL_FROM = 9;
+/** How far (m) a ring's sides must be from its middle to be looked at from inside. */
+const RING_ROOM = 4;
 
 /** The floor's roomiest places in a cave or an interior `a`, each with the way it is longest open: pictures of its halls. */
 function hallShots(a) {
@@ -311,7 +316,8 @@ function hallShots(a) {
     });
 }
 
-/** Each wall, fence and hedge of `a` from the side a player comes by: a ring over it to its middle, any other at its middle. */
+/** Each wall, fence and hedge of `a` from the side a player comes by: a ring with room in it from inside, across its middle, a
+ *  smaller one over it from outside, any other at its middle. */
 function wallShots(a) {
     return a.walls.flatMap(w => {
         const p = w.points.map(([x, y]) => ({ x, y }));
@@ -321,11 +327,30 @@ function wallShots(a) {
             at = w.closed ? mid : { x: (p[k].x + p[k + 1].x) / 2, y: (p[k].y + p[k + 1].y) / 2 };
         const far = w.closed ? Math.max(...p.map(q => Math.hypot(q.x - mid.x, q.y - mid.y))) : 0,
             t = Math.atan2(p[k + 1].y - p[k].y, p[k + 1].x - p[k].x) + Math.PI / 2;
+        if (w.closed) {
+            // (how far its nearest side is from its middle)
+            const near = Math.min(
+                ...p.map((q, n) => {
+                    const o = p[(n + 1) % p.length],
+                        [dx, dy] = [o.x - q.x, o.y - q.y],
+                        s = Math.min(1, Math.max(0, ((mid.x - q.x) * dx + (mid.y - q.y) * dy) / (dx * dx + dy * dy || 1)));
+                    return Math.hypot(q.x + s * dx - mid.x, q.y + s * dy - mid.y);
+                }),
+            );
+            if (near >= RING_ROOM)
+                for (let n = 0; n < 4; n++) {
+                    const c = Math.cos(t + (n * Math.PI) / 2) * near * 0.8,
+                        d = Math.sin(t + (n * Math.PI) / 2) * near * 0.8,
+                        from = { x: mid.x - c, y: mid.y - d };
+                    if (stands(a, from))
+                        return [{ why: `inside wall ${w.id} (${w.style ?? 'stone'})`, from, to: { x: mid.x + c, y: mid.y + d } }];
+                }
+        }
         for (const turn of w.closed ? [0, 1, 2, 3].map(n => t + (n * Math.PI) / 2) : [t, t + Math.PI]) {
             const from = { x: at.x + (far + WALL_FROM) * Math.cos(turn), y: at.y + (far + WALL_FROM) * Math.sin(turn) };
             if (from.x < 1 || from.y < 1 || from.x > a.sizeX - 1 || from.y > a.sizeY - 1 || !stands(a, from)) continue;
             // (a ring from a little up, to see over it as the game's camera does)
-            const why = `${w.closed ? 'inside' : 'along'} wall ${w.id} (${w.style ?? 'stone'})`;
+            const why = `${w.closed ? 'over' : 'along'} wall ${w.id} (${w.style ?? 'stone'})`;
             return [{ why, from, to: at, ...(w.closed && { height: 5 }) }];
         }
         return [];

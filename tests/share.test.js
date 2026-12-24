@@ -440,6 +440,53 @@ test('undo takes back your own change after others edited since, keeping theirs 
     await stopAll(all);
 });
 
+test('a cliff, the ground on it smoothed, and the cliff redrawn: each undone in turn leaves the ground as it was and no cliff', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds,
+        s0 = ann.area.heights.slice(),
+        cliff = more => ({
+            type: 'curve',
+            featureKind: 'cliff',
+            anchors: [
+                { x: 4, y: 20 },
+                { x: 34, y: 20 },
+            ],
+            height: 12,
+            width: 8,
+            ...more,
+        });
+    for (const cmd of [cliff(), stroke('smooth', 16, 19), stroke('smooth', 24, 21), cliff({ id: 1, height: 11 })]) {
+        edit(ann, cmd);
+        await converge(engine, eds);
+    }
+    // (someone else's curve since: the curves are no longer the list her undo carries)
+    edit(bob, {
+        type: 'curve',
+        featureKind: 'waterfall',
+        anchors: [
+            { x: 6, y: 6 },
+            { x: 9, y: 6 },
+        ],
+        height: 3,
+    });
+    await converge(engine, eds);
+    for (let n = 0; n < 4; n++) {
+        assert.equal(undo(ann).done, true);
+        await convergeSaved(engine, eds);
+    }
+    assert.deepEqual(
+        ann.area.curves.map(c => c.featureKind),
+        ['waterfall'],
+    );
+    let off = 0;
+    for (let k = 0; k < s0.length; k++) off = Math.max(off, Math.abs(ann.area.heights[k] - s0[k]));
+    assert.ok(off < 0.001, `${off} m from the ground she began with`);
+    assert.equal(redo(ann).done, true);
+    await convergeSaved(engine, eds);
+    assert.ok(Math.max(...ann.area.heights) > Math.max(...s0) + 11, 'redone: the cliff is back');
+    await stopAll(eds);
+});
+
 test('undo and redo wait while your last change is on its way, and a change of your own ends redo', async () => {
     const { engine, eds } = await session('Ann', 'Bob');
     const [ann] = eds;

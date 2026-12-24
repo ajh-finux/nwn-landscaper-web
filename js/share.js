@@ -466,7 +466,9 @@ export class Share {
         const [from, to] = undo ? [this.undos, this.redos] : [this.redos, this.undos];
         const entry = from.at(-1);
         if (!entry) return { done: false };
-        if (!entry.change && entry.curve) return this.curveStep(a, entry, undo, from, to);
+        // (the curves are carried as one list: with any of them changed since, or the ground of one, the list would stay as it is
+        // and only the ground go back)
+        if (entry.curve && (!entry.change || curvesMoved(a, entry.change, undo))) return this.curveStep(a, entry, undo, from, to);
         if (!entry.change) {
             from.pop();
             const mb = (entry.size / (1 << 20)).toFixed(1);
@@ -590,7 +592,7 @@ export class Share {
         const size = carrySize(p.change),
             entry = { seq: e.seq, change: size <= CARRY_MAX ? p.change : null, size };
         // (a Draw curve too big to carry, a coast across the area: taken back and made again by commands instead)
-        if (!entry.change) entry.curve = curveSteps(p);
+        entry.curve = curveSteps(p);
         this.undos.push(entry);
         if (this.undos.length > UNDO_STEPS) this.undos.shift();
     }
@@ -705,6 +707,12 @@ function curveSteps(p) {
         atA: made ? st.plan.curves.indexOf(made) : null,
         rest: rest.records ? rest : null,
     };
+}
+
+/** Whether area `a`'s curves are no longer the list change `c` carries as what it left (`undo`) or found. */
+function curvesMoved(a, c, undo) {
+    const p = c.fields?.curves;
+    return !!p?.a && canonical(JSON.parse(JSON.stringify(a.curves))) !== canonical(undo ? p.a : p.b);
 }
 
 /** The curveBack undo (`undo`) or redo of curve change `c` (curveSteps's) sends. */

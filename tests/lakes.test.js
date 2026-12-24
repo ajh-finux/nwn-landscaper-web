@@ -402,6 +402,35 @@ test("a coast's sea runs on past the area's edge into the band, no wall at the e
     assert.equal(at(4.375), band[bk(a, 44.375, 4.375)]);
 });
 
+test("a coast's or a stream's bed paint runs on past the edge as its bed does; removing it gives the band's paint back", () => {
+    for (const more of [{}, { shape: undefined, bank: undefined, sea: undefined, width: 8, depth: 2 }]) {
+        const a = ground(),
+            before = a.band.materials.slice(),
+            line = [
+                { x: 20, y: 5 },
+                { x: 20, y: 20 },
+                { x: 20, y: 40 },
+            ];
+        a.materialIndex('sandFine');
+        const cmd = coast({ anchors: line, texture: 'sandFine', ...more });
+        for (const f of Object.keys(cmd)) if (cmd[f] === undefined) delete cmd[f];
+        applyCommand(a, cmd);
+        const sand = a.palette.indexOf('sandFine'),
+            b = a.band,
+            c = a.curves[0],
+            cut = [];
+        for (let q = 0; q < b.materials.length; q++) if (b.heights[q] < 4.5 && !b.inArea(q % b.nx, Math.floor(q / b.nx), a)) cut.push(q);
+        assert.ok(cut.length > 50, `${cut.length}`);
+        assert.ok(
+            cut.filter(q => b.materials[q] === sand).length > cut.length * 0.9,
+            `${JSON.stringify(more)}: ${cut.filter(q => b.materials[q] === sand).length} of ${cut.length}`,
+        );
+        assert.ok(c.bandRuns && validCurves(JSON.parse(json(a)).curves, a.nx * a.ny, b.nx * b.ny, a.nx));
+        applyCommand(a, { type: 'curveRemove', id: c.id });
+        assert.deepEqual(a.band.materials, before);
+    }
+});
+
 test("a wet coast's water may reach the edge and runs on into the band; it stays editable, and the export has it past the edge", () => {
     const a = ground();
     applyCommand(a, eastSea({ level: 4.5 }));

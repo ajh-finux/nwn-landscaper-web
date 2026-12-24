@@ -11,7 +11,7 @@ import '../modules.js';
 
 const { Area } = await import('../../js/area.js');
 const { applyCommand } = await import('../../js/commands.js');
-const { waterReport, wetFields } = await import('../streamwater.js');
+const { floodReport, pondsOf, waterReport, wetFields } = await import('../streamwater.js');
 const { facesFor } = await import('../../js/streamsteps.js');
 
 /** Ground `f(y)` metres high, 80 m a side. */
@@ -114,6 +114,76 @@ test('a stream out of a lake starts at its level, drawn from either end, and aga
             again = wetFields(a, line, size, own);
         assert.deepEqual([again.level, again.anchors], [fields.level, fields.anchors]);
     }
+});
+
+/** A round pond at 13.2 m behind a rim `rim` m over it, the ground falling from there to a sea at 10 m in the east. */
+const pondAndSea = rim => {
+    const a = ground(() => 0),
+        S = 0.625;
+    for (let j = 0; j < a.ny; j++)
+        for (let i = 0; i < a.nx; i++) {
+            const d = Math.hypot(i * S - 12, j * S - 40),
+                h = d < 8 ? 13.2 - (8 - d) / 2 : 13.2 + (d < 11 ? rim * Math.min(1, (d - 8) / 2) : rim - (d - 11) * 0.13);
+            a.heights[j * a.nx + i] = Math.max(6, h);
+        }
+    applyCommand(a, { type: 'waterAdd', i: 19, j: 64, level: 13.2 });
+    applyCommand(a, { type: 'waterAdd', i: 120, j: 64, level: 10 });
+    return a;
+};
+const DOWN = [
+    { x: 14, y: 40 },
+    { x: 30, y: 36 },
+    { x: 45, y: 44 },
+    { x: 62, y: 40 },
+];
+const levelAt = (a, x, y) => a.waterLevel[Math.round(y / 0.625) * a.nx + Math.round(x / 0.625)];
+
+test('out of a pond whose shore slopes up from it, a stream steps down to the sea, both kept as they were', () => {
+    const size = { width: 5, depth: 1.1, water: 0.6 };
+    for (const rim of [0.15, 0.3, 0.6, 1])
+        for (const line of [DOWN, [...DOWN].reverse(), [{ x: 18, y: 39 }, ...DOWN.slice(1)]]) {
+            const a = pondAndSea(rim),
+                r = cut(a, { ...wetFields(a, line, size), width: 5 });
+            assert.ok(r.water.levels_m.length > 2 && !r.dry && !r.spills, `${rim}: ${JSON.stringify(r)}`);
+            assert.deepEqual([levelAt(a, 12, 40), levelAt(a, 75, 40)], [13.2, 10].map(Math.fround), `${rim}`);
+        }
+});
+
+test('where nothing would hold a pond back it is refused, with where a sill does', () => {
+    const a = pondAndSea(0.05),
+        size = { width: 5, depth: 1.1, water: 0.6 };
+    let said = '';
+    assert.throws(
+        () => wetFields(a, DOWN, size),
+        e => {
+            said = e.message;
+            return true;
+        },
+    );
+    const [, x, y] = said.match(/\(([\d.]+), ([\d.]+)\)/).map(Number),
+        top = Number(said.match(/sill there to ([\d.]+) m/)[1]);
+    // (the line runs nearly east there)
+    for (let j = 0; j < a.ny; j++)
+        for (let i = 0; i < a.nx; i++)
+            if (Math.abs(i * 0.625 - x) <= 2.5 && Math.abs(j * 0.625 - y) <= 6.5)
+                a.heights[j * a.nx + i] = Math.max(a.heights[j * a.nx + i], top);
+    a.floodWater();
+    const r = cut(a, { ...wetFields(a, DOWN, size), width: 5 });
+    assert.ok(!r.dry && !r.spills, JSON.stringify(r));
+    assert.deepEqual([levelAt(a, 12, 40), levelAt(a, 75, 40)], [13.2, 10].map(Math.fround), said);
+});
+
+test('other water a cut lets out is told', () => {
+    const a = pondAndSea(0.6),
+        ponds = pondsOf(a),
+        run = level => {
+            cut(a, { anchors: DOWN, width: 5, level });
+            return floodReport(a, ponds, a.curves.at(-1).bed);
+        };
+    assert.deepEqual(floodReport(a, ponds, []), {});
+    const { ran_out } = run(9.5);
+    assert.equal(ran_out?.length, 1, JSON.stringify(ran_out));
+    assert.ok(ran_out[0].level_m === 13.2 && ran_out[0].over_m2 > 500);
 });
 
 test('water that falls out over its bank is told, with where it lands; its own steps are not', () => {

@@ -7,8 +7,8 @@
 import { SPACING } from '../js/area.js';
 import { fallColumns } from '../js/falls.js';
 import { curvePath } from '../js/roads.js';
-import { lowestDryGround, wetStream } from '../js/streams.js';
-import { stepsOf, withoutSteps } from '../js/streamsteps.js';
+import { lowestDryGround, streamWater, wetStream } from '../js/streams.js';
+import { outletLeak, stepsOf, withoutSteps } from '../js/streamsteps.js';
 
 /** The shortest dry stretch worth telling (m): a fall's own face is shorter or as long as its drop. */
 const DRY_MIN = 3;
@@ -24,6 +24,14 @@ const round = v => Math.round(v * 100) / 100;
  *  when it is cut again): stepping down where the ground falls, or one level. */
 export function wetFields(area, anchors, { width, depth, water }, own = null) {
     const plan = stepsOf(area, anchors, { width, depth, water }, own);
+    const leak = plan && outletLeak(area, anchors, { width, depth, water }, own);
+    if (leak)
+        throw new Error(
+            `the ${leak.level.toFixed(2)} m water it leaves would all run out down it: no ground along it holds that water back. The highest ` +
+                `before it falls away is at (${leak.x.toFixed(1)}, ${leak.y.toFixed(1)}), ${leak.ground.toFixed(2)} m at its lowest across ` +
+                `the stream. Raise a sill there to ${(leak.level + 0.3).toFixed(1)} m or more, ${Math.ceil(width) + 8} m across the stream ` +
+                'and 5 m along it, and cut it again: it steps down past the sill by itself. Or lower the water it leaves',
+        );
     if (plan) return { anchors: plan.anchors, level: plan.level, depth: plan.depth, faces: plan.faces };
     const bare = withoutSteps(anchors),
         low = lowestDryGround(area, curvePath(bare), width, own);
@@ -103,6 +111,39 @@ export function spillsOf(area, s) {
         out.push({ from: place(c.start), to: place(c.foot), drop_m: round(a[2] - c.foot[2]) });
     }
     return out;
+}
+
+/** How much more ground (m²) other water covers before it is told as run out. */
+const FLOOD_MIN = 60;
+
+/** The ground (samples) each of `area`'s own bodies of water covers, a stream's left out: `[{ body, wet }]`. */
+export function pondsOf(area) {
+    return area.water
+        .filter(b => !streamWater(area, b))
+        .map(body => {
+            let wet = 0;
+            area.flood(body, undefined, () => wet++);
+            return { body, wet };
+        });
+}
+
+/** The lakes and seas a cut let out over ground they didn't cover (`before`: pondsOf's from before it, `bed` its samples): `{ ran_out,
+ *  ran_out_note }`, or nothing. */
+export function floodReport(area, before, bed) {
+    const ran = pondsOf(area).flatMap(({ body, wet }) => {
+        const was = before.find(b => b.body.id === body.id);
+        if (!was) return [];
+        const more = (wet - was.wet - bed.length) * SPACING * SPACING;
+        return more < FLOOD_MIN ? [] : [{ level_m: round(body.level), over_m2: Math.round(more) }];
+    });
+    return ran.length
+        ? {
+              ran_out: ran,
+              ran_out_note:
+                  'The cut let this water out over ground beyond its bed: undo it, raise the ground where it leaves that water, or keep the bed ' +
+                  'clear of its shore.',
+          }
+        : {};
 }
 
 /** What draw_stream says of cut stream `s`'s water; nothing for a dry one. */

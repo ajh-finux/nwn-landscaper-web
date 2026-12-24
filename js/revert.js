@@ -20,8 +20,6 @@ import { CURVES_MAX } from './roads.js';
 
 /** The engine's limit on one command (session.rs COMMAND_MAX), less room for the rest of its request. */
 export const CARRY_MAX = (2 << 20) - 256;
-/** The band's heights are saved to 1/CM metres. */
-const CM = 100;
 /** The lists of records with ids: one is put back field by field. */
 const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays', 'curves'];
 /** Draw's curves with no bed in the ground, which can go back one by one; a change to any other carries the whole stack, as each
@@ -423,10 +421,13 @@ function revertSamples(area, t, g, pal, band, out) {
     const h = bits(t.heights),
         f32 = new Float32Array(1),
         u32 = new Uint32Array(f32.buffer);
-    const level = x => {
+    // (a cliff taken off the ground and laid back, as its own undo does, leaves the last digits different)
+    const off = band ? 0.011 : 0.00002;
+    const metres = x => {
         u32[0] = x;
-        return band ? Math.round(f32[0] * CM) : x;
+        return f32[0];
     };
+    const near = (x, y) => x === y || Math.abs(metres(x) - metres(y)) <= off;
     const palette = area.palette;
     const index = id => {
         if (id === undefined) return -1;
@@ -444,13 +445,12 @@ function revertSamples(area, t, g, pal, band, out) {
             let moved = false,
                 touched = false;
             if (H && has(H.mask, r)) {
-                const n = H.n++,
-                    now = level(h[k]);
-                if (now === level(H.a[n])) {
+                const n = H.n++;
+                if (near(h[k], H.a[n])) {
                     if (h[k] !== H.b[n]) moved = true;
                     h[k] = H.b[n];
                     out.done++;
-                } else if (now !== level(H.b[n])) out.kept++;
+                } else if (!near(h[k], H.b[n])) out.kept++;
             }
             if (P && has(P.mask, r)) {
                 const n = P.n++,

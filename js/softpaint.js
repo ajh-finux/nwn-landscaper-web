@@ -17,7 +17,7 @@ import { SPACING } from './area.js';
  *  (tau, in weight), the noise's amount and feature size (m), the brightness rule's amount and the difference in brightness
  *  at which it counts in full, the weight a texture must pass to show at a point, and how far noise moves a brush's fade
  *  (in log weight). `pixelTau` is the view's alone: an
- *  edge's least easing for each metre a pixel covers. */
+ *  edge's least easing for each metre a pixel covers (a fade's weights eased by as much, so it stays the same fade from afar). */
 export const SOFT = {
     sigma: 0.6,
     tauCrisp: 0.03,
@@ -738,6 +738,7 @@ vec4 softLayer(float m) { return texelFetch(uLayers, ivec2(int(m), 0), 0); }
     } \\
     else { \\
         vec3 sc[8]; \\
+        float tau = max(broken ? ${SOFT.tauBroken.toFixed(3)} : ${SOFT.tauCrisp.toFixed(3)}, ${SOFT.pixelTau.toFixed(3)} * px); \\
         float ss[8], best = -1e9; \\
         for (int e = 0; e < 8; e++) { \\
             if (e >= en || ew[e] <= ${SOFT.minWeight.toFixed(3)}) continue; \\
@@ -749,14 +750,13 @@ vec4 softLayer(float m) { return texelFetch(uLayers, ivec2(int(m), 0), 0); }
                 lum = ${SOFT.lum.toFixed(3)} * (dot(c, vec3(0.3, 0.59, 0.11)) - l.g) * clamp((p.g - l.g) / ${SOFT.contrast.toFixed(3)}, -1.0, 1.0); \\
             } \\
             float s = ew[e] + ${SOFT.noise.toFixed(3)} * n; \\
-            if (fade > 0.0) s += fade * (1.0 + (broken ? ${SOFT.tauBroken.toFixed(3)} : ${SOFT.tauCrisp.toFixed(3)}) \\
-                * (log(max(ew[e], ${SOFT.minWeight.toFixed(3)})) + ${SOFT.fadeNoise.toFixed(3)} * n * min(1.0, 4.0 * ew[e] * (1.0 - ew[e]))) - s); \\
+            if (fade > 0.0) s += fade * (1.0 + tau * (log(max(ew[e], ${SOFT.minWeight.toFixed(3)})) + ${SOFT.fadeNoise.toFixed(3)} * n * \\
+                min(1.0, 4.0 * ew[e] * (1.0 - ew[e]))) - s); \\
             s += lum; \\
             sc[e] = c; \\
             ss[e] = s; \\
             best = max(best, s); \\
         } \\
-        float tau = max(broken ? ${SOFT.tauBroken.toFixed(3)} : ${SOFT.tauCrisp.toFixed(3)}, ${SOFT.pixelTau.toFixed(3)} * px); \\
         vec3 sum = vec3(0.0), rsum = vec3(0.0); \\
         float total = 0.0, rtotal = 0.0; \\
         for (int e = 0; e < 8; e++) { \\

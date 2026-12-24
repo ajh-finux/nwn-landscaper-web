@@ -15,11 +15,14 @@ const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 
 /** What area `a` holds in `region` (metres); `originals`: the import's own objects (originals.js), described. */
 export function inspect(a, region, originals = [], pieces = new Map()) {
-    const r = clampRegion(a, region);
-    const i0 = Math.ceil(r.x0 / SPACING),
-        i1 = Math.floor(r.x1 / SPACING),
-        j0 = Math.ceil(r.y0 / SPACING),
-        j1 = Math.floor(r.y1 / SPACING);
+    const r = clampRegion(a, region, 0);
+    // (one that falls between samples: the nearest to its middle)
+    const span = (lo, hi) => {
+        const s = [Math.ceil(lo / SPACING), Math.floor(hi / SPACING)];
+        return s[0] <= s[1] ? s : [0, 0].fill(Math.round((lo + hi) / 2 / SPACING));
+    };
+    const [i0, i1] = span(r.x0, r.x1),
+        [j0, j1] = span(r.y0, r.y1);
     let lo = Infinity,
         hi = -Infinity,
         sum = 0,

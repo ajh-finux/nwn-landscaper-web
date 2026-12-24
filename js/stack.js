@@ -17,7 +17,7 @@
 // Each curve keeps, for every sample it owns, the height beneath it and the height it made. Taking it off puts back the one
 // below's height (or the one beneath it, when none below owns the sample), and only where its own still shows. Laid again, a
 // curve takes only samples it owned or the ground beneath it changed at, so a height the builder changed by hand since (taken
-// from every curve, releaseStreams and roads.js watchCurves) stays theirs. Last, every wet stream the change reaches holds its
+// from every curve, releaseStreams and roads.js watchCurves) stays theirs; a cliff's lift alone comes off it (unlift). Last, every wet stream the change reaches holds its
 // water again over the ground as it now is (streams.js streamBodies): a road across it above the water stops it, below it is
 // a ford, and one it would run out along is refused.
 
@@ -225,6 +225,9 @@ function layStack(area, before, after, id, fixed, retry, now) {
         for (const g of ['area', 'band']) for (const k of ownedBy(c)[g].keys()) reached[g].add(k);
     };
     if (O) reach(O);
+    // (a cliff's lift is in ground changed by hand since too: it comes off there as well, so what lies over it is lifted first)
+    const lifts = O?.featureKind === 'cliff' ? cliffPlan(area, O) : [];
+    for (const p of lifts) for (const k of p.keys) reached[p.band ? 'band' : 'area'].add(k);
     // (a stream or a cliff changed in its place, or a stream drawn under a ford, cuts or raises under the curves over it,
     // anywhere it may reach)
     if (inPlace && N.featureKind === 'cliff')
@@ -312,10 +315,12 @@ function layStack(area, before, after, id, fixed, retry, now) {
     for (const c of [...peel].sort((a, b) => before.indexOf(b) - before.indexOf(a))) {
         const at = before.indexOf(c);
         for (const g of ['area', 'band']) {
-            const G = grid(g);
+            const G = grid(g),
+                shows = new Map();
             for (const [k, [, under, own]] of ownedBy(c)[g]) {
                 const cur = G.heights[k];
                 if (!(g === 'band' ? Math.abs(cur - own) <= BAND_NEAR : cur === own)) continue;
+                shows.set(k, under);
                 let v = under;
                 for (let q = at - 1; q >= 0; q--) {
                     const e = ownedBy(before[q])[g].get(k);
@@ -326,6 +331,7 @@ function layStack(area, before, after, id, fixed, retry, now) {
                 }
                 G.heights[k] = v;
             }
+            if (c === O) for (const p of lifts) if ((p.band ? 'band' : 'area') === g) unlift(G, p, shows);
         }
     }
 
@@ -336,6 +342,7 @@ function layStack(area, before, after, id, fixed, retry, now) {
         for (const g of ['area', 'band']) for (const k of o[g].keys()) moved[g].add(k);
     };
     if (O) mark(ownedBy(O));
+    for (const p of lifts) for (const k of p.keys) moved[p.band ? 'band' : 'area'].add(k);
     const cut = new Set(),
         out = after.slice();
     const peeled = new Set([...peel].map(c => c.id));
@@ -547,6 +554,37 @@ function layStack(area, before, after, id, fixed, retry, now) {
     water = [...water, ...fresh];
     const bandChanged = !!area.band && !!changed(area.band.heights, ground.band.heights, bx);
     return { heights: ground.heights, band: area.band ? ground.band.heights : null, curves: out, water, rect, bandChanged };
+}
+
+/**
+ * Takes cliff plan `p`'s lift off the samples of `G` where what it made no longer shows (`shows`: those where it does, each with
+ * the ground beneath): the builder changed them since, on top of the lift, so the change stays and the lift goes. Left in, a
+ * cliff redrawn over smoothed ground stood on itself, twice as high. Never past the ground the cliff was laid on: ground
+ * flattened below that had no lift left in it.
+ */
+function unlift(G, p, shows) {
+    const free = [],
+        near = [];
+    let sign = 1;
+    p.keys.forEach((k, n) => {
+        const lift = p.value(n, 0),
+            beneath = shows.get(k);
+        if (Math.abs(lift) > 1) sign = Math.sign(lift);
+        if (beneath !== undefined) near.push(beneath);
+        else {
+            free.push([k, lift]);
+            if (Math.abs(lift) < 0.5) near.push(G.heights[k]);
+        }
+    });
+    if (!free.length || !near.length) return;
+    const ground = near.reduce((a, b) => (sign * b < sign * a ? b : a));
+    for (const [k, lift] of free) {
+        const now = G.heights[k],
+            least = sign * now < sign * ground ? now : ground,
+            bare = Math.fround(now - lift);
+        // (a rough top's small dips the other way too)
+        G.heights[k] = sign * lift <= 0 ? bare : sign * bare < sign * least ? least : bare;
+    }
 }
 
 /**
