@@ -42,6 +42,11 @@ test('its noise spreads from 0 to 255 and meets at its edges', () => {
 
 test('a kind drawn in sheets keeps no particles alive', () => {
     const live = { day: 18, night: 18 },
-        kinds = kindsOf({ kinds: [{ id: 'mist', live, sheets: { reach: 7 } }, { id: 'leaves', live }] }); // prettier-ignore
+        kinds = kindsOf({
+            kinds: [
+                { id: 'mist', live, sheets: { reach: 7 } },
+                { id: 'leaves', live },
+            ],
+        }); // prettier-ignore
     assert.deepEqual(liveOf([{ kind: 'mist' }, { kind: 'leaves' }], kinds), live);
 });

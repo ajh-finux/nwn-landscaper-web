@@ -37,6 +37,7 @@ export function mistMesh(area, spots, reach) {
     const top = (i, j) => {
         const k = Math.min(ny - 1, Math.max(0, j)) * nx + Math.min(nx - 1, Math.max(0, i)),
             l = waterLevel[k];
+        // biome-ignore lint/complexity/useMathMinMax: dry ground's water level may be NaN, which Math.max would return
         return l > heights[k] ? l : heights[k];
     };
     const base = new Float32Array(w * h).fill(NaN);
@@ -46,7 +47,8 @@ export function mistMesh(area, spots, reach) {
         let sum = 0;
         for (let q = -SMOOTH; q <= SMOOTH; q += SMOOTH)
             for (let p = -SMOOTH; p <= SMOOTH; p += SMOOTH) sum += top(i * EVERY + p, j * EVERY + q);
-        return (base[k] = sum / 9);
+        base[k] = sum / 9;
+        return base[k];
     };
     // Placements together: each leaves part of what the others leave open.
     const open = new Float32Array(w * h).fill(1);
@@ -58,10 +60,7 @@ export function mistMesh(area, spots, reach) {
             j0 = Math.max(0, Math.ceil((s.y - r) / cell)),
             j1 = Math.min(h - 1, Math.floor((s.y + r) / cell));
         if (i0 > i1 || j0 > j1) continue;
-        const sz = smoothed(
-            Math.min(w - 1, Math.max(0, Math.round(s.x / cell))),
-            Math.min(h - 1, Math.max(0, Math.round(s.y / cell))),
-        );
+        const sz = smoothed(Math.min(w - 1, Math.max(0, Math.round(s.x / cell))), Math.min(h - 1, Math.max(0, Math.round(s.y / cell))));
         for (let j = j0; j <= j1; j++)
             for (let i = i0; i <= i1; i++) {
                 const d = Math.hypot(i * cell - s.x, j * cell - s.y) / r;
@@ -69,9 +68,7 @@ export function mistMesh(area, spots, reach) {
                 const z = smoothed(i, j);
                 open[j * w + i] *= 1 - (1 - step(CORE, 1, d)) * (1 - step(...RISE, z - sz)) * (1 - step(...DROP, sz - z));
             }
-        box = box
-            ? [Math.min(box[0], i0), Math.min(box[1], j0), Math.max(box[2], i1), Math.max(box[3], j1)]
-            : [i0, j0, i1, j1];
+        box = box ? [Math.min(box[0], i0), Math.min(box[1], j0), Math.max(box[2], i1), Math.max(box[3], j1)] : [i0, j0, i1, j1];
     }
     if (!box) return null;
     const cover = new Float32Array(w * h),
@@ -94,7 +91,8 @@ export function mistMesh(area, spots, reach) {
         const k = j * w + i;
         let v = at.get(k);
         if (v === undefined) {
-            at.set(k, (v = at.size));
+            v = at.size;
+            at.set(k, v);
             out.position.push(i * cell, j * cell, smoothed(i, j));
             out.cover.push(cover[k]);
             out.above.push(above[k] || 0);
@@ -250,9 +248,7 @@ export class MistLayer {
             g.setAttribute(
                 'aLayer',
                 new THREE.InstancedBufferAttribute(
-                    Float32Array.from(
-                        sheets.layers.flatMap((h, k) => [h, 1 - (1 - TOP_SHARE) * (n > 1 ? k / (n - 1) : 0), k * 1.7]),
-                    ),
+                    Float32Array.from(sheets.layers.flatMap((h, k) => [h, 1 - (1 - TOP_SHARE) * (n > 1 ? k / (n - 1) : 0), k * 1.7])),
                     3,
                 ),
             );
