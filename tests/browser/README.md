@@ -110,12 +110,22 @@ node tests/browser/buildings.js [OUT] [--export]   # buildings-*.png
 `buildings.js` finds the whole buildings under Place's **building** button and alone under their source, places one with
 Placeable chosen and checks it is baked all the same, then puts every one down and screenshots them. With `--export` it exports
 the area and copies the game folder it wrote to `OUT/buildings-export`.
+
+```sh
 node tests/browser/tilt.js [OUT] [--export]   # tilt-*.png
 ```
 
 `tilt.js` tips and leans a headstone from the Selected box, checks the view turns it as the game's visual transform does and
 Ctrl+Z puts it back, then scatters headstones with **Lean up to**. With `--export` it leaves pairs of a baked and a real
 placeable at the same tilt in `OUT/tilt-export`, to compare.
+
+```sh
+node tests/browser/ageing.js [OUT] [--export]   # ageing-*.png
+```
+
+`ageing.js` ages a building from the Place panel and a row of headstones from Select, checks each draws the engine's aged model and
+Ctrl+Z puts them back, then sets out a village and a graveyard gone to ruin. With `--export` it exports the area and copies the game
+folder it wrote to `OUT/ageing-export`.
 
 ```sh
 node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/

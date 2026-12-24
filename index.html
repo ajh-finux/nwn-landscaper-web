@@ -360,6 +360,7 @@
                     <label title="Tips it forwards about its foot, or backwards when negative. 90 lays it on its face.">Tip <small>°</small><input type="number" id="objPitch" step="5" min="-180" max="180"></label>
                     <label title="Leans it to one side about its foot, or to the other when negative.">Lean <small>°</small><input type="number" id="objRoll" step="5" min="-180" max="180"></label>
                 </div>
+                <div id="objAge"></div>
                 <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size · <b>H</b> height above the ground, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes, the upward arrow raises or sinks it. The height stays when it is moved or the ground under it changes. <b>Tip</b> and <b>Lean</b> tilt it about its foot.</p>
             </div>
             <input id="placeSearch" type="search" placeholder="Search placeables…" autocomplete="off">
@@ -379,6 +380,7 @@
                 <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
                 <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
             </div>
+            <div id="nextAge"><div id="placeAge"></div></div>
             <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows; with Walkable top, creatures walk on top of it.</p>
             <p class="note">Place puts scenery down from a model. For a placeable with settings (a chest that holds items, a lever with a script), use Things, which places one from its blueprint.</p>
             <p class="note count" id="placeCount"></p>
@@ -506,6 +508,7 @@
                     <button type="button" id="selectSameModel" disabled title="Every shown object with a model or blueprint in the selection">Same model</button>
                     <button type="button" id="selectSameType" disabled title="Every shown object of a type in the selection">Same type</button>
                 </div>
+                <div id="selectAge" hidden></div>
                 <h4>Groups</h4>
                 <label>Group <select id="selectGroupList" title="Select a saved group by its name"><option value="">No groups yet</option></select></label>
                 <label>Name <input type="text" id="selectGroupName" placeholder="Group 1" autocomplete="off" spellcheck="false"></label>

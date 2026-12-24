@@ -7,7 +7,8 @@
 // command once the engine took it) and a short summary of what changed.
 
 import * as z from 'zod';
-import { SPACING, VOID_BELOW, setTilt } from '../js/area.js';
+import { SPACING, VOID_BELOW, patchAge, setTilt } from '../js/area.js';
+import { ageCommand } from '../js/aged.js';
 import { ROOF_MAX, ROOF_MIN, digFloor } from '../js/roof.js';
 import { standsAt } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
@@ -246,6 +247,18 @@ const tilt = z
     .tuple([z.number().min(-180).max(180), z.number().min(-180).max(180)])
     .describe('Degrees about its foot: [tipped forwards (-Y at bearing 0), leaned towards its +X]');
 const ids = z.array(z.number().int().min(0)).min(1).max(LIMITS.records);
+const share = z.number().min(0).max(1).optional();
+/** What years do to a baked object (area.js patchAge). */
+const ageing = {
+    wear: share.describe('Stains, plaster off its walls, a sagging roof; a headstone leans'),
+    moss: share,
+    ivy: share.describe('Climbing it from the ground'),
+    state: z
+        .enum(['standing', 'ruined', 'abandoned', 'burnt'])
+        .optional()
+        .describe('ruined: walls broken off; abandoned: holes in its roof, windows boarded; burnt: most of its roof gone, soot'),
+};
+const ageOf = ({ state, ...rest }) => ({ ...rest, ...(state && { state: state === 'standing' ? '' : state }) });
 const AREA_NAME = /^[a-z0-9_]{1,9}$/;
 
 /** The answer of a tool: its JSON as text, and an error when it failed. */
@@ -2304,7 +2317,8 @@ export const TOOLS = {
         title: 'Place objects',
         description:
             'Places models (list_placeables) on the ground, each standing on its own base. `baked` (default) bakes it into the ' +
-            'tiles; false makes it a real placeable in the game (inside the area only). `in_the_wall` names any that ended wholly inside a ' +
+            'tiles; false makes it a real placeable in the game (inside the area only). `age` (baked only) wears it, grows moss and ivy ' +
+            'on it or ruins it: whole buildings, statues, headstones. `in_the_wall` names any that ended wholly inside a ' +
             'cave’s rock.',
         input: {
             objects: z
@@ -2318,6 +2332,7 @@ export const TOOLS = {
                         scale: z.number().min(0.1).max(10).optional(),
                         solid: z.boolean().optional(),
                         baked: z.boolean().optional(),
+                        age: z.object(ageing).optional(),
                     }),
                 )
                 .min(1)
@@ -2333,6 +2348,7 @@ export const TOOLS = {
                 const row = await ctx.lib.placeable(o.model);
                 if (!row) return answer({ error: `no placeable with model ${o.model}: list_placeables names them` });
                 if (!baked && row.row == null) return answer({ error: `${o.model} is baked only: the game has no placeable of it` });
+                if (!baked && o.age) return answer({ error: 'only a baked object ages: the game draws a placeable from its own model' });
                 const base = await ctx.lib.base(o.model);
                 bases.set(o.model, base);
                 const v = {
@@ -2348,6 +2364,7 @@ export const TOOLS = {
                     baked,
                 };
                 if (o.tilt_deg) setTilt(v, ...o.tilt_deg.map(rad));
+                if (o.age) patchAge(v, ageOf(o.age));
                 v.z = standsAt(v, base, (u, w) => a.groundAt(u, w));
                 values.push(v);
             }
@@ -3115,6 +3132,32 @@ export const TOOLS = {
                 ...(others.length && { other_warnings: warningsByKind(others) }),
                 took_s: round((Date.now() - t0) / 1000, 1),
             });
+        },
+    },
+    age_objects: {
+        title: 'Age objects',
+        description:
+            'Wears placed objects, grows moss and ivy on them (each 0 to 1), or ruins, abandons or burns them: any baked ones, buildings ' +
+            'and headstones alike, each in its own way. What isn’t given stays as it is; all 0 and `standing` is as new. `reshuffle` ages ' +
+            'them another way: other stains, other holes. A ruin still blocks as the whole building.',
+        input: { ids, ...ageing, reshuffle: z.boolean().optional() },
+        async run(ctx, { ids: list, reshuffle, ...set }) {
+            const a = areaOf(ctx),
+                wanted = new Set(list);
+            const found = a.objects.filter(o => wanted.has(o.id));
+            const old = found.filter(o => o.baked !== false && !o.model.startsWith('@import:'));
+            const cant = found.filter(o => !old.includes(o)).map(o => o.id);
+            const not_there = list.filter(id => !found.some(o => o.id === id));
+            if (!old.length)
+                return answer({
+                    error: cant.length
+                        ? `only what is baked into the terrain ages, and no import’s own piece: not ${cant.join(', ')}`
+                        : `no objects ${not_there.join(', ')}`,
+                });
+            const cmd = ageCommand(old, { ...ageOf(set), ...(reshuffle && { shuffle: true }) });
+            if (!cmd) return answer({ changed: false, note: 'they are aged so already, or nothing was asked for' });
+            const v = edited(a, await ctx.p.edit(cmd));
+            return answer({ ...v, ...(cant.length && { cannot_age: cant }), ...(not_there.length && { not_there }) });
         },
     },
     remove_objects: {

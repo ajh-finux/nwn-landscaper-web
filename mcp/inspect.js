@@ -87,6 +87,7 @@ export function inspect(a, region, originals = [], pieces = new Map()) {
                 z: round(o.z),
                 scale: round(o.scale ?? 1),
                 baked: o.baked !== false,
+                ...(o.age && { age: o.age }),
             })),
         },
         things: {

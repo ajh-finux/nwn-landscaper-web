@@ -10,7 +10,8 @@ import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
 import { groundUnder as groundUnderBase, keepPlaced, widesOf, outlineOf } from './footing.js';
-import { setTilt, setWalkTop } from './area.js';
+import { patchAge, setTilt, setWalkTop } from './area.js';
+import { agePanel } from './aged.js';
 import { edit, editLive, widesFrom } from './edits.js';
 import { recordChanges } from './commands.js';
 import { keymap } from './keys.js';
@@ -198,6 +199,8 @@ export function selectObject(o) {
         $('placeScale').value = o.scale;
         showScale();
         showPlaceMode(o.baked !== false);
+        age.show(o.age);
+        showAges(o.baked !== false, models.loadedFlat(o.model)?.fixed);
         $('placeSolid').checked = o.solid !== false;
         showWalkTop(!!o.walkTop, o.walkSurface, o.baked !== false);
         say(
@@ -264,6 +267,7 @@ export async function placeDown(e, p) {
         solid: $('placeSolid').checked,
         baked,
     };
+    if (o.baked) patchAge(o, age.value());
     if (o.baked) setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value);
     o.z = groundUnder(o, flat);
     // (a drag that turns it is part of the same edit)
@@ -335,9 +339,16 @@ export async function changeSelected(change, drag = false) {
 
 // --- Moving, turning, sizing and raising the selected placeable (G / R / S / H, handles, numbers) --------------------
 
+/** The Place panel's age controls (aged.js): the selected object's, or what the next one placed gets. */
+let age = null;
+/** Greys them for what can't age: a placeable (the game draws its own model) and an import's fixed part. */
+const showAges = (baked, fixed) => age.enable(baked && !fixed, 'Only what is baked into the terrain ages');
+
 /** The selected object's numbers in the Place panel (or hides them). */
 function showObjectPanel(o) {
     $('objPanel').hidden = !o;
+    // (beside what it ages: the selected one's numbers, or how the next one is placed)
+    $(o ? 'objAge' : 'nextAge').append($('placeAge'));
     if (!o) return;
     $('objX').value = o.x.toFixed(2);
     $('objY').value = o.y.toFixed(2);
@@ -424,12 +435,14 @@ export function initPlace(c) {
                 return;
             }
             showPlaceMode(b.dataset.baked === '1');
+            showAges(b.dataset.baked === '1');
             showWalkTop($('placeWalkTop').checked, $('placeWalkSurface').value, b.dataset.baked === '1');
             // The selected object takes the mode too (a placeable has no walkable top: its own walkmesh blocks).
             if (sel)
                 changeSelected(o => {
                     o.baked = b.dataset.baked === '1';
                     if (!o.baked) setWalkTop(o, false);
+                    if (!o.baked) delete o.age;
                 }).then(() => ctx.view.select(ctx.view.selected));
         };
     }
@@ -464,6 +477,17 @@ export function initPlace(c) {
         const [pitch, roll] = ['objPitch', 'objRoll'].map(id => (Math.min(180, Math.max(-180, +$(id).value || 0)) * Math.PI) / 180);
         changeSelected(o => setTilt(o, pitch, roll)).then(() => showObjectPanel(ctx.view.selected));
     };
+    const ageOne = async (set, sliding) => {
+        if (ctx.view.selected && ctx.tool() === 'place') await changeSelected(o => patchAge(o, set), sliding);
+        else if (!sliding && sizing?.open) sizing.end();
+    };
+    // (a slider's drag is one edit, as the size's is: `change` ends it)
+    age = agePanel($('placeAge'), 'place', async (set, sliding) => {
+        const [k] = Object.keys(set),
+            slides = k in { wear: 0, moss: 0, ivy: 0 };
+        await ageOne(set, slides);
+        if (slides && !sliding) sizing?.end();
+    });
     $('objPitch').onchange = tilt;
     $('objRoll').onchange = tilt;
     $('objScale').onchange = () =>

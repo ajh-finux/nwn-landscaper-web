@@ -32,6 +32,7 @@ import {
     unchanged,
 } from './selection.js';
 import { projectedOutlines, drawnIdentities, focusSelection, focusAt } from './selectview.js';
+import { ageCommand, agePanel } from './aged.js';
 import { initThingList } from './thinglist.js';
 import { GROUP_NAME_MAX, groupName, groupOf, groupPivot, newGroupId, nextGroupName, partGroups, wholeGroup, withGroups } from './groups.js';
 
@@ -211,6 +212,24 @@ export function initSelectTool(ctx) {
     /** How the panel names selectable `s`. */
     const describe = s =>
         s.kind === 'object' ? `${s.model || 'object'} ${s.record.id}` : `${s.record.name || s.record.tag || s.type || s.kind}`;
+
+    // --- Age ------------------------------------------------------------------------------------------------------------
+    /** The selection's baked objects, which can age. */
+    const ageable = () =>
+        state()
+            .chosen.filter(s => s.kind === 'object' && s.record.baked !== false && !s.record.model.startsWith('@import:'))
+            .map(s => s.record);
+    const age = agePanel($('selectAge'), 'select', (set, sliding) => {
+        if (sliding || pending || !editable()) return;
+        const list = ageable(),
+            cmd = ageCommand(list, set);
+        if (!cmd) return;
+        ctx.apply(cmd);
+        say(`Aged ${list.length === 1 ? 'one object' : `${list.length} objects`}. Ctrl+Z takes it back.`);
+        refresh();
+    });
+    // (its outline is drawn round what the view shows, and the aged model comes in later)
+    view.onAged = () => on && refresh();
 
     // --- Move and turn ------------------------------------------------------------------------------------------------
     function resetDelta() {
@@ -605,6 +624,11 @@ export function initSelectTool(ctx) {
                 ? `${d.dx.toFixed(2)} m east, ${d.dy.toFixed(2)} m north${d.angle ? `, turned ${(d.angle / DEG).toFixed(1)}°` : ''}. Enter or Apply moves them.`
                 : '';
         refreshGroups(list);
+        const old = ageable();
+        $('selectAge').hidden = !old.length;
+        // (what they show is the first one's: they may differ)
+        if (old.length) age.show(old[0].age);
+        age.enable(!pending && editable(), '');
         const outlines = projectedOutlines(view, members);
         for (const ps of outlines.values()) polygon(ps, YELLOW);
         if (some && moves(d)) for (const ps of projectedOutlines(view, members, d).values()) polygon(ps, CYAN, { dashed: true });

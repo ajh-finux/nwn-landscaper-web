@@ -166,7 +166,7 @@ export class Area {
         this.entranceNextId = 1;
         // Placeables: { id, model, appearance, x, y, z, bearing, scale, pitch, roll,
         // solid, baked, walkTop, walkSurface }; baked: false is a real placeable (object mode); walkTop: walked on (setWalkTop);
-        // pitch, roll: its tilt (setTilt).
+        // pitch, roll: its tilt (setTilt). age: what years have done to a baked one (patchAge).
         this.objects = [];
         this.nextObjectId = 1;
         // Particles baked into the tiles on export (the Ambience tool, ambience.js): { kind, x, y, z, scale, seed, bearing }.
@@ -1222,6 +1222,27 @@ export function setTilt(o, pitch, roll) {
         else delete o[k];
     }
 }
+
+/** Changes how baked object `o` has aged by `set`: any of `wear`, `moss`, `ivy` (0 to 1), `state` ('ruined', 'abandoned', 'burnt' or
+ *  '' standing), `seed`, or `shuffle` (another seed than its own). `o.age` keeps what isn't none, and a seed of its own, so two alike
+ *  don't age alike (the engine's ageing.rs); as new, it has no `age` at all. */
+export function patchAge(o, set) {
+    const age = { ...o.age };
+    for (const k of ['wear', 'moss', 'ivy']) {
+        if (Number.isFinite(set[k])) age[k] = Math.round(Math.min(1, Math.max(0, set[k])) * 100) / 100;
+        if (!age[k]) delete age[k];
+    }
+    if (set.state !== undefined) age.state = set.state;
+    if (!['ruined', 'abandoned', 'burnt'].includes(age.state)) delete age.state;
+    if (Number.isInteger(set.seed) && set.seed >= 0) age.seed = set.seed;
+    age.seed ??= (Math.imul(o.id ?? 0, 2654435761) >>> 0) % 100000;
+    if (set.shuffle) age.seed = (age.seed * 31 + 17) % 100000;
+    if (age.wear || age.moss || age.ivy || age.state) o.age = age;
+    else delete o.age;
+}
+
+/** The name object `o`'s model is asked for by in the model library (models.js): its own, or that of the model aged as `o` is. */
+export const drawnModel = o => (o.age && o.baked !== false ? `${o.model}?age=${encodeURIComponent(JSON.stringify(o.age))}` : o.model);
 
 /** How finely a save keeps an object's numbers (one over the step): its point to the millimetre; its angles and scale to a
  *  ten-thousandth, which moves the tip of a 20 m tree 1 mm at most. */

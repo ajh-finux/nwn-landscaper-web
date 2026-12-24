@@ -153,7 +153,7 @@ export class CoverView {
             put(
                 base.map(([x, y]) => [o.x + cos * x - sin * y, o.y + sin * x + cos * y]),
                 0,
-                `${o.model} ${o.x} ${o.y} ${o.bearing} ${o.scale} ${o.pitch ?? 0} ${o.roll ?? 0}`,
+                `${o.model} ${o.x} ${o.y} ${o.bearing} ${o.scale} ${o.pitch ?? 0} ${o.roll ?? 0} ${o.age ? JSON.stringify(o.age) : ''}`,
             );
         }
         for (const w of area.walls) {

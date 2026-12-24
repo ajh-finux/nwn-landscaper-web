@@ -13,6 +13,14 @@
 import * as THREE from 'three';
 import { api, json } from './api.js';
 import { thumbnail } from './thumbnail.js';
+import { AGED, BRICKS, agedMaterial } from './aged.js';
+import { MOSS_TEXTURE } from './mossy.js';
+
+/** Where the engine gives model `name`, one aged (area.js drawnModel) too. */
+function modelPath(name) {
+    const [model, age] = name.split('?age=');
+    return `/api/model/${encodeURIComponent(model)}${age ? `?age=${age}` : ''}`;
+}
 
 /** What a search shows at a time; "Show more" adds as many again. */
 export const PAGE = 48;
@@ -144,6 +152,7 @@ export class ModelLibrary {
         this.loaded = new Map(); // name -> Promise (settles when the image is in)
         this.thumbs = new Map(); // model -> { url: Promise<data URL>, wants: [() => still wanted] }
         this.missing = new Set(); // models the engine has none of (404): drawn as stand-ins
+        this.agedSize = { value: 0 }; // how far the area runs north (m), for what is drawn by its place in it (the view sets it)
         this.onMissing = null; // called when one is found missing (missingmodels.js)
     }
 
@@ -282,7 +291,7 @@ export class ModelLibrary {
         if (!this.flats.has(model)) {
             this.flats.set(
                 model,
-                api(`/api/model/${encodeURIComponent(model)}`).then(
+                api(modelPath(model)).then(
                     r => {
                         if (r.ok)
                             return r.json().then(f => {
@@ -291,7 +300,7 @@ export class ModelLibrary {
                             });
                         if (r.status === 404 && !this.missing.has(model)) {
                             this.missing.add(model);
-                            this.onMissing?.(model);
+                            this.onMissing?.(model.split('?age=')[0]);
                         }
                         if (r.status !== 404) this.again(model);
                         return Promise.reject(new Error(`no model ${model}`));
@@ -406,6 +415,38 @@ export class ModelLibrary {
         }
     }
 
+    /** Lets go of the aged models (area.js drawnModel) none of `used` names: each step of an age slider makes one. */
+    forgetAged(used) {
+        for (const [k, made] of [...this.groups]) {
+            if (!k.includes('?age=') || used.has(k)) continue;
+            this.groups.delete(k);
+            this.flats.delete(k);
+            this.loadedFlats.delete(k);
+            made.then(
+                g => {
+                    for (const m of g.children) {
+                        m.geometry?.dispose();
+                        m.material?.dispose();
+                    }
+                },
+                () => {},
+            );
+        }
+    }
+
+    /** Draws mesh `geo` of model `f` (its triangles from corner `at` on) as aged. */
+    ageMesh(geo, material, f, at, count) {
+        const moss = new Float32Array(count),
+            soil = new Float32Array(count * 2);
+        for (let k = 0; k < count; k++) {
+            moss[k] = f.moss[at + k];
+            soil.set(f.soil[at + k], k * 2);
+        }
+        geo.setAttribute('aMoss', new THREE.BufferAttribute(moss, 1));
+        geo.setAttribute('aSoil', new THREE.BufferAttribute(soil, 2));
+        agedMaterial(material, this.texture(MOSS_TEXTURE), this.texture(BRICKS), this.agedSize);
+    }
+
     /** The model as a group to clone (shared geometry and materials). */
     group(model) {
         if (!this.groups.has(model)) {
@@ -414,7 +455,7 @@ export class ModelLibrary {
                 this.flat(model).then(
                     f => {
                         const g = new THREE.Group();
-                        for (const [texture, first, count] of f.groups) {
+                        for (const [n, [texture, first, count]] of f.groups.entries()) {
                             const pos = new Float32Array(count * 9),
                                 uv = new Float32Array(count * 6);
                             for (let k = 0; k < count * 3; k++) {
@@ -425,13 +466,23 @@ export class ModelLibrary {
                             const geo = new THREE.BufferGeometry();
                             geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
                             geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-                            geo.computeVertexNormals();
+                            const own = f.normals?.length === f.positions.length;
+                            if (own) {
+                                const normal = new Float32Array(count * 9);
+                                for (let k = 0; k < count * 3; k++) {
+                                    const [x, y, z] = f.normals[first * 3 + k];
+                                    normal.set([x, z, -y], k * 3);
+                                }
+                                geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+                            } else geo.computeVertexNormals();
                             // Cut-outs (leaves) as the game draws them; opaque ones are untouched.
                             const material = new THREE.MeshLambertMaterial({
                                 map: this.texture(texture),
                                 alphaTest: 0.3,
-                                side: THREE.DoubleSide,
+                                // (an aged one has insides of its own, and is seen from one side as the game draws it)
+                                side: own ? THREE.FrontSide : THREE.DoubleSide,
                             });
+                            if (f.tones?.[n] === AGED) this.ageMesh(geo, material, f, first * 3, count * 3);
                             g.add(new THREE.Mesh(geo, material));
                         }
                         g.userData.flat = f;
