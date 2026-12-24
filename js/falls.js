@@ -10,7 +10,7 @@
 
 import { SPACING } from './area.js';
 import * as dm from './dmath.js';
-import { hoodTop } from './entrance.js';
+import { hoodTop, mouthFall } from './entrance.js';
 
 /** A drop shorter than this (m) between two waters is a step in a stream, not a fall. */
 export const MIN_DROP = 1.0;
@@ -572,6 +572,45 @@ export function fallStrips(cols, sizeY) {
         }
     }
     return { pos, v, edge, uv };
+}
+
+/** The water over entrance `e`'s mouth (entrance.js curtain) as the view draws a fall: arrays as fallStrips', its sides fading
+ *  out over a fringe a little wider lower down, as the game's do. Empty for a mouth no water closes. */
+export function mouthStrips(e, height, sizeY) {
+    const f = mouthFall(e, height),
+        out = { pos: [], v: [], edge: [], uv: [] };
+    if (!f) return out;
+    const { hw, lines: n, line } = f;
+    const side = (j, k = 0) => {
+        const pts = line(j, s => k * FRINGE * (0.7 + 0.45 * s)),
+            along = [0];
+        for (let r = 1; r < pts.length; r++)
+            along.push(along[r - 1] + dm.hypot(...[0, 1, 2].map(q => pts[r][q] - pts[r - 1][q])));
+        const down = along.map(d => -Math.sqrt(Math.max(0, d - along[1]) + 0.25) * FLOW_DOWN);
+        return { pts, down, u: (-hw + (2 * hw * j) / n + k * FRINGE) / FLOW_ACROSS, fade: k ? 1 : 0 };
+    };
+    const strip = (a, b) => {
+        const rows = a.pts.length;
+        for (let r = 0; r + 1 < rows; r++)
+            for (const [l, q] of [
+                [a, r],
+                [b, r],
+                [b, r + 1],
+                [a, r],
+                [b, r + 1],
+                [a, r + 1],
+            ]) {
+                const p = l.pts[q];
+                out.pos.push(p[0], p[2], sizeY - p[1]);
+                out.v.push(q / (rows - 1));
+                out.edge.push(l.fade);
+                out.uv.push(l.u, l.down[q]);
+            }
+    };
+    strip(side(0, -1), side(0));
+    for (let j = 0; j < n; j++) strip(side(j), side(j + 1));
+    strip(side(n), side(n, 1));
+    return out;
 }
 
 /** The flow texture's pixels (RGBA, `w` by `h`, repeating both ways with no seam): near-white streaks, fine across and long down,

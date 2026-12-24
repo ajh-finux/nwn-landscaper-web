@@ -1282,15 +1282,14 @@ export function checkEntrance(e) {
     }
 }
 
-/** The sheet of falling water in front of a mouth closed by water: triangles in area metres (a flat x, y, z array), as
- *  landscaper's entrance.rs `curtain` hangs it. Empty for any other closure. */
-export function curtain(e, height) {
+/** How the water over a mouth is laid out, for curtain and the view's sheet (falls.js mouthStrips): `lines` lines across less one, half its width `hw`, and
+ *  `line(j, out)`, line j's points from a spill back over the lip down to a little into the apron, `out` m further to its side,
+ *  each bulging a little out as it falls. Null for a mouth no water closes. */
+export function mouthFall(e, height) {
     e = full(e);
-    if (e.closure !== 'water') return [];
+    if (e.closure !== 'water') return null;
     const { hw, n, u, t } = spill(e, height);
-    // (one sheet from a spill back over the lip down to a little into the apron, each line down it bulging a little out as it
-    // falls; entrance.rs draws it as a drawn fall, its sides fading out)
-    const line = j => {
+    const line = (j, out = () => 0) => {
         const v = -hw + (2 * hw * j) / n,
             tj = spillAt(e, t, hw, n, j);
         const pts = [
@@ -1304,13 +1303,21 @@ export function curtain(e, height) {
         return offRock(
             e,
             height,
-            pts.map(([uu, z]) => [...at(e, uu, v), e.floor + z]),
+            pts.map(([uu, z], r) => [...at(e, uu, v + out(r / (pts.length - 1))), e.floor + z]),
         );
     };
-    const out = [];
-    let a = line(0);
-    for (let j = 0; j < n; j++) {
-        const b = line(j + 1);
+    return { hw, lines: n, line };
+}
+
+/** The sheet of falling water in front of a mouth closed by water: triangles in area metres (a flat x, y, z array), as
+ *  landscaper's entrance.rs `curtain` hangs it. Empty for any other closure. */
+export function curtain(e, height) {
+    const f = mouthFall(e, height),
+        out = [];
+    if (!f) return out;
+    let a = f.line(0);
+    for (let j = 0; j < f.lines; j++) {
+        const b = f.line(j + 1);
         for (let r = 0; r + 1 < a.length; r++) out.push(...a[r], ...b[r], ...b[r + 1], ...a[r], ...b[r + 1], ...a[r + 1]);
         a = b;
     }

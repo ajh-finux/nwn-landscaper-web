@@ -16,7 +16,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PAN_STATES, anchorDistance, controlsInternals, moveOrbitPoint, releasePointer } from './camanchor.js';
 import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
-import { FLOW_SPEED, fallStrips, flowTexture, sheetColumns } from './falls.js';
+import { FLOW_SPEED, fallStrips, mouthStrips, flowTexture, sheetColumns } from './falls.js';
 import { REACH, groundNormals } from './normals.js';
 import { fogRange, waterView, workShare } from './atmosphere.js';
 import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
@@ -28,8 +28,8 @@ import {
     scenery as entranceScenery,
     partTexture,
     dressing as entranceDressing,
-    curtain as entranceCurtain,
     darkReach,
+    mouthFall,
 } from './entrance.js';
 import { metresOf, reliefGlsl, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
 import { AmbienceLayer } from './ambienceview.js';
@@ -1637,21 +1637,6 @@ export class View {
                 const name = partTexture(e, part);
                 this.entranceGroup.add(mesh(tris, boxed, name ? this.gameTextureMaterial(name, 0x8a857c) : rock));
             }
-            // Falling water over a mouth closed by it.
-            const sheet = entranceCurtain(e, height);
-            if (sheet.length) {
-                this.fallSheetMaterial ??= Object.assign(
-                    new THREE.MeshBasicMaterial({
-                        color: 0xb8d8ee,
-                        transparent: true,
-                        opacity: 0.55,
-                        side: THREE.DoubleSide,
-                        depthWrite: false,
-                    }),
-                    { userData: { shared: true } },
-                );
-                this.entranceGroup.add(mesh(sheet, flat, this.fallSheetMaterial));
-            }
             // Its dressing: the stock models it stands round it.
             for (const o of entranceDressing(e)) this.addDressing(o);
             const visible =
@@ -1668,6 +1653,11 @@ export class View {
             this.entranceGroup.add(door);
         }
         this.scene.add(this.entranceGroup);
+        // (the water over a mouth is drawn with the falls: again where it, or the ground it runs down, has changed)
+        const falls = area.entrances.map(e => mouthFall(e, height)).filter(Boolean),
+            mouths = JSON.stringify(falls.map(f => Array.from({ length: f.lines + 1 }, (_, j) => f.line(j))));
+        if (mouths !== (this.mouthsDrawn ?? '[]')) this.updateFalls();
+        this.mouthsDrawn = mouths;
     }
 
     /** A sinkhole's roof over its mouth as the game draws it (landscaper tile.rs): the ground, by the ground's own material and
@@ -3037,6 +3027,17 @@ export class View {
         }
         this.falls = null;
         const { pos, v, edge, uv } = fallStrips(sheetColumns(this.area), this.area.sizeY);
+        // (and over each cave mouth closed by water)
+        for (const e of this.area.entrances) {
+            const s = mouthStrips(e, (x, y) => this.area.heightAt(x, y), this.area.sizeY);
+            for (const [all, more] of [
+                [pos, s.pos],
+                [v, s.v],
+                [edge, s.edge],
+                [uv, s.uv],
+            ])
+                for (const q of more) all.push(q);
+        }
         if (!pos.length) return;
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
