@@ -829,13 +829,14 @@ export const TOOLS = {
         title: 'View the map',
         description:
             'A top-down picture of the area (or a region) drawn from your copy: ground colours from the textures, shaded by slope ' +
-            '(lit from the north-west), water blue by depth, chasms black, objects as dark green dots (orange: real placeables), ' +
+            '(lit from the north-west), water blue by depth, chasms black, walls as pale grey lines, fences brown, hedges bright green, ' +
+            'their gates cyan (an open gap is a gap in the line), bridges sand, objects as dark green dots (orange: real placeables), ' +
             'things as coloured marks (an import’s own objects too; transitions and entrances in yellow), and a grid in metres with its ' +
             'numbers. North is up, east right. Paste its revision as expected_revision to request the same settled map.',
         input: {
             region: region.optional(),
             size: z.number().int().min(64).max(VIEW_MAX).optional().describe(`Longest side in pixels (default ${VIEW_SIZE})`),
-            objects: z.boolean().optional(),
+            objects: z.boolean().optional().describe('Objects, walls and bridges (default true)'),
             things: z.boolean().optional(),
             grid: z.boolean().optional(),
             expected_revision: z

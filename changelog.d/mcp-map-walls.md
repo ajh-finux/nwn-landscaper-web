@@ -1,0 +1,1 @@
+- An AI's `view_map` shows walls, fences and hedges with their gates, and bridges. It left them all out.
