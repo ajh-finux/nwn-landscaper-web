@@ -16,6 +16,8 @@ import { chosenSky, skyPicture } from './sky.js';
 import { api, json } from './api.js';
 
 const view = new View(document.getElementById('viewport'));
+// (the ground as a player sees it: not the editor's red over what is too steep to walk)
+view.showWalkability = false;
 // (drawn only for a picture: the view's own loop draws every frame, which on software GL takes the page's whole time)
 view.covered = true;
 const library = new TextureLibrary();

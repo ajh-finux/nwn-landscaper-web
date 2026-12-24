@@ -1,0 +1,1 @@
+- The AI's pictures (`look_around`, `review_area`) no longer tint ground too steep to walk red, so cliffs look as they do in the game.
