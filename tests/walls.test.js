@@ -770,3 +770,21 @@ test('corners are made with the pointer: at every point drawn, or at the one cho
     assert.deepEqual(a.walls[1].corners, [1]);
     assert.ok(nearestOnWall(a.walls[0], { x: a.walls[1].points[3][0], y: a.walls[1].points[3][1] }).distance < 0.002);
 });
+
+test('a slider and its number are one setting, and the wall follows once the slider is let go', () => {
+    const a = flat(),
+        t = tool(a),
+        $ = id => document.getElementById(id);
+    applyCommand(a, { type: 'wall', wall: straight() });
+    t.click(15, 5);
+    $('drawWallWear').value = '40';
+    $('drawWallWear').onchange();
+    assert.equal(a.walls[0].wear, 0.4);
+    assert.equal(+$('drawWallWearSlide').value, 40);
+    $('drawWallWearSlide').value = '70';
+    $('drawWallWearSlide').oninput();
+    assert.equal(+$('drawWallWear').value, 70);
+    assert.equal(a.walls[0].wear, 0.4, 'still held');
+    $('drawWallWearSlide').onchange();
+    assert.equal(a.walls[0].wear, 0.7);
+});

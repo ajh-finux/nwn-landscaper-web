@@ -7,8 +7,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { COLLAPSED_KEY, allCollapsed, categoriesOf, opened, readCollapsed, swatchHidden, textureMatches, toggled, writeCollapsed } =
-    await import('../js/palette.js');
+const {
+    COLLAPSED_KEY,
+    IN_AREA,
+    ofKind,
+    allCollapsed,
+    categoriesOf,
+    opened,
+    readCollapsed,
+    swatchHidden,
+    textureMatches,
+    toggled,
+    writeCollapsed,
+} = await import('../js/palette.js');
 
 test("the categories come in the starter library's order, each once, with any other after them", () => {
     const catalog = [
@@ -77,4 +88,12 @@ test('the search finds a texture by any words of its name, id, category or sourc
     assert.equal(textureMatches(t, 'dry rock'), false);
     assert.equal(textureMatches({ id: 'x', name: 'Pavé', category: 'Stone' }, 'pave'), true);
     assert.equal(textureMatches({ id: 'x' }, 'x'), true);
+});
+
+test('the list shows every kind, one category, or what the area has', () => {
+    const moss = { id: 'moss', category: 'Grass' },
+        slate = { id: 'slate', category: 'Rock' },
+        used = new Set(['slate']);
+    const shown = kind => [moss, slate].filter(t => ofKind(t, kind, used)).map(t => t.id);
+    assert.deepEqual([shown(''), shown('Grass'), shown(IN_AREA)], [['moss', 'slate'], ['moss'], ['slate']]);
 });

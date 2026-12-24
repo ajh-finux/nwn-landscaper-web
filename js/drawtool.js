@@ -511,6 +511,13 @@ function readSection() {
     refreshDraw();
 }
 
+/** The bin in the panel's foot, by what it takes away. */
+function nameDelete() {
+    const what = `Delete ${noun()}`;
+    $('drawDelete').title = `${what} (Delete)`;
+    $('drawDelete').setAttribute('aria-label', what);
+}
+
 function showButtons() {
     showSection();
     const own = built();
@@ -518,7 +525,7 @@ function showButtons() {
         $('drawApply').disabled = $('drawCancel').disabled = !own.isOpen();
         $('drawApply').title = `Build the ${noun()} (Enter)`;
         $('drawDelete').hidden = own.openId() == null;
-        $('drawDelete').textContent = `Delete ${noun()}`;
+        nameDelete();
         $('drawOwnRow').hidden = true;
         $('palette').classList.toggle('draw-stream', ctx?.tool() === 'draw');
     }
@@ -528,7 +535,6 @@ function showButtons() {
     const stone = kind === 'megalith';
     if (own) {
         showFields(kind);
-        steadyFields();
         showKinds();
         return;
     }
@@ -547,7 +553,7 @@ function showButtons() {
     }[kind].concat(' (Enter)');
     $('drawCancel').disabled = !draft;
     $('drawDelete').hidden = draft?.id == null;
-    $('drawDelete').textContent = `Delete ${noun()}`;
+    nameDelete();
     // (a reopened curve keeps its own texture or mix, or a forest its trees, unless this is unticked)
     $('drawOwnRow').hidden = draft?.id == null || !(forest || (paints() && draft?.own));
     $('drawOwnWhat').textContent = forest ? 'Keep its trees' : 'Keep its texture or mix';
@@ -566,7 +572,6 @@ function showButtons() {
     $('drawWaterDepth').disabled = $('drawSteps').disabled = !$('drawWet').checked;
     $('drawWaterDepth').max = String(depth());
     $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
-    steadyFields();
     showKinds();
 }
 
@@ -651,25 +656,6 @@ function showFields(k) {
     for (const id of ALL_FIELDS) $(id).hidden = !on.has(id);
 }
 
-/** Holds the Draw box's fields at the height of the tallest kind's, so its buttons and the texture list below don't move when
- *  the kind does. Measured (four layouts) once the panel is laid out, and again when its width or font changes: not on every
- *  pointer move, which refreshes the panel too. */
-let tallest = 0;
-function steadyFields(again = false) {
-    const box = $('drawFields');
-    if (!box.offsetParent) return;
-    if (again || !tallest) {
-        box.style.minHeight = '';
-        tallest = 0;
-        for (const k of Object.keys(FIELDS)) {
-            showFields(k);
-            tallest = Math.max(tallest, box.getBoundingClientRect().height);
-        }
-        showFields(kind);
-    }
-    box.style.minHeight = `${tallest}px`;
-}
-
 /** The trees a forest edge will plant, as the Draw panel says them: the reopened forest's own, or Scatter's mix. */
 function showTrees() {
     const own = draft?.id != null && $('drawOwn').checked ? draft.own?.models : null;
@@ -681,6 +667,8 @@ function showTrees() {
 
 /** Draws `k` (a curve kind) from now on; a curve under way of another kind is dropped. */
 function setKind(k) {
+    // (the lit one too: back up to its settings)
+    $('palette').scrollTop = 0;
     if (k === kind) return;
     if (draft) cancelDraw();
     closeBuilt();
@@ -733,16 +721,11 @@ export function initDrawTool(c, paintSource) {
         say('');
     };
     $('drawDelete').onclick = remove;
-    // (measured again when the panel is shown, or its width changes the fields' wrapping)
-    let boxWidth = 0;
+    // (Paint's mix stays in view under the kinds: panels.css)
     if (globalThis.ResizeObserver)
-        new ResizeObserver(([e]) => {
-            const w = Math.round(e.contentRect.width);
-            if (w === boxWidth) return;
-            boxWidth = w;
-            steadyFields(true);
-        }).observe($('drawBox'));
-    document.fonts?.ready.then(() => steadyFields(true));
+        new ResizeObserver(() => $('palette').style.setProperty('--draw-kinds', `${$('drawKinds').offsetHeight}px`)).observe(
+            $('drawKinds'),
+        );
     $('drawWidth').oninput = refreshDraw;
     for (const id of ['drawDepth', 'drawBank', 'drawShelf', 'drawCap', 'drawWaterLevel', 'drawWaterDepth']) $(id).oninput = refreshDraw;
     for (const id of ['drawProfile', 'drawSea']) $(id).onchange = refreshDraw;

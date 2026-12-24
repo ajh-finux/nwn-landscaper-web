@@ -25,6 +25,8 @@ import {
     textureMatches,
     toggled,
     writeCollapsed,
+    IN_AREA,
+    ofKind,
 } from './palette.js';
 import { stillThere } from './packs.js';
 import { cancelShape, shapeKey, shapeOn } from './shapetool.js';
@@ -259,9 +261,9 @@ function updatePanels() {
     const over = skyOpen || underlayOpen || geomorphsOpen();
     $('palette').hidden = over || (tool !== 'paint' && tool !== 'draw');
     // (Draw paints with the Paint panel's texture or mix: the panel is Draw's too, with its own box over it)
-    $('drawBox').hidden = tool !== 'draw';
+    $('drawKinds').hidden = $('drawBox').hidden = tool !== 'draw';
+    $('palette').setAttribute('aria-label', tool === 'draw' ? 'Draw' : 'Textures');
     $('drawButtons').hidden = tool !== 'draw';
-    $('paletteTitle').textContent = tool === 'draw' ? 'Draw' : 'Textures';
     $('paintModes').hidden = tool === 'draw';
     $('shapeNote').hidden = tool === 'draw' || !shapeOn();
     $('placePanel').hidden = over || tool !== 'place';
@@ -382,7 +384,15 @@ function buildPalette() {
                 '<p>No texture library. Run the page from <code>landscaper serve</code>: it builds a starter library from your game files the first time (or run <code>landscaper textures init</code>).</p>';
         return;
     }
-    const categories = categoriesOf(library.catalog);
+    const categories = categoriesOf(library.catalog),
+        kinds = $('paletteKind'),
+        was = kinds.value;
+    kinds.replaceChildren(
+        ...[['', 'All kinds'], [IN_AREA, 'In this area'], ...categories.map(c => [c, c])].map(([value, textContent]) =>
+            el('option', { value, textContent }),
+        ),
+    );
+    kinds.value = was === IN_AREA || categories.includes(was) ? was : '';
     body.append(
         el(
             'div',
@@ -430,7 +440,10 @@ function buildPalette() {
 
 /** Collapses the Paint panel's categories in `next` (a set of their names) and opens the others, and keeps that in this browser. */
 // The search box over the categories: matches show as you type; Escape empties it.
-$('paletteSearch').oninput = () => showCollapsed();
+$('paletteSearch').oninput = $('paletteKind').onchange = () => {
+    showCollapsed();
+    listTop();
+};
 $('paletteSearch').onkeydown = e => {
     if (e.key === 'Escape' && $('paletteSearch').value) {
         e.stopPropagation();
@@ -438,6 +451,16 @@ $('paletteSearch').onkeydown = e => {
         showCollapsed();
     }
 };
+
+/** Scrolls a list left part way down back to its first texture, under what stays at the panel's top. */
+function listTop() {
+    const box = id => $(id).getBoundingClientRect(),
+        under = Math.max(box('palette').top, box('drawKinds').bottom, box('mixPanelWrap').bottom);
+    $('palette').scrollTop -= Math.max(0, under - box('paletteBody').top);
+}
+
+/** The library's textures the area has, turned or not. */
+const usedTextures = () => new Set((area?.palette ?? []).map(p => turnOf(p).id));
 
 function setCollapsed(next) {
     collapsed = next;
@@ -448,8 +471,11 @@ function setCollapsed(next) {
 /** Shows each category of the Paint panel open or collapsed as `collapsed` says. A collapsed one keeps the texture painted with. */
 function showCollapsed() {
     const categories = [];
-    // (While searching, every match shows, collapsed or not, and a category without one is left out.)
-    const query = $('paletteSearch').value.trim();
+    // (While searching or showing one kind, every match shows, collapsed or not, and a category without one is left out.)
+    const query = $('paletteSearch').value.trim(),
+        kind = $('paletteKind').value,
+        used = usedTextures(),
+        narrowed = !!(query || kind);
     let found = 0;
     for (const grid of document.querySelectorAll('#paletteBody .swatches')) {
         const category = grid.dataset.category;
@@ -458,22 +484,22 @@ function showCollapsed() {
         for (const b of grid.querySelectorAll('.swatch')) {
             const t = library.byId.get(b.dataset.texture);
             // (A mix's textures show in its strip, above the categories.)
-            b.hidden = query
-                ? !textureMatches(t ?? { id: b.dataset.texture }, query)
+            b.hidden = narrowed
+                ? !(ofKind(t ?? { id: b.dataset.texture }, kind, used) && textureMatches(t ?? { id: b.dataset.texture }, query))
                 : swatchHidden(collapsed, category, b.dataset.texture, mixOn() ? null : paintTexture);
             if (!b.hidden) shown++;
         }
         found += shown;
         grid.hidden = shown === 0;
         const head = document.querySelector(`#paletteBody .category[aria-controls="${grid.id}"]`);
-        head.setAttribute('aria-expanded', String(query ? true : !collapsed.has(category)));
-        head.parentElement.hidden = !!query && shown === 0;
+        head.setAttribute('aria-expanded', String(narrowed || !collapsed.has(category)));
+        head.parentElement.hidden = narrowed && shown === 0;
         const count = head.querySelector('.count');
-        count.textContent = query ? String(shown) : count.dataset.total;
+        count.textContent = narrowed ? String(shown) : count.dataset.total;
     }
-    $('paletteNoMatch').hidden = !query || found > 0;
+    $('paletteNoMatch').hidden = !narrowed || found > 0;
     const all = document.querySelector('#paletteBody .palette-all');
-    if (all) all.hidden = !!query;
+    if (all) all.hidden = narrowed;
     if (!$('paletteCollapse')) return;
     $('paletteCollapse').disabled = categories.every(c => collapsed.has(c));
     $('paletteExpand').disabled = !categories.some(c => collapsed.has(c));
@@ -482,7 +508,11 @@ function showCollapsed() {
 /** Paints with texture `id`. `reveal` (any route but a click on its swatch) opens its category and scrolls its swatch into view. */
 function selectTexture(id, reveal = true) {
     paintTexture = id;
-    const category = library.byId.get(id)?.category;
+    const t = library.byId.get(id),
+        category = t?.category;
+    // (shown, whatever the list was narrowed to)
+    if (reveal && t && !(ofKind(t, $('paletteKind').value, usedTextures()) && textureMatches(t, $('paletteSearch').value)))
+        $('paletteKind').value = $('paletteSearch').value = '';
     if (reveal && collapsed.has(category)) setCollapsed(opened(collapsed, category));
     else showCollapsed();
     markSwatches();
@@ -497,6 +527,11 @@ function markSwatches() {
         on = mixOn();
     const painted = new Set(on ? mix.textures.map(t => t.id) : [paintTexture]);
     for (const b of document.querySelectorAll('#paletteBody .swatch')) b.classList.toggle('active', painted.has(b.dataset.texture));
+    // (One texture's tile shows which)
+    const one = $('paintOne').querySelector('.icon'),
+        known = library.byId.has(paintTexture);
+    one.classList.toggle('swatched', known);
+    one.style.backgroundImage = known ? `url("${library.swatchUrl(paintTexture)}")` : '';
     showStrengthName();
 }
 

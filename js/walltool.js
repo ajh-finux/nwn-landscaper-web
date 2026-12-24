@@ -193,7 +193,17 @@ function styleFields() {
     $('drawWallCap').disabled = style !== 'coursed';
     $('drawWallMoss').disabled = style === 'hedge';
     $('drawWallHeight').max = heightMost(style);
+    showSliders();
     lookTiles();
+}
+
+/** The numbers of the panel that have a slider beside them. */
+const SLIDERS = ['drawWallWear', 'drawWallMoss', 'drawWallSoil', 'drawWallWeeds', 'drawWallBrightness'];
+function showSliders() {
+    for (const id of SLIDERS) {
+        $(`${id}Slide`).value = $(id).value;
+        $(`${id}Slide`).disabled = $(id).disabled;
+    }
 }
 
 const opened = w => ({
@@ -657,6 +667,14 @@ export function initWallTool(c) {
     };
     for (const field of ['Style', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Textures', 'Brightness', 'Closed'])
         $(`drawWall${field}`).onchange = changed;
+    for (const id of SLIDERS) {
+        const slide = $(`${id}Slide`);
+        slide.oninput = () => {
+            $(id).value = slide.value;
+        };
+        // (once it is let go: each change builds the wall again)
+        slide.onchange = changed;
+    }
     $('drawWallSeed').onclick = () => {
         if (!open) {
             say('Click a wall first: this builds it another way.');
