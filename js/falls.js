@@ -8,10 +8,9 @@
 // down to the lower water (or, for a drawn fall, to level ground or its height). The view draws each column as a strip of
 // water a sample wide; the game draws the same line as a moving sheet.
 
-import { fallLands } from './entrance.js';
 import { SPACING } from './area.js';
 import * as dm from './dmath.js';
-import { hoodTop, mouthFall } from './entrance.js';
+import { coverMouths, fallLands, hoodTop, mouthFall, mouthFloor } from './entrance.js';
 
 /** A drop shorter than this (m) between two waters is a step in a stream, not a fall. */
 export const MIN_DROP = 1.0;
@@ -37,6 +36,11 @@ const REACH = 40,
     // A side's columns landing this much further on than those beside them run down the bank, and how many of them at most.
     STRAY = 1,
     STRAYS = 3,
+    // The fastest the water is thrown off the edge over a cave's mouth, to fall clear of the rock over it, by how much, and how far
+    // beside the mouth the fall still leaves faster, less and less, so it stays one sheet.
+    THROW_MAX = 3,
+    THROW_CLEAR = 0.3,
+    THROW_BESIDE = 2.5,
     // How far either side of a column's line the rock it runs down is looked at: so the sheet's sides stand off a side wall.
     BESIDE = 0.85;
 /** Points a column keeps, evenly along it. */
@@ -98,6 +102,7 @@ export function terrainOf(area) {
             return hood === null ? g : Math.max(g, hood);
         },
         lands: (x, y, z) => entrances.length > 0 && fallLands(entrances, x, y, z),
+        mouth: entrances.length ? (x, y) => mouthFloor(entrances, x, y) : null,
         hood: (x, y) => entrances.length > 0 && hoodTop(entrances, x, y, height) !== null,
         water: (x, y) => {
             const i = Math.round(x / SPACING),
@@ -132,6 +137,28 @@ function peak(t, a, b) {
     return top;
 }
 
+/** How fast water leaves the edge at `start` (a point), `z` high, falling the way `dir`: as off any edge, but over a cave's mouth
+ *  fast enough to fall in one sheet clear of the rock over the mouth and beside it (falls.rs `throw_speed`). */
+function throwSpeed(t, start, dir, z) {
+    if (!t.mouth) return LIP_SPEED;
+    let speed = LIP_SPEED;
+    for (let k = -4; k <= 4; k++) {
+        const b = k * 0.5;
+        for (let q = 1; q <= 60; q++) {
+            const d = q * 0.1,
+                x = start[0] + dir[0] * d - dir[1] * b,
+                y = start[1] + dir[1] * d + dir[0] * b,
+                floor = t.mouth(x, y);
+            if (floor === null) continue;
+            const g = t.ground(x, y);
+            if (g < floor + 1 || z - g < MIN_DROP) continue;
+            const over = d / Math.sqrt((z - g - OFF_ROCK - THROW_CLEAR) / 4.9);
+            speed = Math.max(speed, LIP_SPEED + (over - LIP_SPEED) * (1 - Math.abs(b) / THROW_BESIDE));
+        }
+    }
+    return Math.min(speed, THROW_MAX);
+}
+
 /**
  * The column from area point `start` the way `dir` (unit), its water at `top`: `{ points: [[x, y, z]...], foot, wet }`, or
  * null where no water falls there. `height`: a drawn fall's (0: to level ground); undefined: a found fall, which must land in
@@ -143,13 +170,13 @@ export function march(t, start, dir, top, height) {
         // The lowest the water may run at `d`, coming down from `z`: off the highest rock across its width, but never more than a
         // stand-off over where it is or over its own water. Rock beside it standing higher is a wall it passes: taken as its
         // floor, a bank beside a stream's step lifted the sheet metres up the bank.
-        floor = (d, z) => {
+        floor = (d, z, thrown = false) => {
             const [x, y] = at(d),
                 cap = Math.min(z, top) + OFF_ROCK + BANK,
                 rock = k => t.ground(x - dir[1] * k * BESIDE, y + dir[0] * k * BESIDE) + OFF_ROCK;
             let f = Math.min(rock(0), cap);
-            // (before a cave it falls clear of the rock cut away beside it)
-            if (!drawn && t.lands?.(x, y, f)) return f;
+            // (before a cave it falls clear of the rock cut away beside it, and so where it is thrown over one)
+            if (thrown || (!drawn && t.lands?.(x, y, f))) return f;
             for (const k of [-1, -0.5, 0.5, 1]) if (rock(k) <= cap) f = Math.max(f, rock(k));
             return f;
         },
@@ -177,7 +204,7 @@ export function march(t, start, dir, top, height) {
             // (the bed under the upper water is no brink, nor where it rises to the lip)
             if (g < top - BRINK && (water === null || water < top - MIN_DROP) && t.ground(...at(d + STEP)) <= g) {
                 brink = d;
-                flight = [d, z];
+                flight = [d, z, throwSpeed(t, [x, y], dir, z)];
             }
         } else {
             const lower = water !== null && water < top - MIN_DROP;
@@ -185,8 +212,8 @@ export function march(t, start, dir, top, height) {
             // (ground past the brink standing over its water: a hump it can't run over)
             if (g > top + BANK) return null;
             if (flight) {
-                const s = (d - flight[0]) / LIP_SPEED,
-                    f = floor(d, z);
+                const s = (d - flight[0]) / flight[2],
+                    f = floor(d, z, flight[2] > LIP_SPEED);
                 z = flight[1] - 4.9 * s * s;
                 if (z < f) {
                     z = f;
@@ -201,8 +228,11 @@ export function march(t, start, dir, top, height) {
                 z = floor(d, z);
                 const ahead = t.ground(...at(d + STEP));
                 if (ahead < g - STEP * 0.5) {
-                    const lead = (Math.max(0, (t.ground(...at(d - STEP)) - g) / STEP) * LIP_SPEED * LIP_SPEED) / 9.8;
-                    flight = [d - lead, z + 4.9 * dm.sq(lead / LIP_SPEED)];
+                    // (off a ledge's edge as off the brink, or down again within a metre of the brink; down steep rock as fast as it runs)
+                    const behind = Math.max(0, (t.ground(...at(d - STEP)) - g) / STEP),
+                        speed = behind < 1 || top - z < 1 ? throwSpeed(t, [x, y], dir, z) : LIP_SPEED,
+                        lead = ((behind >= 1 && speed > LIP_SPEED ? 0 : behind) * speed * speed) / 9.8;
+                    flight = [d - lead, z + 4.9 * dm.sq(lead / speed), speed];
                     levelRun = 0;
                 }
                 // (a cave's hood is no ground to land on: the water runs on over it and off its lip)
@@ -210,11 +240,13 @@ export function march(t, start, dir, top, height) {
                     ledge += STEP;
                     levelRun += STEP;
                 } else levelRun = 0;
-                const lands = drawn || !!t.lands?.(x, y, g);
+                const lands = drawn || !!t.lands?.(x, y, g),
+                    // (before a cave the level ground is its apron, half a metre of it left past the sheet)
+                    run = drawn ? LAND_RUN : LAND_RUN / 2;
                 if (!lands && ledge > LEDGE_MAX) return null;
-                if (lands && top - z >= MIN_DROP && levelRun >= LAND_RUN) {
+                if (lands && top - z >= MIN_DROP && levelRun >= run) {
                     // (where the level ground begins; on to where the water is down on it, past rock standing over it)
-                    let k = Math.round((d - LAND_RUN + OVERLAP) / STEP);
+                    let k = Math.round((d - run + OVERLAP) / STEP);
                     const low = t.ground(...at(k * STEP - OVERLAP)) + OFF_ROCK + 0.05;
                     while (k + 1 < line.length && line[k][2] > Math.min(low, g + OFF_ROCK + 0.05)) k++;
                     land = k * STEP - OVERLAP;
@@ -407,6 +439,13 @@ export function sheetColumns(area, cols = fallColumns(area)) {
     }
     return out;
 }
+
+/** Marks the cave mouths of `area` its falls cover (entrance.js coverMouths); returns whether any changed. */
+export const coverCaves = area =>
+    coverMouths(
+        area.entrances,
+        sheetColumns(area).map(c => c.points),
+    );
 
 /** The flow texture's metres across a repeat, and how its coordinate runs down (repeats per square-root metre fallen), as the
  *  engine maps it; and the repeats a second it scrolls down by. */

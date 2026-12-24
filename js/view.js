@@ -16,7 +16,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PAN_STATES, anchorDistance, controlsInternals, moveOrbitPoint, releasePointer } from './camanchor.js';
 import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
-import { FLOW_SPEED, fallStrips, mouthStrips, flowTexture, sheetColumns } from './falls.js';
+import { coverCaves, FLOW_SPEED, fallStrips, mouthStrips, flowTexture, sheetColumns } from './falls.js';
 import { REACH, groundNormals } from './normals.js';
 import { fogRange, waterView, workShare } from './atmosphere.js';
 import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
@@ -1618,6 +1618,8 @@ export class View {
         const area = this.area,
             size = area.sizeY,
             height = (x, y) => area.heightAt(x, y);
+        // (a mouth a fall of the area covers has no water of its own)
+        if (area.entrances.length) coverCaves(area);
         // Texture coordinates as landscaper writes them: from above, and
         // tilted with height for the rock.
         const flat = (x, y) => [x / 4, y / 4];
@@ -3049,6 +3051,7 @@ export class View {
      *  Waterfall, a sheet of thin water tinted by the area's water colour, its streaks running down as the game's do. After
      *  the water changes. */
     updateFalls() {
+        if (this.area.entrances.length && coverCaves(this.area)) this.updateEntrances();
         if (this.falls) {
             this.scene.remove(this.falls);
             this.falls.geometry.dispose();
