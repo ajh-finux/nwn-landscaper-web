@@ -164,8 +164,9 @@ export class Area {
         // ids but leaves it as it is.
         this.entrances = [];
         this.entranceNextId = 1;
-        // Placeables: { id, model, appearance, x, y, z, bearing, scale,
-        // solid, baked, walkTop, walkSurface }; baked: false is a real placeable (object mode); walkTop: walked on (setWalkTop).
+        // Placeables: { id, model, appearance, x, y, z, bearing, scale, pitch, roll,
+        // solid, baked, walkTop, walkSurface }; baked: false is a real placeable (object mode); walkTop: walked on (setWalkTop);
+        // pitch, roll: its tilt (setTilt).
         this.objects = [];
         this.nextObjectId = 1;
         // Particles baked into the tiles on export (the Ambience tool, ambience.js): { kind, x, y, z, scale, seed, bearing }.
@@ -1211,9 +1212,20 @@ export function setWalkTop(o, on, surface) {
     }
 }
 
-/** How finely a save keeps an object's numbers (one over the step): its point to the millimetre; its bearing and scale to a
+/** Tilts object or thing `o` about its foot (radians): `pitch` tips it about its own X, forwards when positive for a model that
+ *  faces its -Y, and `roll` leans it about its own Y, as the game's visual transform does (heightmap.rs `tilt`). Each is left out
+ *  of `o` at 0, so a save without one is as before. */
+export function setTilt(o, pitch, roll) {
+    for (const [k, v] of Object.entries({ pitch, roll })) {
+        const r = Math.round((Number.isFinite(v) ? v : 0) * 10000) / 10000;
+        if (r) o[k] = r;
+        else delete o[k];
+    }
+}
+
+/** How finely a save keeps an object's numbers (one over the step): its point to the millimetre; its angles and scale to a
  *  ten-thousandth, which moves the tip of a 20 m tree 1 mm at most. */
-const OBJECT_STEPS = { x: 1000, y: 1000, z: 1000, bearing: 10000, scale: 10000 };
+const OBJECT_STEPS = { x: 1000, y: 1000, z: 1000, bearing: 10000, scale: 10000, pitch: 10000, roll: 10000 };
 const STEPPED = Object.keys(OBJECT_STEPS),
     DEFAULTED = Object.keys(OBJECT_DEFAULTS);
 

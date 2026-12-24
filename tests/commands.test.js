@@ -810,3 +810,31 @@ test('Megalith labels its stones with the blueprint’s name, as the Things tool
     assert.ok(a.things.every(t => t.label === 'Standing stone'));
     assert.throws(() => applyCommand(a, { ...cmd, groupId: 'g2', label: 5 }), /label/);
 });
+
+test('scatter: a lean tilts each object within it and moves nothing else of an old stroke', () => {
+    const stroke = more => {
+        const a = new Area('leaning', 4);
+        const cmd = {
+            type: 'stroke',
+            tool: 'scatter',
+            radius: 8,
+            erase: false,
+            seed: 11,
+            density: 12,
+            min: 0.8,
+            max: 1.2,
+            steep: false,
+            solid: true,
+            models: [{ model: 'stone', appearance: 3, base: null, share: 1 }],
+            points: [{ x: 20, y: 20, dt: 0.1 }],
+            ...more,
+        };
+        edit(a, cmd);
+        return a.objects;
+    };
+    const [plain, leaning] = [stroke({}), stroke({ lean: 0.2 })];
+    assert.ok(plain.length && plain.every(o => !('pitch' in o) && !('roll' in o)));
+    assert.deepEqual([leaning[0].x, leaning[0].y, leaning[0].bearing], [plain[0].x, plain[0].y, plain[0].bearing]);
+    const by = leaning.map(o => Math.hypot(o.pitch ?? 0, o.roll ?? 0));
+    assert.ok(by.every(v => v <= 0.2001) && by.some(v => v > 0.01), `${by}`);
+});

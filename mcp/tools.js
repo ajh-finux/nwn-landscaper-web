@@ -7,9 +7,9 @@
 // command once the engine took it) and a short summary of what changed.
 
 import * as z from 'zod';
-import { SPACING, VOID_BELOW } from '../js/area.js';
+import { SPACING, VOID_BELOW, setTilt } from '../js/area.js';
 import { ROOF_MAX, ROOF_MIN, digFloor } from '../js/roof.js';
-import { pointsOnBase } from '../js/footing.js';
+import { standsAt } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
@@ -242,6 +242,9 @@ const laid = (t, degrees, flip) => {
 };
 const radius = z.number().min(0.5).max(50).describe('Brush radius in metres (0.5 to 50)');
 const bearing = z.number().finite().min(-360).max(360).describe('Degrees: 0 faces east, 90 north');
+const tilt = z
+    .tuple([z.number().min(-180).max(180), z.number().min(-180).max(180)])
+    .describe('Degrees about its foot: [tipped forwards (-Y at bearing 0), leaned towards its +X]');
 const ids = z.array(z.number().int().min(0)).min(1).max(LIMITS.records);
 const AREA_NAME = /^[a-z0-9_]{1,9}$/;
 
@@ -2311,6 +2314,7 @@ export const TOOLS = {
                         x: metres,
                         y: metres,
                         bearing_deg: bearing.optional(),
+                        tilt_deg: tilt.optional(),
                         scale: z.number().min(0.1).max(10).optional(),
                         solid: z.boolean().optional(),
                         baked: z.boolean().optional(),
@@ -2343,7 +2347,8 @@ export const TOOLS = {
                     solid: o.solid ?? true,
                     baked,
                 };
-                v.z = Math.min(...pointsOnBase(v, base).map(([u, w]) => a.groundAt(u, w)));
+                if (o.tilt_deg) setTilt(v, ...o.tilt_deg.map(rad));
+                v.z = standsAt(v, base, (u, w) => a.groundAt(u, w));
                 values.push(v);
             }
             return placing(ctx, { type: 'add', list: 'objects', values }, 'objects', { baseOf: o => bases.get(o.model) });
@@ -2368,6 +2373,7 @@ export const TOOLS = {
             density: z.number().min(1).max(60).optional(),
             min_scale: z.number().min(0.4).max(2).optional(),
             max_scale: z.number().min(0.4).max(2).optional(),
+            lean_deg: z.number().min(0).max(30).optional().describe('Each leans any way by up to this (old gravestones)'),
             steep: z.boolean().optional(),
             solid: z.boolean().optional(),
             erase: z.boolean().optional(),
@@ -2391,6 +2397,7 @@ export const TOOLS = {
                 density: args.density ?? 12,
                 min: args.min_scale ?? 0.8,
                 max: args.max_scale ?? 1.25,
+                ...(args.lean_deg && { lean: rad(args.lean_deg) }),
                 steep: args.steep ?? true,
                 solid: args.solid ?? true,
                 models,
@@ -3135,6 +3142,7 @@ export const TOOLS = {
                         y: metres,
                         blueprint: z.string().max(16).optional(),
                         bearing_deg: bearing.optional(),
+                        tilt_deg: tilt.optional(),
                         outline: z
                             .array(z.tuple([metres, metres]))
                             .min(3)
@@ -3165,6 +3173,7 @@ export const TOOLS = {
                     y: round(t.y),
                     bearing: rad(t.bearing_deg ?? 0),
                 };
+                if (t.tilt_deg && t.kind === 'placeable') setTilt(v, ...t.tilt_deg.map(rad));
                 if (t.outline) v.outline = t.outline;
                 v.tag = t.tag ?? (k.blueprint ? undefined : `${t.kind === 'waypoint' ? 'WP' : 'TRG'}_${a.name}_${id}`.slice(0, 32));
                 if (v.tag === undefined) delete v.tag;
@@ -3188,6 +3197,7 @@ export const TOOLS = {
             x: metres.optional(),
             y: metres.optional(),
             bearing_deg: bearing.optional(),
+            tilt_deg: tilt.optional(),
             fields: thingFields.optional(),
         },
         async run(ctx, args) {
@@ -3201,6 +3211,8 @@ export const TOOLS = {
             if (args.y !== undefined) next.y = round(args.y);
             onArea(a, [next]);
             if (args.bearing_deg !== undefined) next.bearing = rad(args.bearing_deg);
+            if (args.tilt_deg && t.kind !== 'placeable') return answer({ error: `only a placeable tilts, not a ${t.kind}` });
+            if (args.tilt_deg) setTilt(next, ...args.tilt_deg.map(rad));
             if (args.fields) {
                 const fields = await fieldsSet(ctx, t.kind, t.fields, args.fields);
                 if (fields) next.fields = fields;

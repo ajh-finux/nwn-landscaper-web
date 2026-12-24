@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { SPACING, TILE } from './area.js';
 import { coverShown } from './cover.js';
 import { EVERY, FLAT_NZ, grow, newMesh, sheet, spot } from './covergrowth.js';
-import { outlineOf } from './footing.js';
+import { lyingOutline } from './footing.js';
 
 /** Tiles are grown this near (m) the camera's target or the camera, and dropped again once this far. */
 const NEAR = 90;
@@ -146,14 +146,14 @@ export class CoverView {
             const o = c.userData.object,
                 flat = c.userData.flat;
             if (!o || !flat || c.userData.decal || o.solid === false) continue;
-            const base = outlineOf(flat);
+            const base = lyingOutline(o, flat);
             if (!base || base.length < 3) continue;
             const cos = Math.cos(o.bearing) * o.scale,
                 sin = Math.sin(o.bearing) * o.scale;
             put(
                 base.map(([x, y]) => [o.x + cos * x - sin * y, o.y + sin * x + cos * y]),
                 0,
-                `${o.model} ${o.x} ${o.y} ${o.bearing} ${o.scale}`,
+                `${o.model} ${o.x} ${o.y} ${o.bearing} ${o.scale} ${o.pitch ?? 0} ${o.roll ?? 0}`,
             );
         }
         for (const w of area.walls) {
