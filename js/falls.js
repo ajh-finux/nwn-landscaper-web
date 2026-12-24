@@ -584,8 +584,7 @@ export function mouthStrips(e, height, sizeY) {
     const side = (j, k = 0) => {
         const pts = line(j, s => k * FRINGE * (0.7 + 0.45 * s)),
             along = [0];
-        for (let r = 1; r < pts.length; r++)
-            along.push(along[r - 1] + dm.hypot(...[0, 1, 2].map(q => pts[r][q] - pts[r - 1][q])));
+        for (let r = 1; r < pts.length; r++) along.push(along[r - 1] + dm.hypot(...[0, 1, 2].map(q => pts[r][q] - pts[r - 1][q])));
         const down = along.map(d => -Math.sqrt(Math.max(0, d - along[1]) + 0.25) * FLOW_DOWN);
         return { pts, down, u: (-hw + (2 * hw * j) / n + k * FRINGE) / FLOW_ACROSS, fade: k ? 1 : 0 };
     };
