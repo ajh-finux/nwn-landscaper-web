@@ -157,6 +157,7 @@ test('a cave starts with its floor at the height asked for, and a dig that opens
     assert.equal((await dig(20)).warning, undefined);
     // The roof, chosen at the start and raised later over what is dug.
     const tall = await call('new_area', { name: 'cave', start: 'cave', height: 20, roof_height: 10, replace: true });
+    assert.equal(tall.isError || tall.replaced === false, false, tall.error ?? tall.note);
     assert.deepEqual([tall.floor_m, tall.roof_m], [20, 30]);
     assert.equal((await dig(20)).warning, undefined);
     assert.equal((await call('set_roof', { height: 14 })).isError, false);
