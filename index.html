@@ -730,7 +730,7 @@
                 <label class="check" title="The brush leaves the texture that is there, and changes only what grows on it"><input type="checkbox" id="coverOnly"> <span id="coverOnlyWhat">Cover only, keep the ground’s texture</span></label>
             </div>
             <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
-            <div class="acts paint-acts"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)"><span class="icon" data-icon="dropper"></span><span>Pick from the ground</span></button><button id="btnPickMix" type="button" title="Click the ground: the textures under the brush become the mix, weighed by how much of the ground each covers (Shift+I)"><span class="icon" data-icon="dropperMix"></span><span>Pick the mix</span></button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first"><span class="icon" data-icon="swap"></span><span>Replace…</span></button><button id="btnPacks" type="button" title="Texture packs to add to the library"><span class="icon" data-icon="addPack"></span><span>Get more textures…</span></button></div>
+            <div class="acts paint-acts"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)"><span class="icon" data-icon="dropper"></span><span>Pick from the ground</span></button><button id="btnPickMix" type="button" title="Click the ground: the textures under the brush become the mix, weighed by how much of the ground each covers (Shift+I)"><span class="icon" data-icon="dropperMix"></span><span>Pick the mix</span></button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first"><span class="icon" data-icon="swap"></span><span>Replace…</span></button><button id="btnPacks" type="button" title="Texture packs to add to the library"><span class="icon" data-icon="addPack"></span><span>Get more textures…</span></button><button id="btnOwnTextures" type="button" title="Textures from your module's haks, or from picture files, to paint with"><span class="icon" data-icon="addOwn"></span><span>Add your own…</span></button></div>
             <div id="replaceRow" hidden>
                 <p id="replaceNote" class="note" role="status"></p>
                 <div class="slider"><label for="replaceFade" title="How far the new paint fades out over the ground beside it, so it meets other textures softly: 0 keeps their edges as they are">Soft edge</label> <output id="replaceFadeOut" for="replaceFade"></output>
@@ -1397,6 +1397,40 @@
             <progress id="packsBar" max="1" aria-label="Install progress" hidden></progress>
             <p id="packsStatus" class="note" role="status" aria-live="polite"></p>
             <div class="dialog-buttons"><button type="submit" value="cancel">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="ownDialog" aria-labelledby="ownTitle">
+        <form method="dialog">
+            <h2 id="ownTitle">Add your own textures</h2>
+            <p class="note" id="ownAdmin" hidden>Only an admin adds textures here: the library is the whole team's.</p>
+            <div id="ownBody" hidden>
+                <div class="seg own-from" role="group" aria-label="Where the textures come from"><button type="button" id="ownFromHaks" class="active" aria-pressed="true">From your haks</button><button type="button" id="ownFromFiles" aria-pressed="false">From picture files</button></div>
+                <div id="ownHaks">
+                    <div id="ownNoHaks" class="own-none" hidden><p id="ownNoHaksWhy" class="note"></p><button type="button" id="ownChooseHaks">Module haks…</button></div>
+                    <div id="ownPick">
+                        <div class="own-find"><input id="ownSearch" type="search" placeholder="Search…" aria-label="Part of a texture's name" autocomplete="off" spellcheck="false"><select id="ownHak" aria-label="Which hak's textures"></select></div>
+                        <div id="ownGrid" class="bridge-picker-grid own-grid"></div>
+                        <button type="button" id="ownMore" hidden></button>
+                    </div>
+                </div>
+                <div id="ownFiles" hidden>
+                    <div id="ownDrop" class="own-drop"><p>Drop pictures here, or</p><button type="button" id="ownChoose">Choose files…</button><p class="note">PNG, TGA, DDS, JPG or WebP that repeat without a seam. A normal map beside its picture, as rock_n.png is to rock.png, goes with it.</p></div>
+                    <input id="ownFile" type="file" multiple hidden accept=".png,.tga,.dds,.jpg,.jpeg,.webp,.bmp">
+                </div>
+                <div id="ownChosenBox" hidden>
+                    <h3>To add</h3>
+                    <ul id="ownChosen" class="own-list"></ul>
+                    <div class="own-about">
+                        <label>Category<input id="ownCategory" type="text" list="ownCategories" maxlength="40" placeholder="My textures" autocomplete="off"></label><datalist id="ownCategories"></datalist>
+                        <label title="The sound of feet on ground painted with it">Footsteps<select id="ownSurface"></select></label>
+                        <label title="How much ground the picture covers before it repeats">Repeats every <span><input id="ownMetres" type="number" min="1" max="64" step="0.5" value="4"> m</span></label>
+                    </div>
+                </div>
+            </div>
+            <p id="ownStatus" class="note" role="status" aria-live="polite"></p>
+            <details id="ownHave" class="own-have" hidden><summary id="ownHaveCount"></summary><ul id="ownHaveList" class="own-list"></ul></details>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Close</button><button type="button" id="ownAdd" class="primary">Add</button></div>
         </form>
     </dialog>
 

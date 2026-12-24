@@ -40,6 +40,7 @@ import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibr
 import { initCoverPanel } from './coverpanel.js';
 import { PICK_MIN_SHARE, groundShares, shares } from './mix.js';
 import { initPacks } from './packsdialog.js';
+import { initOwnTextures } from './owndialog.js';
 import { ThingsTool } from './things.js';
 import './thingprops.js'; // (adds the properties panel to ThingsTool)
 import './newbp.js'; // (adds the builder's own blueprints to ThingsTool)
@@ -675,6 +676,15 @@ async function libraryChanged() {
     showMissing();
 }
 initPacks({ changed: libraryChanged, swatchUrl: id => library.swatchUrl(id) });
+initOwnTextures({
+    changed: libraryChanged,
+    swatchUrl: id => library.swatchUrl(id),
+    categories: () => categoriesOf(library.catalog),
+    use: id => {
+        setMixOn(false);
+        selectTexture(id);
+    },
+});
 
 initPlace(editor);
 initMissingModels({ area: () => area, models });

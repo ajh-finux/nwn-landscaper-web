@@ -417,6 +417,162 @@ dialog div:where(.dialog-buttons) button.primary {
     image-rendering: pixelated;
 }
 
+/* Add your own textures: where from, the haks' thumbnails or a place to drop files, what was chosen, and what the library has. */
+#ownDialog {
+    width: min(720px, 94vw);
+}
+.own-from {
+    margin-bottom: 10px;
+}
+.own-from button {
+    flex: 1;
+    padding: 7px;
+    font-size: 0.8125rem;
+}
+.own-find {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.own-find input {
+    flex: 1;
+    min-width: 0;
+}
+.own-find > *,
+.own-about select {
+    padding: 8px 10px;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid #000;
+    border-radius: 8px;
+}
+.own-find select {
+    max-width: 45%;
+}
+.own-grid {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    max-height: 34vh;
+}
+.own-grid .bridge-picker-tile {
+    font-size: 0.6875rem;
+}
+.own-grid .bridge-picker-tile.chosen {
+    background: #3d3a30;
+}
+#ownMore,
+.own-none button,
+.own-drop button,
+.own-list button {
+    padding: 7px 14px;
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 8px;
+}
+#ownMore {
+    margin-top: 8px;
+}
+.own-drop {
+    padding: 22px;
+    text-align: center;
+    border: 2px dashed rgba(255, 255, 255, 0.2);
+    border-radius: 10px;
+}
+.own-drop.over {
+    border-color: var(--accent);
+    background: rgba(255, 255, 255, 0.04);
+}
+.own-drop .note {
+    margin-bottom: 0;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+.own-drop p:first-child {
+    margin-top: 0;
+}
+#ownChosenBox h3 {
+    margin: 14px 0 6px;
+    font-size: 0.9375rem;
+}
+.own-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 6px 12px;
+    max-height: 22vh;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+.own-list li {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.own-list li > div {
+    flex: 1;
+    min-width: 0;
+}
+.own-list small {
+    display: block;
+    margin: 2px 0 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.own-list input[type="text"] {
+    padding: 4px 8px;
+}
+.own-list img,
+.own-kind {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: 4px;
+}
+.own-kind {
+    display: grid;
+    place-items: center;
+    font-size: 0.6875rem;
+    color: var(--muted);
+    background: var(--bg);
+}
+.own-list .own-out {
+    padding: 4px 9px;
+}
+.own-about {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 14px;
+}
+.own-about label > * {
+    display: block;
+    margin-top: 6px;
+}
+.own-about select {
+    width: 100%;
+}
+.own-about input[type="number"] {
+    width: 5.5em;
+}
+.own-have {
+    margin-top: 12px;
+}
+.own-have summary {
+    margin-bottom: 8px;
+    cursor: pointer;
+}
+#ownStatus {
+    white-space: pre-line;
+}
+#ownStatus.err {
+    color: var(--bad);
+}
+#ownStatus.ok {
+    color: #5cc46a;
+}
+
 /* Get more textures: a row a pack (swatches, what it is, its buttons), and the install's progress. */
 #packsDialog {
     width: min(680px, 94vw);
