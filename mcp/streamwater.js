@@ -25,6 +25,13 @@ export function wetFields(area, anchors, { width, depth, water }, own = null) {
     return { anchors: bare, ...wetStream(low, depth, water) };
 }
 
+/** How far over their water the levels a stream's sections are given run down a face (streams.js `faces`), null with none: only
+ *  below a step. Without it any rise that deep along the line was taken for a cliff, and left dry with the water stopped at it. */
+export function facesFor(anchors, depth) {
+    const parts = anchors.slice(1, -1).flatMap(p => p.section ?? []);
+    return parts.some(v => v.level != null) ? Math.max(depth, ...parts.map(v => v.depth ?? 0)) : null;
+}
+
 /** Stream `s` as it lies in `area`: `{ levels }`, its water's along its line, and `dry`, the stretches of DRY_MIN or more without
  *  any: `{ from, to, ground_over_water_m }`, the last how far the ground there stands over that part's level. */
 export function waterAlong(area, s) {

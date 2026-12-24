@@ -135,7 +135,7 @@ import {
 import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
-import { waterReport, wetFields } from './streamwater.js';
+import { facesFor, waterReport, wetFields } from './streamwater.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -1234,9 +1234,9 @@ export const TOOLS = {
             'its new bed (or ford it). A stream that crosses a road with `ford` goes under that road, whenever it is drawn. A `section` on an anchor inside it gives the stream from there to the next anchor with one its own ' +
             '`width`, `depth` and `bank` slope (a pool, a narrows), eased in over `ease` metres centred on the anchor; ' +
             '`section: {}` goes back to the stream’s own. A section’s own `level` (with water) steps the stream there: down a ' +
-            'drop of 1 m or more, it falls (the first ground past the step stands 2 cm over the water above, holding it). In a ' +
-            'stream with such levels, ground more than `depth` over its part’s level is taken for a cliff’s face: a dry groove is cut ' +
-            'down it, not a bed with water.',
+            'drop of 1 m or more, it falls (the first ground past the step stands 2 cm over the water above, holding it). Right ' +
+            'below such a step, ground more than `depth` over its part’s level is taken for a cliff’s face: a dry groove is cut down ' +
+            'it, not a bed with water. Anywhere else the bed is cut down to its level.',
         input: {
             anchors: z
                 .array(
@@ -1305,7 +1305,7 @@ export const TOOLS = {
                 anchors,
                 width,
                 depth,
-                ...(level !== undefined && { level }),
+                ...(level !== undefined && { level, faces: facesFor(anchors, depth) }),
                 ...(water !== undefined && wetFields(a, anchors, { width, depth, water }, own)),
                 ...(t !== undefined && { texture: laid(t, d, m) }),
                 ...(t !== undefined && fade > 0 && { fade }),

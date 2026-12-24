@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // streamwater.js: a stream whose levels come from its ground holds water all the way down it; one cut too shallow for the levels it
-// was given says where it stays dry, and by how much; a lake's outlet starts at the lake's level.
+// was given says where it stays dry, and by how much; levels given by hand leave no dry ledge on a rise away from their steps; and a
+// lake's outlet starts at the lake's level.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import '../modules.js';
 
 const { Area } = await import('../../js/area.js');
 const { applyCommand } = await import('../../js/commands.js');
-const { waterReport, wetFields } = await import('../streamwater.js');
+const { facesFor, waterReport, wetFields } = await import('../streamwater.js');
 
 /** Ground `f(y)` metres high, 80 m a side. */
 function ground(f) {
@@ -54,6 +55,23 @@ test('a part cut too shallow for its level is told as dry', () => {
     assert.equal(r.dry.length, 1, JSON.stringify(r));
     assert.ok(r.dry[0].from.y > 69 && r.dry[0].to.y < 45 && r.dry[0].ground_over_water_m >= 1.3, JSON.stringify(r.dry));
     assert.ok(!('water' in waterReport(a, { level: null })), 'nothing of a dry one');
+});
+
+test('levels given by hand run through a rise away from their steps, and down a face only below one', () => {
+    // (a ledge 1.3 m over the water, halfway to the step, the bed 1.2 m deep)
+    const f = y => (y > 40 ? (y > 52 && y < 60 ? 9 : 8.2) : 6),
+        line = [
+            { x: 40, y: 70 },
+            { x: 40, y: 43, section: { level: 5.7, depth: 1 } },
+            { x: 40, y: 12 },
+        ],
+        bare = cut(ground(f), { anchors: line, level: 7.7, depth: 1.2 }),
+        r = cut(ground(f), { anchors: line, level: 7.7, depth: 1.2, faces: facesFor(line, 1.2) });
+    assert.ok(bare.dry?.[0].ground_over_water_m >= 1.3, 'dry without: the ledge is taken for a cliff');
+    assert.equal(r.dry, undefined, JSON.stringify(r));
+    assert.deepEqual(r.water.levels_m, [7.7, 5.7]);
+    assert.equal(facesFor(line, 0.5), 1, 'the deepest part');
+    assert.equal(facesFor(LINE, 1), null, 'none without a step');
 });
 
 /** Ground falling 1 m in 10 to the south, with a lake at its top (y 60 up) its water at `level`. */
