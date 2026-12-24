@@ -726,7 +726,8 @@ export function initStrokes(c) {
             stroke.last = now;
             // (a scatter stroke whose models are still being read places nothing yet)
             if (!stroke.live) return;
-            const pt = { x: metres(p.x), y: metres(p.y) };
+            const pt = { x: metres(p.x), y: metres(p.y) },
+                radius = +ctx.sizeIn.value;
             if (radius !== stroke.radius) pt.radius = radius;
             if (SCULPT.has(stroke.tool)) pt.dt = Math.round(Math.min(dt, 0.1) * 1e4) / 1e4;
             if ((SCULPT.has(stroke.tool) || stroke.tool === 'paint') && +ctx.strengthIn.value !== stroke.strength)
