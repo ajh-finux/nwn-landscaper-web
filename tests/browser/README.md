@@ -112,6 +112,13 @@ Placeable chosen and checks it is baked all the same, then puts every one down a
 the area and copies the game folder it wrote to `OUT/buildings-export`.
 
 ```sh
+node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
+```
+
+`lost-view.js` loses the view's WebGL context on purpose, twice, and checks each screenshot after comes back drawn from the
+camera where it was; then that a view hidden with its context alive fails, and an undo after the reloads fails saying why.
+
+```sh
 node tests/browser/tilt.js [OUT] [--export]   # tilt-*.png
 ```
 
@@ -126,13 +133,6 @@ node tests/browser/ageing.js [OUT] [--export]   # ageing-*.png
 `ageing.js` ages a building from the Place panel and a row of headstones from Select, checks each draws the engine's aged model and
 Ctrl+Z puts them back, then sets out a village and a graveyard gone to ruin. With `--export` it exports the area and copies the game
 folder it wrote to `OUT/ageing-export`.
-
-```sh
-node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
-```
-
-`lost-view.js` loses the view's WebGL context on purpose, twice, and checks each screenshot after comes back drawn from the
-camera where it was; then that a view hidden with its context alive fails, and an undo after the reloads fails saying why.
 
 ```sh
 node tests/browser/draw-waterfalls.js         # waterfalls-*.png in tests/browser/out/
