@@ -59,6 +59,7 @@ test('fill puts mist on the water, says where snow belongs, and undo takes it ba
         assert.ok(!Number.isNaN(a.waterLevel[j * a.nx + i]), `mist at ${p.x}, ${p.y} is on water`);
     }
     assert.equal(r.particles_alive.day, 18 * r.placed.mist);
+    assert.equal(r.cost_no_particles, undefined);
     assert.match(r.no_place_for.snow, /where snow goes/);
     assert.deepEqual((await call('session_info')).ambience.placed, r.placed);
     await call('undo');
@@ -69,6 +70,8 @@ test('a bird stands at its point and flies with the wind, one is enough, and era
     const at = { x: 40, y: 70 };
     let r = await call('place_ambience', { kind: 'crows', points: [at], wind: 'north' });
     assert.equal(r.added, 1, JSON.stringify(r));
+    assert.deepEqual(r.particles_alive, { day: 0, night: 0 });
+    assert.match(r.cost_no_particles, /^crows: in the game all the same/);
     const p = ctx.p.area.ambience[0];
     assert.deepEqual([p.x, p.y, p.bearing], [40, 70, 1.57]);
     r = await call('place_ambience', { kind: 'crows', points: [{ x: 45, y: 70 }] });

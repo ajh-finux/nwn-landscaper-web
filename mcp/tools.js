@@ -184,10 +184,14 @@ async function particleKinds(ctx, ids) {
 async function ambienceNow(ctx, a) {
     const count = {};
     for (const p of a.ambience) count[p.kind] = (count[p.kind] ?? 0) + 1;
-    const live = liveOf(a.ambience, await ctx.lib.particles());
+    const kinds = await ctx.lib.particles();
+    const live = liveOf(a.ambience, kinds);
+    // (the game draws mist as sheets and birds as models: a 0 beside 74 of them reads as a fault)
+    const none = kinds.filter(k => count[k.id] && !k.live.day && !k.live.night).map(k => k.id);
     return {
         placed: count,
         particles_alive: { day: Math.round(live.day), night: Math.round(live.night) },
+        ...(none.length && { cost_no_particles: `${none.join(', ')}: in the game all the same, drawn as sheets of mist or as models` }),
         ...(Math.max(live.day, live.night) > AREA_LIVE_HEAVY && {
             heavy: `over ${AREA_LIVE_HEAVY} particles an area may be heavy on slower machines`,
         }),
