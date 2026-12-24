@@ -11,6 +11,7 @@
 import { Area, DEFAULT_TEXTURE } from './area.js';
 import { View } from './view.js';
 import { initCompass } from './compass.js';
+import { ROOF_MAX, ROOF_MIN, roofProblem } from './roof.js';
 import { TOOLS } from './tools.js';
 import { ICONS } from './icons.js';
 import { TextureLibrary } from './textures.js';
@@ -1289,12 +1290,31 @@ $('btnSettings').onclick = async () => {
 $('menuArea')
     .querySelector('.menu-btn')
     .addEventListener('click', () => {
-        $('btnCeiling').hidden = !area?.enclosed();
+        $('btnCeiling').hidden = $('btnRoof').hidden = !area?.enclosed();
         $('btnHeightmap').hidden = !area || area.enclosed();
         $('btnPurge').hidden = !!purgeRefusal(area);
         $('btnTileSwap').hidden = !importName(area);
         if (area) settingsData();
     });
+$('btnRoof').onclick = async () => {
+    if (!area?.enclosed() || locked()) return;
+    const text = await ask({
+        title: 'Roof height',
+        text: 'How many metres from the floor you dig down to up to the roof. The rock goes with it; what you dug, painted and placed stays where it is.',
+        ok: 'Set',
+        input: { label: `Metres (${ROOF_MIN} to ${ROOF_MAX})`, value: area.rock },
+        submit: v => (v === '' ? 'A height in metres.' : (roofProblem(area, +v) ?? undefined)),
+    });
+    if (text === null || +text === area.rock) return;
+    edit(area, { type: 'roof', height: +text });
+    view.markDirty(view.everything());
+    saveSoon();
+    say(
+        area.clearance > 0 && area.clearance < area.rock
+            ? `The roof is ${area.rock} m over the floor, but Ceiling height still holds the ceiling at ${area.clearance} m.`
+            : `The roof is ${area.rock} m over the floor.`,
+    );
+};
 $('btnCeiling').onclick = async () => {
     if (!area?.enclosed() || locked()) return;
     const text = await ask({
@@ -1309,7 +1329,13 @@ $('btnCeiling').onclick = async () => {
     edit(area, { type: 'set', step: false, changes: [{ path: ['clearance'], value: text === '' ? null : +text }] });
     view.markDirty(view.everything(), false);
     saveSoon();
-    say(area.clearance ? `The ceiling stays ${area.clearance} m over the floor.` : 'One flat roof.');
+    say(
+        !area.clearance
+            ? 'One flat roof.'
+            : area.clearance > area.rock
+              ? `The ceiling stays ${area.clearance} m over lower floors, but the roof is ${area.rock} m over the first: raise it with Roof height.`
+              : `The ceiling stays ${area.clearance} m over the floor.`,
+    );
 };
 // The path check's Use row: walked deep water on a surface row the module walks, as one undo step.
 reportActions.useSurfaceRow = row => {

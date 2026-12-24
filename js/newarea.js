@@ -8,7 +8,7 @@ import { $, el, say } from './dom.js';
 import { api, engine } from './api.js';
 import { ask } from './ask.js';
 import { browserCopy, saveNew } from './save.js';
-import { makeArea, START_GROUPS, startOf, startPaints, startSize } from './makearea.js';
+import { makeArea, hasRoof, START_GROUPS, startOf, startPaints, startSize } from './makearea.js';
 import { bigAreaOk } from './webdemo.js';
 import { generateNew } from './geomorphui.js';
 
@@ -42,11 +42,12 @@ function startCards() {
     return out;
 }
 
-/** What the chosen start makes, under the cards, and the Start height only where it applies. */
+/** What the chosen start makes, under the cards, and the Start and Roof heights only where they apply. */
 function showStart(value) {
     const s = startOf(value);
     $('startNote').textContent = s ? `${s.name}: ${s.text.charAt(0).toLowerCase()}${s.text.slice(1)}.` : '';
     $('newBaseRow').hidden = !s?.height;
+    $('newRoofRow').hidden = !hasRoof(value);
 }
 
 /** Wires the New area dialog. `c`: { setArea(a), thingsTool, library } from app.js. */
@@ -140,6 +141,7 @@ async function create(name, form) {
         w,
         h,
         base: Number($('newBase').value) || 0,
+        roof: Number($('newRoof').value),
         library,
         module: $('newModule').value.trim().toLowerCase(),
         template: (await ctx.thingsTool.loadMeta()).template,

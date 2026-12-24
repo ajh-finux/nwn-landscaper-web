@@ -78,6 +78,7 @@
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Area</button>
             <div class="menu-list" hidden>
                 <button type="button" class="menu-item" id="btnSky" title="Light and fog of the area (L)"><span class="icon" data-icon="sky"></span><span>Sky &amp; fog</span><kbd>L</kbd></button>
+                <button type="button" class="menu-item" id="btnRoof" hidden title="How high the rock of a cave or interior goes over its floor: a taller roof for bigger halls"><span>Roof height…</span></button>
                 <button type="button" class="menu-item" id="btnCeiling" hidden title="How high the ceiling stays over the floor in a cave or interior"><span>Ceiling height…</span></button>
                 <button type="button" class="menu-item" id="btnSettings" title="Name, tag, scripts, weather, music... of this area"><span>Area settings…</span></button>
                 <button type="button" class="menu-item" id="btnFolders" hidden title="Where the game and its user folder are: the app asks again"><span>Game folders…</span></button>
@@ -906,6 +907,8 @@
             <p class="note" id="startNote"></p>
             <label id="newBaseRow" class="base-row">Start height <input id="newBase" type="number" min="0" max="100" step="1" value="5">
                 <small>metres: start high to dig valleys and canyons down into it</small></label>
+            <label id="newRoofRow" class="base-row" hidden>Roof&nbsp;height <input id="newRoof" type="number" min="3" max="20" step="0.5" value="6">
+                <small>metres over the floor; Area &gt; Roof height changes it</small></label>
             <div class="dialog-buttons">
                 <button type="submit" value="cancel" formnovalidate>Cancel</button>
                 <button type="submit" value="ok" class="primary" id="newCreate">Create</button>

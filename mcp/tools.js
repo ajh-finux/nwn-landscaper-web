@@ -7,7 +7,8 @@
 // command once the engine took it) and a short summary of what changed.
 
 import * as z from 'zod';
-import { CAVE_ROCK, SPACING, VOID_BELOW } from '../js/area.js';
+import { SPACING, VOID_BELOW } from '../js/area.js';
+import { ROOF_MAX, ROOF_MIN, digFloor } from '../js/roof.js';
 import { pointsOnBase } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
@@ -134,7 +135,7 @@ import {
 } from '../js/entrance.js';
 import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
-import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
+import { cutGeomorph, fitToSet, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 import { facesFor } from '../js/streamsteps.js';
 import { floodReport, pondsOf, waterReport, wetFields } from './streamwater.js';
 import { stopsOf, stopsReport } from './ways.js';
@@ -557,7 +558,14 @@ async function geomorphsFor(ctx, set, ids) {
     const out = {};
     for (const id of new Set(ids)) {
         const got = await geomorphCall(ctx, 'GET', `/api/geomorph?${gq({ set, id })}`);
-        out[id] = { ...got.geomorph, ground: got.ground, kind: info.kind, roof: info.roof, clearance: info.clearance ?? null };
+        out[id] = {
+            ...got.geomorph,
+            ground: got.ground,
+            kind: info.kind,
+            roof: info.roof,
+            rock: info.rock,
+            clearance: info.clearance ?? null,
+        };
     }
     return { info, geomorphs: out };
 }
@@ -667,6 +675,12 @@ export const TOOLS = {
                     'Metres its ground starts at, for flat, hills and rough, or its floor, for cave and interior (default 5): leave room below ' +
                         'for lakes and sea, and for a cave\u2019s lower floors',
                 ),
+            roof_height: z
+                .number()
+                .min(ROOF_MIN)
+                .max(ROOF_MAX)
+                .optional()
+                .describe('For cave and interior: metres from the floor up to the roof (default 6; set_roof changes it later)'),
             module: z
                 .string()
                 .regex(/^[a-z0-9_]{1,16}$/)
@@ -674,7 +688,7 @@ export const TOOLS = {
                 .describe('The module it is exported into (default: its name); areas that lead to each other share one'),
             replace: z.boolean().optional().describe('Replace an area of that name (default false: refused)'),
         },
-        async run(ctx, { name, start = 'flat', tiles, tiles_up, height, module, replace }) {
+        async run(ctx, { name, start = 'flat', tiles, tiles_up, height, roof_height, module, replace }) {
             const own = startSize(start);
             const w = tiles ?? own?.[0] ?? 8,
                 h = tiles_up ?? tiles ?? own?.[1] ?? w;
@@ -690,6 +704,7 @@ export const TOOLS = {
                 h,
                 base: height,
                 floor: SOLID.has(start) ? height : undefined,
+                roof: roof_height,
                 module,
                 library: { catalog: textures, byId: new Map(textures.map(t => [t.id, t])) },
                 template: meta.body.template,
@@ -722,12 +737,14 @@ export const TOOLS = {
                 tiles: { east: a.tiles, north: a.tilesY },
                 kind: a.kind,
                 module: a.module,
-                ...(solid && { floor_m: round(a.roof - CAVE_ROCK), roof_m: round(a.roof) }),
+                ...(solid && { floor_m: round(digFloor(a)), roof_m: round(a.roof) }),
                 ground_m: {
                     low: round(a.heights.reduce((m, v) => Math.min(m, v))),
                     high: round(a.heights.reduce((m, v) => Math.max(m, v))),
                 },
                 palette: a.palette,
+                ...(roof_height !== undefined &&
+                    !solid && { roof_note: `${start} has a roof of its own or none: \`roof_height\` changed nothing` }),
                 ...(problem && { problem }),
                 ...(height !== undefined &&
                     !solid &&
@@ -735,7 +752,7 @@ export const TOOLS = {
                 ...(solid && {
                     next:
                         `It is solid rock up to ${round(a.roof)} m, and nobody can stand in it yet: cut it with room (its floor at ` +
-                        `${round(a.roof - CAVE_ROCK)} m), draw_descent, or stroke\u2019s dig with \`flatten_to\` 2 m or more under the top.`,
+                        `${round(digFloor(a))} m), draw_descent, or stroke\u2019s dig with \`flatten_to\` 2 m or more under the top.`,
                 }),
                 ...(start === 'geomorphs' && { next: 'It is solid rock: join a set of geomorphs in it with generate_geomorphs.' }),
                 note: `You are in it. For the people to see it: Open ${name} in the editor, then Share live.`,
@@ -764,7 +781,7 @@ export const TOOLS = {
                 size_m: { east: a.sizeX, north: a.sizeY },
                 tiles: { east: a.tiles, north: a.tilesY },
                 kind: a.kind,
-                ...(a.enclosed() ? { roof_m: a.roof } : {}),
+                ...(a.enclosed() ? { roof_m: a.roof, dig_floor_m: round(digFloor(a)), ceiling_m: a.clearance } : {}),
                 status: s.status,
                 seq: s.seq,
                 saved: s.saved,
@@ -3357,6 +3374,26 @@ export const TOOLS = {
             });
         },
     },
+    set_roof: {
+        title: 'Roof height',
+        description:
+            'In a cave or an interior: how high the roof is. `height` puts it that many metres over the floor new cuts go down to ' +
+            '(session_info `dig_floor_m`; 6 in a usual cave), and all the rock up to it with it; what is dug, painted and placed ' +
+            'stays. The black over the rock stays 6 m up, so the game\u2019s usual camera sees the floor as well as before. `ceiling` ' +
+            'keeps that headroom over every floor instead of one flat roof (null: flat), under the roof at most.',
+        input: {
+            height: z.number().min(ROOF_MIN).max(ROOF_MAX).optional(),
+            ceiling: z.number().min(2).max(20).nullable().optional(),
+        },
+        async run(ctx, { height, ceiling }) {
+            if (height === undefined && ceiling === undefined) return answer({ error: 'give a `height`, a `ceiling` or both' });
+            if (!areaOf(ctx).enclosed()) return answer({ error: 'only a cave or an interior has a roof' });
+            let r = null;
+            if (height !== undefined) r = await editing(ctx, { type: 'roof', height });
+            if (ceiling !== undefined) r = await editing(ctx, { type: 'set', changes: [{ path: ['clearance'], value: ceiling }] });
+            return r;
+        },
+    },
     list_geomorphs: {
         title: 'List geomorphs',
         description:
@@ -3391,8 +3428,11 @@ export const TOOLS = {
         },
         async run(ctx, { set, id, name, tx, ty, size }) {
             const a = areaOf(ctx);
-            const gm = cutGeomorph(a, tx, ty, size);
+            const cut = cutGeomorph(a, tx, ty, size);
+            const old = await ctx.engine.get(`/api/geomorph-set?${gq({ set })}`);
+            const gm = fitToSet(cut, old.status === 200 ? old.body : cut);
             const body = { name: name || id, size, ground: gm.ground, lists: gm.lists, palette: gm.palette, kind: gm.kind, roof: gm.roof };
+            if (gm.rock != null) body.rock = gm.rock;
             if (gm.clearance != null) body.clearance = gm.clearance;
             const got = await geomorphCall(ctx, 'POST', `/api/geomorph-save?${gq({ set, id })}`, body);
             return answer({ saved: `${set}/${id}`, sockets: got.geomorph?.sockets ?? null, base: got.geomorph?.base ?? null });
@@ -3469,7 +3509,7 @@ export const TOOLS = {
                 layout.slots.map(x => x.id),
             );
             if (info.kind !== kindOf(a)) return answer({ error: `${set} is a set for ${info.kind} areas; this one is ${a.kind}` });
-            const kept = keepLayout(a, layout, info.roof, locked);
+            const kept = keepLayout(a, layout, info, locked);
             const which = kept.slots.map((x, k) => (x.locked ? -1 : k)).filter(k => k >= 0);
             const r = await editing(ctx, { type: 'geomorphLayout', layout: kept, geomorphs, slots: which });
             return answer({

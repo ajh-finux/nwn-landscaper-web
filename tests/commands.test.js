@@ -727,6 +727,8 @@ test('every command type is covered here', () => {
             'room',
             'ramp',
             'descent',
+            // (roof.test.js)
+            'roof',
             'entranceAdd',
             'entranceRemove',
             // (bridges.test.js)

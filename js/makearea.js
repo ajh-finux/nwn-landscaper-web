@@ -7,6 +7,7 @@
 import { Area } from './area.js';
 import { setInstalledSkies } from './atmosphere.js';
 import { descentPlan, cutDescent } from './tools.js';
+import { roofOk } from './roof.js';
 import { TERRAIN_STARTERS, seedTerrain, starterSettings } from './starters.js';
 
 // The descending cave: a switchback descent already laid, to show what it is and to change. How many floors depends on the size.
@@ -56,6 +57,9 @@ export const START_GROUPS = [
 export const BASE_DEFAULT = 5;
 export const startOf = value => START_GROUPS.flatMap(g => g.starts).find(s => s.value === value);
 
+/** Whether start `start` is solid rock whose roof height can be chosen. */
+export const hasRoof = start => start === 'cave' || start === 'interior';
+
 /** The texture a starter's halls are painted with: its own when the library has it, else its first stock one the library
  *  has, else none (the halls keep the rock's texture), as the Room and Descent tools choose (strokes.js). An id the library
  *  doesn't have draws grey and fails the export. */
@@ -83,10 +87,10 @@ export const startPaints = start => startSize(start) !== undefined;
  * Area `name` as start `start` makes it, not saved. `w`, `h`: its tiles; `base`: its Start height, where that applies;
  * `library`: the texture library (its `byId`), for a start that paints; `template`: the settings the project's new areas start
  * with; `skies`: the installed ones, for a landscape's look (the page keeps its own list: sky.js); `floor`: a solid cave's or
- * interior's floor height, in place of the usual one. Returns
+ * interior's floor height, in place of the usual one; `roof`: the metres from it to its roof. Returns
  * `{ area, problem }`: `problem` says what of the start didn't fit, or is null.
  */
-export function makeArea({ name, start, w, h, base = BASE_DEFAULT, floor, library, module, template, skies }) {
+export function makeArea({ name, start, w, h, base = BASE_DEFAULT, floor, roof, library, module, template, skies }) {
     if (skies) setInstalledSkies(skies);
     const descent = DESCENT_STARTERS[start],
         terrain = TERRAIN_STARTERS[start];
@@ -95,7 +99,7 @@ export function makeArea({ name, start, w, h, base = BASE_DEFAULT, floor, librar
     const area =
         start === 'geomorphs'
             ? Area.create(name, w, 'cave', 0, h)
-            : Area.create(name, w, descent?.from ?? (terrain ? 'flat' : start), from, h);
+            : Area.create(name, w, descent?.from ?? (terrain ? 'flat' : start), from, h, hasRoof(start) && roofOk(roof) ? roof : undefined);
     let problem = null;
     if (descent) problem = seedDescent(area, descent, starterFloor(descent, library));
     else if (terrain) seedTerrain(area, terrain, from, library);
