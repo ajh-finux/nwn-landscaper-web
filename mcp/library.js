@@ -23,6 +23,7 @@ export class Library {
         this.models = new Map();
         this.sizes = new Map();
         this.blueprints = new Map();
+        this.states = new Map();
     }
 
     /** Model `model` as the engine gives it (`/api/model`: its triangles, texture groups, `min`, `max`, `fixed`), or null when
@@ -58,11 +59,19 @@ export class Library {
         if (!this.blueprints.has(key))
             this.blueprints.set(
                 key,
-                this.engine
-                    .get(`/api/blueprint-model?kind=${kind}&resref=${encodeURIComponent(resref)}`)
-                    .then(r => (r.status === 200 && r.body.model) || null),
+                this.engine.get(`/api/blueprint-model?kind=${kind}&resref=${encodeURIComponent(resref)}`).then(r => {
+                    if (r.status !== 200) return null;
+                    this.states.set(key, r.body);
+                    return r.body.model || null;
+                }),
             );
         return this.blueprints.get(key);
+    }
+
+    /** What the engine says of a placeable's or door's blueprint besides its model: `{ state, static }` (emitters.js's stateOf). */
+    async blueprintState(kind, resref) {
+        await this.blueprintModel(kind, resref);
+        return this.states.get(`${kind}:${resref}`);
     }
 
     /** The texture library's catalog: [{ id, name, category, swatch, ... }]. */

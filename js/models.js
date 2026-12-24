@@ -127,6 +127,7 @@ function standIn(model) {
 export class ModelLibrary {
     constructor() {
         this.list = null; // [{ row, label, name, model, source }]: source is a hak, `game`, or null for a model nowhere
+        this.lamps = new Map(); // row -> the light the game hangs on it, `{ color, at }`
         this.index = []; // one entry a model there is, in the list's order: { p, text (lower case), source }
         this.plants = null; // model -> { kind, height, width, large }, once asked for (loadGroups)
         this.flats = new Map(); // model -> Promise<flat JSON>
@@ -150,6 +151,7 @@ export class ModelLibrary {
     /** Takes the engine's list, and indexes it once for search: a module's haks give 21,201 rows, searched on every key. */
     setList(list) {
         this.list = list;
+        this.lamps = new Map(list.filter(p => p.lamp).map(p => [p.row, p.lamp]));
         this.index = [];
         this.trees = null;
         const seen = new Set();
@@ -160,6 +162,11 @@ export class ModelLibrary {
             const source = p.source ?? 'game';
             this.index.push({ p, source, text: `${p.name} ${p.label} ${p.model}`.toLowerCase(), kind: kindWords(p) });
         }
+    }
+
+    /** The light the game hangs on a placeable of placeables.2da's row `row`, if any (and the list is in). */
+    lampOf(row) {
+        return this.lamps.get(row);
     }
 
     /** The plants, measured by the engine once (it reads each plant's model for its size): asked for when a group's chip is
@@ -343,6 +350,27 @@ export class ModelLibrary {
             this.textures.set(name, t);
         }
         return this.textures.get(name);
+    }
+
+    /** Texture `name` for a model's particles (effectsview.js): its colours as stored, which the game mixes as they are. */
+    particleTexture(name) {
+        const key = `particles:${name}`;
+        if (!this.textures.has(key)) {
+            this.loaded.set(
+                key,
+                new Promise(done => {
+                    const t = new THREE.TextureLoader().load(
+                        `/api/texture/${encodeURIComponent(name)}`,
+                        () => done(),
+                        undefined,
+                        () => done(),
+                    );
+                    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                    this.textures.set(key, t);
+                }),
+            );
+        }
+        return this.textures.get(key);
     }
 
     /** A picture at `url` (an imported thing's ground patch), loaded once. */

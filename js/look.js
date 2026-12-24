@@ -7,8 +7,10 @@
 
 import * as THREE from 'three';
 import { Area, SHALLOW } from './area.js';
-import { blueprintModel, creatureModel, creatureName } from './preview.js';
+import { stateOf } from './emitters.js';
+import { blueprintModel, blueprintState, creatureModel, creatureName } from './preview.js';
 import { View } from './view.js';
+import { STILL_AT } from './effectsview.js';
 import { TextureLibrary } from './textures.js';
 import { ModelLibrary } from './models.js';
 import { kindsOf } from './ambience.js';
@@ -20,6 +22,8 @@ const view = new View(document.getElementById('viewport'));
 view.showWalkability = false;
 // (drawn only for a picture: the view's own loop draws every frame, which on software GL takes the page's whole time)
 view.covered = true;
+// (everything that moves held at one moment, a flame in mid-burn: the same area gives the same picture)
+view.stillAt = STILL_AT;
 const library = new TextureLibrary();
 const models = new ModelLibrary();
 view.models = models;
@@ -42,6 +46,8 @@ view.thingModel = t => {
     if (t.kind === 'creature') return creatureName(t);
     return t.model || named.get(`${t.kind}:${blueprintOf(t)}`) || null;
 };
+view.thingState = t => stateOf(t, blueprintState(t.kind, blueprintOf(t)), t.edited);
+view.thingLamp = t => t.lamp ?? blueprintState(t.kind, blueprintOf(t))?.lamp;
 
 let shown = null; // { key, area, things, baking }: `baking` until its creatures are in
 let originals = { name: null, list: [] };
@@ -51,7 +57,7 @@ function ownObjects(a) {
     const o = a.originals ?? { removed: [], moved: {} };
     return originals.list
         .filter(g => (g.kind === 'door' || g.kind === 'placeable') && g.model && !o.removed?.includes(g.key))
-        .map(g => ({ ...g, id: g.key, ...(o.moved?.[g.key] ?? {}) }));
+        .map(g => ({ ...g, id: g.key, ...(o.moved?.[g.key] ?? {}), edited: o.edited?.[g.key] }));
 }
 
 /** Shows area `text` (as a save holds it), unless it is the one shown: `key` names it (its session and edit number). */
@@ -110,6 +116,8 @@ async function settled(timeout = 60000) {
             (!view.library || view.paletteShown === a.palette.join(',')) &&
             !view.dirty &&
             !view.objectsLoading &&
+            !view.thingsRedraw &&
+            !view.effectsStale &&
             !view.skyLoading &&
             [...models.groups.values(), ...models.loaded.values()].length === waiting.length;
         if (done || performance.now() > end) return done;
@@ -193,6 +201,7 @@ function state() {
         dirty: !!view.dirty,
         objectsLoading: !!view.objectsLoading,
         skyLoading: view.skyLoading,
+        effects: view.effects.size,
         models: models.groups.size,
         textures: models.loaded.size,
         importLayer: view.uniforms.uImportLayer.value,
