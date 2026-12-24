@@ -1250,6 +1250,7 @@ function applyAll(cmd) {
 initMissing({ ...editor, library, refresh: refreshAll, reload: libraryChanged });
 initShare({
     area: () => area,
+    view,
     me: () => me,
     viewing: () => readOnly,
     replace: a => setArea(a, false, true),

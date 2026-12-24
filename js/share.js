@@ -86,6 +86,7 @@ export function redrawOf(a, change, out, cmd) {
  * - `say(text)`, `changed()` (the session's state or people changed), `saved(name, version)` (the engine saved the area);
  * - `ended(why)`: the engine let this editor go for good (an invite revoked or run out, on a team server); sharing has
  *   stopped, and the page says why;
+ * - `worked(pid, cmd, out)`: participant `pid`'s command `cmd` was applied, and what it changed (whereabouts.js);
  * - `chat(messages)`: chat messages new to this editor, oldest first ({ no, at, by, kind, pid, text });
  * - `kind`: what this participant is, `agent` for an AI (the MCP server); a person's editor gives none.
  */
@@ -530,6 +531,7 @@ export class Share {
         const run = startCommand(a, e.cmd);
         const out = { ...run.result, ...endCommand(a, run) };
         change = redrawOf(this.area, change, out, e.cmd);
+        this.h.worked?.(e.pid, run.cmd, out);
         this.confirmed(e, run.cmd);
         return this.reapply(0, change);
     }
