@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area } = await import('../js/area.js');
-const { plan, local, under, caveFits, SLIDE } = await import('../js/entrance.js');
-const { fallColumns } = await import('../js/falls.js');
+const { plan, local, under, caveFits, fallLands, SLIDE } = await import('../js/entrance.js');
+const { fallColumns, march } = await import('../js/falls.js');
 const { applyCommand } = await import('../js/commands.js');
 const { refusal } = await import('../js/entrancetool.js');
 
@@ -137,3 +137,20 @@ for (const order of ['the fall first', 'the cave first'])
             }
         }
     });
+
+test('a found fall lands on the dry floor cut before a cave behind it, not only in the pool beyond (falls.rs’s test)', () => {
+    // A 12 m drop onto a shelf 8 m wide standing over the pool past it.
+    const over = lands => ({
+        ground: x => (x < 0.5 ? 11 : x < 8.5 ? 0.2 : -2),
+        water: x => (x < 0.5 ? 12 : x < 8.5 ? null : 0),
+        lands: () => lands,
+    });
+    assert.equal(march(over(false), [0, 0], [1, 0], 12), null, 'a ledge that long is dry ground');
+    const c = march(over(true), [0, 0], [1, 0], 12);
+    assert.ok(c.foot[0] > 1 && c.foot[0] < 4 && c.foot[2] === 0.2 && !c.wet, `${c.foot}`);
+    assert.ok(c.points.at(-1)[2] < 0.4, 'down on it');
+    const cave = { x: 0, y: 0, dir: 0, width: 4, depth: 3, floor: 0.2, kind: 'waterfall' };
+    assert.equal(fallLands([cave], -2, 1, 0.2), true);
+    assert.equal(fallLands([cave], -2, 1, 4), false, 'not the rock over it');
+    assert.equal(fallLands([{ ...cave, kind: 'cave' }], -2, 1, 0.2), false, 'nor before a cave with no fall over it');
+});
