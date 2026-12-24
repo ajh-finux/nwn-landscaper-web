@@ -7,8 +7,9 @@
 // of a persistent world's outdoor areas.
 //
 // Its sky too: `sky`, the id of an installed Landscaper sky (a sky pack's, which the export turns into its skyboxes.2da row),
-// or else `skyRow`, a row of the module's own skyboxes.2da. Each preset outdoors names its sky (`sky`, from the Preset skies
-// pack) and the game's row nearest to it (`skyRow`) for when no sky made for it is installed.
+// or else `skyRow`, a row of the module's own skyboxes.2da. Each preset outdoors names its sky (`sky`: Clear day and Dark night's
+// from Layonara skies, which the engine fetches by itself, the others' from the Preset skies pack) and the game's row nearest
+// to it (`skyRow`) for when no sky made for it is installed.
 
 const sky = (ambient, diffuse, fog, fogAmount, shadows = true) => ({ ambient, diffuse, fog, fogAmount, shadows });
 
@@ -53,6 +54,7 @@ export const PRESETS = [
         name: 'Clear day',
         time: 'cycle',
         fogClip: 150,
+        sky: 'layonara-north',
         skyRow: 1,
         sun: sky('#504f60', '#d6d6d6', '#bbbbbb', 7),
         moon: NIGHT,
@@ -149,7 +151,8 @@ export const PRESETS = [
         name: 'Dark night',
         time: 'night',
         fogClip: 150,
-        sky: 'starry-night',
+        // (without it Starry night, the Preset skies pack's for this look)
+        sky: 'layonara-north',
         skyRow: 3,
         sun: sky('#504f60', '#d6d6d6', '#bbbbbb', 7),
         moon: sky('#0a0a18', '#3c4878', '#05070f', 12),

@@ -31,6 +31,8 @@ try {
     // A view that draws nothing with its context alive is a bug: it fails, not loaded again.
     await L(() => {
         window.landscaper.view.scene.visible = false;
+        // (the notice that there is no graphics card covers more of the view than a blank one may show)
+        document.getElementById('softGpu').hidden = true;
     });
     await assert.rejects(ed.screenshot(join(out, 'lost-view-4-hidden.png'), { view: true }), /the view drew nothing/);
     await L(() => {

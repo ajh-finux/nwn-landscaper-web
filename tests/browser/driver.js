@@ -106,6 +106,8 @@ export async function startEngine(opts = {}) {
     const env = { ...process.env, XDG_DATA_HOME: data, NWN_HOME: user, ...opts.env };
     // (a team server's or a builder's own settings must not leak in)
     for (const k of Object.keys(env)) if (k.startsWith('LANDSCAPER_') && !(k in (opts.env ?? {}))) delete env[k];
+    // (nor the skies a new engine downloads by itself)
+    env.LANDSCAPER_DEFAULT_SKIES ??= 'off';
     const child = spawn(opts.bin ?? process.env.LANDSCAPER_BIN ?? 'landscaper', args, { env, stdio: ['ignore', out, out] });
     let exited = null;
     child.on('exit', code => {
@@ -555,6 +557,8 @@ export class Editor {
             if (!b) throw new Error(`no tool ${t}`);
             b.click();
         }, id);
+        // (the brush bar comes or goes with the tool, and the view is another size a frame later)
+        await this.settle();
     }
 
     /** Picks the texture whose name starts with `name` (case aside: 'Cobble', 'Dirt') in the texture list under the Paint and
@@ -732,7 +736,7 @@ export class Editor {
      * When the view isn't drawing or comes back blank because its WebGL context was lost (a loaded machine's software GL can
      * lose it), the page is loaded again, the camera where it was, and the picture taken once more; a second failure throws,
      * as does any with the context alive. The page's undo history goes with the reload: undo and redo after it throw, saying
-     * so (history()).
+     * so (history()). `most`: how much of the view one colour may cover (a cave from above is mostly black rock).
      */
     async screenshot(path, opts = {}) {
         try {
@@ -747,7 +751,7 @@ export class Editor {
     }
 
     /** screenshot()'s picture, without trying again. */
-    async capture(path, { view = false, clip } = {}) {
+    async capture(path, { view = false, clip, most = 0.5 } = {}) {
         await this.settle(2);
         // (the page's own size: on Xvfb, Chrome's window is a few pixels larger than the viewport)
         const box = clip ?? (view ? await this.viewBox() : await this.eval(() => ({ x: 0, y: 0, width: innerWidth, height: innerHeight })));
@@ -776,10 +780,10 @@ export class Editor {
             const { other, backdrop } = blankness(png, back);
             // (a drawn view has no colour but its backdrop over half of it, and some ground or objects; a blank one is the page
             // behind it, or its backdrop alone, but for the panels over it)
-            if (other > 0.5 || backdrop > 0.97)
+            if (other > most || backdrop > 0.97)
                 throw viewFailed(
                     await this.explain(
-                        new Error(`the view drew nothing: ${path} is mostly ${other > 0.5 ? 'one colour' : 'its backdrop'}`),
+                        new Error(`the view drew nothing: ${path} is mostly ${other > most ? 'one colour' : 'its backdrop'}`),
                     ),
                 );
         }
