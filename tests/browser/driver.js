@@ -106,6 +106,8 @@ export async function startEngine(opts = {}) {
     const env = { ...process.env, XDG_DATA_HOME: data, NWN_HOME: user, ...opts.env };
     // (a team server's or a builder's own settings must not leak in)
     for (const k of Object.keys(env)) if (k.startsWith('LANDSCAPER_') && !(k in (opts.env ?? {}))) delete env[k];
+    // (nor the skies a new engine downloads by itself)
+    env.LANDSCAPER_DEFAULT_SKIES ??= 'off';
     const child = spawn(opts.bin ?? process.env.LANDSCAPER_BIN ?? 'landscaper', args, { env, stdio: ['ignore', out, out] });
     let exited = null;
     child.on('exit', code => {

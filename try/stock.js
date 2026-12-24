@@ -74,14 +74,18 @@ export class Stock {
     }
 
     /** The files request `m` (as sw.js sends it) needs: a model's, a texture's, a game sky's for its picture, or the models an
-     *  area's check or export reads. */
-    filesFor(m) {
+     *  area's check or export reads. `installed`: the sky library's skies (`{ id, models }`), some of which show the game's models. */
+    filesFor(m, installed = []) {
         const url = new URL(m.path, 'http://page');
         const name = decodeURIComponent(url.pathname.split('/').at(-1)).toLowerCase();
         const ofModels = models => [...new Set(models)].flatMap(model => this.index.models[model] ?? []);
         if (m.method === 'GET' && url.pathname.startsWith('/api/model/')) return ofModels([name]);
-        // (A game sky's picture: its row's models. An installed sky's files are in the engine's sky library.)
-        if (m.method === 'GET' && url.pathname.startsWith('/api/sky-picture/')) return ofModels(this.index.skies?.[name] ?? []);
+        // (A game sky's picture: its row's models. An installed sky's files are in the engine's sky library, but for the game's
+        // models it has at some hours.)
+        if (m.method === 'GET' && url.pathname.startsWith('/api/sky-picture/')) {
+            const own = installed.find(s => s.id === name)?.models ?? {};
+            return ofModels(this.index.skies?.[name] ?? Object.values(own).map(model => String(model).toLowerCase()));
+        }
         if (m.method === 'GET' && url.pathname.startsWith('/api/texture/')) {
             const file = this.index.textures[name];
             return file ? [file] : [];

@@ -39,12 +39,25 @@ let gameSkies = [];
 /** The panel's sky picture's URL, or null for none. */
 let shownStrip = null;
 
-/** Asks the engine again which skies there are (a sky pack may have been installed meanwhile), then shows them. */
+/** The default sky pack's download while the engine fetches it, as /api/skies gives it (`{ pack, done, total }`), or null. */
+let fetching = null;
+let askAgain = null;
+
+/** Asks the engine again which skies there are (a sky pack may have been installed meanwhile), then shows them. While it fetches
+ *  the default ones, asks every few seconds, so a look picks them as soon as they are there. */
 async function loadSkies() {
     const res = await api('/api/skies').catch(() => null);
     if (!res?.ok) return;
     const body = await res.json().catch(() => ({}));
+    fetching = body.fetching ?? null;
+    clearTimeout(askAgain);
+    if (fetching) askAgain = setTimeout(loadSkies, 3000);
+    const had = JSON.stringify(installedSkies);
     setInstalledSkies(Array.isArray(body.skies) ? body.skies : []);
+    if (fetching && had === JSON.stringify(installedSkies) && gameSkies.length) {
+        if (ctx.area()) showSkyNote();
+        return;
+    }
     // (A sky installed meanwhile has a picture now: asked for again.)
     shownStrip = null;
     gameSkies = (Array.isArray(body.game) ? body.game : []).filter(r => Number.isInteger(r?.row) && typeof r.name === 'string');
@@ -72,6 +85,9 @@ export function skyPicture(c, night, kind, area) {
 }
 
 const gameSkyName = row => gameSkies.find(r => r.row === row)?.name ?? `Row ${row}`;
+/** What brings preset `p`'s own sky, for the note: a pack of the list, by its name and id. */
+export const skyPackOf = p =>
+    p.sky.startsWith('layonara-') ? { id: 'layonara-skies', name: 'Layonara skies' } : { id: 'preset-skies', name: 'Preset skies' };
 const presetName = id => PRESETS.find(p => p.id === id)?.name;
 
 /** The Sky row: the area's sky picked in its list, its picture, and what to know about it. Hidden under ground. */
@@ -110,6 +126,14 @@ function showSkyRow() {
         else strip.removeAttribute('src');
     }
 
+    showSkyNote();
+    ctx.view.setSky?.($('skyPreview').checked ? skyPicture(c, skyNight, 'panorama', ctx.area().name) : null);
+}
+
+/** What to know about the area's sky: one that isn't installed, or the pack with the look's own. */
+function showSkyNote() {
+    const a = ctx.area();
+    const c = chosenSky(a);
     const p = startedFrom(a.atmosphere);
     let note = '';
     if (c.sky && !installedSkies.some(s => s.id === c.sky))
@@ -118,12 +142,16 @@ function showSkyRow() {
         // (what the look picked without it: the engine's own sky or the game's row; another was picked by hand)
         const own = installedSkies.find(s => s.id === c.sky && s.pack === 'landscaper' && s.preset === p.id);
         const got = own?.name ?? (c.row === p.skyRow ? `the game's ${gameSkyName(c.row)}` : null);
-        if (got)
-            note = `${p.name}'s own sky comes with the Preset skies pack (landscaper skies get preset-skies): until it is installed, ${got}.`;
+        const pack = skyPackOf(p);
+        if (got && fetching?.pack === pack.id) {
+            const mb = n => Math.round(n / 2 ** 20);
+            const far = fetching.total > 0 ? ` (${mb(fetching.done)} of ${mb(fetching.total)} MB)` : '';
+            note = `${p.name}'s own sky is on its way${far}: pick the look again when it is here. Until then, ${got}.`;
+        } else if (got)
+            note = `${p.name}'s own sky comes with the ${pack.name} pack (landscaper skies get ${pack.id}): until it is installed, ${got}.`;
     }
     $('skyNote').textContent = note;
     $('skyNote').hidden = !note;
-    ctx.view.setSky?.($('skyPreview').checked ? skyPicture(c, skyNight, 'panorama', ctx.area().name) : null);
 }
 
 function showSky() {
