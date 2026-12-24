@@ -136,7 +136,7 @@ import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 import { facesFor } from '../js/streamsteps.js';
-import { waterReport, wetFields } from './streamwater.js';
+import { floodReport, pondsOf, waterReport, wetFields } from './streamwater.js';
 import { stopsOf, stopsReport } from './ways.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
@@ -703,7 +703,14 @@ export const TOOLS = {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(area.toJSON()),
             });
-            if (!saved.ok) return answer({ error: (await json(saved)).error ?? `the engine answered ${saved.status}` });
+            if (!saved.ok) {
+                const why = await json(saved);
+                return answer({
+                    error: why.live
+                        ? `someone else is in ${name}, so it can\u2019t be replaced: ask them to leave it first, take your own changes back with undo, or give another name`
+                        : (why.error ?? `the engine answered ${saved.status}`),
+                });
+            }
             const joined = await ctx.p.join(name);
             if (joined.error) return answer({ error: `made ${name}, but couldn't join it: ${joined.error}` });
             const a = areaOf(ctx);
@@ -925,7 +932,7 @@ export const TOOLS = {
     inspect_region: {
         title: 'Inspect a region',
         description:
-            'Numbers for a rectangle (`x0`, `y0`, `x1`, `y1`, or the same in `region`): ground height min, max and mean, textures and ground cover by share, water, and the objects, things and an ' +
+            'Numbers for a rectangle (`x0`, `y0`, `x1`, `y1`, or the same in `region`; one point twice for the ground there): ground height min, max and mean, textures and ground cover by share, water, and the objects, things and an ' +
             'import’s own objects (originals) in it. An import’s baked pieces say their `kind` (tile: a tile’s fixed part, along ' +
             'its cliffs; tree, plant, rock, structure, other), `size_m` (east, north, up) and textures.',
         input: { region: region.optional(), ...corners },
@@ -1063,7 +1070,7 @@ export const TOOLS = {
             points: z.array(point).min(1).max(LIMITS.points),
             radius,
             strength: z.number().min(0.05).max(1).optional().describe('0.05 to 1 (default 0.5)'),
-            repeat: z.number().int().min(1).max(100).optional().describe('Go over the points this many times (default 1)'),
+            repeat: z.number().int().min(1).max(100).optional().describe(`Go over the points this many times (default 1); points times this: ${LIMITS.points} at most`),
             flatten_to: z.number().finite().min(-100).max(200).optional(),
             texture: texture.optional(),
             turn,
@@ -1226,7 +1233,8 @@ export const TOOLS = {
             'ground. For water, give `water_depth`: its levels are worked out from the ground, stepping down where it falls and ' +
             'pouring over each step; the answer’s `water` has them. Or set them yourself with `level`: it is cut `depth` below the ' +
             'level, like a canal, and holds water to it, only in its bed, its banks above the water sloping up to the ground at 45 ' +
-            'degrees. From a lake or a pond, `water_depth` starts at that water’s level. The answer’s `dry` lists the stretches left ' +
+            'degrees. From a lake or a pond, `water_depth` starts at that water’s level and steps down past the ground that holds it: with ' +
+            'none that does, it is refused, with where to raise a sill. The answer’s `ran_out` lists other water it let out. Its `dry` lists the stretches left ' +
             'without water, `spills` where it falls out over its bank, and `stops_players` where it left a road a player can’t walk ' +
             'along. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
             'the line ends. Where it meets other water it joins: at one level one surface; higher, it steps down at its mouth (a ' +
@@ -1305,7 +1313,8 @@ export const TOOLS = {
             onArea(a, anchors, a.band?.offset ?? 0);
             if (level !== undefined && water !== undefined) throw new Error('give `level` or `water_depth`, not both');
             const own = (id !== undefined && a.curves.find(c => c.id === id)) || null;
-            const before = stopsOf(a);
+            const before = stopsOf(a),
+                ponds = pondsOf(a);
             const r = await ctx.p.edit({
                 type: 'curve',
                 featureKind: 'stream',
@@ -1319,7 +1328,7 @@ export const TOOLS = {
                 ...(id !== undefined && { id }),
             });
             const cut = r.changed && a.curves.find(c => c.id === (id ?? Math.max(...a.curves.map(x => x.id))));
-            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut), ...stopsReport(a, before) }) });
+            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut), ...floodReport(a, ponds, cut.bed ?? []), ...stopsReport(a, before) }) });
         },
     },
     draw_lake: {
@@ -1702,7 +1711,9 @@ export const TOOLS = {
                 const [x, y] = mouthAt(made, -MOUTH_OUT, 0);
                 // (a sinkhole's own path is cut to be walked, but too narrow for this check)
                 const shut = f.approach === 'spiral' ? null : shutIn(a, { x, y }, MOUTH_WAY);
-                if (shut)
+                if (shut && !shutIn(a, { x, y }, MOUTH_WAY, true))
+                    notes.push('the way to its mouth is narrow: check_paths says whether a player gets there');
+                else if (shut)
                     notes.push(
                         `a player can\u2019t get to its mouth: ${shut} within ${MOUTH_WAY} m of it. Make a way to it (raise a dry shelf or a ` +
                             'causeway through water, ramp a steep bank), or put it elsewhere, and check_paths',
@@ -1882,7 +1893,8 @@ export const TOOLS = {
             'time. A height below zero lowers it. With `closed`, the anchors go round an outline and its inside is raised, a ' +
             'plateau, sheer at the outline or rising over `falloff` metres inward from it (side and width unused). With ' +
             '`texture` (`turn`, `mirror`), its face is painted with it, not the slope behind its top; a ridge’s sides are painted where steep. With `id` (from session_info’s cliffs), that cliff is redrawn: the ground it left gets back what was ' +
-            'under it, except where someone changed it since. Past the area’s edge it raises the scenery band too. Objects ' +
+            'under it, and what was changed on it since stays, without the cliff’s height under it. Past the area’s edge (its line up ' +
+            'to 50 m past) it raises the scenery band too. Objects ' +
             'standing on the ground it changes move up or down with it.',
         input: {
             anchors: z
@@ -1923,7 +1935,8 @@ export const TOOLS = {
     },
     remove_cliff: {
         title: 'Remove a cliff',
-        description: 'Takes cliff `id` away: the ground it raised comes back, except where someone changed it since.',
+        description:
+            'Takes cliff `id` away: the ground it raised comes back. What was changed on it since stays, without the cliff\u2019s height under it.',
         input: { id: z.number().int().min(1) },
         async run(ctx, { id }) {
             if (areaOf(ctx).curves.find(c => c.id === id)?.featureKind !== 'cliff') throw new Error(`no cliff ${id}`);
@@ -2085,7 +2098,8 @@ export const TOOLS = {
         description:
             'A ramp from `from` to `to`: up or down by `rise` m (default: to the ground at `to`), kept walkable unless told not, ' +
             '`width` m wide, stairs of `step` m when given, `carve` to cut into the ground as well as fill. The outer metre of its ' +
-            'width slopes into the ground beside it. ' +
+            'width slopes into the ground beside it. `rise` counts from the ground at `from`, not from a height of its own. Up a cliff ' +
+            'the game\u2019s tiles may shut one under 8 m wide: make it 8 m, or run it along the middle of a row of 10 m tiles (x or y at 5, 15, 25...). ' +
             '`not_walkable` in the answer says where a player would be stopped on it or getting on and off it: undo and lay it ' +
             'longer, wider (5 m at least up a cliff) or elsewhere.',
         input: {
@@ -2809,7 +2823,7 @@ export const TOOLS = {
             return answer({
                 ...edited(a, e),
                 ...now,
-                ...(none.length && { no_place_for: Object.fromEntries(none.map(k => [k.id, `it belongs: ${k.where}`])) }),
+                ...(none.length && { no_place_for: Object.fromEntries(none.map(k => [k.id, `nothing here is one: ${k.where}`])) }),
             });
         },
     },
@@ -3549,7 +3563,8 @@ export const TOOLS = {
             'objects, walls, creatures, doors and placeables, in the area’s light (`not_drawn`: those it has no model for; waypoints, sounds ' +
             'and triggers show nothing, as in the game). Fast (a fraction of a second a picture once ' +
             'the first has loaded the area’s models): look after every change. Each shot stands at `from`, `height` m above the ' +
-            'ground there, and looks at `to`. A height of 1.7 is a person’s eye: judge a path, a shore or a meadow from there, ' +
+            `ground there (on the area, or in the scenery band past its edge), and looks at \`to\` (up to ${PAST_EDGE} m past the edge). ` +
+            'A height of 1.7 is a person’s eye: judge a path, a shore or a meadow from there, ' +
             'as someone walking it sees it. 8 to 15 m is about where the game’s camera sits behind a player. Higher shows more ' +
             'and less of what it is like to be there. It is the editor’s drawing, not the game’s: look_in_game for that. ' +
             'Neither draws particles or weather: `effects_not_drawn` names the flames, smoke and glows left out.',
@@ -3571,7 +3586,8 @@ export const TOOLS = {
         async run(ctx, args) {
             const a = areaOf(ctx);
             for (const s of args.shots) {
-                onArea(a, [s.from]);
+                // (from the scenery past the edge too, where there is any)
+                onArea(a, [s.from], a.band?.offset ?? 0);
                 onArea(a, [s.to], PAST_EDGE);
             }
             ctx.looker ??= new Looker(ctx.engine.base);

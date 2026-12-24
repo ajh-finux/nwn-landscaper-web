@@ -20,8 +20,9 @@
 import { SPACING, toBase64, fromBase64 } from './area.js';
 import { mixPlan, patchShares } from './mix.js';
 import { paintPartsOver } from './blend.js';
-import { validStream, bedPath, stepped, levelsOf, bedSamplesOf, bedDepthsOf } from './streams.js';
-import { shapeFoot } from './lakes.js';
+import { validStream, bedPath, stepped, levelsOf, bedSamplesOf, bedDepthsOf, streamBandOf } from './streams.js';
+import { coastBandOf, shapeFoot } from './lakes.js';
+import { distances } from './rules.js';
 import { checkSections, profileOf, profileReach } from './sections.js';
 import { validCliff, paintCliff } from './cliffs.js';
 import { validForest } from './forests.js';
@@ -715,12 +716,12 @@ function edgeWeight(d, r, fade) {
     return t * t * (3 - 2 * t);
 }
 
-/** The grids `curve` lays on: the area, and for a road or a cliff past its edge the band's samples (theirs only, not the area's
- *  copy in its middle). A stream's bed ends at the area's edge, so its paint does too. */
+/** The grids `curve` lays on: the area, and but for a lake, whose water stays in it, past its edge the band's samples (theirs only,
+ *  not the area's copy in its middle). */
 export function grids(area, curve) {
     const out = [{ grid: area, origin: 0, paint: LAYERS.paint, heights: LAYERS.heights, keep: () => true }];
     const b = area.band;
-    if (b && (curve.featureKind === 'road' || curve.featureKind === 'cliff')) {
+    if (b && curve.shape !== 'lake') {
         const n = b.n;
         out.push({
             grid: b,
@@ -933,9 +934,22 @@ export function waterHolds(area, streams) {
     return out;
 }
 
+/** Stream or coast `s`'s paint past the area's edge, over its bed in the band: `{ keys, d, r }` as lakes.js shapeFoot gives it, `r - d`
+ *  each sample's distance in from the bed's edge. (The area's own samples aren't that edge: its bed runs on in from there.) */
+function bandBedFoot(area, s) {
+    const { nx, ny } = area.band,
+        R = 1e3,
+        // (only where it cut: its sea stops at other water, and its banks aren't its bed)
+        cut = new Set(owned(s, LAYERS.bandHeights)?.keys),
+        bed = new Set([...(s.shape ? coastBandOf(area, s) : streamBandOf(area, s)).keys()].filter(k => cut.has(k))),
+        d = distances(nx, ny, k => !bed.has(k) && !area.band.inArea(k % nx, Math.floor(k / nx), area)),
+        keys = [...bed].sort((p, q) => p - q);
+    return { keys, d: keys.map(k => R - Math.max(0, d[k] - SPACING / 2)), r: keys.map(() => R) };
+}
+
 /**
  * Paints road `curve` (its `anchors`, `width`, `texture` or `mix` and `fade`; one of area.curves) on `area` and its band, and
- * makes the paint its own; a stream's bed paint likewise, on the area alone. Heights are the stack's (stack.js). `take(k)` and
+ * makes the paint its own; a stream's or a coast's bed paint likewise, on in the band as its bed runs on there. Heights are the stack's (stack.js). `take(k)` and
  * `takeBand(k)`: the area's and the band's samples it paints (all in its width by default); `band`: false to leave the band
  * as it is. Returns `{ rect, band }`:
  * the area's changed samples (or null), and whether the band changed.
@@ -968,7 +982,12 @@ export function paintRoad(area, curve, { take = () => true, takeBand = () => tru
     for (const G of grids(area, curve)) {
         const { grid, origin, keep } = G;
         if (grid !== area && !band) continue;
-        const foot = curve.shape ? shapeFoot(grid, curve) : curveReach(grid, path, curve, prof, 0, origin),
+        const foot =
+                grid !== area && curve.featureKind === 'stream'
+                    ? bandBedFoot(area, curve)
+                    : curve.shape
+                      ? shapeFoot(grid, curve)
+                      : curveReach(grid, path, curve, prof, 0, origin),
             idx = [],
             ok = grid === area ? take : takeBand;
         for (let n = 0; n < foot.keys.length; n++) if (keep(foot.keys[n]) && ok(foot.keys[n])) idx.push(n);
@@ -1204,6 +1223,7 @@ export function validCurves(v, samples, bandSamples = 0, nx = 0) {
         c =>
             (c?.featureKind === 'stream' &&
                 validStream(c, samples, nx) &&
+                (c.bandRuns === undefined || validRuns(c.bandRuns, bandSamples)) &&
                 (c.bandHeights === undefined || (c.shape !== 'lake' && validHeights(c.bandHeights, bandSamples))) &&
                 (c.bandKept === undefined || (c.shape !== 'lake' && validKeys(c.bandKept, bandSamples)))) ||
             (c?.featureKind === 'cliff' && validCliff(c, samples, bandSamples)) ||

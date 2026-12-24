@@ -185,7 +185,7 @@ export function drawMap(a, colour, { region = null, size = VIEW_SIZE, objects = 
 }
 
 /** `region` within the area (and at least 5 m a side), or the whole area. */
-export function clampRegion(a, region) {
+export function clampRegion(a, region, least = 5) {
     if (!region) return { x0: 0, y0: 0, x1: a.sizeX, y1: a.sizeY };
     const cx = v => Math.min(a.sizeX, Math.max(0, v)),
         cy = v => Math.min(a.sizeY, Math.max(0, v));
@@ -193,8 +193,8 @@ export function clampRegion(a, region) {
         x1 = cx(Math.max(region.x0, region.x1)),
         y0 = cy(Math.min(region.y0, region.y1)),
         y1 = cy(Math.max(region.y0, region.y1));
-    if (x1 - x0 < 5) [x0, x1] = [Math.max(0, x0 - 2.5), Math.min(a.sizeX, x1 + 2.5)];
-    if (y1 - y0 < 5) [y0, y1] = [Math.max(0, y0 - 2.5), Math.min(a.sizeY, y1 + 2.5)];
+    if (x1 - x0 < least) [x0, x1] = [Math.max(0, x0 - 2.5), Math.min(a.sizeX, x1 + 2.5)];
+    if (y1 - y0 < least) [y0, y1] = [Math.max(0, y0 - 2.5), Math.min(a.sizeY, y1 + 2.5)];
     return { x0, y0, x1, y1 };
 }
 

@@ -135,7 +135,11 @@ test('a cave is looked at from its halls, standing on the floor; walls and entra
     ];
     a.entrances = [{ id: 4, x: 70, y: 20, dir: 0 }];
     const of = Object.fromEntries(reviewShots(a, [], []).map(s => [s.why, s]));
-    assert.deepEqual(of['inside wall 1 (coursed)'].to, { x: 40, y: 40 });
+    const within = of['inside wall 1 (coursed)'];
+    for (const p of [within.from, within.to]) assert.ok(p.x > 30 && p.x < 50 && p.y > 30 && p.y < 50, JSON.stringify(within));
+    assert.ok(Math.hypot(within.to.x - within.from.x, within.to.y - within.from.y) > 10);
+    a.walls[0].points = [38, 42, 42, 38].map((x, k) => [x, k < 2 ? 38 : 42]);
+    assert.deepEqual(reviewShots(a, [], []).find(s => s.why === 'over wall 1 (coursed)').to, { x: 40, y: 40 });
     assert.deepEqual(of['along wall 2 (hedge)'].to, { x: 20, y: 70 });
     assert.deepEqual(of['entrance 4'].from, { x: 61, y: 20 });
     assert.ok(of['past the west edge']);

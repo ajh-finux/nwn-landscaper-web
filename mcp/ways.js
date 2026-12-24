@@ -24,8 +24,9 @@ function open(a, i, j) {
 }
 
 /** The samples walked to from near `from` (within `reach` m) while `inside(x, y)`: `{ seen: Set of indexes, first }`; null when
- *  nothing there can be stood on. */
-export function walkedFrom(a, from, reach, inside) {
+ *  nothing there can be stood on. `thin`: ways one sample wide too. */
+export function walkedFrom(a, from, reach, inside, thin = false) {
+    const stands = thin ? (i, j) => a.walkable(i, j) : (i, j) => open(a, i, j);
     const c = a.sampleAt(from.x, from.y),
         r = Math.ceil(reach / SPACING);
     let first = null,
@@ -33,7 +34,7 @@ export function walkedFrom(a, from, reach, inside) {
     for (let j = Math.max(0, c.j - r); j <= Math.min(a.ny - 1, c.j + r); j++)
         for (let i = Math.max(0, c.i - r); i <= Math.min(a.nx - 1, c.i + r); i++) {
             const d = Math.hypot(i * SPACING - from.x, j * SPACING - from.y);
-            if (d <= reach && d < best && open(a, i, j)) [first, best] = [j * a.nx + i, d];
+            if (d <= reach && d < best && stands(i, j)) [first, best] = [j * a.nx + i, d];
         }
     if (first === null) return null;
     const seen = new Set([first]),
@@ -50,7 +51,7 @@ export function walkedFrom(a, from, reach, inside) {
         ]) {
             const n = q * a.nx + p;
             if (p < 0 || q < 0 || p >= a.nx || q >= a.ny || seen.has(n)) continue;
-            if (!inside(p * SPACING, q * SPACING) || !open(a, p, q)) continue;
+            if (!inside(p * SPACING, q * SPACING) || !stands(p, q)) continue;
             seen.add(n);
             todo.push(n);
         }
@@ -156,9 +157,10 @@ export function tilesMayShut(a, from, to, width) {
     return off > 0.5 && off < width / 2 + 0.5;
 }
 
-/** Whether a player standing at `at` can walk `far` metres off from there: null when so, else why not. */
-export function shutIn(a, at, far) {
-    const w = walkedFrom(a, at, 1.5, (x, y) => Math.hypot(x - at.x, y - at.y) <= far + SPACING * 2);
+/** Whether a player standing at `at` can walk `far` metres off from there: null when so, else why not. `thin`: by a way one sample
+ *  wide too, which the game walks where it leaves room (check_paths says). */
+export function shutIn(a, at, far, thin = false) {
+    const w = walkedFrom(a, at, 1.5, (x, y) => Math.hypot(x - at.x, y - at.y) <= far + SPACING * 2, thin);
     if (!w) return why(a, at.x, at.y);
     let last = at,
         most = 0;

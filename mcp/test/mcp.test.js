@@ -181,6 +181,13 @@ test('inspect_region and view_map take a rectangle’s corners bare or as a regi
     assert.equal(bare.error, undefined);
     assert.deepEqual(bare, await call('inspect_region', { region: box }));
     assert.deepEqual((await call('view_map', box)).region, box);
+    // (a small one, and a point, as they are: none of the ground round them)
+    const a = ctx.p.area,
+        at = (x, y) => Math.round(a.heights[Math.round(y / 0.625) * a.nx + Math.round(x / 0.625)] * 100) / 100;
+    const small = await call('inspect_region', { x0: 14.9, y0: 14.9, x1: 15.1, y1: 15.1 });
+    assert.deepEqual([small.samples, small.heights_m.min, small.heights_m.max], [1, at(15, 15), at(15, 15)]);
+    const spot = await call('inspect_region', { x0: 12.3, y0: 15, x1: 12.3, y1: 15 });
+    assert.deepEqual([spot.samples, spot.heights_m.mean], [1, at(12.3, 15)]);
     assert.match((await call('inspect_region', { x0: 1, y0: 1, x1: 5 })).error, /all four of x0, y0, x1 and y1/);
     assert.match((await call('inspect_region')).error, /give the rectangle: x0, y0, x1 and y1/);
 });
@@ -950,9 +957,9 @@ test('input out of bounds is refused by the schema, before anything is sent', as
     // Within the schema but off the area, or too many points once repeated.
     const off = await call('stroke', { tool: 'raise', points: [{ x: 500, y: 5 }], radius: 2 });
     assert.match(off.error, /off the area/);
-    // (a picture may look past the edge, out to sea; not stand there)
-    const shot = await call('look_around', { shots: [{ from: { x: -5, y: 5 }, to: { x: -20, y: 5 } }] });
-    assert.match(shot.error, /\(-5, 5\) is off the area/);
+    // (a picture may stand in the scenery past the edge, and look out to sea; not beyond it)
+    const shot = await call('look_around', { shots: [{ from: { x: -60, y: 5 }, to: { x: -20, y: 5 } }] });
+    assert.match(shot.error, /\(-60, 5\) is off the area/);
     const many = await call('stroke', {
         tool: 'raise',
         points: Array.from({ length: 100 }, () => ({ x: 1, y: 1 })),
