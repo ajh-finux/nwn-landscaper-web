@@ -215,7 +215,13 @@ test('trees stay out of water and clear of other objects', () => {
 test('a forest edge plants round the middle of an import’s tile, whose fixed part spans it', () => {
     const plain = flat(),
         tiled = flat();
-    for (const [x, y] of [[0, 0], [1, 1], [2, 1], [1, 2], [2, 2]])
+    for (const [x, y] of [
+        [0, 0],
+        [1, 1],
+        [2, 1],
+        [1, 2],
+        [2, 2],
+    ])
         tiled.objects.push({ id: tiled.nextObjectId++, model: `@import:center:0${x}0${y}`, x: x * 10 + 5, y: y * 10 + 5, z: 5 });
     applyCommand(plain, forest({ density: 1 }));
     applyCommand(tiled, forest({ density: 1 }));
