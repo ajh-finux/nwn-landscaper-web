@@ -9,7 +9,7 @@ import '../modules.js';
 
 const { Area } = await import('../../js/area.js');
 const { applyCommand } = await import('../../js/commands.js');
-const { rampStops, shutIn } = await import('../ways.js');
+const { rampStops, shutIn, tilesMayShut } = await import('../ways.js');
 
 /** A plain at 5 m, and from x = 40 m a cliff up to `top`, over `run` m. */
 function cliff(top = 13, run = 2) {
@@ -44,4 +44,24 @@ test('a player shut in by cliffs is told', () => {
     for (let j = 0; j < a.ny; j++)
         for (let i = 0; i < a.nx; i++) if (Math.hypot(i * 0.625 - 20, j * 0.625 - 40) < 5) a.heights[j * a.nx + i] = 12;
     assert.match(shutIn(a, { x: 20, y: 40 }, 12), /degrees steep/);
+});
+
+test('a narrow ramp between drops is doubted where the engine shut it, and only there', () => {
+    const doubted = (y0, y1, width, area = cliff()) => {
+        const [from, to] = [
+            { x: 30, y: y0 },
+            { x: 46, y: y1 },
+        ];
+        assert.deepEqual(lay(area, from, to, width), []);
+        return tilesMayShut(area, from, to, width);
+    };
+    // (as the engine's check_paths found each)
+    for (const width of [5, 6]) {
+        assert.equal(doubted(37, 43, width), true, `at an angle, ${width}`);
+        assert.equal(doubted(38, 38, width), true, `beside a line, ${width}`);
+        assert.equal(doubted(35, 35, width), false, `mid row, ${width}`);
+        assert.equal(doubted(40, 40, width), false, `on a line, ${width}`);
+    }
+    assert.equal(doubted(37, 43, 8), false);
+    assert.equal(doubted(37, 43, 5, cliff(5.5, 10)), false, 'open ground beside it');
 });

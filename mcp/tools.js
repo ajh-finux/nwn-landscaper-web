@@ -22,7 +22,7 @@ import { Looker } from './look.js';
 import { CLIFF_SLOPE, distances, ruleWeights, sampleBits, slopes } from '../js/rules.js';
 import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
 import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
-import { rampStops } from './ways.js';
+import { rampStops, tilesMayShut } from './ways.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
 import {
@@ -1446,6 +1446,10 @@ export const TOOLS = {
                 if (plan?.eased && args.rise === undefined && Math.abs(plan.hB - ground) > 0.3)
                     v.note = `eased to stay walkable: it ends at ${round(plan.hB)} m, not at the ground's ${round(ground)} m`;
                 const stops = rampStops(a, args.from, args.to, width);
+                if (!stops.length && tilesMayShut(a, args.from, args.to, width))
+                    v.check =
+                        'between drops, the game\u2019s tiles may shut a ramp under 8 m wide that runs at an angle or beside a 10 m tile ' +
+                        'line: make it 8 m wide, or lay it straight along x or y in the middle of a row of tiles (5, 15, 25...), and check_paths';
                 if (stops.length) v.not_walkable = stops.map(s => ({ at: { x: round(s.at.x, 1), y: round(s.at.y, 1) }, why: s.why }));
             }
             return answer(v);

@@ -4,7 +4,7 @@
 // Whether a player could walk the ground an edit just made, by the editor's own rule for steep ground and deep water. Quick
 // enough for every edit, and blind to objects, walls and the game's tile routes: check_paths has the last word on those.
 
-import { SPACING, SHALLOW, MAX_RISE } from '../js/area.js';
+import { SPACING, SHALLOW, MAX_RISE, TILE } from '../js/area.js';
 
 /** Whether sample (i, j) and those beside it are walkable: a way one sample wide is too narrow for a creature. */
 function open(a, i, j) {
@@ -122,6 +122,36 @@ export function rampStops(a, from, to, width) {
         if (!past && q.x >= 0 && q.y >= 0 && q.x <= a.sizeX && q.y <= a.sizeY) stop(s, way * (half + 0.6));
     }
     return out;
+}
+
+/** The width (m) from which a ramp is safe wherever it crosses the tiles' lines. */
+const WIDE_RAMP = 8;
+
+/**
+ * Whether the game's tiles may close the ramp from `from` to `to`, though its ground can be walked: they join only at fixed points
+ * along their lines, so a way under 8 m wide between drops is safe along the middle of a row of tiles or centred on their line,
+ * and often shut beside one or at an angle (found by the engine's path check over a cliff, 5 to 10 m wide).
+ */
+export function tilesMayShut(a, from, to, width) {
+    const [dx, dy] = [to.x - from.x, to.y - from.y],
+        len = Math.hypot(dx, dy);
+    if (width >= WIDE_RAMP || len < 0.5) return false;
+    // (with open ground beside it there is a way round)
+    const beside = side => {
+        for (let s = 0; s <= len; s += SPACING) {
+            const x = from.x + (dx * s - side * dy * (width / 2 + 0.5)) / len,
+                y = from.y + (dy * s + side * dx * (width / 2 + 0.5)) / len;
+            if (x < 0 || y < 0 || x > a.sizeX || y > a.sizeY) return true;
+            const { i, j } = a.sampleAt(x, y);
+            if (!a.walkable(i, j)) return true;
+        }
+        return false;
+    };
+    if (!beside(1) || !beside(-1)) return false;
+    if (Math.min(Math.abs(dx), Math.abs(dy)) > 0.5) return true;
+    const across = Math.abs(dx) < Math.abs(dy) ? from.x : from.y,
+        off = Math.abs(across - Math.round(across / TILE) * TILE);
+    return off > 0.5 && off < width / 2 + 0.5;
 }
 
 /** Whether a player standing at `at` can walk `far` metres off from there: null when so, else why not. */
