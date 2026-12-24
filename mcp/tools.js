@@ -58,6 +58,7 @@ import {
 } from '../js/walls.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
+import { shutIn } from './ways.js';
 import { request } from './engine.js';
 import {
     BED_TEXTURES,
@@ -91,6 +92,7 @@ const HELD_MARGIN = 4;
 import { importOf, planPurge, purgeRefusal } from '../js/legacy-purge.js';
 import {
     APPROACHES,
+    at as mouthAt,
     CAVE_SIZES,
     CLOSURES,
     DRESSING,
@@ -325,6 +327,10 @@ function entranceSaid(a, e, links) {
         leads_to: e.link ? { tag: e.link, areas: [...new Set(to.map(l => l.area))] } : null,
     };
 }
+
+/** How far (m) before an entrance's mouth a player stands to go in, and how far from there it must be possible to walk. */
+const MOUTH_OUT = 1.5,
+    MOUTH_WAY = 10;
 
 /** What is wrong with a link from area `a` to door `tag`, for the agent to put right, or null. */
 function linkNote(a, tag, links) {
@@ -1248,6 +1254,14 @@ export const TOOLS = {
                 const links = await allLinks(ctx);
                 v.entrance = entranceSaid(a, made, links);
                 if (made.link) notes.push(linkNote(a, made.link, links));
+                const [x, y] = mouthAt(made, -MOUTH_OUT, 0);
+                // (a sinkhole's own path is cut to be walked, but too narrow for this check)
+                const shut = f.approach === 'spiral' ? null : shutIn(a, { x, y }, MOUTH_WAY);
+                if (shut)
+                    notes.push(
+                        `a player can\u2019t get to its mouth: ${shut} within ${MOUTH_WAY} m of it. Make a way to it (raise a dry shelf or a ` +
+                            'causeway through water, ramp a steep bank), or put it elsewhere, and check_paths',
+                    );
                 if (made.rock && !r.result.painted) notes.push('its rock isn\u2019t painted: this area has 255 textures, the most it can');
             }
             if (notes.some(Boolean)) v.notes = notes.filter(Boolean);

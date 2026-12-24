@@ -27,6 +27,9 @@ before(async () => {
     const a = Area.create('vale', 8, 'flat', 5);
     for (let j = 0; j < a.ny; j++)
         for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + 12 * Math.min(1, Math.max(0, (i * 0.625 - 45) / 5));
+    // (and at its south end a ledge along the cliff's foot, 10 m over the ground before it)
+    for (let j = 0; j * 0.625 < 14; j++)
+        for (let i = 40; i * 0.625 < 45; i++) if (i * 0.625 < 38 || j * 0.625 > 9) a.heights[j * a.nx + i] = -5;
     a.module = 'valley';
     engine = await fakeEngine(a);
     engine.e.links = [
@@ -117,4 +120,12 @@ test('a pit goes down on flat ground the way it is told', async () => {
     assert.equal(r.isError, false, r.error);
     assert.equal(r.entrance.approach, 'spiral');
     assert.ok(r.entrance.floor_m < 3);
+});
+
+test('it says when nobody can get to the mouth', async () => {
+    const ledge = await call('draw_entrance', { at: { x: 44, y: 5 } });
+    assert.equal(ledge.isError, false, ledge.error);
+    assert.ok(ledge.notes?.some(n => /can’t get to its mouth: ground \d+ degrees steep/.test(n)), JSON.stringify(ledge));
+    const plain = await call('draw_entrance', { at: { x: 44, y: 45 } });
+    assert.ok(!plain.notes?.some(n => /get to its mouth/.test(n)), JSON.stringify(plain));
 });
