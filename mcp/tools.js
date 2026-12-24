@@ -368,6 +368,15 @@ async function editing(ctx, cmd) {
     return answer(edited(a, await ctx.p.edit(cmd)));
 }
 
+/** Runs `cmd`, which draws a line (a cliff, a shore, a fall), and answers as edits do, with the `id` it is changed or taken away by. */
+async function drawing(ctx, cmd) {
+    const a = areaOf(ctx),
+        r = await ctx.p.edit(cmd),
+        v = edited(a, r);
+    if (r.changed && r.result?.curve !== undefined) v.id = r.result.curve;
+    return answer(v);
+}
+
 /** A failed route of the check's, plainly: where from, where to, where it stops, why, and the costly tile nearest there. */
 function routeSaid(w, costly) {
     const m = p => p?.map(c => round(c, 1));
@@ -1297,7 +1306,7 @@ export const TOOLS = {
             { anchors, depth, bank = 4, profile = 'bell', floor, level, texture: t, turn: d, mirror: m, fade = SHORE_FADE, id },
         ) {
             onArea(areaOf(ctx), anchors);
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'stream',
                 shape: 'lake',
@@ -1391,7 +1400,7 @@ export const TOOLS = {
                     });
             }
             if (depth === undefined) return answer({ error: 'give depth, or floor_below_level with level' });
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'stream',
                 shape: 'coast',
@@ -1850,7 +1859,7 @@ export const TOOLS = {
         async run(ctx, { anchors, height, side = 'left', width = 8, falloff, rough, closed = false, texture: t, turn: d, mirror: m, id }) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'cliff',
                 anchors,
@@ -1917,7 +1926,7 @@ export const TOOLS = {
                 if (!row) return answer({ error: `no placeable with model ${m}: list_placeables names them` });
                 models.push({ model: m, appearance: row.row, base: await ctx.lib.base(m), share: args.shares?.[n] ?? 1 });
             }
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'forest-edge',
                 anchors: args.anchors,
@@ -1962,7 +1971,7 @@ export const TOOLS = {
         },
         async run(ctx, { anchors, height, sound, id }) {
             onArea(areaOf(ctx), anchors);
-            return editing(ctx, {
+            return drawing(ctx, {
                 type: 'curve',
                 featureKind: 'waterfall',
                 anchors,
