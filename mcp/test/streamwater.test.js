@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // streamwater.js: a stream whose levels come from its ground holds water all the way down it; one cut too shallow for the levels it
-// was given says where it stays dry, and by how much.
+// was given says where it stays dry, and by how much; a lake's outlet starts at the lake's level.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,4 +54,45 @@ test('a part cut too shallow for its level is told as dry', () => {
     assert.equal(r.dry.length, 1, JSON.stringify(r));
     assert.ok(r.dry[0].from.y > 69 && r.dry[0].to.y < 45 && r.dry[0].ground_over_water_m >= 1.3, JSON.stringify(r.dry));
     assert.ok(!('water' in waterReport(a, { level: null })), 'nothing of a dry one');
+});
+
+/** Ground falling 1 m in 10 to the south, with a lake at its top (y 60 up) its water at `level`. */
+const byLake = level => {
+    const a = ground(y => (y > 58 ? 9.3 : 9.3 - (58 - y) / 10));
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'lake',
+        profile: 'bell',
+        anchors: [
+            { x: 28, y: 62 },
+            { x: 52, y: 62 },
+            { x: 52, y: 76 },
+            { x: 28, y: 76 },
+        ],
+        depth: 3,
+        bank: 4,
+        level,
+    });
+    return a;
+};
+const OUTLET = [
+    { x: 40, y: 68 },
+    { x: 36, y: 40 },
+    { x: 40, y: 10 },
+];
+
+test('a stream out of a lake starts at its level, drawn from either end, and again', () => {
+    for (const line of [OUTLET, [...OUTLET].reverse()]) {
+        const a = byLake(8.8),
+            size = { width: 4, depth: 1.2, water: 0.5 },
+            fields = wetFields(a, line, size),
+            levels = [fields.level, ...fields.anchors.flatMap(p => p.section?.level ?? [])],
+            r = cut(a, { ...fields, width: 4 });
+        assert.equal(line === OUTLET ? levels[0] : levels.at(-1), 8.8, JSON.stringify(levels));
+        assert.ok(levels.length > 2 && !r.dry && !r.spills, JSON.stringify(r));
+        const own = a.curves.at(-1),
+            again = wetFields(a, line, size, own);
+        assert.deepEqual([again.level, again.anchors], [fields.level, fields.anchors]);
+    }
 });

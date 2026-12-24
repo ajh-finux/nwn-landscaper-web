@@ -9,11 +9,13 @@
 // so far. Past the lowest ground the last section's water runs on level, cut through any rise as a canal. Where to step is the
 // split of least cost: how far the ground stands over each section's low end (to FACE), squared, along the line, how long it falls
 // down a face, squared, and STEP_COST for every step. So a gentle slope gets few, long sections and a steep one more, and less
-// than STEP_MIN of fall gets none.
+// than STEP_MIN of fall gets none. One that leaves other water (a lake's outlet) starts at that water's level, as far as its ground
+// holds it: a first section any lower was filled over its step.
 
 import { SPACING } from './area.js';
 import { ANCHORS_MAX, anchorsAlong, curvePath, curveProfile, handlesOf } from './roads.js';
 import { dryGround, lowestDryGround, wetStream } from './streams.js';
+import { waterNow } from './joins.js';
 import * as dm from './dmath.js';
 
 /** The least a step drops (m): over the metre from which water falls (falls.js MIN_DROP), as a lower step shows a bare sill. */
@@ -24,6 +26,8 @@ const STEP_COST = 5;
 const SECTION_MIN = 4;
 /** How far past a step its upper water must lie under the ground (m): the lip that holds it is cut from that ground. */
 const LIP = 1.25;
+/** How far (m) over other water the ground past a step must stand to hold it there. */
+const HOLDS = 0.05;
 /** How far (m) the ground below a step may stand over the ground its section's level was taken from before the stream runs down
  *  it as a face (streams.js `faces`), not in a trench. */
 const FACE = 2;
@@ -82,10 +86,28 @@ function groundAlong(area, anchors, width, own) {
 
 const tenth = v => Math.floor(v * 10 + 1e-6) / 10;
 
+/** The level of the water but `own`'s within `r` metres of `p`, the highest: null where it is dry. */
+function waterAt(area, p, r, own) {
+    const { i, j } = area.sampleAt(p.x, p.y),
+        n = Math.floor(r / SPACING),
+        keys = [];
+    for (let q = Math.max(0, j - n); q <= Math.min(area.ny - 1, j + n); q++)
+        for (let o = Math.max(0, i - n); o <= Math.min(area.nx - 1, i + n); o++) {
+            const k = q * area.nx + o;
+            if (dm.hypot(o - i, q - j) <= n && !Number.isNaN(area.waterLevel[k])) keys.push(k);
+        }
+    if (!keys.length) return null;
+    // (its own water lies over the rest's: worked out without it)
+    const now = own ? waterNow(area, own.id) : null,
+        levels = keys.map(k => (now ? now.get(k)?.level : area.waterLevel[k])).filter(l => l != null);
+    return levels.length ? Math.max(...levels) : null;
+}
+
 /** The best split of ground `low` (groundAlong's, the way the water flows) every `step` metres, into at most `most` + 1
  *  sections `least` metres long or more: `{ cost, ends, falls }`, `ends` where each section but the last ends (indices) and
- *  `falls` the ground each one's level is taken from. */
-function split(low, step, least, most) {
+ *  `falls` the ground each one's level is taken from. `source`: the water it leaves, `{ level, ground }`, `ground` what the first
+ *  section's level is taken from to be that water's; null where the ground doesn't hold it there. */
+function split(low, step, least, most, source = null) {
     const N = low.length,
         lip = Math.ceil(LIP / step),
         shortest = Math.max(1, Math.ceil(least / step)),
@@ -103,7 +125,10 @@ function split(low, step, least, most) {
         s2.push(s2[k] + e * e);
         if (Number.isFinite(low[k])) canal += dm.sq(low[k] - e) * step;
     }
-    const under = b => tenth(run[Math.min(N - 1, b + lip)]),
+    const past = b => run[Math.min(N - 1, b + lip)],
+        // (after the water it leaves, no level stands over it)
+        under = b => Math.min(tenth(past(b)), source?.ground ?? Infinity),
+        first = b => (!source ? under(b) : past(b) >= source.level + HOLDS ? source.ground : null),
         // (past FACE over it, the ground is a face the stream runs down, no deeper a cut however high: the longer that dry run, the
         // more it costs, so a cliff is one fall and a long steep slope a chain of pools)
         over = (a, b, l) => {
@@ -121,9 +146,12 @@ function split(low, step, least, most) {
             from = new Int32Array(N + 1).fill(-1);
         for (let b = shortest; b <= N; b++) {
             if (b < N && b > N - shortest) continue;
-            const l = under(b);
-            best[b] = over(0, b, l);
-            from[b] = 0;
+            const l = under(b),
+                f = first(b);
+            if (f !== null) {
+                best[b] = over(0, b, f);
+                from[b] = 0;
+            }
             for (let a = shortest; a <= b - shortest; a++) {
                 if (under(a) - l < STEP_MIN - 1e-6) continue;
                 const c = best[a] + price + over(a, b, l);
@@ -133,9 +161,10 @@ function split(low, step, least, most) {
                 }
             }
         }
+        if (best[N] === Infinity) return null;
         const ends = [];
         for (let b = from[N]; b > 0; b = from[b]) ends.unshift(b);
-        if (ends.length <= most) return { cost: best[N] + canal, ends, falls: [...ends, N].map(under) };
+        if (ends.length <= most) return { cost: best[N] + canal, ends, falls: [...ends, N].map((b, q) => (q ? under(b) : first(b))) };
     }
 }
 
@@ -279,10 +308,18 @@ export function stepsOf(area, anchors, { width, depth, water }, own = null) {
         { step, at, low } = groundAlong(area, bare, width, own),
         least = Math.max(SECTION_MIN, width),
         most = ANCHORS_MAX - bare.length,
-        down = split(low, step, least, most),
-        up = split([...low].reverse(), step, least, most);
+        // (the ground a section's level is taken from to be the water's it leaves)
+        sources = [bare[0], bare.at(-1)].map(p => {
+            const level = waterAt(area, p, width / 2, own);
+            return level === null ? null : { level, ground: level - wetStream(0, depth, water).level };
+        }),
+        [down, up] = [low, [...low].reverse()].map(
+            (g, q) => (sources[q] && split(g, step, least, most, sources[q])) || split(g, step, least, most),
+        );
     if (!down || !up) return null;
-    const back = up.cost < down.cost - 1e-6,
+    // (between two waters, from the higher)
+    const between = sources[0] && sources[1] ? sources[1].level - sources[0].level : 0,
+        back = Math.abs(between) >= STEP_MIN ? between > 0 : up.cost < down.cost - 1e-6,
         best = back ? up : down;
     if (!best.ends.length) return null;
     const falls = back ? best.falls.reverse() : best.falls,
