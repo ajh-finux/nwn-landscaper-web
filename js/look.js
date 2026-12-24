@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { Area, SHALLOW } from './area.js';
 import { blueprintModel, creatureModel, creatureName } from './preview.js';
 import { View } from './view.js';
+import { STILL_AT } from './effectsview.js';
 import { TextureLibrary } from './textures.js';
 import { ModelLibrary } from './models.js';
 import { kindsOf } from './ambience.js';
@@ -20,6 +21,8 @@ const view = new View(document.getElementById('viewport'));
 view.showWalkability = false;
 // (drawn only for a picture: the view's own loop draws every frame, which on software GL takes the page's whole time)
 view.covered = true;
+// (everything that moves held at one moment, a flame in mid-burn: the same area gives the same picture)
+view.stillAt = STILL_AT;
 const library = new TextureLibrary();
 const models = new ModelLibrary();
 view.models = models;
@@ -110,6 +113,8 @@ async function settled(timeout = 60000) {
             (!view.library || view.paletteShown === a.palette.join(',')) &&
             !view.dirty &&
             !view.objectsLoading &&
+            !view.thingsRedraw &&
+            !view.effectsStale &&
             !view.skyLoading &&
             [...models.groups.values(), ...models.loaded.values()].length === waiting.length;
         if (done || performance.now() > end) return done;
@@ -193,6 +198,7 @@ function state() {
         dirty: !!view.dirty,
         objectsLoading: !!view.objectsLoading,
         skyLoading: view.skyLoading,
+        effects: view.effects.size,
         models: models.groups.size,
         textures: models.loaded.size,
         importLayer: view.uniforms.uImportLayer.value,

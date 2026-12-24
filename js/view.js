@@ -34,6 +34,7 @@ import {
 } from './entrance.js';
 import { metresOf, reliefGlsl, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
 import { AmbienceLayer } from './ambienceview.js';
+import { EffectsLayer } from './effectsview.js';
 import { SOFT_GLSL, SoftGrid, edgeOf, seed } from './softpaint.js';
 import { reliefBand, reliefTiles } from './ground.js';
 import { settingsOf, unwalkedDepth } from './exportsettings.js';
@@ -91,6 +92,8 @@ const DIMMED = 0.4;
 // After input the view draws every frame for this long (ms); idle, once in this long.
 const BUSY_MS = 1000;
 const IDLE_MS = 200;
+// The least time between two pictures drawn for a burning flame alone (ms).
+const FLAME_MS = 32;
 /** The least time between two makings of a cave's ceiling while the ground changes (ms). */
 const CEILING_MS = 250;
 // What places an object in the view (place), as syncObjects compares it.
@@ -478,6 +481,10 @@ export class View {
         this.ambienceKinds = new Map();
         this.night = false;
         this.ambienceMarking = false;
+        // The flames and smoke of what stands in the area (updateEffects), and a time to hold everything that moves at (look.js).
+        this.effects = new EffectsLayer(this.scene);
+        this.effectsStale = false;
+        this.stillAt = null;
         this.cover = new CoverView(this);
         // The underlay's pictures by id (setPictures).
         this.pictures = new Map();
@@ -505,19 +512,25 @@ export class View {
             if (this.ceilingDirty && performance.now() - this.ceilingAt > CEILING_MS) this.updateCeiling();
             this.controls.update();
             this.updateFog();
-            if (this.objectBatches.update(this.objectGroup)) this.redraw = true;
+            if (this.objectBatches.update(this.objectGroup)) this.redraw = this.effectsStale = true;
+            this.updateEffects();
             if (this.cover.frame()) this.redraw = true;
             const now = performance.now();
             const px = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
-            this.ambience.frame(now / 1000, px);
+            const time = this.stillAt ?? now / 1000;
+            this.ambience.frame(time, px);
             // (the falls' streaks run down as the game's do)
-            if (this.falls) this.falls.material.map.offset.y = ((now / 1000) * FLOW_SPEED) % 1;
+            if (this.falls) this.falls.material.map.offset.y = (time * FLOW_SPEED) % 1;
             // (nothing to draw while Pieces mode covers the view)
             if (this.covered) return;
             this.camera.updateMatrixWorld();
             const moved = !seenCamera.equals(this.camera.matrixWorld) || !seenProjection.equals(this.camera.projectionMatrix);
+            // (30 pictures a second are enough for a flame: an area of torches costs half as much)
+            const burning = this.effects.moving(this.camera);
+            this.effects.frame(now / 1000, burning);
             const due =
                 this.redraw ||
+                (burning && now - this.drawnAt >= FLAME_MS) ||
                 moved ||
                 this.renderer.shadowMap.needsUpdate ||
                 now < this.busyUntil ||
@@ -565,10 +578,12 @@ export class View {
         if (!on) {
             this.fog = null;
             this.scene.fog = null;
+            this.effects.light(null);
             this.renderer.setClearColor(this.backdrop());
             return;
         }
         const s = night ? atmosphere.moon : atmosphere.sun;
+        this.effects.light(new THREE.Color(s.ambient), new THREE.Color(s.diffuse));
         // Colours are gamma-space; three.js lights in linear and divides by pi.
         this.areaAmbient.color.set(s.ambient);
         this.areaSun.color.set(s.diffuse);
@@ -2206,6 +2221,7 @@ export class View {
      */
     setThings(things, selectedId = null, draft = null, ghosts = [], selectedKey = null, inert = false) {
         this.lastThings = [things, selectedId, draft, ghosts, selectedKey, inert];
+        this.effectsStale = true;
         const models = this.beginThingModels();
         // An outline's fill and ribbon are kept while its shape, colour, selection and the ground stay the same: a drag
         // makes only the dragged one again (500 triggers took 72 ms a frame).
@@ -2525,7 +2541,8 @@ export class View {
             const creature = name.startsWith('creature:') ? name.slice('creature:'.length) : null;
             (creature ? creatureModel(creature).then(g => g ?? { children: [] }) : this.models?.group(name))?.then(
                 g => {
-                    if (!g.children.length) return;
+                    // (a flame or a light shaft alone has nothing else to draw: its marker stands for it, its particles burn there)
+                    if (!g.children.length && !g.userData?.flat?.effects?.length) return;
                     this.thingLoaded.set(name, g);
                     this.redrawThings();
                 },
@@ -2552,6 +2569,8 @@ export class View {
         const group = this.thingModelGroup,
             copies = this.thingCopies,
             used = new Set();
+        // (what of them gives off particles, and where it stands: updateEffects)
+        this.thingEffects = [];
         let selected = null;
         const washed = (name, model) => {
             if (!this.thingWashed.has(name))
@@ -2571,6 +2590,9 @@ export class View {
             const name = this.thingModel?.(t);
             const model = name ? this.thingModelAt(name) : null;
             if (!model) return false;
+            const effects = model.userData?.flat?.effects;
+            if (effects?.length) this.thingEffects.push({ effects, p, bearing: t.bearing ?? 0 });
+            if (!model.children.length) return false;
             const key = `${ghost ? 'o' : 't'}:${id}`;
             let copy = copies.get(key);
             if (copy && (copy.userData.model !== name || copy.userData.ghost !== ghost)) {
@@ -2609,6 +2631,29 @@ export class View {
             }
         };
         return { put, end };
+    }
+
+    /** Draws the flames, smoke and glows of what stands in the area again when any of it came, went or moved (`effectsStale`): the
+     *  things' models and the objects placed as placeables. An object baked into the ground has none: the export leaves its
+     *  particles out. */
+    updateEffects() {
+        if (!this.effectsStale) return;
+        this.effectsStale = false;
+        const standing = [];
+        const up = new THREE.Vector3(0, 1, 0),
+            one = new THREE.Vector3(1, 1, 1);
+        for (const { effects, p, bearing } of this.thingEffects ?? [])
+            standing.push({ effects, matrix: new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, bearing), one) });
+        if (this.objectGroup?.visible)
+            for (const c of this.objectGroup.children) {
+                const effects = c.userData.object?.baked === false && c.visible && c.userData.flat?.effects;
+                if (!effects?.length) continue;
+                c.updateMatrix();
+                standing.push({ effects, matrix: c.matrix });
+            }
+        if (!standing.length && !this.effects.near.length) return;
+        this.effects.set(standing, name => this.models.particleTexture(name));
+        this.redraw = true;
     }
 
     /** Points the raycaster from the camera through the pointer at `clientX`, `clientY` (page pixels, as a pointer event gives

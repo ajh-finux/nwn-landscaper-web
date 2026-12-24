@@ -345,6 +345,22 @@ export class ModelLibrary {
         return this.textures.get(name);
     }
 
+    /** Texture `name` for a model's particles (effectsview.js): its colours as stored, which the game mixes as they are. */
+    particleTexture(name) {
+        const key = `particles:${name}`;
+        if (!this.textures.has(key)) {
+            this.loaded.set(
+                key,
+                new Promise(done => {
+                    const t = new THREE.TextureLoader().load(`/api/texture/${encodeURIComponent(name)}`, () => done(), undefined, () => done());
+                    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                    this.textures.set(key, t);
+                }),
+            );
+        }
+        return this.textures.get(key);
+    }
+
     /** A picture at `url` (an imported thing's ground patch), loaded once. */
     picture(url) {
         if (!this.textures.has(url)) {
