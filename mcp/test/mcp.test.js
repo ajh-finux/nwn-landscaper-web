@@ -396,8 +396,8 @@ test('draw_lake and draw_coast cut for everyone; remove_stream gives the ground 
     assert.equal(r.changed, true, JSON.stringify(r));
     const c = await call('draw_coast', {
         anchors: [
-            { x: 24, y: 3 },
-            { x: 24, y: 27 },
+            { x: 24, y: -5 },
+            { x: 24, y: 35 },
         ],
         sea: 'right',
         width: 4,
@@ -887,6 +887,9 @@ test('input out of bounds is refused by the schema, before anything is sent', as
     // Within the schema but off the area, or too many points once repeated.
     const off = await call('stroke', { tool: 'raise', points: [{ x: 500, y: 5 }], radius: 2 });
     assert.match(off.error, /off the area/);
+    // (a picture may look past the edge, out to sea; not stand there)
+    const shot = await call('look_around', { shots: [{ from: { x: -5, y: 5 }, to: { x: -20, y: 5 } }] });
+    assert.match(shot.error, /\(-5, 5\) is off the area/);
     const many = await call('stroke', {
         tool: 'raise',
         points: Array.from({ length: 100 }, () => ({ x: 1, y: 1 })),
@@ -990,4 +993,14 @@ test('the server over standard input and output joins the area it is given, and 
     await until(() => human.share.people.some(p => p.by === 'Helper'));
     await c.close();
     await until(() => !human.share.people.some(p => p.by === 'Helper'));
+});
+
+test('taking away ids that are not there says which, and nothing at all is an error', async () => {
+    const a = ctx.p.area;
+    const added = await call('add_things', { things: [{ kind: 'waypoint', x: 5, y: 5, tag: 'gone_soon' }] });
+    assert.equal(added.changed, true, JSON.stringify(added));
+    const id = a.things.find(t => t.tag === 'gone_soon').id;
+    const r = await call('remove_things', { ids: [id, 9999] });
+    assert.deepEqual([r.changed, r.removed, r.not_there], [true, 1, [9999]]);
+    assert.match((await call('remove_objects', { ids: [9999] })).error, /no objects 9999/);
 });

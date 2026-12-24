@@ -1,0 +1,2 @@
+- An AI that takes away objects or things is told which of the ids aren't there. It used to hear that all went.
+- An AI can start a coast past the area's edge, as it can a road, and point `look_around` out past the edge.
