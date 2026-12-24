@@ -6,6 +6,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { doorwayAt, doorwayOf, doorwayUnder, frame, free, roomWallAt } from '../js/doorways.js';
+import './browser.js';
+
+const { ThingsTool } = await import('../js/things.js');
 
 const doors = [
     { x: 10, y: 5, z: 0, bearing: 0 },
@@ -57,4 +60,56 @@ test("a door by a room's wall goes onto its line and along it, facing the way it
     assert.equal(roomWallAt(room, { x: 10, y: 5.3 }).bearing, 0);
     assert.equal(roomWallAt(room, { x: 10, y: 10 }), null, 'the open floor');
     assert.equal(roomWallAt({ ...room, kind: 'outdoors' }, { x: 14.6, y: 10 }), null);
+});
+
+/** The Things tool on `area`, with `doorways`, its originals `originals`; `lit()`: what the view shows lit. */
+function tool(area, doorways = [], originals = []) {
+    let lit = null;
+    const t = Object.create(ThingsTool.prototype);
+    Object.assign(t, {
+        ctx: {
+            area: () => area,
+            view: {
+                setSpots: o => {
+                    lit = o;
+                },
+            },
+        },
+        doorways,
+        doorwaysOf: area,
+        originals,
+        toolset: [],
+    });
+    return { t, lit: () => lit };
+}
+
+/** What a drag's edit sets, by field. */
+const sets = cmd => Object.fromEntries(cmd.changes.map(c => [c.path.at(-1), c.value]));
+
+test('a door dragged beside a doorway or a wall goes in it, and out again; other things go where they are dragged', () => {
+    const door = { id: 1, kind: 'door', x: 14, y: 5, bearing: 1 },
+        area = { kind: 'outdoors', sizeX: 40, sizeY: 40, things: [door], originals: { removed: [], moved: {} } },
+        { t, lit } = tool(area, doors),
+        drag = { t: door, from: { x: 14, y: 5 }, x: 14, y: 5, bearing: 1 };
+    assert.deepEqual(sets(t.dragCommand(drag, { x: 19.6, y: 5.5 })), { x: 20, y: 5, bearing: 1.571 });
+    assert.ok(lit().at);
+    assert.deepEqual(sets(t.dragCommand(drag, { x: 16, y: 5 })), { x: 16, y: 5, bearing: 1 }, 'its own facing again');
+    assert.equal(lit(), null);
+    const chair = { ...drag, t: { id: 2, kind: 'placeable' } };
+    assert.deepEqual(sets(t.dragCommand(chair, { x: 19.6, y: 5.5 })), { x: 19.6, y: 5.5 });
+
+    const inside = tool({ ...room, things: [door], originals: area.originals }).t;
+    assert.deepEqual(sets(inside.dragCommand(drag, { x: 14.6, y: 10 })), { x: 15, y: 10, bearing: 1.571 });
+});
+
+test("an imported area's own door goes into a free doorway the same way", () => {
+    const own = [
+            { key: 'a', kind: 'door', x: 10, y: 5, bearing: 0 },
+            { key: 'b', kind: 'door', x: 30, y: 5, bearing: 1 },
+        ],
+        area = { kind: 'outdoors', sizeX: 40, sizeY: 40, things: [], originals: { removed: [], moved: {} } },
+        { t } = tool(area, doors, own),
+        to = (x, y) => t.dragCommand({ orig: 'b', from: { x: 30, y: 5 }, x: 30, y: 5, bearing: 1 }, { x, y }).changes[0].value;
+    assert.deepEqual(to(20.3, 5), { x: 20, y: 5, bearing: 1.571 });
+    assert.deepEqual(to(10.3, 5), { x: 10.3, y: 5, bearing: 1 }, 'another door hangs there');
 });
