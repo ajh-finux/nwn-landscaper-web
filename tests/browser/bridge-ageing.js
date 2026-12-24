@@ -92,9 +92,19 @@ try {
             await ed.apply({ type: 'bridge', bridge: b });
         }
     await drawn();
+    await ed.tool('select');
     for (const [k, style] of ['planks', 'rope', 'arch'].entries()) {
-        await ed.frameOn(18 + k * 24, 40, 26);
-        await ed.settle(4);
+        await L(
+            x => {
+                const v = window.landscaper.view,
+                    sy = window.landscaper.area().sizeY;
+                v.controls.target.set(x, 4.5, sy - 40);
+                v.camera.position.set(x + 9, 8.5, sy - 27);
+                v.controls.update();
+            },
+            18 + k * 24,
+        );
+        await ed.settle(6);
         await ed.screenshot(join(out, `bridge-ageing-${style}.png`), { view: true });
     }
     assert.deepEqual(ed.errors, []);
