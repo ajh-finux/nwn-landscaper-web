@@ -28,7 +28,7 @@ import { LIGHT_COLORS, LIGHT_PRESETS, lightKind, litTiles } from '../js/lights.j
 import { CLIFF_SLOPE, distances, ruleWeights, sampleBits, slopes } from '../js/rules.js';
 import { AREA_LIVE_HEAVY, FILL_KINDS, fillLookups, liveOf, WINDS } from '../js/ambience.js';
 import { BUILT, originalGround, SURFACES, surfaceName } from './ground.js';
-import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFaces } from './review.js';
+import { bandStreaks, emptyCells, gameCheckBody, inRock, offGround, reviewShots, steepFaces } from './review.js';
 import { rampStops, tilesMayShut } from './ways.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
@@ -384,6 +384,19 @@ async function drawing(ctx, cmd) {
         v = edited(a, r);
     if (r.changed && r.result?.curve !== undefined) v.id = r.result.curve;
     return answer(v);
+}
+
+/** Runs `cmd`, which puts or moves records of `list` ('things', 'objects'), and answers as edits do, naming those of them (`ids`; by
+ *  default those added) that ended in a cave's wall. */
+async function placing(ctx, cmd, list, { ids: moved, baseOf } = {}) {
+    const a = areaOf(ctx),
+        v = edited(a, await ctx.p.edit(cmd));
+    const put = new Set(moved ?? v.added ?? []);
+    const stuck = v.changed ? inRock(a, { [list]: a[list].filter(o => put.has(o.id)), baseOf }) : [];
+    return answer({
+        ...v,
+        ...(stuck.length && { in_the_wall: stuck.slice(0, 20), ...(stuck.length > 20 && { in_the_wall_total: stuck.length }) }),
+    });
 }
 
 /** A failed route of the check's, plainly: where from, where to, where it stops, why, and the costly tile nearest there. */
@@ -2187,7 +2200,8 @@ export const TOOLS = {
         title: 'Place objects',
         description:
             'Places models (list_placeables) on the ground, each standing on its own base. `baked` (default) bakes it into the ' +
-            'tiles; false makes it a real placeable in the game (inside the area only).',
+            'tiles; false makes it a real placeable in the game (inside the area only). `in_the_wall` names any that ended wholly inside a ' +
+            'cave’s rock.',
         input: {
             objects: z
                 .array(
@@ -2206,13 +2220,15 @@ export const TOOLS = {
         },
         async run(ctx, { objects }) {
             const a = areaOf(ctx);
-            const values = [];
+            const values = [],
+                bases = new Map();
             for (const [n, o] of objects.entries()) {
                 const baked = o.baked ?? true;
                 onArea(a, [o], baked ? (a.band?.offset ?? 0) : 0);
                 const row = await ctx.lib.placeable(o.model);
                 if (!row) return answer({ error: `no placeable with model ${o.model}: list_placeables names them` });
                 const base = await ctx.lib.base(o.model);
+                bases.set(o.model, base);
                 const v = {
                     id: a.nextObjectId + n,
                     model: o.model,
@@ -2228,7 +2244,7 @@ export const TOOLS = {
                 v.z = Math.min(...pointsOnBase(v, base).map(([u, w]) => a.groundAt(u, w)));
                 values.push(v);
             }
-            return editing(ctx, { type: 'add', list: 'objects', values });
+            return placing(ctx, { type: 'add', list: 'objects', values }, 'objects', { baseOf: o => bases.get(o.model) });
         },
     },
     scatter: {
@@ -3004,7 +3020,8 @@ export const TOOLS = {
             'Adds creatures, waypoints, triggers, sounds, encounters, stores, items, doors or placeables. A kind with a blueprint ' +
             'takes its `blueprint` resref (list_blueprints); a trigger or an encounter takes an `outline` of 3 or more corners. ' +
             '`fields` sets what differs from the blueprint: a creature’s look ({ "Appearance_Type": row }, as list_blueprints ' +
-            'gives it), a trigger’s LinkedTo. `name` is what players see.',
+            'gives it), a trigger’s LinkedTo. `name` is what players see. In a cave or an interior, `in_the_wall` names any that ended ' +
+            'in the rock or on the wall’s face, with the nearest floor: move those with edit_thing, but for what hangs on a wall.',
         input: {
             things: z
                 .array(
@@ -3052,7 +3069,7 @@ export const TOOLS = {
                 if (fields) v.fields = fields;
                 values.push(v);
             }
-            return editing(ctx, { type: 'add', list: 'things', values });
+            return placing(ctx, { type: 'add', list: 'things', values }, 'things');
         },
     },
     edit_thing: {
@@ -3087,7 +3104,7 @@ export const TOOLS = {
             }
             const changes = recordChanges(['things', { id: t.id }], t, next);
             if (!changes.length) return answer({ changed: false, seq: null, error: null });
-            return editing(ctx, { type: 'set', changes });
+            return placing(ctx, { type: 'set', changes }, 'things', { ids: [t.id] });
         },
     },
     remove_things: {
@@ -3844,7 +3861,8 @@ export const TOOLS = {
                     boxes.set(o.model, await ctx.lib.model(o.model));
             const off = offGround(a, o => (boxes.get(o.model)?.min ? boxes.get(o.model) : null)),
                 faces = steepFaces(a, id => catalog.get(id)),
-                empty = emptyCells(a);
+                empty = emptyCells(a),
+                stuck = inRock(a, { things: a.things });
             const paths = JSON.parse((await TOOLS.check_paths.run(ctx, {})).content[0].text);
             const gc = await ctx.engine.gameCheck(a.name, gameCheckBody(a, raw));
             const game =
@@ -3861,6 +3879,7 @@ export const TOOLS = {
             for (const [side, v] of Object.entries(streaks ?? {}))
                 if (v.streaked) problems.push(`the band past the ${side} edge is in streaks: refill_band`);
             if (off.floating) problems.push(`${off.floating} object(s) float over the ground (off_ground.worst)`);
+            if (stuck.length) problems.push(`${stuck.length} thing(s) stand in the cave's wall (in_the_wall)`);
             if (off.sunk) problems.push(`${off.sunk} object(s) are sunk into the ground (off_ground.worst)`);
             if (faces.not_rock) problems.push(`${faces.not_rock} steep face(s) have no rock on them (steep_faces.worst)`);
             if (empty.share > 0.4)
@@ -3913,6 +3932,7 @@ export const TOOLS = {
                     ...leftOut(undrawn),
                     band_streaks: streaks,
                     off_ground: off,
+                    ...(stuck.length && { in_the_wall: stuck.slice(0, 20) }),
                     steep_faces: faces,
                     empty_ground: empty,
                     paths: paths.error ? { error: paths.error } : { all_joined: paths.all_joined, apart_from_most: paths.apart_from_most },

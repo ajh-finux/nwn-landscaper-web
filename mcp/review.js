@@ -5,7 +5,8 @@
 // the edge in streaks, objects floating or buried, steep faces with no rock, and empty, one-texture ground. Each check is a
 // number and the places it found; the AI weighs them with the pictures.
 
-import { SPACING } from '../js/area.js';
+import { SHALLOW, SPACING } from '../js/area.js';
+import { pointsOnBase } from '../js/footing.js';
 import { slopes } from '../js/rules.js';
 
 /** Samples out from the edge a streak check starts (the first ring is the edge's own copy). */
@@ -97,6 +98,73 @@ export function offGround(a, boxOf = () => null) {
         sunk: found.filter(f => f.sunk_m).length,
         worst: found.slice(0, LIST),
     };
+}
+
+/** How far (m) round a spot its cave's floor is looked for, how far over that floor the wall's face begins, and the room a thing
+ *  needs round it. */
+const FLOOR_REACH = 2,
+    FACE_UP = 0.5,
+    ROOM = 1;
+/** The kinds that stand on a floor. (A door stands in its opening, a sound anywhere; a trigger is an outline.) */
+const STANDS = new Set(['creature', 'item', 'placeable', 'store', 'waypoint']);
+
+/** What keeps a thing at (x, y) of a cave or an interior from being seen or reached: the rock it is in, or the wall's face it is on;
+ *  null when it is on the floor, or outdoors. */
+function rockAt(a, x, y) {
+    if (!a.enclosed() || a.beyond(x, y)) return null;
+    const { i, j } = a.sampleAt(x, y);
+    if (a.void(i, j)) return 'inside the solid rock: nobody sees it';
+    if (a.walkable(i, j) || a.isChasm(i, j) || a.depth(i, j) > SHALLOW) return null;
+    const n = Math.round(FLOOR_REACH / SPACING);
+    let floor = Infinity;
+    for (let q = Math.max(0, j - n); q <= Math.min(a.ny - 1, j + n); q++)
+        for (let p = Math.max(0, i - n); p <= Math.min(a.nx - 1, i + n); p++)
+            if (a.walkable(p, q)) floor = Math.min(floor, a.heights[q * a.nx + p]);
+    const up = a.groundAt(x, y) - floor;
+    return up > FACE_UP && floor < Infinity ? `on the wall's face, ${round(up)} m over the floor` : null;
+}
+
+/** The nearest floor to (x, y) with ROOM round it: `[x, y]`, or null within 15 m. */
+function floorNear(a, x, y) {
+    const n = Math.ceil(ROOM / SPACING),
+        c = a.sampleAt(x, y),
+        most = Math.round(15 / SPACING);
+    const roomy = (i, j) => {
+        for (let q = j - n; q <= j + n; q++)
+            for (let p = i - n; p <= i + n; p++) if (p < 0 || q < 0 || p >= a.nx || q >= a.ny || !a.walkable(p, q)) return false;
+        return true;
+    };
+    let best = null,
+        near = Infinity;
+    for (let j = c.j - most; j <= c.j + most; j++)
+        for (let i = c.i - most; i <= c.i + most; i++) {
+            const d = Math.hypot(i * SPACING - x, j * SPACING - y);
+            if (d < near && roomy(i, j)) [best, near] = [[round(i * SPACING), round(j * SPACING)], d];
+        }
+    return best;
+}
+
+/**
+ * The `things` standing in the wall of a cave or an interior `a`, and the `objects` wholly inside its rock (a boulder half in the wall
+ * is how a cave is dressed; `baseOf(o)`: its model's base, footing.js): `[{ id, what, at, why, nearest_floor }]`.
+ */
+export function inRock(a, { things = [], objects = [], baseOf = () => null }) {
+    const found = [];
+    const add = (o, what, why) =>
+        found.push({ id: o.id, what, at: [round(o.x), round(o.y)], why, nearest_floor: floorNear(a, o.x, o.y) ?? 'none within 15 m' });
+    for (const t of things) {
+        const why = STANDS.has(t.kind) && Number.isFinite(t.x) && rockAt(a, t.x, t.y);
+        if (why) add(t, `${t.kind} ${t.blueprint || t.tag || ''}`.trim(), why);
+    }
+    for (const o of a.enclosed() ? objects : []) {
+        if (o.fixed || String(o.model).startsWith('@import:') || !rockAt(a, o.x, o.y)) continue;
+        const all = pointsOnBase({ bearing: 0, scale: 1, ...o }, baseOf(o)).every(([x, y]) => {
+            const { i, j } = a.sampleAt(x, y);
+            return a.void(i, j);
+        });
+        if (all) add(o, `object ${o.model}`, 'inside the solid rock: nobody sees it');
+    }
+    return found;
 }
 
 /** The four corners of `m`'s box under object `o` (turned by its bearing, sized by `k`), in area metres. */
