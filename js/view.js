@@ -565,7 +565,7 @@ export class View {
         if (!on) {
             this.fog = null;
             this.scene.fog = null;
-            this.renderer.setClearColor(0x1d2228);
+            this.renderer.setClearColor(this.backdrop());
             return;
         }
         const s = night ? atmosphere.moon : atmosphere.sun;
@@ -831,10 +831,16 @@ export class View {
         return m;
     }
 
+    /** What shows behind everything in the working light: black under a tall roof, whose lowered rock tops leave gaps the game shows black. */
+    backdrop() {
+        return this.uniforms.uCapped.value ? 0x000000 : 0x1d2228;
+    }
+
     /** Whether the rock tops are drawn lower (capMesh). The ground is then drawn from its front only, as the game draws it, or the
      *  near wall's back would hide what the lower tops show. */
     showCaps(on) {
         this.uniforms.uCapped.value = on;
+        if (!this.fog) this.renderer.setClearColor(this.backdrop());
         for (const m of [this.mesh, this.band]) {
             if (!m?.children[0]) continue;
             m.children[0].visible = on;
