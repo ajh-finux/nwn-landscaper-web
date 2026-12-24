@@ -433,6 +433,47 @@ test('gates stand where there is room for them, and are saved and sent with thei
     assert.deepEqual(Area.fromJSON(JSON.parse(json(a))).walls, a.walls);
 });
 
+test("a gate chosen lights where it goes on the open wall, red where it can't, and the pointer says so", () => {
+    const a = flat(),
+        t = tool(a),
+        over = (x, y) => {
+            const look = wallTool.cursor({ x, y }, { clientX: x * 20, clientY: 1000 - y * 20 });
+            return [look, t.spots()];
+        };
+    applyCommand(a, { type: 'wall', wall: straight() });
+    assert.equal(over(15, 5)[0], 'pointer', 'a wall to open');
+    assert.equal(over(15, 12)[0], 'crosshair');
+    t.click(15, 5);
+    assert.deepEqual(over(15, 5), ['move', null]);
+    assert.equal(over(...a.walls[0].points[0])[0], 'grab');
+    document.getElementById('drawGateField').onclick();
+    const [look, spots] = over(15, 5);
+    assert.equal(look, 'pointer');
+    assert.ok(!spots.bad && Math.abs((spots.at.ends[0][0] + spots.at.ends[1][0]) / 2 - 15) < 0.1);
+    assert.deepEqual(over(15, 9), ['default', null]);
+    t.click(15, 5);
+    assert.equal(t.spots(), null, 'gone once it is placed');
+    // (a wall too short for a field gate)
+    t.key('Escape');
+    t.key('Escape');
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...straight(),
+            points: [
+                [5, 15],
+                [9, 15],
+            ],
+        },
+    });
+    t.click(7, 15);
+    document.getElementById('drawGateField').onclick();
+    assert.equal(over(7, 15)[0], 'not-allowed');
+    assert.equal(t.spots().bad, true);
+    t.key('Escape');
+    assert.equal(t.spots(), null);
+});
+
 test('a gate is put in the open wall, slid, changed, turned and taken out, each one step', () => {
     const a = flat(),
         t = tool(a),
@@ -720,45 +761,4 @@ test('corners are made with the pointer: at every point drawn, or at the one cho
     t.key('Enter');
     assert.deepEqual(a.walls[1].corners, [1]);
     assert.ok(nearestOnWall(a.walls[0], { x: a.walls[1].points[3][0], y: a.walls[1].points[3][1] }).distance < 0.002);
-});
-
-test("a gate chosen lights where it goes on the open wall, red where it can't, and the pointer says so", () => {
-    const a = flat(),
-        t = tool(a),
-        over = (x, y) => {
-            const look = wallTool.cursor({ x, y }, { clientX: x * 20, clientY: 1000 - y * 20 });
-            return [look, t.spots()];
-        };
-    applyCommand(a, { type: 'wall', wall: straight() });
-    assert.equal(over(15, 5)[0], 'pointer', 'a wall to open');
-    assert.equal(over(15, 12)[0], 'crosshair');
-    t.click(15, 5);
-    assert.deepEqual(over(15, 5), ['move', null]);
-    assert.equal(over(...a.walls[0].points[0])[0], 'grab');
-    document.getElementById('drawGateField').onclick();
-    const [look, spots] = over(15, 5);
-    assert.equal(look, 'pointer');
-    assert.ok(!spots.bad && Math.abs((spots.at.ends[0][0] + spots.at.ends[1][0]) / 2 - 15) < 0.1);
-    assert.deepEqual(over(15, 9), ['default', null]);
-    t.click(15, 5);
-    assert.equal(t.spots(), null, 'gone once it is placed');
-    // (a wall too short for a field gate)
-    t.key('Escape');
-    t.key('Escape');
-    applyCommand(a, {
-        type: 'wall',
-        wall: {
-            ...straight(),
-            points: [
-                [5, 15],
-                [9, 15],
-            ],
-        },
-    });
-    t.click(7, 15);
-    document.getElementById('drawGateField').onclick();
-    assert.equal(over(7, 15)[0], 'not-allowed');
-    assert.equal(t.spots().bad, true);
-    t.key('Escape');
-    assert.equal(t.spots(), null);
 });
