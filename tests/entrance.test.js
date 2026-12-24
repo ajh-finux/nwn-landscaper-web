@@ -50,8 +50,47 @@ test('an entrance from before kinds is the cave it was, its arch as landscaper b
     const e = { ...base, x: 20, y: 30 };
     assert.deepEqual(options(e), { kind: 'cave', height: 2.9, closure: 'open', approach: 'level', rise: 0, dressing: [] });
     // (landscaper's the_roof_follows_the_hill_and_the_editor_agrees)
-    assert.equal([under(e, 2, 0), top(e, 2, 0, h), top(e, 3.9, 0, h)].map(v => v.toFixed(4)).join(' '), '2.8969 3.5969 4.5433');
+    assert.equal([under(e, 2, 0), top(e, 2, 0, h), top(e, 3.9, 0, h)].map(v => v.toFixed(4)).join(' '), '2.8969 3.5969 4.4853');
     assert.equal(Object.keys(scenery(e, h).parts).length, 0);
+});
+
+test("a cave's roof runs on to a steep hill behind and beside it and ends under it, as landscaper's", () => {
+    // (landscaper's the_roofs_top_runs_on_to_a_steep_hill_and_ends_under_it: a hill rising 2 m a metre east of x = 20, the carve's
+    // rock 4.5 m high round the mouth; the roof stood 2.4 m over the hill at its rock's back, the cut open behind it)
+    const e = { ...base, x: 20, y: 30, width: 4, depth: 4, floor: 0 };
+    const hill = (x, _y) => Math.max(2 * (x - 20), 4.5);
+    const back = e.depth,
+        out = e.depth + 1.2;
+    for (const v of [0, 1.5, 2.3]) {
+        assert.ok(Math.abs(top(e, out, v, hill) - (hill(20 + out, 0) - 0.08)) < 1e-3, `past the rock at v ${v}: under the hill`);
+        assert.ok(top(e, back, v, hill) - hill(20 + back, 0) < 0.6, `at the rock's back at v ${v}: about the hill's height`);
+    }
+    for (const u of [1, 2, 3, 4]) assert.ok(top(e, u, 2.3 + 1.2, hill) <= hill(20 + u, 0) - 0.08 + 1e-3, `beside the rock at u ${u}`);
+    // (the top's mesh goes out there, the rock's does not)
+    const sc = scenery(e, hill),
+        far = t => Math.max(...t.filter((_, k) => k % 3 === 0));
+    assert.ok(Math.abs(far(sc.top) - (20 + out)) < 1e-3 && far(sc.rock) <= 20 + back + 1e-3);
+});
+
+test("a cave's roof past its rock stands over no ground it does not cover, as landscaper's", () => {
+    // (landscaper's the_roofs_top_past_its_rock_stands_over_no_ground_it_does_not_cover: the hill 6.7 m high behind the cave and on
+    // its left but ending short of its right back corner; the top's blend ran on over the low ground there, 0.9 m over it)
+    const e = { ...base, x: 20, y: 30, width: 5, depth: 3.5, height: 4, floor: 0 };
+    const hill = (x, y) => ((x >= 24.5 && y >= 26.5) || y > 33 ? 6.7 : 5.3);
+    for (const u of [3, 3.5, 4, 4.5])
+        for (const v of [-3.1, -3.4, -3.7])
+            assert.ok(top(e, u, v, hill) <= hill(...entranceAt(e, u, v)) - 0.08 + 1e-3, `beside the rock at u ${u} v ${v}`);
+    // (over a cut behind its back, the hill it ends on higher, it still covers the cut, as it would the hill)
+    const cut = (x, y) => (x >= 23.5 && x < 24.3 && Math.abs(y - 30) < 3 ? 1 : hill(x, y));
+    assert.ok(Math.abs(top(e, 4, 0, cut) - top(e, 4, 0, hill)) < 1e-3 && top(e, 4, 0, cut) > 5.5);
+    const pins = [
+        [3, -3.1],
+        [4, -3.4],
+        [4.5, 0],
+        [2, 3.5],
+        [1, 0],
+    ];
+    assert.equal(pins.map(([u, v]) => top(e, u, v, hill).toFixed(4)).join(' '), '5.2200 5.2200 6.6103 5.3133 6.5200');
 });
 
 test("each kind's shape and dressing are landscaper's", () => {
