@@ -879,7 +879,7 @@ function sills(ground, bed, levelAt) {
 
 /** Why stepped stream `s`'s water at sample `k` runs over its step into sample `m` (lower water), naming the step: the point
  *  where its lower section starts (counted from 1, and where it lies), or its mouth, the two waters' levels and the ground. */
-function stepRefused(ground, s, levelAt, k, m, upper, lower) {
+function stepRefused(ground, s, levelAt, k, m, upper, lower, held = false) {
     const at = [levelAt.along?.(k), levelAt.along?.(m)],
         along = anchorsAlong(s.anchors),
         f = v => v.toFixed(2),
@@ -904,7 +904,39 @@ function stepRefused(ground, s, levelAt, k, m, upper, lower) {
             : levelAt.mouth?.(m) >= 0
               ? `its mouth near (${p(x, y)})`
               : `its step near (${p(x, y)})`;
-    return `stream ${s.id}'s water runs over ${where}: the ground at (${p(x, y)}) is ${f(ground.heights[m])} m, under the ${f(upper)} m water above the step, so nothing there holds it over the ${f(lower)} m water below: raise the lower section's level, or move the point to where the ground stands over the upper water`;
+    return `stream ${s.id}'s water runs over ${where}: the ground at (${p(x, y)}) is ${f(ground.heights[m])} m, under the ${f(upper)} m water above the step, so nothing there holds it over the ${f(lower)} m water below: raise the ground there${ground.heights[m] > lower && !held ? `, lower the water above to ${holds(ground.heights[m])} m` : ''}, or move the point to where the ground stands over the upper water`;
+}
+
+/** The lower of spill `was` and sample `m`, ground at `h` under water at `level`: where the water of the highest level that
+ *  spills stands deepest over ground it doesn't own, so a level as low as that ground holds everywhere. */
+function lowest(was, m, h, level) {
+    if (was && (was.level > level || (was.level === level && was.h <= h))) return was;
+    return { m, h, level };
+}
+
+/** The section of stream `s` whose own level is `level`, as "point 3's", or null when it is the stream's level. */
+function sectionOf(s, level) {
+    if (s.level === level) return null;
+    const q = (s.anchors ?? []).findIndex(a => a.section?.level === level);
+    return q > 0 ? `point ${q + 1}'s` : null;
+}
+
+/** The highest level, to the centimetre, that ground at `h` holds. */
+const holds = h => (Math.floor(h * 100 + 1e-4) / 100).toFixed(2);
+
+/** What keeps spill `at` in: the level (to the centimetre below, `whose` section's; `held`: the water's it meets) that holds, or
+ *  the ground raised there. */
+function lowerTo({ h, level }, whose, held = false) {
+    if (held)
+        return `where the ground is ${h.toFixed(2)} m, under the ${level.toFixed(2)} m water it meets, which backs up into it: raise the ground there, lower that water to ${holds(h)} m, or keep it dry`;
+    return `where the ground is ${h.toFixed(2)} m: lower ${whose ?? 'its'} ${level.toFixed(2)} m level to ${holds(h)} m, raise the ground there, or keep it dry`;
+}
+
+/** Why stream, lake or coast `s`'s water spills over the ground at `at` (lowest's). */
+function spillRefused(ground, s, noun, at, held) {
+    const x = (at.m % ground.nx) * SPACING,
+        y = Math.floor(at.m / ground.nx) * SPACING;
+    return `the ${noun}'s water would spill out of its bed at (${x.toFixed(1)}, ${y.toFixed(1)}), ${lowerTo(at, sectionOf(s, at.level), held)}`;
 }
 
 /**
@@ -944,6 +976,8 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
         // (a coast's sea on a canvas runs on to its edge, as it does past an area's into the band: each piece's band carries it)
         open = s.shape === 'coast' && !!ground.canvas,
         past = framed ? frameStreamOf(ground, s).outside : () => false;
+    let spills = null,
+        steps = null;
     for (const k of below) {
         const level = levelAt(k);
         const i = k % n,
@@ -976,7 +1010,12 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
             if (other(m) >= level - JOIN_EPS) continue;
             // (a levelled road or a cliff showing where it runs out is what lets it: named, as at a step it would be the step)
             const by = roadAt(m) ?? roadAt(k);
-            if (keys[m] && !by) throw new Error(stepRefused(ground, s, own, k, m, level, levelAt(m)));
+            if (keys[m] && !by) {
+                const was = steps;
+                steps = lowest(steps, m, ground.heights[m], level);
+                if (steps !== was) steps.k = k;
+                continue;
+            }
             if (by) {
                 const road = curveNoun(by) === 'road',
                     e = new Error(
@@ -985,9 +1024,16 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
                 e.curve = by;
                 throw e;
             }
-            throw new Error(`the ${noun}'s water would spill out of its bed: lower its level, or keep it dry`);
+            spills = lowest(spills, m, ground.heights[m], level);
         }
     }
+    // (whether other water stands at that level where they meet: lowering this one's own wouldn't lower it)
+    const held = level =>
+        [...below].some(
+            k => levelAt(k) === level && (eff.has(k) || [k, k - 1, k + 1, k - n, k + n].some(m => Math.abs(other(m) - level) < JOIN_EPS)),
+        );
+    if (steps) throw new Error(stepRefused(ground, s, own, steps.k, steps.m, steps.level, levelAt(steps.m), held(steps.level)));
+    if (spills) throw new Error(spillRefused(ground, s, noun, spills, held(spills.level)));
     const levels = [...levelSet].sort((a, b) => b - a),
         bodies = levels.flatMap(l => patches(ground, levels.length === 1 ? below : new Set([...below].filter(k => levelAt(k) === l)), l));
     // (a canvas's sea carried from its area takes as many as the band did)
@@ -995,6 +1041,38 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
         throw new Error(`the ${noun} needs too many pieces of water: draw it in shorter pieces`);
     if (sea) seaPastEdge(ground, s, below, bodies, levelAt);
     return bodies;
+}
+
+/** Whether sample (i, j) lies on the sea's side of coast `s`'s line, carried straight on past its ends, or no further inland of
+ *  it than its shelf is wide (a low shore's sea laps in). */
+function seaSide(s) {
+    const p = curvePath(s.anchors),
+        far = (a, b) => {
+            const l = dm.hypot(a.x - b.x, a.y - b.y) || 1;
+            return { x: a.x + ((a.x - b.x) / l) * 1000, y: a.y + ((a.y - b.y) / l) * 1000 };
+        },
+        line = [far(p[0], p[1]), ...p, far(p.at(-1), p.at(-2))],
+        left = s.sea === 'left' ? 1 : -1;
+    return (i, j) => {
+        const x = i * SPACING,
+            y = j * SPACING;
+        let best = Infinity,
+            side = 0;
+        for (let q = 0; q + 1 < line.length; q++) {
+            const a = line[q],
+                dx = line[q + 1].x - a.x,
+                dy = line[q + 1].y - a.y,
+                t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1))),
+                ex = x - a.x - t * dx,
+                ey = y - a.y - t * dy,
+                d = ex * ex + ey * ey;
+            if (d < best) {
+                best = d;
+                side = dx * (y - a.y) - dy * (x - a.x);
+            }
+        }
+        return side * left > 0 || best <= s.bank * s.bank;
+    };
 }
 
 /**
@@ -1019,12 +1097,29 @@ function seaPastEdge(ground, s, below, bodies, levelAt) {
         if (!starts.has(l)) starts.set(l, []);
         starts.get(l).push((j + n) * bx + i + n);
     }
+    // (past a coast's ends its bed eases back up to the land, but scenery on the sea's side that lies low is sea all the same:
+    // the band filled again from an edge the coast already cut is low there, and refusing it refused every stream near the coast)
+    // (not against low ground in the area it doesn't cover: its water would stand there like a wall)
+    const side = coast ? seaSide(s) : () => false,
+        dry = (i, j, level) =>
+            [
+                [i - 1, j],
+                [i + 1, j],
+                [i, j - 1],
+                [i, j + 1],
+            ].some(([p, q]) => {
+                if (p < 0 || q < 0 || p >= ground.nx || q >= ground.ny) return false;
+                const k = q * ground.nx + p;
+                return ground.heights[k] < level && !below.has(k);
+            }), // prettier-ignore
+        atSea = (i, j, level) => side(i, j) && !dry(i, j, level);
     const all = [];
     // (highest first: a stepped stream's lower water doesn't take a sample its higher water reached)
     const taken = new Set();
     for (const level of [...starts.keys()].sort((a, b) => b - a)) {
         const seen = new Set(),
             stack = starts.get(level);
+        let out = null;
         while (stack.length) {
             const k = stack.pop(),
                 i = k % bx,
@@ -1032,15 +1127,20 @@ function seaPastEdge(ground, s, below, bodies, levelAt) {
             for (const m of [i > 0 ? k - 1 : -1, i < bx - 1 ? k + 1 : -1, j > 0 ? k - bx : -1, j < band.ny - 1 ? k + bx : -1]) {
                 if (m < 0 || seen.has(m) || taken.has(m) || band.inArea(m % bx, Math.floor(m / bx), ground) || !(band.heights[m] < level))
                     continue;
-                if (!mine.has(m))
-                    throw new Error(
-                        coast
-                            ? "the coast's water would run out past its shore beyond the area's edge: lower its level, or keep it dry"
-                            : `the ${s.shape ?? 'stream'}'s water would run out of its bed beyond the area's edge: lower its level, or keep it dry`,
-                    );
+                if (!mine.has(m) && !atSea((m % bx) - n, Math.floor(m / bx) - n, level)) {
+                    out = lowest(out, m, band.heights[m], level);
+                    continue;
+                }
                 seen.add(m);
                 stack.push(m);
             }
+        }
+        if (out) {
+            const x = ((out.m % bx) - n) * SPACING,
+                y = (Math.floor(out.m / bx) - n) * SPACING;
+            throw new Error(
+                `the ${s.shape ?? 'stream'}'s water would run out ${coast ? 'past its shore' : 'of its bed'} beyond the area's edge, at (${x.toFixed(1)}, ${y.toFixed(1)}), ${lowerTo(out, sectionOf(s, level))}`,
+            );
         }
         for (const m of seen) taken.add(m);
         all.push(...patches({ nx: bx, ny: band.ny }, seen, level, band.heights));
