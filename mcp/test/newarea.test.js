@@ -102,3 +102,15 @@ test('a landscape too small for its descent says so', async () => {
     assert.equal(r.isError, false, r.error);
     assert.match(r.problem, /Too small for the sample descent/);
 });
+
+test('a cave starts with its floor at the height asked for, and a dig that opens nothing says so', async () => {
+    const r = await call('new_area', { name: 'cave', start: 'cave', height: 20, replace: true });
+    assert.equal(r.isError, false, r.error);
+    assert.deepEqual([r.floor_m, r.roof_m], [20, 26]);
+    assert.match(r.next, /solid rock up to 26 m/);
+    const dig = to => call('stroke', { tool: 'dig', points: [{ x: 40, y: 40 }], radius: 5, texture: 'dirt', flatten_to: to });
+    assert.match((await dig(26)).warning, /nothing opened/);
+    assert.equal((await dig(20)).warning, undefined);
+    const own = await call('new_area', { name: 'cave', start: 'descending-cave', height: 20, replace: true });
+    assert.match(own.height_note, /changed nothing/);
+});

@@ -7,12 +7,12 @@
 // command once the engine took it) and a short summary of what changed.
 
 import * as z from 'zod';
-import { SPACING } from '../js/area.js';
+import { CAVE_ROCK, SPACING, VOID_BELOW } from '../js/area.js';
 import { pointsOnBase } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
-import { makeArea, START_GROUPS, startPaints, startSize } from '../js/makearea.js';
+import { makeArea, START_GROUPS, startOf, startPaints, startSize } from '../js/makearea.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
@@ -86,6 +86,8 @@ import {
 const lookNames = material => WALL_SETS[material].map(([n]) => n.toLowerCase()).join(', ');
 
 /** Metres round a kept piece over which a rebuild's smoothing eases in. */
+/** The starts that are solid rock to cut rooms from: their `height` is their floor's. */
+const SOLID = new Set(['cave', 'interior']);
 /** The most looks to match review_area shows beside its own pictures. */
 const REVIEW_LOOKS = 4;
 const HELD_MARGIN = 4;
@@ -303,7 +305,9 @@ export const TOOLS = {
             'as (list_starters says what each makes): a blank ground, or a landscape already shaped, painted and lit. An area ' +
             'is `tiles` across by `tiles_up` (10 m each); a landscape has a size of its own, used when you give none. The ' +
             'people open it in their editors with Open, then Share live to join you: tell them its name. An area of that name is ' +
-            'never replaced unless `replace` is true, and never while someone is in it: ask first.',
+            'never replaced unless `replace` is true, and never while someone is in it: ask first. `cave` and `interior` are solid rock ' +
+            'to cut rooms out of, down from its top. Where a player starts isn\u2019t set: the export takes the walkable ground ' +
+            'nearest the middle.',
         input: {
             name: z.string().regex(AREA_NAME).describe('Its name (1 to 9 lower case letters, digits or _)'),
             start: z
@@ -317,7 +321,10 @@ export const TOOLS = {
                 .min(0)
                 .max(100)
                 .optional()
-                .describe('Metres its ground starts at, for flat, hills and rough (default 5): leave room below for lakes and sea'),
+                .describe(
+                    'Metres its ground starts at, for flat, hills and rough, or its floor, for cave and interior (default 5): leave room below ' +
+                        'for lakes and sea, and for a cave\u2019s lower floors',
+                ),
             module: z
                 .string()
                 .regex(/^[a-z0-9_]{1,16}$/)
@@ -340,6 +347,7 @@ export const TOOLS = {
                 w,
                 h,
                 base: height,
+                floor: SOLID.has(start) ? height : undefined,
                 module,
                 library: { catalog: textures, byId: new Map(textures.map(t => [t.id, t])) },
                 template: meta.body.template,
@@ -357,6 +365,7 @@ export const TOOLS = {
             const joined = await ctx.p.join(name);
             if (joined.error) return answer({ error: `made ${name}, but couldn't join it: ${joined.error}` });
             const a = areaOf(ctx);
+            const solid = SOLID.has(start);
             return answer({
                 area: a.name,
                 start,
@@ -364,12 +373,21 @@ export const TOOLS = {
                 tiles: { east: a.tiles, north: a.tilesY },
                 kind: a.kind,
                 module: a.module,
+                ...(solid && { floor_m: round(a.roof - CAVE_ROCK), roof_m: round(a.roof) }),
                 ground_m: {
                     low: round(a.heights.reduce((m, v) => Math.min(m, v))),
                     high: round(a.heights.reduce((m, v) => Math.max(m, v))),
                 },
                 palette: a.palette,
                 ...(problem && { problem }),
+                ...(height !== undefined &&
+                    !solid &&
+                    !startOf(start)?.height && { height_note: `${start} has heights of its own: \`height\` changed nothing` }),
+                ...(solid && {
+                    next:
+                        `It is solid rock up to ${round(a.roof)} m, and nobody can stand in it yet: cut it with room (its floor at ` +
+                        `${round(a.roof - CAVE_ROCK)} m), draw_descent, or stroke\u2019s dig with \`flatten_to\` 2 m or more under the top.`,
+                }),
                 ...(start === 'geomorphs' && { next: 'It is solid rock: join a set of geomorphs in it with generate_geomorphs.' }),
                 note: `You are in it. For the people to see it: Open ${name} in the editor, then Share live.`,
             });
@@ -720,7 +738,11 @@ export const TOOLS = {
             if (args.texture) cmd.texture = args.tool === 'paint' ? laid(args.texture, args.turn, args.mirror) : args.texture;
             if (args.tool === 'paint') cmd.softness = args.softness ?? SOFTNESS;
             if (args.tool === 'chasm') cmd.fill = !!args.fill;
-            return editing(ctx, cmd);
+            const v = edited(a, await ctx.p.edit(cmd));
+            // (rock cut no lower than its top's void is still rock)
+            if (args.tool === 'dig' && v.changed && a.enclosed() && args.flatten_to > a.roof - VOID_BELOW)
+                v.warning = `nothing opened: the rock\u2019s top is at ${round(a.roof)} m, so dig to a \`flatten_to\` 2 m or more under it`;
+            return answer(v);
         },
     },
     fill_shape: {

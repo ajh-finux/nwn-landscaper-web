@@ -82,14 +82,15 @@ export const startPaints = start => startSize(start) !== undefined;
 /**
  * Area `name` as start `start` makes it, not saved. `w`, `h`: its tiles; `base`: its Start height, where that applies;
  * `library`: the texture library (its `byId`), for a start that paints; `template`: the settings the project's new areas start
- * with; `skies`: the installed ones, for a landscape's look (the page keeps its own list: sky.js). Returns
+ * with; `skies`: the installed ones, for a landscape's look (the page keeps its own list: sky.js); `floor`: a solid cave's or
+ * interior's floor height, in place of the usual one. Returns
  * `{ area, problem }`: `problem` says what of the start didn't fit, or is null.
  */
-export function makeArea({ name, start, w, h, base = BASE_DEFAULT, library, module, template, skies }) {
+export function makeArea({ name, start, w, h, base = BASE_DEFAULT, floor, library, module, template, skies }) {
     if (skies) setInstalledSkies(skies);
     const descent = DESCENT_STARTERS[start],
         terrain = TERRAIN_STARTERS[start];
-    const from = startOf(start)?.height ? Math.min(100, Math.max(0, base)) : BASE_DEFAULT;
+    const from = startOf(start)?.height ? Math.min(100, Math.max(0, base)) : (floor ?? BASE_DEFAULT);
     // (a generated cave starts as the rock a set's geomorphs are cut from: its floor at 0)
     const area =
         start === 'geomorphs'
