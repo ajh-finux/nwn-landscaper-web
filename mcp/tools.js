@@ -3879,8 +3879,21 @@ export const TOOLS = {
                 faces = steepFaces(a, id => catalog.get(id)),
                 empty = emptyCells(a),
                 stuck = inRock(a, { things: a.things });
-            const paths = JSON.parse((await TOOLS.check_paths.run(ctx, {})).content[0].text);
-            const gc = await ctx.engine.gameCheck(a.name, gameCheckBody(a, raw));
+            // (the engine's two checks and the pictures at once: none needs another's answer, and each takes seconds)
+            const shots = reviewShots(a, ways, roads);
+            ctx.looker ??= new Looker(ctx.engine.base);
+            const [paths, gc, look] = await Promise.all([
+                TOOLS.check_paths.run(ctx, {}).then(r => JSON.parse(r.content[0].text)),
+                ctx.engine.gameCheck(a.name, gameCheckBody(a, raw)),
+                ctx.looker
+                    .shots(
+                        a,
+                        `${a.name}:${ctx.p.share.seq}:${ctx.p.share.pid}`,
+                        shots.map(s => ({ from: { ...s.from, height: s.height ?? 1.7 }, to: { ...s.to, height: 1.2 }, fov: 60 })),
+                        { width: 768, height: 480 },
+                    )
+                    .catch(err => ({ pictures: [], undrawn: [], error: err.message })),
+            ]);
             const game =
                 gc.status === 200
                     ? { findings: gc.body.findings ?? [], skipped: gc.body.skipped ?? [] }
@@ -3903,24 +3916,10 @@ export const TOOLS = {
             if (paths.error) problems.push(`the path check failed: ${paths.error}`);
             else if (!paths.all_joined)
                 problems.push(`not every transition and door is joined: ${(paths.apart_from_most ?? []).join(', ')}`);
-            const shots = reviewShots(a, ways, roads);
-            ctx.looker ??= new Looker(ctx.engine.base);
-            let pictures = [],
-                undrawn = [],
-                note;
-            try {
-                const r = await ctx.looker.shots(
-                    a,
-                    `${a.name}:${ctx.p.share.seq}:${ctx.p.share.pid}`,
-                    shots.map(s => ({ from: { ...s.from, height: s.height ?? 1.7 }, to: { ...s.to, height: 1.2 }, fov: 60 })),
-                    { width: 768, height: 480 },
-                );
-                pictures = r.pictures;
-                undrawn = r.undrawn;
-                if (!r.complete) note = 'some textures or models had not arrived: those may be missing from the pictures';
-            } catch (err) {
-                note = `no pictures: ${err.message}`;
-            }
+            const { pictures, undrawn } = look;
+            let note;
+            if (look.error) note = `no pictures: ${look.error}`;
+            else if (!look.complete) note = 'some textures or models had not arrived: those may be missing from the pictures';
             // (the looks to match after the shots, at most four: what the people asked it to look like)
             const looks = picturesOf(a)
                 .filter(p => p.kind === 'look to match')
