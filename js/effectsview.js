@@ -297,7 +297,7 @@ export class EffectsLayer {
         else {
             // (added as the game adds them: in the screen's own colours)
             const [a, d] = [ambient, diffuse].map(c => new THREE.Color(c).convertLinearToSRGB());
-            this.uTint.value.setRGB(...['r', 'g', 'b'].map(k => Math.min(1, a[k] + d[k] / 2)));
+            this.uTint.value.setRGB(...['r', 'g', 'b'].map(k => Math.min(1, a[k] + d[k])));
         }
     }
 }

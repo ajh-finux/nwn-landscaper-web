@@ -85,7 +85,10 @@ test('a torch’s particles start at its flame, turned and sized with it', () =>
     assert.equal(batches.length, 1);
     const [x, y, z] = row(batches[0], 0);
     // (a quarter turn: the model's east is the area's north, which is -z in the view; twice the size)
-    assert.deepEqual([x, y, z].map(v => Math.round(v * 1000) / 1000), [10, 8, 18]);
+    assert.deepEqual(
+        [x, y, z].map(v => Math.round(v * 1000) / 1000),
+        [10, 8, 18],
+    );
     assert.deepEqual(row(batches[0], 5), [0.5, 1, 0.5, 1], 'half the width and height, twice the size');
     assert.ok(row(batches[0], 2)[1] > 0.999, 'they go up');
     assert.ok(near[0].center.distanceTo(new THREE.Vector3(10, 8, 18)) < 1e-6);
@@ -109,7 +112,7 @@ test('the same things give the same particles, and one more torch leaves the oth
     const a = particlesOf(two).batches[0],
         b = particlesOf([...two, { effects: [flame()], matrix: at(20) }]).batches[0];
     assert.deepEqual(particlesOf(two).batches[0], a);
-    a.data.forEach((d, i) => assert.deepEqual(b.data[i].slice(0, d.length), d));
+    for (const [i, d] of a.data.entries()) assert.deepEqual(b.data[i].slice(0, d.length), d);
 });
 
 test('past the most it draws, every emitter gives up the same part', () => {

@@ -352,7 +352,12 @@ export class ModelLibrary {
             this.loaded.set(
                 key,
                 new Promise(done => {
-                    const t = new THREE.TextureLoader().load(`/api/texture/${encodeURIComponent(name)}`, () => done(), undefined, () => done());
+                    const t = new THREE.TextureLoader().load(
+                        `/api/texture/${encodeURIComponent(name)}`,
+                        () => done(),
+                        undefined,
+                        () => done(),
+                    );
                     t.wrapS = t.wrapT = THREE.RepeatWrapping;
                     this.textures.set(key, t);
                 }),
