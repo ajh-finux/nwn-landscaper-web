@@ -510,10 +510,15 @@ export function nearest(entrances, x, y, within = 4) {
 const LIP = -0.6,
     SIDE = 0.3,
     THICK = 0.7,
-    READ_OUT = 1.2;
+    READ_OUT = 1.2,
+    // How far below the ground the roof's top ends past its rock's sides and back, so the ground covers it where it is not cut.
+    SINK = 0.08;
 /** How far the roof reaches past the opening's sides (m): a barrow's over the whole slot cut through its mound for the
  *  chamber, whose walls would show round it from above. */
 const side = e => (e.kind === 'barrow' ? 1.2 : SIDE);
+/** How far past its rock's sides and back the roof's top runs: out over the carve's cut faces to where it reads the ground, so it
+ *  ends on the hill. None for a sinkhole's or a stair's, whose roof is the ground's level. */
+const reach = e => (e.kind === 'sinkhole' || e.kind === 'stairwell' ? 0 : READ_OUT);
 
 const seed = e => e.x * 0.37 + e.y * 0.61;
 
@@ -546,20 +551,23 @@ const WING_BLOCKS = 10,
 /** The top of a gate's carved face over the floor (m). */
 const facadeTop = e => e.height + 1.8;
 
-/** The roof's top over the floor at (u, v): the hill round the opening blended across it. */
+/** The roof's top over the floor at (u, v): the hill round the opening blended across it. Past the rock's sides and back (out to
+ *  `reach`) it runs on to the ground, a little under it. */
 export function top(e, u, v, height) {
     e = full(e);
     const vr = e.width / 2 + side(e),
+        r = reach(e),
+        vo = vr + r,
         u0 = square(e) ? FACE : LIP,
-        u1 = e.depth;
+        u1 = e.depth + r;
     const s = Math.min(1, Math.max(0, (u - u0) / (u1 - u0)));
-    const t = Math.min(1, Math.max(0, (v + vr) / (2 * vr)));
+    const t = Math.min(1, Math.max(0, (v + vo) / (2 * vo)));
     const ground = (u, v) => {
         const [x, y] = at(e, u, v);
         return height(x, y) - e.floor;
     };
     const along = s => u0 + s * (u1 - u0),
-        across = t => -vr + t * 2 * vr;
+        across = t => -vo + t * 2 * vo;
     // (a barrow's roof is the mound over it: its front at the mound's height beside it, not a thicker lip)
     const thicker = e.kind === 'barrow' ? 0 : Math.max(0, CAVE_HEIGHT - e.height);
     const mound = t => (1 - t) * ground(u0, -(vr + READ_OUT)) + t * ground(u0, vr + READ_OUT);
@@ -584,7 +592,16 @@ export function top(e, u, v, height) {
         (1 - t) * left(s) +
         t * right(s) -
         ((1 - s) * (1 - t) * p00 + (1 - s) * t * p01 + s * (1 - t) * p10 + s * t * p11);
-    return Math.max(coons, under(e, u, v) + THICK);
+    const roof = Math.max(coons, under(e, Math.min(u, e.depth), v) + THICK);
+    if (r === 0) return roof;
+    // (under the ground by the time it is a little past the rock, so the two never draw in the same place; and never over both the
+    // ground there and where it ends: a blend across a hill higher on one side stood over the low side's ground, while over a cut the
+    // hill where it ends is the higher, so it still covers the cut)
+    const out = Math.min(1, Math.max(0, Math.max(u - e.depth, Math.abs(v) - vr) / r)),
+        w = Math.min(1, 4 * out);
+    const end = ground(u > e.depth ? u1 : u, Math.abs(v) > vr ? Math.sign(v) * vo : v),
+        cap = Math.min(roof, Math.max(ground(u, v), end));
+    return roof + (cap - roof) * w - SINK * w;
 }
 
 /** The top of an entrance's hood at area point (x, y), the highest where hoods overlap, or null where none is: rock falling
@@ -624,12 +641,25 @@ export function scenery(e, height) {
         for (let j = 0; j < nv; j++) {
             const c = [uvAt(i, j), uvAt(i + 1, j), uvAt(i + 1, j + 1), uvAt(i, j + 1)];
             quad(
-                out.top,
-                c.map(([u, v]) => world(u, v, top(e, u, v, height))),
-            );
-            quad(
                 out.rock,
                 c.map(([u, v]) => world(u, v, under(e, u, v))),
+            );
+        }
+    }
+    // The top: the rock's grid, and rows and columns on past its sides and back out to the hill (`reach`).
+    const r = reach(e),
+        nr = Math.ceil(r / 0.5);
+    const topAt = (i, j) => {
+        const v = j < nr ? -vr - r + (j * r) / nr : j > nr + nv ? vr + ((j - nr - nv) * r) / nr : -vr + ((j - nr) * 2 * vr) / nv,
+            l = lip(e, v);
+        return [i <= nu ? l + (i * (e.depth - l)) / nu : e.depth + ((i - nu) * r) / nr, v];
+    };
+    for (let i = 0; i < nu + nr; i++) {
+        for (let j = 0; j < nv + 2 * nr; j++) {
+            const c = [topAt(i, j), topAt(i + 1, j), topAt(i + 1, j + 1), topAt(i, j + 1)];
+            quad(
+                out.top,
+                c.map(([u, v]) => world(u, v, top(e, u, v, height))),
             );
         }
     }
