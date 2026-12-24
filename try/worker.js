@@ -109,6 +109,15 @@ async function skies(site) {
     return performance.now() - t;
 }
 
+/** The skies in the engine's sky library, as its catalog has them. */
+function installedSkies() {
+    try {
+        return JSON.parse(new TextDecoder().decode(engine.get(`${DATA}/skies/catalog.json`))).skies ?? [];
+    } catch {
+        return [];
+    }
+}
+
 /** Starts the engine: compiled, its data folder from OPFS, the texture library ready. What each step took, for the page. */
 async function start(site) {
     const boot = {};
@@ -160,7 +169,7 @@ async function answer(m) {
     const t = performance.now();
     const listed = await stock?.answer(m);
     if (listed) return listed;
-    if (stock) await stock.give(engine, stock.filesFor(m));
+    if (stock) await stock.give(engine, stock.filesFor(m, m.path.startsWith('/api/sky-picture/') ? installedSkies() : []));
     const r = await engine.request(m.method, m.path, m.headers, m.body ? new Uint8Array(m.body) : new Uint8Array());
     // (With the stock placeables, Place and Scatter work without the visitor's game: nogame.js.)
     if (stock && m.method === 'GET' && m.path === '/api/me' && r.status === 200) {

@@ -109,6 +109,9 @@ test("the page's stock: a request gets its model's files first, a check every pl
         ...index.models.skyn_001,
     ]);
     assert.deepEqual(stock.filesFor(req('GET', '/api/sky-picture/overcast?time=day&kind=strip')), []);
+    // (one with the game's sky by day and its own by night)
+    const installed = [{ id: 'evening', models: { dawn: 'SKY_001', day: 'SKY_001', dusk: 'SKY_001', night: 'ex_night' } }];
+    assert.deepEqual(stock.filesFor(req('GET', '/api/sky-picture/evening?time=day&kind=strip'), installed), index.models.sky_001);
     const objects = [{ model: 'plc_rock01' }, { model: 'tnp_tree_t11' }, { model: 'plc_rock01' }, { model: 'my_hak_a' }];
     const check = req('POST', '/api/check?name=a&tiles=3&tilesY=3', body(3, { palette: [], objects }));
     assert.deepEqual(stock.filesFor(check), [...index.models.plc_rock01, ...index.models.tnp_tree_t11]);

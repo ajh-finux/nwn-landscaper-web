@@ -10,7 +10,7 @@ import './browser.js';
 const { PRESETS, WATER_LOOKS, copyPreset, presetSky, setInstalledSkies, installedSkies, waterLook, waterView } = await import(
     '../js/atmosphere.js'
 );
-const { chosenSky, skyPicture } = await import('../js/sky.js');
+const { chosenSky, skyPicture, skyPackOf } = await import('../js/sky.js');
 const { Area } = await import('../js/area.js');
 
 /** The Preset skies pack's seven, as /api/skies lists them. */
@@ -23,12 +23,31 @@ const PRESET_SKIES = [
     ['thick-mist', 'mist'],
     ['swamp', 'swamp'],
 ].map(([id, preset]) => ({ id, name: id, preset, pack: 'preset-skies', row: 32 }));
+/** Layonara skies', which the engine fetches by itself. */
+const LAYONARA = [
+    ['layonara-north', 'clear'],
+    ['layonara-south', null],
+    ['layonara-evening', 'dusk'],
+    ['layonara-early', 'dawn'],
+    ['layonara-low-sun', 'golden'],
+].map(([id, preset]) => ({ id, name: id, preset, pack: 'layonara-skies', row: 42 }));
+/** The engine's own, always there. */
+const OWN = [
+    ['ls-evening', 'dusk'],
+    ['ls-early', 'dawn'],
+    ['ls-low-sun', 'golden'],
+].map(([id, preset]) => ({ id, name: id, preset, pack: 'landscaper', row: 52 }));
 
-test('every preset outdoors names a sky of the Preset skies pack, or the game row it falls back to', () => {
+test('every preset outdoors names a sky of a pack, and the game row it falls back to', () => {
     const outdoors = PRESETS.filter(p => !['cave', 'torchlit', 'indoors'].includes(p.id));
     for (const p of outdoors) assert.ok(Number.isInteger(p.skyRow) && p.skyRow > 0 && p.skyRow < 7, p.id);
     // Each pack sky's preset exists, and names that sky: Dawn haze's too (the preset made for it).
-    for (const s of PRESET_SKIES) assert.equal(PRESETS.find(p => p.id === s.preset)?.sky, s.id, s.id);
+    const own = new Set(['clear', 'night']);
+    for (const s of PRESET_SKIES.filter(k => !own.has(k.preset))) assert.equal(PRESETS.find(p => p.id === s.preset)?.sky, s.id, s.id);
+    for (const p of outdoors) {
+        assert.equal(p.sky === 'layonara-north', own.has(p.id), p.id);
+        assert.equal(skyPackOf(p).id, own.has(p.id) ? 'layonara-skies' : 'preset-skies', p.id);
+    }
     for (const p of PRESETS.filter(q => !outdoors.includes(q))) assert.deepEqual(presetSky(p), {}, p.id);
 });
 
@@ -49,9 +68,29 @@ test('a preset gives its own sky when installed, another made for it next, else 
     const a = copyPreset(dusk);
     assert.equal(a.sky, 'dusk');
     assert.equal(a.skyRow, undefined);
-    // Clear day's sky is the game's own.
+    // Clear day's sky is the game's own without Layonara skies.
     assert.deepEqual(presetSky(PRESETS.find(p => p.id === 'clear')), { skyRow: 1 });
     setInstalledSkies([]);
+});
+
+test('a new user gets Layonara skies by day and night, and the low suns their starry night', () => {
+    const picks = list => {
+        setInstalledSkies(list);
+        const got = Object.fromEntries(PRESETS.map(p => [p.id, presetSky(p).sky ?? presetSky(p).skyRow]));
+        setInstalledSkies([]);
+        return got;
+    };
+    const fresh = picks([...OWN, ...LAYONARA]);
+    assert.deepEqual([fresh.clear, fresh.night], ['layonara-north', 'layonara-north']);
+    assert.deepEqual([fresh.dusk, fresh.dawn, fresh.golden], ['layonara-evening', 'layonara-early', 'layonara-low-sun']);
+    assert.deepEqual([fresh.overcast, fresh.swamp, fresh.mist], [2, 2, 4], "no clear sky over a dull look: the game's row");
+    // With Preset skies too, each other look keeps the sky made for its light.
+    const both = picks([...OWN, ...PRESET_SKIES, ...LAYONARA]);
+    assert.deepEqual([both.clear, both.night, both.dusk, both.golden], ['layonara-north', 'layonara-north', 'dusk', 'golden-haze']);
+    // Without it (offline, or an engine from before it): as before.
+    const offline = picks(OWN);
+    assert.deepEqual([offline.clear, offline.night, offline.dusk], [1, 3, 'ls-evening']);
+    assert.equal(picks([...OWN, ...PRESET_SKIES]).night, 'starry-night');
 });
 
 test('the panel shows the Landscaper sky, else the game row, else what the area keeps', () => {
