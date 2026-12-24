@@ -94,7 +94,8 @@ const VERTEX = `
             seen /= far;
             vec3 on = camX * seen.x + camY * seen.y, across = camX * seen.y - camY * seen.x;
             p = mix(tail, at, step(0.0, position.y)) + across * position.x * 2.0 * half_.x + on * position.y * half_.y * 0.5;
-            if (how == ${RENDERS.Motion_Blur}) vColour.a *= min(1.0, 2.0 * half_.x / far);
+            // (its tail is fainter the longer it is, its head never)
+            if (how == ${RENDERS.Motion_Blur} && position.y < 0.0) vColour.a *= min(1.0, 2.0 * half_.x / far);
         } else {
             if (how != ${RENDERS.Aligned_to_World_Z}) up = cross(cross(right, up), turned);
             else up = vec3(0.0, 1.0, 0.0);
