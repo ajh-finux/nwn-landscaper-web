@@ -223,10 +223,15 @@ function edited(a, r) {
 function leftOut(undrawn = []) {
     if (!undrawn.length) return {};
     const by = {};
-    for (const t of undrawn) (by[`${t.kind} ${t.blueprint || 'without a blueprint'}`] ??= []).push(t.at.map(c => round(c, 1)));
+    for (const t of undrawn) {
+        const name = `${t.kind} ${t.blueprint || 'without a blueprint'}`;
+        by[name] ??= [];
+        by[name].push(t.at.map(c => round(c, 1)));
+    }
     return {
         not_drawn: by,
-        not_drawn_note: 'They are in the area and the game shows them; this engine has no model of them for the pictures (creatures need a team server).',
+        not_drawn_note:
+            'They are in the area and the game shows them; this engine has no model of them for the pictures (creatures need a team server).',
     };
 }
 

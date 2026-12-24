@@ -124,7 +124,14 @@ test('a cave is looked at from its halls, standing on the floor; walls and entra
     const ring = [30, 50, 50, 30].map((x, k) => [x, k < 2 ? 30 : 50]);
     a.walls = [
         { id: 1, style: 'coursed', points: ring, closed: true },
-        { id: 2, style: 'hedge', points: [[10, 70], [30, 70]] },
+        {
+            id: 2,
+            style: 'hedge',
+            points: [
+                [10, 70],
+                [30, 70],
+            ],
+        },
     ];
     a.entrances = [{ id: 4, x: 70, y: 20, dir: 0 }];
     const of = Object.fromEntries(reviewShots(a, [], []).map(s => [s.why, s]));
