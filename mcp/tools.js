@@ -231,7 +231,7 @@ function leftOut(undrawn = []) {
     return {
         not_drawn: by,
         not_drawn_note:
-            'They are in the area and the game shows them; this engine has no model of them for the pictures (creatures need a team server).',
+            'They are in the area and the game shows them; this engine can’t draw them in the pictures (no such blueprint, or no graphics driver to load their models with).',
     };
 }
 
