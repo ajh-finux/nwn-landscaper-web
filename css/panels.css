@@ -401,10 +401,130 @@ input[type="color"] {
 #drawSecBankRow[hidden] {
     display: none;
 }
-/* (one line per kind; the fields under it in one grid, with the same order in every kind) */
-/* (its children's margins inside it, so its measured height is all it takes) */
-#drawFields {
-    display: flow-root;
+/* A choice as tiles, an icon over its name; what is done at once is a quiet button (.acts), so neither looks like the other. */
+.tiles {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+}
+.tiles.four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tiles[hidden],
+.acts[hidden] {
+    display: none;
+}
+.tiles button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    padding: 5px 0 4px;
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 7px;
+}
+.tiles .icon,
+.acts .icon,
+#drawDelete .icon {
+    display: block;
+    width: calc(20px * var(--editor-ui-scale));
+    height: calc(20px * var(--editor-ui-scale));
+}
+.tiles button:hover {
+    color: var(--text);
+    background: var(--panel-2);
+}
+.tiles button.active {
+    color: #fff;
+    background: #3d3a30;
+    border-color: var(--accent);
+}
+.acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    margin: 4px 0 6px -6px;
+}
+.acts button {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 6px;
+    font-size: 0.8125rem;
+    color: var(--accent);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+.acts .icon {
+    width: calc(16px * var(--editor-ui-scale));
+    height: calc(16px * var(--editor-ui-scale));
+}
+.acts button:hover:not(:disabled) {
+    background: var(--panel-2);
+}
+.acts button.active {
+    color: #fff;
+    background: #3d3a30;
+    border-color: var(--accent);
+}
+.acts button:disabled {
+    color: var(--muted);
+    opacity: 0.6;
+}
+/* What Draw draws stays at the panel's top, as Paint's mix does, and the mix under it where the window is tall enough for both. */
+#drawKinds {
+    position: sticky;
+    top: -10px;
+    z-index: 2;
+    margin: -10px -12px 8px;
+    padding: 10px 12px 8px;
+    background: rgb(38, 44, 52);
+    border-bottom: 1px solid #000;
+}
+#drawKinds:not([hidden]) ~ .mix {
+    top: calc(var(--draw-kinds, 0px) - 10px);
+}
+@media (max-height: 760px) {
+    #drawKinds:not([hidden]) ~ .mix {
+        position: static;
+    }
+}
+/* A number with its slider: the name, the slider, the number. */
+.slide {
+    display: grid;
+    grid-template-columns: 4.6rem minmax(0, 1fr) 3.4rem;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 4px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+.slide input[type="number"] {
+    order: 1;
+    width: 100%;
+    padding: 3px 4px;
+    font: inherit;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 6px;
+}
+.slide input[type="range"] {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent);
+}
+.slide input:disabled {
+    opacity: 0.5;
+}
+#drawWallFields .numgrid > .wide {
+    grid-column: 1 / -1;
 }
 /* Draw's Apply stays at the panel's foot while the textures under the box scroll, so a builder never scrolls back up for it. */
 #drawButtons {
@@ -418,6 +538,27 @@ input[type="color"] {
 }
 #drawButtons[hidden] {
     display: none;
+}
+#drawApply {
+    flex: 1;
+    color: #1d2228;
+    font-weight: 600;
+    background: var(--accent);
+}
+#drawApply:disabled {
+    color: var(--muted);
+    background: var(--panel-2);
+}
+#drawDelete {
+    flex: none;
+    padding: 5px 8px;
+    color: var(--muted);
+    background: none;
+    border-color: transparent;
+}
+#drawDelete:hover {
+    color: var(--bad);
+    background: var(--panel-2);
 }
 /* (with only the box above it, the box's own rule would double the footer's) */
 #palette.draw-stream #drawBox {
@@ -495,7 +636,7 @@ input[type="color"] {
     margin: 2px 0 0;
 }
 /* (a stream that paints nothing: Draw shows its box alone) */
-#palette.draw-stream > :not(h3, #drawBox, #drawButtons) {
+#palette.draw-stream > :not(h3, #drawKinds, #drawBox, #drawButtons) {
     display: none;
 }
 .chips button {

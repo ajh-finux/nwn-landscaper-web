@@ -468,6 +468,24 @@ test('a gate is put in the open wall, slid, changed, turned and taken out, each 
     assert.equal(a.walls.length, 0);
 });
 
+test('a slider and its number are one setting, and the wall follows once the slider is let go', () => {
+    const a = flat(),
+        t = tool(a),
+        $ = id => document.getElementById(id);
+    applyCommand(a, { type: 'wall', wall: straight() });
+    t.click(15, 5);
+    $('drawWallWear').value = '40';
+    $('drawWallWear').onchange();
+    assert.equal(a.walls[0].wear, 0.4);
+    assert.equal(+$('drawWallWearSlide').value, 40);
+    $('drawWallWearSlide').value = '70';
+    $('drawWallWearSlide').oninput();
+    assert.equal(+$('drawWallWear').value, 70);
+    assert.equal(a.walls[0].wear, 0.4, 'still held');
+    $('drawWallWearSlide').onchange();
+    assert.equal(a.walls[0].wear, 0.7);
+});
+
 test('a gate put on a slope says how far it hangs off it', () => {
     const a = flat(),
         t = tool(a),
