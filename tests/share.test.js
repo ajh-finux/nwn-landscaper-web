@@ -640,6 +640,49 @@ test('a waterfall beside a coast is undone and redone while sharing, whatever cu
     await stopAll(eds);
 });
 
+test('paint over a road is undone and redone while sharing beside a big coast', async () => {
+    const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    edit(bob, bigCoast);
+    edit(bob, {
+        type: 'curve',
+        featureKind: 'road',
+        width: 3,
+        texture: 'dirt',
+        fade: 1,
+        anchors: [
+            { x: 230, y: 200 },
+            { x: 290, y: 200 },
+        ],
+    }); // prettier-ignore
+    await converge(engine, eds);
+    const road = () => eds.map(ed => ed.area.curves.at(-1).runs),
+        [was] = road();
+    edit(ann, {
+        type: 'shapePaint',
+        points: [
+            { x: 250, y: 190 },
+            { x: 270, y: 190 },
+            { x: 270, y: 210 },
+            { x: 250, y: 210 },
+        ],
+        texture: 'rockGrey',
+        fade: 1,
+    }); // prettier-ignore
+    await converge(engine, eds);
+    const [painted] = road(),
+        sent = engine.head;
+    assert.notDeepEqual(painted, was, 'the road gives up the paint laid over it');
+    assert.equal(undo(ann).done, true, 'undone');
+    await converge(engine, eds);
+    assert.ok(JSON.stringify(engine.log.slice(sent)).length < 40000, 'without the coast');
+    assert.deepEqual(road(), [was, was]);
+    assert.equal(redo(ann).done, true, 'redone');
+    await converge(engine, eds);
+    assert.deepEqual(road(), [painted, painted]);
+    await stopAll(eds);
+});
+
 test('a coast too big to carry is undone and redone while sharing, by a short command each editor lays over its own area', async () => {
     const { CARRY_MAX } = await import('../js/revert.js');
     const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');

@@ -193,12 +193,12 @@ function carryRecords(b, a) {
 /** Whether carried curve `e` (carryRecords', from list `b`) has no bed. */
 const bedless = (e, b) => BEDLESS.includes((e.a ?? e.b ?? b.find(c => c.id === e.id)).featureKind);
 
-/** What a curve keeps of the band past the edge (streams.js): a brush there changes them. */
-const BAND_KEPT = ['bandHeights', 'bandKept'];
+/** What a curve keeps besides its bed that a brush over it changes: a road's paint and heights, the band's past the edge. */
+const KEPT = ['runs', 'bandRuns', 'heights', 'bandHeights', 'bandKept'];
 
-/** What curves `b` and `a` differ by when it is only what a brush over their beds changes (the ground it left there, in the area
+/** What curves `b` and `a` differ by when it is only what a brush over them changes (the ground a bed left there, in the area
  *  and past its edge): `{ id, e, o }` for each curve, `e` each bed sample's entry `[k, before, after]` (null: none), `o` a patch
- *  of what it keeps of the band. null when anything else differs. */
+ *  of the rest it keeps (KEPT). null when anything else differs. */
 function carryBeds(b, a) {
     if (b.length !== a.length) return null;
     const out = [];
@@ -208,7 +208,7 @@ function carryBeds(b, a) {
         const { bed: bx, ...rx } = x,
             { bed: by, ...ry } = y,
             o = {};
-        for (const f of BAND_KEPT) {
+        for (const f of KEPT) {
             const p = patch(rx[f], ry[f]);
             if (p) o[f] = p;
             delete rx[f];
@@ -258,7 +258,12 @@ function revertBeds(area, list, out) {
             before = out.done;
         if (n) rec.bed = [...now.values()].sort((p, q) => p[0] - q[0]);
         out.done += n;
-        for (const f of BAND_KEPT) if (o?.[f]) applyPatch(rec, f, o[f], out);
+        for (const f of KEPT)
+            if (o?.[f]) {
+                // (patched in a copy too: roads.js keeps what it read of the old one by its object)
+                if (plain(rec[f])) rec[f] = { ...rec[f] };
+                applyPatch(rec, f, o[f], out);
+            }
         if (out.done === before) continue;
         any = true;
         area.curves = area.curves.map((c, m) => (m === at ? rec : c));
