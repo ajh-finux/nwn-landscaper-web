@@ -13,7 +13,7 @@
 // object moved or changed by hand since is the builder's and stays.
 
 import { SPACING, savedObject } from './area.js';
-import { pointsOnBase, firmUnder } from './footing.js';
+import { pointsOnBase, firmUnder, spansTile } from './footing.js';
 import { checkAnchors } from './roads.js';
 import { checkSections } from './sections.js';
 import { SIDES, curveLine, stripReach, onSide, sideReach, outlineInside, frameAround } from './sides.js';
@@ -157,6 +157,7 @@ export function forestTrees(area, c, others = area.objects) {
         bucket = new Map(),
         key = (x, y) => `${Math.floor(x / spacing)},${Math.floor(y / spacing)}`;
     for (const o of others) {
+        if (spansTile(o)) continue;
         const b = key(o.x, o.y);
         if (!bucket.has(b)) bucket.set(b, []);
         bucket.get(b).push(o);

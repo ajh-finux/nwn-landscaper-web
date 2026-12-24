@@ -212,6 +212,22 @@ test('trees stay out of water and clear of other objects', () => {
     assert.deepEqual(ids(a), [99], 'the rock was never the forest’s');
 });
 
+test('a forest edge plants round the middle of an import’s tile, whose fixed part spans it', () => {
+    const plain = flat(),
+        tiled = flat();
+    for (const [x, y] of [
+        [0, 0],
+        [1, 1],
+        [2, 1],
+        [1, 2],
+        [2, 2],
+    ])
+        tiled.objects.push({ id: tiled.nextObjectId++, model: `@import:center:0${x}0${y}`, x: x * 10 + 5, y: y * 10 + 5, z: 5 });
+    applyCommand(plain, forest({ density: 1 }));
+    applyCommand(tiled, forest({ density: 1 }));
+    assert.equal(tiled.objects.length - 5, plain.objects.length);
+});
+
 test('a forest edge that can’t be made is refused and changes nothing', () => {
     const a = flat(),
         was = state(a);

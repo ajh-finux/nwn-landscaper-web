@@ -47,7 +47,7 @@ import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
 import { checkWall, joinedTo, wallRecord, WALLS_MAX } from './walls.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
-import { pointsOnBase, firmUnder, standing, followFrom, addBases, cleanBases } from './footing.js';
+import { pointsOnBase, firmUnder, spansTile, standing, followFrom, addBases, cleanBases } from './footing.js';
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
@@ -441,7 +441,7 @@ function scatterAt(area, cmd, p, radius, rand, out) {
             y = p.y + dm.sin(a) * d;
         // (On the band too, where it has one: scenery past the edge.)
         if (!area.onGround(x, y, 0.5)) continue;
-        if (area.objects.some(o => dm.hypot(o.x - x, o.y - y) < spacing)) continue;
+        if (area.objects.some(o => !spansTile(o) && dm.hypot(o.x - x, o.y - y) < spacing)) continue;
         const m = pickWeighted(mix, rand());
         const bearing = rand() * Math.PI * 2,
             scale = lo + rand() * (hi - lo);

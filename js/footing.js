@@ -11,6 +11,10 @@ import * as dm from './dmath.js';
  *  0.9 m at 0.3 m), and above it drooping limbs start to count (a willow's base grows from 4.7 m at 0.3 m to 6.2 m at 0.4 m). */
 export const BASE_BAND = 0.3;
 
+/** Whether object `o` is an import tile's fixed part (`@import:<area>:<xx><yy>`): it stands at the tile's middle but spans the
+ * tile, so it is no thing to measure from or keep clear of. */
+export const spansTile = o => /^@import:[^:]+:\d{4}$/.test(o.model ?? '');
+
 const bases = new WeakMap();
 const outlines = new WeakMap();
 /** Each model's base points (model metres): what baseOf boxes and outlineOf hulls. */
