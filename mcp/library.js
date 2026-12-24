@@ -8,6 +8,9 @@ import { kindsOf } from '../js/ambience.js';
 import { baseOf } from '../js/footing.js';
 import { decodePng } from './png.js';
 
+/** Models asked of the engine at once, for their sizes. */
+const SIZES_AT_ONCE = 12;
+
 export class Library {
     /** `engine`: engineAt()'s. */
     constructor(engine) {
@@ -18,6 +21,8 @@ export class Library {
         this.thingKinds = null;
         this.bases = new Map();
         this.models = new Map();
+        this.sizes = new Map();
+        this.blueprints = new Map();
     }
 
     /** Model `model` as the engine gives it (`/api/model`: its triangles, texture groups, `min`, `max`, `fixed`), or null when
@@ -29,6 +34,35 @@ export class Library {
                 this.engine.get(`/api/model/${encodeURIComponent(model)}`).then(r => (r.status === 200 ? r.body : null)),
             );
         return this.models.get(model);
+    }
+
+    /** The sizes of `models` as they are made: a Map of each one's `[east, north, up]` metres, at bearing 0 and scale 1; null for one
+     *  the engine can't give. Asked once a model, a few at a time. */
+    async sizesOf(models) {
+        const want = [...new Set(models)].filter(m => m && !this.sizes.has(m));
+        const next = async () => {
+            for (let m = want.pop(); m; m = want.pop()) {
+                const r = await this.engine.get(`/api/model/${encodeURIComponent(m)}`);
+                const { min, max } = r.status === 200 ? r.body : {};
+                // (one refused for good is kept as none; one the engine failed on is asked for again)
+                if (r.status < 500) this.sizes.set(m, min && max ? max.map((v, k) => Math.round((v - min[k]) * 10) / 10) : null);
+            }
+        };
+        await Promise.all(Array.from({ length: SIZES_AT_ONCE }, next));
+        return new Map(models.map(m => [m, this.sizes.get(m) ?? null]));
+    }
+
+    /** The model a placeable's or door's blueprint is drawn as, or null. Asked once a blueprint. */
+    async blueprintModel(kind, resref) {
+        const key = `${kind}:${resref}`;
+        if (!this.blueprints.has(key))
+            this.blueprints.set(
+                key,
+                this.engine
+                    .get(`/api/blueprint-model?kind=${kind}&resref=${encodeURIComponent(resref)}`)
+                    .then(r => (r.status === 200 && r.body.model) || null),
+            );
+        return this.blueprints.get(key);
     }
 
     /** The texture library's catalog: [{ id, name, category, swatch, ... }]. */

@@ -986,14 +986,19 @@ export const TOOLS = {
     },
     list_placeables: {
         title: 'List placeables',
-        description: 'Models to place or scatter (trees, rocks, ruins…), searched by name. `model` is what place_objects and scatter take.',
+        description:
+            'Models to place or scatter (trees, rocks, ruins…), searched by name. `model` is what place_objects and scatter take; ' +
+            '`size_m` how big it is, [east, north, up] in metres at bearing 0 and scale 1 (a person is 1.8 m tall).',
         input: { query: z.string().max(64).optional(), limit: z.number().int().min(1).max(LIMITS.list).optional() },
         async run(ctx, { query = '', limit = 30 }) {
             const q = query.toLowerCase();
             const all = (await ctx.lib.placeableList()).filter(p => `${p.name} ${p.label} ${p.model}`.toLowerCase().includes(q));
+            const shown = all.slice(0, limit),
+                sizes = await ctx.lib.sizesOf(shown.map(p => p.model));
+            const sized = m => (sizes.get(m) ? { size_m: sizes.get(m) } : {});
             return answer({
                 total: all.length,
-                placeables: all.slice(0, limit).map(p => ({ model: p.model, name: p.name, source: p.source })),
+                placeables: shown.map(p => ({ model: p.model, name: p.name, source: p.source, ...sized(p.model) })),
             });
         },
     },
@@ -1021,7 +1026,7 @@ export const TOOLS = {
         description:
             'Blueprints of one kind of thing (creature, door, sound…), searched by name: `resref` is what add_things takes as `blueprint`. ' +
             'A result with a `thing` is a look, not a blueprint of its own: give add_things its `thing`’s name and fields too, or ' +
-            'the creature comes in its blueprint’s own look.',
+            'the creature comes in its blueprint’s own look. A placeable’s or door’s `size_m` is [east, north, up] in metres at bearing 0.',
         input: {
             kind: z.enum(['creature', 'door', 'sound', 'encounter', 'store', 'item', 'placeable']),
             query: z.string().max(64).optional(),
@@ -1030,7 +1035,13 @@ export const TOOLS = {
         async run(ctx, { kind, query = '', limit = 20 }) {
             const r = await ctx.engine.get(`/api/blueprints?kind=${kind}&q=${encodeURIComponent(query)}&limit=${limit}`);
             if (r.status !== 200) return answer({ error: r.body.error ?? `the engine answered ${r.status}` });
-            return answer(r.body);
+            if (kind !== 'placeable' && kind !== 'door') return answer(r.body);
+            const list = r.body.blueprints ?? [],
+                models = await Promise.all(list.map(b => ctx.lib.blueprintModel(kind, b.resref))),
+                sizes = await ctx.lib.sizesOf(models.filter(Boolean));
+            return answer({
+                blueprints: list.map((b, k) => ({ ...b, ...(sizes.get(models[k]) && { size_m: sizes.get(models[k]) }) })),
+            });
         },
     },
     stroke: {
