@@ -10,12 +10,14 @@ import { sender } from './chatui.js';
 
 /** The least and most ground (metres) Follow keeps in view round a change. */
 const VIEW_MIN = 30;
-const VIEW_MAX = 160;
+const VIEW_MAX = 120;
 /** How long the camera takes to a new place (ms), and a mark stays bright after its owner's last change. */
 const GLIDE_MS = 1400;
 const BRIGHT_MS = 15000;
 /** The view from the ground's level Follow keeps between (radians): lower, hills hide the work; higher, it looks like a map. */
-const PITCH = [0.45, 1.1];
+const PITCH = [0.35, 0.62];
+/** How far back it stands, for each metre across it keeps in view. */
+const BACK = 1.2;
 
 /** Whether `p` is a place: an x and a y in metres. */
 const isPoint = p => Number.isFinite(p?.x) && Number.isFinite(p?.y);
@@ -128,10 +130,11 @@ export class Whereabouts {
         const to = c.target.clone().set(place.x, a.groundAt(place.x, place.y), a.sizeY - place.y);
         const off = cam.position.clone().sub(c.target);
         const flat = Math.hypot(off.x, off.z);
-        const far = size * 1.5;
-        if (this.inView(place) && off.length() < far * 1.8 && off.length() > far * 0.5) return;
+        const far = size * BACK;
+        const slope = Math.atan2(off.y, flat);
+        if (this.inView(place) && slope < PITCH[1] + 0.1 && off.length() < far * 1.8 && off.length() > far * 0.5) return;
         const turn = flat > 0.01 ? Math.atan2(off.x, off.z) : 0,
-            pitch = Math.min(Math.max(Math.atan2(off.y, flat), PITCH[0]), PITCH[1]);
+            pitch = Math.min(Math.max(slope, PITCH[0]), PITCH[1]);
         const eye = to.clone().add(
             to
                 .clone()
