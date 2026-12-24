@@ -183,38 +183,131 @@ export function emptyCells(a) {
     return { land_cells: land, empty: empty.length, share: round(empty.length / Math.max(1, land), 2), some: empty.slice(0, LIST) };
 }
 
-/** Where to look from, at a person's eye: each transition from 8 m inside, each edge's middle looking out across it, and
- *  along each road. `why` says what each is for. At most `most`. */
-export function reviewShots(a, transitions, roads, most = 12) {
-    const shots = [],
-        cx = a.sizeX / 2,
+/** Ground a person can stand on: walkable, and not in deep water. */
+const stands = (a, p) => {
+    const { i, j } = a.sampleAt(p.x, p.y);
+    return a.walkable(i, j);
+};
+
+/** `p`, or the nearest place to it within `reach` m where a person can stand; null when there is none. */
+function standing(a, p, reach = 15) {
+    if (stands(a, p)) return p;
+    for (let r = 1; r <= reach; r++)
+        for (let k = 0; k < 8 * r; k++) {
+            const t = (k / (8 * r)) * Math.PI * 2,
+                q = { x: p.x + r * Math.cos(t), y: p.y + r * Math.sin(t) };
+            if (q.x >= 1 && q.y >= 1 && q.x <= a.sizeX - 1 && q.y <= a.sizeY - 1 && stands(a, q)) return q;
+        }
+    return null;
+}
+
+/** Halls a cave's or interior's review looks at, at most, and how far apart (m) their middles are. */
+const HALLS = 6;
+const HALL_APART = 14;
+/** How far (m) from a wall or an entrance its picture is taken. */
+const WALL_FROM = 9;
+
+/** The floor's roomiest places in a cave or an interior `a`, each with the way it is longest open: pictures of its halls. */
+function hallShots(a) {
+    const spots = [];
+    const open = (x, y) => x > 0 && y > 0 && x < a.sizeX && y < a.sizeY && !a.void(a.sampleAt(x, y).i, a.sampleAt(x, y).j);
+    for (let y = 2.5; y < a.sizeY; y += 2.5)
+        for (let x = 2.5; x < a.sizeX; x += 2.5) {
+            if (!stands(a, { x, y })) continue;
+            const ways = [];
+            for (let k = 0; k < 16; k++) {
+                const t = (k / 16) * Math.PI * 2;
+                let d = 0;
+                while (d < 40 && open(x + (d + 1) * Math.cos(t), y + (d + 1) * Math.sin(t))) d++;
+                ways.push({ t, d });
+            }
+            ways.sort((p, q) => q.d - p.d);
+            spots.push({ x, y, room: ways.reduce((n, w) => n + Math.min(w.d, 12), 0), far: ways[0] });
+        }
+    spots.sort((p, q) => q.room - p.room);
+    const kept = [];
+    for (const s of spots) {
+        if (kept.length === HALLS) break;
+        if (kept.every(q => Math.hypot(q.x - s.x, q.y - s.y) >= HALL_APART)) kept.push(s);
+    }
+    // (from the hall's far side, looking through its middle down its longest way)
+    return kept.map((s, k) => {
+        const [c, d] = [Math.cos(s.far.t), Math.sin(s.far.t)];
+        let back = 0;
+        while (back < 8 && stands(a, { x: s.x - (back + 1.5) * c, y: s.y - (back + 1.5) * d })) back += 0.5;
+        return {
+            why: `hall ${k + 1}, at ${round(s.x)}, ${round(s.y)}`,
+            from: { x: s.x - back * c, y: s.y - back * d },
+            to: { x: s.x + Math.max(3, s.far.d) * c, y: s.y + Math.max(3, s.far.d) * d },
+        };
+    });
+}
+
+/** Each wall, fence and hedge of `a` from the side a player comes by: a ring over it to its middle, any other at its middle. */
+function wallShots(a) {
+    return a.walls.flatMap(w => {
+        const p = w.points.map(([x, y]) => ({ x, y }));
+        if (p.length < 2) return [];
+        const mid = { x: p.reduce((n, q) => n + q.x, 0) / p.length, y: p.reduce((n, q) => n + q.y, 0) / p.length },
+            k = Math.floor((p.length - 1) / 2),
+            at = w.closed ? mid : { x: (p[k].x + p[k + 1].x) / 2, y: (p[k].y + p[k + 1].y) / 2 };
+        const far = w.closed ? Math.max(...p.map(q => Math.hypot(q.x - mid.x, q.y - mid.y))) : 0,
+            t = Math.atan2(p[k + 1].y - p[k].y, p[k + 1].x - p[k].x) + Math.PI / 2;
+        for (const turn of w.closed ? [0, 1, 2, 3].map(n => t + (n * Math.PI) / 2) : [t, t + Math.PI]) {
+            const from = { x: at.x + (far + WALL_FROM) * Math.cos(turn), y: at.y + (far + WALL_FROM) * Math.sin(turn) };
+            if (from.x < 1 || from.y < 1 || from.x > a.sizeX - 1 || from.y > a.sizeY - 1 || !stands(a, from)) continue;
+            // (a ring from a little up, to see over it as the game's camera does)
+            const why = `${w.closed ? 'inside' : 'along'} wall ${w.id} (${w.style ?? 'stone'})`;
+            return [{ why, from, to: at, ...(w.closed && { height: 5 }) }];
+        }
+        return [];
+    });
+}
+
+/** Where to look from, at a person's eye, standing where a person can: each transition from 8 m inside, each entrance's mouth,
+ *  each edge's middle looking out across it (in a cave or an interior, its halls instead: there is nothing past its edge), its
+ *  walls, and along each road. `why` says what each is for. At most `most`: each sort in turn, so none crowds the others out. */
+export function reviewShots(a, transitions, roads, most = 16) {
+    const cx = a.sizeX / 2,
         cy = a.sizeY / 2;
     const inside = (x, y) => ({ x: Math.min(a.sizeX - 1, Math.max(1, x)), y: Math.min(a.sizeY - 1, Math.max(1, y)) });
-    for (const g of transitions) {
-        const d = Math.hypot(cx - g.x, cy - g.y) || 1;
-        shots.push({
-            why: `the way to ${g.name}`,
-            from: inside(g.x + ((cx - g.x) / d) * 8, g.y + ((cy - g.y) / d) * 8),
-            to: inside(g.x, g.y),
-        });
-    }
+    const ways = transitions.map(g => {
+        const d = Math.hypot(cx - g.x, cy - g.y) || 1,
+            from = inside(g.x + ((cx - g.x) / d) * 8, g.y + ((cy - g.y) / d) * 8);
+        return { why: `the way to ${g.name}`, from: standing(a, from) ?? from, to: inside(g.x, g.y) };
+    });
+    const mouths = a.entrances.flatMap(e => {
+        const from = standing(a, inside(e.x - WALL_FROM * Math.cos(e.dir), e.y - WALL_FROM * Math.sin(e.dir)), 6);
+        return from ? [{ why: `entrance ${e.id}`, from, to: { x: e.x, y: e.y } }] : [];
+    });
     // (from 3 m inside each edge's middle, a little up, looking 35 m out over the band: a hill inside can't block it)
     const m = 3,
         out = 35;
-    for (const [side, from, to] of [
+    const edges = [
         ['north', [cx, a.sizeY - m], [cx, a.sizeY + out]],
         ['east', [a.sizeX - m, cy], [a.sizeX + out, cy]],
         ['south', [cx, m], [cx, -out]],
         ['west', [m, cy], [-out, cy]],
-    ])
-        shots.push({ why: `past the ${side} edge`, from: inside(...from), to: { x: to[0], y: to[1] }, height: 3 });
-    for (const r of roads) {
+    ].map(([side, from, to]) => ({ why: `past the ${side} edge`, from: inside(...from), to: { x: to[0], y: to[1] }, height: 3 }));
+    const along = roads.flatMap(r => {
         const p = r.anchors;
-        if (p.length < 2) continue;
+        if (p.length < 2) return [];
         const k = Math.floor((p.length - 1) / 2);
-        shots.push({ why: `along road ${r.id}`, from: inside(p[k].x, p[k].y), to: inside(p[k + 1].x, p[k + 1].y) });
+        return [{ why: `along road ${r.id}`, from: inside(p[k].x, p[k].y), to: inside(p[k + 1].x, p[k + 1].y) }];
+    });
+    const sorts = [ways, a.enclosed() ? hallShots(a) : edges, mouths, wallShots(a), along];
+    const taken = sorts.map(() => 0);
+    let n = 0;
+    for (let more = true; more && n < most; ) {
+        more = false;
+        for (const [k, s] of sorts.entries())
+            if (n < most && taken[k] < s.length) {
+                taken[k]++;
+                n++;
+                more = true;
+            }
     }
-    return shots.slice(0, most);
+    return sorts.flatMap((s, k) => s.slice(0, taken[k]));
 }
 
 /** What the engine's game check (/api/game-check) is sent of area `a`, its import's placed `originals` among them: the sky as the

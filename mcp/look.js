@@ -125,8 +125,8 @@ export class Looker {
         return { browser, page };
     }
 
-    /** `shots` of area `a` (its `key` changes when it does), each picture `width` by `height`: JPEG buffers, and whether
-     *  every texture and model had arrived. One look at a time. */
+    /** `shots` of area `a` (its `key` changes when it does), each picture `width` by `height`: JPEG buffers, whether
+     *  every texture and model had arrived, and the things left out (`undrawn`). One look at a time. */
     shots(a, key, shots, { width = 1024, height = 640 } = {}) {
         const run = async () => {
             this.started ??= this.start().catch(err => {
@@ -137,7 +137,8 @@ export class Looker {
             await page.setViewportSize({ width, height });
             await page.evaluate(([k, text]) => window.landscaperLook.show(k, text), [key, JSON.stringify(a.toJSON())]);
             const r = await page.evaluate(s => window.landscaperLook.pictures(s), shots);
-            return { complete: r.complete, pictures: r.pictures.map(u => Buffer.from(u.slice(u.indexOf(',') + 1), 'base64')) };
+            const jpeg = u => Buffer.from(u.slice(u.indexOf(',') + 1), 'base64');
+            return { complete: r.complete, undrawn: r.undrawn ?? [], pictures: r.pictures.map(jpeg) };
         };
         const next = this.queue.then(run, run);
         this.queue = next.catch(() => {});
