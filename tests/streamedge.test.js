@@ -228,8 +228,7 @@ test("scenery beyond the edge that lies low on the sea's side is sea: a coast st
     a.floodWater();
     assert.equal(wetAt(a, 185, -10), 4, 'past its end, out at sea');
     // (but not over low land behind it)
-    for (let j = 0; j < ny; j++)
-        for (let i = 0; i < nx; i++) if (!a.band.inArea(i, j, a) && i > n + a.nx) a.band.heights[j * nx + i] = 2;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (!a.band.inArea(i, j, a) && i > n + a.nx) a.band.heights[j * nx + i] = 2;
     assert.throws(
         () => applyCommand(a, { ...coast, id: a.curves[0].id }),
         /run out past its shore beyond the area's edge, at \([\d.]+, [\d.]+\), where the ground is 2\.00 m: lower its 4\.00 m level to 2\.00 m/,

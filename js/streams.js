@@ -1032,8 +1032,7 @@ export function streamBodies(ground, s, roadAt = () => null, joins = null) {
         [...below].some(
             k => levelAt(k) === level && (eff.has(k) || [k, k - 1, k + 1, k - n, k + n].some(m => Math.abs(other(m) - level) < JOIN_EPS)),
         );
-    if (steps)
-        throw new Error(stepRefused(ground, s, own, steps.k, steps.m, steps.level, levelAt(steps.m), held(steps.level)));
+    if (steps) throw new Error(stepRefused(ground, s, own, steps.k, steps.m, steps.level, levelAt(steps.m), held(steps.level)));
     if (spills) throw new Error(spillRefused(ground, s, noun, spills, held(spills.level)));
     const levels = [...levelSet].sort((a, b) => b - a),
         bodies = levels.flatMap(l => patches(ground, levels.length === 1 ? below : new Set([...below].filter(k => levelAt(k) === l)), l));
@@ -1103,7 +1102,12 @@ function seaPastEdge(ground, s, below, bodies, levelAt) {
     // (not against low ground in the area it doesn't cover: its water would stand there like a wall)
     const side = coast ? seaSide(s) : () => false,
         dry = (i, j, level) =>
-            [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]].some(([p, q]) => {
+            [
+                [i - 1, j],
+                [i + 1, j],
+                [i, j - 1],
+                [i, j + 1],
+            ].some(([p, q]) => {
                 if (p < 0 || q < 0 || p >= ground.nx || q >= ground.ny) return false;
                 const k = q * ground.nx + p;
                 return ground.heights[k] < level && !below.has(k);

@@ -185,7 +185,10 @@ test('a lake whose water would spill, or reach the edge, is refused, changing no
     let said = '';
     assert.throws(
         () => applyCommand(a, lake({ level: 6 })),
-        e => /spill out of its bed at \([\d.]+, [\d.]+\), where the ground is/.test((said = e.message)),
+        e => {
+            said = e.message;
+            return /spill out of its bed at \([\d.]+, [\d.]+\), where the ground is/.test(said);
+        },
     );
     const b = ground();
     applyCommand(b, lake({ level: +said.match(/level to ([\d.]+) m/)[1] }));
