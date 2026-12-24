@@ -219,6 +219,17 @@ function edited(a, r) {
     return v;
 }
 
+/** What the pictures leave out, for the answer: the things with no model to draw, by blueprint. */
+function leftOut(undrawn = []) {
+    if (!undrawn.length) return {};
+    const by = {};
+    for (const t of undrawn) (by[`${t.kind} ${t.blueprint || 'without a blueprint'}`] ??= []).push(t.at.map(c => round(c, 1)));
+    return {
+        not_drawn: by,
+        not_drawn_note: 'They are in the area and the game shows them; this engine has no model of them for the pictures (creatures need a team server).',
+    };
+}
+
 /** The rectangle (metres) objects `list` lie in, or null. */
 function spread(list) {
     if (!list.length) return null;
@@ -2424,7 +2435,8 @@ export const TOOLS = {
         title: 'Look around',
         description:
             'Pictures of your copy of the area from cameras you place, as the editor’s 3D view draws it: its ground, water, ' +
-            'objects and the import’s own doors and placeables, in the area’s light. Fast (a fraction of a second a picture once ' +
+            'objects, walls, creatures, doors and placeables, in the area’s light (`not_drawn`: those it has no model for; waypoints, sounds ' +
+            'and triggers show nothing, as in the game). Fast (a fraction of a second a picture once ' +
             'the first has loaded the area’s models): look after every change. Each shot stands at `from`, `height` m above the ' +
             'ground there, and looks at `to`. A height of 1.7 is a person’s eye: judge a path, a shore or a meadow from there, ' +
             'as someone walking it sees it. 8 to 15 m is about where the game’s camera sits behind a player. Higher shows more ' +
@@ -2468,6 +2480,7 @@ export const TOOLS = {
                     seq: ctx.p.share.seq,
                     took_s: round((Date.now() - t) / 1000, 1),
                     ...(r.complete ? {} : { note: 'some textures or models had not arrived: those may be missing from the pictures' }),
+                    ...leftOut(r.undrawn),
                     ...(ctx.looker.gl?.kind === 'software' ? { note_gl: 'no GPU: drawn in software, a few seconds a picture' } : {}),
                     shots: args.shots.map(s => ({ from: s.from, to: s.to, height: s.height ?? 1.7 })),
                 },
@@ -2730,7 +2743,8 @@ export const TOOLS = {
         title: 'Review the area',
         description:
             'Reviews your copy of the area as a player would find it, before you call the work done: pictures at a person’s eye ' +
-            'on the way to each transition, past each edge (the scenery the game shows beyond it) and along the roads, and ' +
+            'on the way to each transition, at each entrance, past each edge (the scenery the game shows beyond it; in a cave, of its ' +
+            'halls instead), of the walls and along the roads, and ' +
             'checks your own pictures may not show: the band past the edge in streaks, objects floating or buried, steep ' +
             'faces with no rock on them, ground with one texture and nothing in it, and the path check. It also checks what ' +
             'the game itself will make of the area, which no picture here shows: its sky as the module’s tables give it (a ' +
@@ -2783,6 +2797,7 @@ export const TOOLS = {
             const shots = reviewShots(a, ways, roads);
             ctx.looker ??= new Looker(ctx.engine.base);
             let pictures = [],
+                undrawn = [],
                 note;
             try {
                 const r = await ctx.looker.shots(
@@ -2792,6 +2807,7 @@ export const TOOLS = {
                     { width: 768, height: 480 },
                 );
                 pictures = r.pictures;
+                undrawn = r.undrawn;
                 if (!r.complete) note = 'some textures or models had not arrived: those may be missing from the pictures';
             } catch (err) {
                 note = `no pictures: ${err.message}`;
@@ -2820,6 +2836,7 @@ export const TOOLS = {
                                   '(colours, landform, what fills the scene) and fix what you can.',
                           }
                         : {}),
+                    ...leftOut(undrawn),
                     band_streaks: streaks,
                     off_ground: off,
                     steep_faces: faces,

@@ -100,6 +100,40 @@ test('the review looks at each transition from inside, past each edge, and along
     assert.deepEqual(shots[1].to, { x: 15, y: 65 }, 'looking out over the band');
 });
 
+test('a cave is looked at from its halls, standing on the floor; walls and entrances get a picture too', () => {
+    const cave = Area.create('cv', 8, 'cave', 5);
+    const dig = (x0, y0, x1, y1) => {
+        for (let j = 0; j < cave.ny; j++)
+            for (let i = 0; i < cave.nx; i++) {
+                const [x, y] = [i * 0.625, j * 0.625];
+                if (x > x0 && x < x1 && y > y0 && y < y1) cave.heights[j * cave.nx + i] = 5;
+            }
+    };
+    dig(5, 5, 25, 25);
+    dig(50, 45, 75, 70);
+    dig(12, 24, 17, 60);
+    dig(12, 55, 55, 60);
+    const halls = reviewShots(cave, [], []);
+    assert.ok(halls.length >= 2, `${halls.length}`);
+    for (const s of halls) {
+        const { i, j } = cave.sampleAt(s.from.x, s.from.y);
+        assert.ok(cave.walkable(i, j), `${s.why}: from ${s.from.x}, ${s.from.y}`);
+        assert.match(s.why, /^hall/);
+    }
+    const a = Area.create('gd', 8, 'flat', 5);
+    const ring = [30, 50, 50, 30].map((x, k) => [x, k < 2 ? 30 : 50]);
+    a.walls = [
+        { id: 1, style: 'coursed', points: ring, closed: true },
+        { id: 2, style: 'hedge', points: [[10, 70], [30, 70]] },
+    ];
+    a.entrances = [{ id: 4, x: 70, y: 20, dir: 0 }];
+    const of = Object.fromEntries(reviewShots(a, [], []).map(s => [s.why, s]));
+    assert.deepEqual(of['inside wall 1 (coursed)'].to, { x: 40, y: 40 });
+    assert.deepEqual(of['along wall 2 (hedge)'].to, { x: 20, y: 70 });
+    assert.deepEqual(of['entrance 4'].from, { x: 61, y: 20 });
+    assert.ok(of['past the west edge']);
+});
+
 test('the game check is sent the sky, every link and whether the import brought it, and the area’s own tags', () => {
     const a = Area.create('rv', 3, 'flat', 5);
     a.atmosphere = { time: 'night', skyRow: 13 };
