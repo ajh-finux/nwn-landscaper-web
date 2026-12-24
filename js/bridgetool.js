@@ -521,6 +521,30 @@ export function openBridge(id) {
     return true;
 }
 
+/** The end or bend point of the open bridge `b` under the pointer (event `e`): 'from', 'to' or a bend's number, or null. */
+function endAt(a, b, e) {
+    // (where the overlay draws them, at the deck's height, or where its model's ramps meet the ground)
+    const near = ([x, y]) =>
+        [endHeight(a, b, { x, y }), a.groundAt(x, y)].some(z => {
+            const s = ctx.view.screenAt(x, y, z);
+            return s && Math.hypot(s.x - e.clientX, s.y - e.clientY) <= GRAB_PX;
+        });
+    const bend = open.via.findIndex(near);
+    return bend >= 0 ? bend : near(open.from) ? 'from' : near(open.to) ? 'to' : null;
+}
+
+/** The pointer's look over `p` (event `e`) with Draw > Bridge, nothing held: what a press there would do. */
+export function bridgeCursor(p, e) {
+    const a = ctx.area(),
+        m = ctx.view.pickBridge?.(e.clientX, e.clientY) ?? null;
+    if (open?.id != null) {
+        const b = made(a);
+        if (endAt(a, b, e) !== null) return 'grab';
+        if (m ? m.id === open.id : p && bridgeAt([b], p)) return e.shiftKey ? 'copy' : 'move';
+    }
+    return m || (p && bridgeAt(a.bridges, p)) ? 'pointer' : 'crosshair';
+}
+
 /** A press on the ground at `p` (event `e`) with Draw > Bridge. Whether the pointer should be kept until it comes up. A press
  *  on a bridge's model takes that bridge, its deck seen at an angle being far from the ground under the pointer; the ground under
  *  a deck takes it too (its model may not have come yet). */
@@ -534,13 +558,8 @@ export function bridgeDown(e, p) {
     };
     if (open?.id != null) {
         const b = made(a);
-        // (its ends and bend points where the overlay draws them, at the deck's height, or where its model's ramps meet the ground)
-        const near = ([x, y]) =>
-            [endHeight(a, b, { x, y }), a.groundAt(x, y)].some(z => {
-                const s = ctx.view.screenAt(x, y, z);
-                return s && Math.hypot(s.x - e.clientX, s.y - e.clientY) <= GRAB_PX;
-            });
-        const bend = open.via.findIndex(near);
+        const held = endAt(a, b, e),
+            bend = Number.isInteger(held) ? held : -1;
         // Shift on a bend point takes it away; Shift elsewhere on the deck adds one there, in its place along it, to drag.
         if (e.shiftKey && bend >= 0) {
             open.via.splice(bend, 1);
@@ -561,9 +580,8 @@ export function bridgeDown(e, p) {
             hold('via', bend);
             return true;
         }
-        const end = near(open.from) ? 'from' : near(open.to) ? 'to' : null;
-        if (end || on) {
-            hold(end ?? 'move');
+        if (held !== null || on) {
+            hold(held ?? 'move');
             return true;
         }
     }

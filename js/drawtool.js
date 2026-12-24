@@ -62,6 +62,7 @@ import {
     initBridgeTool,
     bridgeDown,
     bridgeMove,
+    bridgeCursor,
     bridgeUp,
     bridgeKey,
     bridgeOverlay,
@@ -110,6 +111,7 @@ const BUILT = {
     bridge: {
         down: bridgeDown,
         move: bridgeMove,
+        cursor: bridgeCursor,
         up: bridgeUp,
         key: bridgeKey,
         apply: applyBridge,
@@ -147,6 +149,8 @@ export const openCurveId = () => draft?.id ?? null;
 
 const metres = v => Math.round(v * 1000) / 1000;
 const spot = p => ({ x: metres(p.x), y: metres(p.y) });
+/** Whether what Draw draws has a width for the pointer's ring to show: not what it builds, nor a stone circle. */
+export const drawsWidth = () => !built() && kind !== 'megalith';
 /** The road's or stream's width the panel sets, metres. */
 export const roadWidth = () =>
     kind === 'coast'
@@ -861,6 +865,14 @@ function groundCurveAt(a, p) {
     return best;
 }
 
+/** Where area point `p` is on the draft's line (nearestOnCurve's answer), or null when it is off it. */
+function onDraft(p) {
+    if (draft.anchors.length < 2) return null;
+    const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
+        near = nearestOnCurve(ring ? [...draft.anchors, draft.anchors[0]] : draft.anchors, p);
+    return near && near.distance <= Math.max(1, sided() ? 1 : width() / 2) ? near : null;
+}
+
 /** The anchor or handle of the draft within GRAB_PX of the pointer, as a drag, or null. */
 function grab(e) {
     const close = q => {
@@ -901,9 +913,8 @@ export function drawDown(e, p) {
             return true;
         }
         // A click on the curve puts a point in it there.
-        const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
-            near = draft.anchors.length > 1 ? nearestOnCurve(ring ? [...draft.anchors, draft.anchors[0]] : draft.anchors, p) : null;
-        if (near && near.distance <= Math.max(1, sided() ? 1 : width() / 2)) {
+        const near = onDraft(p);
+        if (near) {
             if (draft.anchors.length >= ANCHORS_MAX) {
                 say(`A ${noun()} has at most ${ANCHORS_MAX} points.`);
                 return false;
@@ -1007,6 +1018,18 @@ function hint() {
         say(
             `${n} points, ${Math.round(pathLength(linePath(draft.anchors, closed())))} m. Enter applies it; click on it to put a point in; Backspace takes ${draft.chosen != null ? 'the chosen' : 'the last'} point out; Escape drops it.`,
         );
+}
+
+/** The pointer's look over ground point `p` (null: off the ground; event `e`) in Draw, nothing held: what a press there would do. */
+export function drawCursor(p, e) {
+    if (built()) return built().cursor(p, e);
+    if (!p) return '';
+    if (draft && draft.area === ctx.area()) {
+        if (grab(e)) return 'grab';
+        const line = draft.anchors.length > 1 && kind !== 'megalith' ? onDraft(p) : null;
+        return line ? 'copy' : 'crosshair';
+    }
+    return kind !== 'megalith' && curveAt(ctx.area(), p, e) ? 'pointer' : 'crosshair';
 }
 
 /** The pointer moved to ground point `p` (null: off the ground), with event `e`. */

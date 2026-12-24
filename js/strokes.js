@@ -14,7 +14,7 @@ import { models, transformer, selectObject, placeDown, placeDrag } from './place
 import { scatterMix, scatterCommand, showScatter } from './scatter.js';
 import { ambienceCommand, ambienceReady, showAmbienceStroke } from './ambiencetool.js';
 import { waterDown, waterDrag, showWater } from './water.js';
-import { entranceDown } from './entrancetool.js';
+import { entranceCursor, entranceDown } from './entrancetool.js';
 import { live } from './live.js';
 import { showLightTool } from './lighttool.js';
 import { saveSoon, unsaved } from './save.js';
@@ -22,7 +22,7 @@ import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
 import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
 import { initReplaceTool, replaceDown, replacing } from './replacetool.js';
-import { initDrawTool, drawDown, drawMove, drawUp, roadWidth, drawHandles, drawFrame } from './drawtool.js';
+import { initDrawTool, drawCursor, drawDown, drawMove, drawUp, roadWidth, drawsWidth, drawHandles, drawFrame } from './drawtool.js';
 import { turnedId } from './turn.js';
 
 /** How long a brush that moves the ground waits for the models standing on it (ms). */
@@ -57,6 +57,25 @@ function capture(pointerId) {
         dbg.note = `(capture failed: ${err.message})`;
         showDebug();
     }
+}
+
+/** The pointer's look with nothing held, at event `e`. */
+function hoverCursor(e) {
+    const canvas = ctx.view.renderer.domElement,
+        tool = ctx.tool(),
+        at = () => ctx.view.pick(e.clientX, e.clientY);
+    if (tool === 'things') {
+        canvas.style.cursor = ctx.thingsTool.cursor(at(), e);
+        return;
+    }
+    if (tool === 'place') {
+        canvas.style.cursor = ctx.view.pickObject(e.clientX, e.clientY) != null ? 'pointer' : '';
+        return;
+    }
+    if (ctx.view.pickThing(e.clientX, e.clientY, true) != null) {
+        ctx.view.setSpots(null);
+        canvas.style.cursor = 'pointer';
+    } else canvas.style.cursor = tool === 'draw' ? drawCursor(at(), e) : tool === 'entrance' ? entranceCursor(at(), e) : '';
 }
 
 /** The stroke under way (null between strokes). */
@@ -590,8 +609,8 @@ export function initStrokes(c) {
         // No button held: its release never came (let go outside the window), so the stroke ends here rather than follow the pointer.
         if (stroke && e.buttons === 0 && e.pointerType === 'mouse') endStroke();
         // A marker you can click shows a pointer, whichever tool is on.
-        if (!['things', 'place', 'select'].includes(ctx.tool()) && !stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0)
-            canvas.style.cursor = ctx.view.pickThing(e.clientX, e.clientY, true) != null ? 'pointer' : '';
+        // Over the ground, Draw, Entrance and Things show what a click there would do, and light where it goes.
+        if (!stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0 && ctx.tool() !== 'select') hoverCursor(e);
         transformer.move(e);
         ctx.thingsTool.transformer.move(e);
         drawHandles()?.move(e);
@@ -638,6 +657,7 @@ export function initStrokes(c) {
         }
     });
     canvas.addEventListener('pointerleave', () => {
+        ctx.view.setSpots(null);
         mouse = null;
         ctx.view.setCursor(null);
         $('statusPos').textContent = '';
@@ -674,10 +694,10 @@ export function initStrokes(c) {
             stroke?.tool === 'chasm'
                 ? ctx.view.pickLevel(mouse.x, mouse.y, stroke.level)
                 : ctx.view.pick(mouse.x, mouse.y, ctx.tool() === 'light');
-        // (in Draw, the ring is the road's width)
-        const radius = ctx.tool() === 'draw' ? roadWidth() / 2 : +ctx.sizeIn.value;
-        // (the Select tool has no brush)
-        ctx.view.setCursor(ctx.tool() === 'select' ? null : p, radius);
+        // (in Draw, the ring is the road's width; the other tools here have no brush)
+        const drawing = ctx.tool() === 'draw',
+            ring = drawing ? drawsWidth() : !['select', 'things', 'entrance'].includes(ctx.tool());
+        ctx.view.setCursor(ring ? p : null, drawing ? roadWidth() / 2 : +ctx.sizeIn.value);
         if (p) {
             const tx = Math.floor(p.x / TILE),
                 ty = Math.floor(p.y / TILE);
