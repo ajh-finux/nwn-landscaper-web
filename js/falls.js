@@ -36,10 +36,12 @@ const REACH = 40,
     // A side's columns landing this much further on than those beside them run down the bank, and how many of them at most.
     STRAY = 1,
     STRAYS = 3,
-    // The fastest the water is thrown off the edge over a cave's mouth, to fall clear of the rock over it, by how much, and how far
-    // beside the mouth the fall still leaves faster, less and less, so it stays one sheet.
+    // The fastest the water is thrown off the edge over a cave's mouth, to fall clear of the rock over it, by how much down and out
+    // (its ragged lip comes further out between the columns than on them), and how far beside the mouth the fall still leaves
+    // faster, less and less, so it stays one sheet.
     THROW_MAX = 3,
     THROW_CLEAR = 0.3,
+    THROW_OUT = 0.2,
     THROW_BESIDE = 2.5,
     // How far either side of a column's line the rock it runs down is looked at: so the sheet's sides stand off a side wall.
     BESIDE = 0.85;
@@ -152,7 +154,7 @@ function throwSpeed(t, start, dir, z) {
             if (floor === null) continue;
             const g = t.ground(x, y);
             if (g < floor + 1 || z - g < MIN_DROP) continue;
-            const over = d / Math.sqrt((z - g - OFF_ROCK - THROW_CLEAR) / 4.9);
+            const over = (d + THROW_OUT) / Math.sqrt((z - g - OFF_ROCK - THROW_CLEAR) / 4.9);
             speed = Math.max(speed, LIP_SPEED + (over - LIP_SPEED) * (1 - Math.abs(b) / THROW_BESIDE));
         }
     }
@@ -610,14 +612,24 @@ export function fallStrips(cols, sizeY) {
         const o = beside(c, side);
         return o && kept.has(o) ? o : null;
     };
+    // (columns meet halfway, as the engine's (falls.rs `emit`): drawn from its own middle, an end column whose side lies inside that
+    // folded the sheet back over itself, a pale band down the fall's side)
+    const seam = (c, o) => {
+        const a = line(c),
+            b = line(o),
+            half = (x, y) => (x + y) / 2;
+        return {
+            pts: a.pts.map((p, r) => p.map((q, k) => half(q, b.pts[r][k]))),
+            u: half(a.u, b.u),
+            down: a.down.map((d, r) => half(d, b.down[r])),
+        };
+    };
     for (const c of kept) {
-        const right = joins(c, 1);
-        sheet(line(c), right ? line(right) : line(c, 1, 1));
+        const right = joins(c, 1),
+            left = joins(c, -1);
+        sheet(left ? seam(left, c) : line(c, -1, -1), right ? seam(c, right) : line(c, 1, 1));
         if (!right) sheet(line(c, 1, 1), line(c, fringe, 1), 0, 1);
-        if (!joins(c, -1)) {
-            sheet(line(c, -1, -1), line(c));
-            sheet(line(c, -fringe, -1), line(c, -1, -1), 1, 0);
-        }
+        if (!left) sheet(line(c, -fringe, -1), line(c, -1, -1), 1, 0);
     }
     return { pos, v, edge, uv };
 }

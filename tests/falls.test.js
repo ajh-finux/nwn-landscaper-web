@@ -51,9 +51,10 @@ test('a pond spilling over a cliff into a pool below falls: a column a sample al
         for (let r = 1; r < ROWS; r++) assert.ok(c.points[r][2] <= c.points[r - 1][2] + 1e-4 || c.points[r][2] <= 7.55 + 1e-4);
         for (const p of c.points) if (p[0] > 20) assert.ok(p[2] >= a.heightAt(p[0], p[1]) - 1e-3, `in the rock at ${p}`);
     }
-    // The view's sheet: each column joined to the next, a half-sample edge at each side of the fall, then a fringe fading out.
+    // The view's sheet: each column from halfway to its neighbours, or to a half-sample edge at each side of the fall, then a
+    // fringe fading out.
     const { pos, v, edge, uv } = fallStrips(cols, a.sizeY);
-    assert.equal(pos.length, (cols.length + 3) * (ROWS - 1) * 18);
+    assert.equal(pos.length, (cols.length + 2) * (ROWS - 1) * 18);
     assert.equal(v.length * 3, pos.length);
     assert.equal(edge.length, v.length);
     assert.equal(edge.filter(e => e === 1).length, 2 * (ROWS - 1) * 3, 'the fringes fade out at their outer edges');
@@ -96,6 +97,30 @@ const madeArea = (n, h, w) => {
     a.water = [{ i: 0, j: 0, level: 0, id: 1 }];
     return a;
 };
+test("a narrow channel's fall never folds back over itself", () => {
+    const fx = JSON.parse(readFileSync(new URL('./fixtures/falls/channel.json', import.meta.url), 'utf8')),
+        a = madeArea(
+            fx.nx,
+            fx.heights,
+            fx.water.map(v => v ?? Number.NaN),
+        ),
+        cols = sheetColumns(a),
+        { pos } = fallStrips(cols, a.sizeY),
+        [dx, dy] = cols[0].dir,
+        sides = [];
+    assert.ok(cols.every(c => c.dir[0] * dx + c.dir[1] * dy > 0.99));
+    // (every triangle faces the way the water falls, or up where it lies level: one turned round is a fold, drawn twice as pale)
+    for (let k = 0; k < pos.length; k += 9) {
+        const [p, q, r] = [0, 3, 6].map(o => [pos[k + o], a.sizeY - pos[k + o + 2], pos[k + o + 1]]),
+            [u, v] = [q, r].map(b => b.map((c, i) => c - p[i])),
+            out = (u[1] * v[2] - u[2] * v[1]) * dx + (u[2] * v[0] - u[0] * v[2]) * dy,
+            up = u[0] * v[1] - u[1] * v[0];
+        sides.push([out + up, p]);
+    }
+    const way = Math.sign(sides.reduce((n, [s]) => n + s, 0));
+    for (const [s, p] of sides) assert.ok(s * way > -1e-4, `folded at ${p}: ${s}`);
+});
+
 /** The view's sheets' corners as [x, y, z] in the area. */
 const cornersOf = (a, cols) => {
     const { pos } = fallStrips(cols, a.sizeY);

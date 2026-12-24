@@ -9,16 +9,16 @@ import './browser.js';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { curtain, local, plan, top } = await import('../js/entrance.js');
+const { curtain, local, plan, top, scenery } = await import('../js/entrance.js');
 const { coverCaves, fallColumns } = await import('../js/falls.js');
 
 const S = 0.625;
-/** A cliff 12 m high facing east at x 20 to 21.5, a stream over it down the middle (y 20), level 19.5 above and 7.6 below. */
-function stream() {
+/** A cliff 12 m high facing east from x 20 (to 21.5, `slope` metres down a metre out), a stream over it down the middle (y 20), level 19.5 above and 7.6 below. */
+function stream(slope = 8) {
     const a = Area.create('cw', 4, 'flat', 5);
     a.created = 'test';
     for (let j = 0; j < a.ny; j++)
-        for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = Math.min(20, Math.max(8, 20 - 8 * (i * S - 20)));
+        for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = Math.min(20, Math.max(8, 20 - slope * (i * S - 20)));
     a.floodWater();
     a.undoStack = [];
     applyCommand(a, {
@@ -99,4 +99,33 @@ test('the roof of a cave cut into a cliff is the cliff’s own top and face, so 
                 was = b.heightAt(x, y);
             assert.ok(Math.abs(e.floor + top(e, u, v, height) - was) < 0.1, `u ${u} v ${v}: ${e.floor + top(e, u, v, height)} was ${was}`);
         }
+});
+
+test('the ragged rock over the mouth never comes through the fall, on its columns or between them', () => {
+    const a = stream(4),
+        e = cave(a),
+        height = (x, y) => a.heightAt(x, y),
+        cols = over(a).sort((p, q) => p.start[1] - q.start[1]);
+    coverCaves(a);
+    // (how far along the way in, u, the water is at height `z`)
+    const sheet = (c, z) => {
+        const k = c.points.findIndex(p => p[2] < z),
+            [p, q] = [c.points[k - 1], c.points[k]],
+            f = (p[2] - z) / (p[2] - q[2]);
+        return local(e, p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f)[0];
+    };
+    const rock = scenery(e, height).rock;
+    let looked = 0;
+    for (let k = 0; k < rock.length; k += 3) {
+        const [x, y, z] = rock.slice(k, k + 3),
+            n = cols.findIndex(c => c.start[1] > y);
+        if (n < 1 || z < e.floor + 1) continue;
+        const [p, q] = [cols[n - 1], cols[n]],
+            f = (y - p.start[1]) / (q.start[1] - p.start[1]),
+            water = sheet(p, z) * (1 - f) + sheet(q, z) * f,
+            u = local(e, x, y)[0];
+        assert.ok(u - water > 0.02, `rock at ${[x, y, z].map(v => v.toFixed(2))} is ${(u - water).toFixed(2)} m behind the water`);
+        looked++;
+    }
+    assert.ok(looked > 50, `${looked} points of rock`);
 });
