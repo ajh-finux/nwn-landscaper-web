@@ -3616,7 +3616,9 @@ export const TOOLS = {
             'A height of 1.7 is a person’s eye: judge a path, a shore or a meadow from there, ' +
             'as someone walking it sees it. 8 to 15 m is about where the game’s camera sits behind a player. Higher shows more ' +
             'and less of what it is like to be there. It is the editor’s drawing, not the game’s: look_in_game for that. ' +
-            'Neither draws particles or weather: `effects_not_drawn` names the flames, smoke and glows left out.',
+            'The flames, smoke and glows of placeables, doors and objects placed with `baked: false` are drawn, held at one moment, so a lit ' +
+            'torch looks lit; look_in_game draws none. `effects_not_drawn` names those left out: an object baked into the ground loses its ' +
+            'flame in the game too. No weather is drawn.',
         input: {
             shots: z
                 .array(
@@ -3656,7 +3658,10 @@ export const TOOLS = {
                 return answer({ error: err.message });
             }
             const aspect = (args.width ?? 1024) / (args.height ?? 640);
-            const effects = await leftOutEffects(ctx.lib, a, await placedOriginals(ctx, a), p => inShots(p, shots, aspect));
+            const effects = await leftOutEffects(ctx.lib, a, await placedOriginals(ctx, a), {
+                seen: p => inShots(p, shots, aspect),
+                drawn: true,
+            });
             return answer(
                 {
                     seq: ctx.p.share.seq,
@@ -3933,7 +3938,8 @@ export const TOOLS = {
             'the game itself will make of the area, which no picture here shows: its sky as the module’s tables give it (a ' +
             'row with no model is no sky, only the fog’s colour), where each door and transition leads, and models the ' +
             'engine can’t load (`game`). The area’s looks to match (references) come after its pictures, to judge them ' +
-            'against (`compare_with`). `effects_not_drawn` names the flames and smoke its pictures lack. `problems` lists ' +
+            'against (`compare_with`). Its pictures draw the flames and smoke of what stands there; `effects_not_drawn` ' +
+            'names any they lack, such as a fire baked into the ground, which has no flame in the game either. `problems` lists ' +
             'what it found. Look at every picture as someone standing there and say what they would object to; fix it and ' +
             'review again. Takes several seconds; saves nothing.',
         input: {},
@@ -4025,7 +4031,7 @@ export const TOOLS = {
                           }
                         : {}),
                     ...leftOut(undrawn),
-                    ...(await leftOutEffects(ctx.lib, a, raw)),
+                    ...(await leftOutEffects(ctx.lib, a, raw, { drawn: true })),
                     band_streaks: streaks,
                     off_ground: off,
                     ...(stuck.length && { in_the_wall: stuck.slice(0, 20) }),
@@ -4112,7 +4118,8 @@ export const TOOLS = {
             'The area as the game draws it (nwn-bake): `top` straight down, or from a corner at 30° (`sw` from the south-west ' +
             'looking north-east, `se`, `ne`, `nw`). Slow: the engine exports your copy first (minutes for a large area), so the ' +
             'answer says how long; call again with the same view to get the picture once it is ready. The same area and view ' +
-            'answer at once from the engine’s cache. It draws no particles or weather either (`effects_not_drawn`).',
+            'answer at once from the engine’s cache. It draws no particles or weather, so a lit torch looks ' +
+            'unlit in it (`effects_not_drawn` names them): look_around shows the flames.',
         input: {
             view: z.enum(['top', 'sw', 'se', 'ne', 'nw']),
             wait_s: z.number().int().min(0).max(300).optional().describe('How long to wait for it here (default 60)'),
