@@ -16,13 +16,17 @@ import { toBase64, fromBase64, savedObject, OBJECT_DEFAULTS, same } from './area
 import { clashes } from './groups.js';
 import { LAYERS_MAX } from './layers.js';
 import { PICTURES_MAX } from './pictures.js';
+import { CURVES_MAX } from './roads.js';
 
 /** The engine's limit on one command (session.rs COMMAND_MAX), less room for the rest of its request. */
 export const CARRY_MAX = (2 << 20) - 256;
 /** The band's heights are saved to 1/CM metres. */
 const CM = 100;
 /** The lists of records with ids: one is put back field by field. */
-const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays'];
+const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays', 'curves'];
+/** Draw's curves with no bed in the ground, which can go back one by one; a change to any other carries the whole stack, as each
+ *  bed keeps what the curves under it left. */
+const BEDLESS = ['waterfall', 'forest-edge'];
 
 /** `v` as JSON with every object's keys sorted, so the same data reads the same whatever order its keys were written in. */
 export function canonical(v) {
@@ -78,11 +82,16 @@ export function carryChange(area, before) {
         if (eq(b, a)) continue;
         if (RECORDS.includes(f) && Array.isArray(b) && Array.isArray(a)) {
             const r = carryRecords(b, a);
-            if (r) {
+            if (r && (f !== 'curves' || r.every(e => bedless(e, b)))) {
                 out.records ??= {};
                 out.records[f] = r;
                 continue;
             }
+        }
+        const beds = f === 'curves' && Array.isArray(b) && Array.isArray(a) ? carryBeds(b, a) : null;
+        if (beds) {
+            out.beds = beds;
+            continue;
         }
         if (f === 'ambience' && Array.isArray(b) && Array.isArray(a)) out.ambience = carryParticles(b, a);
         else if (f === 'lights') out.lights = carryLights(b, a, area.tiles * area.tilesY);
@@ -181,6 +190,87 @@ function carryRecords(b, a) {
     return out;
 }
 
+/** Whether carried curve `e` (carryRecords', from list `b`) has no bed. */
+const bedless = (e, b) => BEDLESS.includes((e.a ?? e.b ?? b.find(c => c.id === e.id)).featureKind);
+
+/** What a curve keeps besides its bed that a brush over it changes: a road's paint and heights, the band's past the edge. */
+const KEPT = ['runs', 'bandRuns', 'heights', 'bandHeights', 'bandKept'];
+
+/** What curves `b` and `a` differ by when it is only what a brush over them changes (the ground a bed left there, in the area
+ *  and past its edge): `{ id, e, o }` for each curve, `e` each bed sample's entry `[k, before, after]` (null: none), `o` a patch
+ *  of the rest it keeps (KEPT). null when anything else differs. */
+function carryBeds(b, a) {
+    if (b.length !== a.length) return null;
+    const out = [];
+    for (const [n, x] of b.entries()) {
+        const y = a[n];
+        if (x === y) continue;
+        const { bed: bx, ...rx } = x,
+            { bed: by, ...ry } = y,
+            o = {};
+        for (const f of KEPT) {
+            const p = patch(rx[f], ry[f]);
+            if (p) o[f] = p;
+            delete rx[f];
+            delete ry[f];
+        }
+        if (!eq(rx, ry)) return null;
+        // (a cliff or a road has none)
+        if (!Array.isArray(bx) || !Array.isArray(by)) {
+            if (bx !== by) return null;
+            if (Object.keys(o).length) out.push({ id: x.id, e: [], o });
+            continue;
+        }
+        const was = new Map(bx.map(v => [v[0], v])),
+            e = [];
+        for (const v of by) {
+            const w = was.get(v[0]);
+            was.delete(v[0]);
+            if (!w || `${w}` !== `${v}`) e.push([v[0], w ? [...w] : null, [...v]]);
+        }
+        for (const [k, w] of was) e.push([k, [...w], null]);
+        if (e.length || Object.keys(o).length) out.push({ id: x.id, e, o });
+    }
+    return out.length ? out : null;
+}
+
+/** Puts back the bed samples of `list` (carryBeds') that still hold what the change left, in new records: a step of the area's
+ *  own undo may hold the old ones. */
+function revertBeds(area, list, out) {
+    let any = false;
+    for (const { id, e, o } of list) {
+        const at = area.curves.findIndex(c => c.id === id),
+            bed = area.curves[at]?.bed ?? [];
+        if (at < 0) {
+            out.kept += e.length || 1;
+            continue;
+        }
+        const now = new Map(bed.map(v => [v[0], v]));
+        let n = 0;
+        for (const [k, b, a] of e) {
+            if (eq(now.get(k) ?? null, a)) {
+                if (b) now.set(k, [...b]);
+                else now.delete(k);
+                n++;
+            } else if (!eq(now.get(k) ?? null, b)) out.kept++;
+        }
+        const rec = { ...area.curves[at] },
+            before = out.done;
+        if (n) rec.bed = [...now.values()].sort((p, q) => p[0] - q[0]);
+        out.done += n;
+        for (const f of KEPT)
+            if (o?.[f]) {
+                // (patched in a copy too: roads.js keeps what it read of the old one by its object)
+                if (plain(rec[f])) rec[f] = { ...rec[f] };
+                applyPatch(rec, f, o[f], out);
+            }
+        if (out.done === before) continue;
+        any = true;
+        area.curves = area.curves.map((c, m) => (m === at ? rec : c));
+    }
+    if (any) out.fields.push('curves');
+}
+
 /** Particle lists `b` and `a` as multisets: those only in `b` and those only in `a`. */
 function carryParticles(b, a) {
     const count = new Map();
@@ -249,6 +339,7 @@ export function flip(c) {
             ]),
         );
     if (c.fields) out.fields = Object.fromEntries(Object.entries(c.fields).map(([f, p]) => [f, flipPatch(p)]));
+    if (c.beds) out.beds = c.beds.map(({ id, e, o }) => ({ id, e: e.map(([k, b, a]) => [k, a, b]), o: flipPatch({ o }).o }));
     if (c.ambience) out.ambience = swap(c.ambience);
     if (c.lights) out.lights = c.lights.map(([k, b, a]) => [k, a, b]);
     return JSON.parse(JSON.stringify(out));
@@ -289,6 +380,7 @@ export function revert(area, cmd) {
         if (out.done > before) out.fields.push(f);
         if (f === 'water') out.water = true;
     }
+    if (cmd.beds) revertBeds(area, cmd.beds, out);
     if (cmd.ambience) revertParticles(area, cmd.ambience, out);
     if (cmd.lights) revertLights(area, cmd.lights, out);
     return out;
@@ -457,8 +549,8 @@ function revertRecords(area, f, list, out) {
                 out.kept++;
                 continue;
             }
-            // (at the most layers or pictures an area keeps, the undo gives way: not someone else's newer one)
-            const most = f === 'layers' ? LAYERS_MAX : f === 'underlays' ? PICTURES_MAX : Infinity;
+            // (at the most layers, pictures or curves an area keeps, the undo gives way: not someone else's newer one)
+            const most = { layers: LAYERS_MAX, underlays: PICTURES_MAX, curves: CURVES_MAX }[f] ?? Infinity;
             if (area[f].length - gone.size + back.length >= most) {
                 out.kept++;
                 continue;

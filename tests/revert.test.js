@@ -219,3 +219,71 @@ test('what a change carries is small for a stroke, and a whole heightmap is too 
     const hm = change(big, { type: 'heights', heights: btoa(bin) });
     assert.ok(carrySize(hm) > 2 << 20, `${carrySize(hm)} bytes`);
 });
+
+test("a brush over a stream's bed carries the samples it changed, not the whole bed, and goes back exactly", () => {
+    const a = flat();
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'stream',
+        anchors: [
+            { x: 5, y: 20 },
+            { x: 35, y: 20 },
+        ],
+        width: 8,
+        depth: 1,
+        level: 4.5,
+    });
+    a.floodWater();
+    const before = content(a),
+        c = change(a, stroke('raise', line(18, 20, 20))),
+        after = content(a);
+    assert.ok(c.beds?.[0].e.length > 0 && !c.fields?.curves, 'only the bed samples');
+    assert.ok(c.beds[0].e.length < a.curves[0].bed.length / 2);
+    undo(a, c);
+    assert.equal(content(a), before);
+    redo(a, c);
+    assert.equal(content(a), after);
+    // (a sample someone lowered since stays as they left it, in the bed too)
+    change(a, stroke('lower', line(18, 18, 20)));
+    const r = undo(a, c);
+    assert.ok(r.kept > 0 || r.result?.kept > 0);
+});
+
+test('a brush at the edge of a sea carries what the coast keeps past it, without its bed, and goes back exactly', () => {
+    const a = flat();
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'stream',
+        shape: 'coast',
+        anchors: [
+            { x: 0, y: 17 },
+            { x: 40, y: 17 },
+        ],
+        sea: 'right',
+        width: 30,
+        bank: 6,
+        depth: 3,
+        level: 4,
+    });
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 5, y: 32 },
+            { x: 35, y: 32 },
+        ],
+        width: 3,
+        texture: 'dirt',
+        fade: 1,
+    });
+    a.floodWater();
+    const before = content(a),
+        c = change(a, stroke('raise', line(10, 14, 1))),
+        after = content(a);
+    assert.ok(c.beds && !c.fields?.curves);
+    assert.notEqual(before, after);
+    undo(a, c);
+    assert.equal(content(a), before);
+    redo(a, c);
+    assert.equal(content(a), after);
+});
