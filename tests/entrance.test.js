@@ -26,6 +26,7 @@ const {
     curtain,
     local,
 } = await import('../js/entrance.js');
+const { mouthStrips } = await import('../js/falls.js');
 
 const h = (x, _y) => Math.max(0, x - 20);
 const base = { id: 1, x: 20, y: 30, dir: 0, width: 4, depth: 4, floor: 0 };
@@ -250,6 +251,20 @@ test("a stair's roof behind its shut door is not darkened as its room is (landsc
     // (the map is read from above: over the room the ground is its floor; in front of the door the mouth is in shade)
     assert.ok(at(1) === 1 && at(-0.2) < 1, `${[at(1), at(-0.2)]}`);
     assert.ok(at(1, { ...e, closure: 'bars' }) < 1);
+});
+
+test("the view's water over a mouth is the sheet with soft sides, and none where nothing falls", () => {
+    const e = { ...base, depth: 3.5, kind: 'waterfall' },
+        ground = () => 0;
+    const s = mouthStrips(e, ground, 80),
+        n = s.v.length;
+    assert.ok(n > 0);
+    assert.deepEqual([s.pos.length, s.edge.length, s.uv.length], [3 * n, n, 2 * n]);
+    // (two strips more than the sheet itself: the fringes, clear at their outer edge)
+    assert.equal(n - curtain(e, ground).length / 3, 2 * 7 * 6);
+    assert.equal(s.edge.filter(v => v === 1).length, 2 * 7 * 3);
+    assert.deepEqual([Math.min(...s.v), Math.max(...s.v)], [0, 1]);
+    assert.equal(mouthStrips({ ...e, closure: 'open' }, ground, 80).pos.length, 0);
 });
 
 test("a waterfall's water runs down the rock beside its mouth, not through it (landscaper's the same case)", () => {
