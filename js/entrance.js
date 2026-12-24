@@ -1211,6 +1211,7 @@ export function reshaped(area, e, f) {
         else delete next.rise;
     }
     delete next.was;
+    delete next.cut;
     return next;
 }
 
@@ -1401,14 +1402,45 @@ export function carveKept(area, e, rock, earth) {
         earth,
     );
     const [mi, mj] = mouthSample(e);
-    const list = [];
+    const list = [],
+        cut = [];
     for (const [k, [h, m, b]] of before) {
         const i = k % n,
             j = (k - i) / n;
-        if (area.heights[k] !== h || area.materials[k] !== m || area.blend[k] !== b) list.push(i - mi, j - mj, h, m, b);
+        if (area.heights[k] === h && area.materials[k] === m && area.blend[k] === b) continue;
+        list.push(i - mi, j - mj, h, m, b);
+        cut.push(area.heights[k], area.materials[k], area.blend[k]);
     }
-    e.was = toBase64(new Uint8Array(new Float32Array(list).buffer));
+    const packed = v => toBase64(new Uint8Array(new Float32Array(v).buffer));
+    e.was = packed(list);
+    e.cut = packed(cut);
     return rect;
+}
+
+/** The samples entrance `e`'s carving changed, as it left them (its `cut`): [sample, height, paint, softness, height before, paint
+ *  before, softness before] each; null for one carved before `cut` was kept. */
+export function cutSamples(area, e) {
+    if (typeof e.was !== 'string' || typeof e.cut !== 'string') return null;
+    try {
+        const floats = s => {
+            const b = fromBase64(s);
+            return new Float32Array(b.buffer, 0, Math.floor(b.length / 4));
+        };
+        const was = floats(e.was),
+            cut = floats(e.cut),
+            [mi, mj] = mouthSample(e),
+            out = [];
+        if (was.length / 5 !== cut.length / 3) return null;
+        for (let q = 0; q * 5 < was.length; q++) {
+            const i = mi + was[q * 5],
+                j = mj + was[q * 5 + 1];
+            if (i < 0 || j < 0 || i >= area.nx || j >= area.ny) continue;
+            out.push([j * area.nx + i, ...cut.slice(q * 3, q * 3 + 3), ...was.slice(q * 5 + 2, q * 5 + 5)]);
+        }
+        return out;
+    } catch {
+        return null;
+    }
 }
 
 /** Puts back the ground entrance `e`'s carving changed (its `was`); returns the rectangle it touched, or null without one. */
@@ -1442,6 +1474,7 @@ export function uncarve(area, e) {
         j1 = Math.max(j1, j);
     }
     delete e.was;
+    delete e.cut;
     return i0 <= i1 ? { i0, i1, j0, j1 } : null;
 }
 

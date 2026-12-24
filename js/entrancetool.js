@@ -95,7 +95,7 @@ export async function showEntrances() {
 
 // Entrances: a click on a slope carves one facing into it (where it
 // rises); on flat ground, facing away from the camera. Shift removes the
-// one clicked (its carving stays: Undo takes it back).
+// one clicked and puts back the ground it was cut from.
 /** The entrance a press at `p` would carve, from the panel's fields `f`: entrance.js plan's answer with them, or null in a cave's
  *  rock (the void), where none starts. */
 function planAt(p) {
@@ -143,12 +143,7 @@ export function entranceDown(e, p) {
     if (e.shiftKey) {
         const hit = nearestEntrance(a.entrances, p.x, p.y);
         if (!hit) return;
-        edit(a, { type: 'entranceRemove', id: hit.id });
-        ctx.view.updateEntrances();
-        if (a.curves.some(c => c.featureKind === 'waterfall')) ctx.view.updateFalls();
-        showEntrances();
-        ctx.view.markEntrance(hit);
-        ctx.view.updateShade();
+        shown({ ...edit(a, { type: 'entranceRemove', id: hit.id, restore: true }), entrance: null, was: hit });
         saveSoon();
         return;
     }

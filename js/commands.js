@@ -37,12 +37,12 @@ import {
 } from './roads.js';
 import { checkStream, releaseStreams, streamWater, streamReach, bedPath, bedSamplesOf } from './streams.js';
 import { shapeReach, LAKE_FADE_WIDTH } from './lakes.js';
-import { planStack } from './stack.js';
 import { checkSections, widest } from './sections.js';
 import { checkCliff, cliffRecord } from './cliffs.js';
 import { checkForest, drawForest, removeForest, forestsOwning, followTrees } from './forests.js';
 import { waterfallRecord } from './waterfalls.js';
-import { carveKept, uncarve, checkEntrance, paintsEarth, SINK_EARTH } from './entrance.js';
+import { carveKept, uncarve, cutSamples, checkEntrance, paintsEarth, SINK_EARTH } from './entrance.js';
+import { barePlan, layEntrances, liftEntrances, waterOver, waterAgain } from './entrancelayer.js';
 import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
 import { checkWall, joinedTo, wallRecord, WALLS_MAX } from './walls.js';
 import { lightStamp, lightFill } from './lights.js';
@@ -110,7 +110,20 @@ export function editBox(cmd) {
 }
 
 /** The commands that leave the roads' ground to the roads (roads.js watchCurves): theirs, and those that put a state back. */
-const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'curveBack', 'layerImport', 'undo', 'redo', 'revert', 'set', 'legacyPurge']);
+const KEEPS_CURVES = new Set([
+    'entranceAdd',
+    'entranceSet',
+    'entranceRemove',
+    'curve',
+    'curveRemove',
+    'curveBack',
+    'layerImport',
+    'undo',
+    'redo',
+    'revert',
+    'set',
+    'legacyPurge',
+]);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
 const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'curveBack', 'layerImport', 'undo', 'redo']);
 /** The lists `add` and `remove` work on, with the counter that gives their ids. */
@@ -198,7 +211,7 @@ function watched(area, cmd, f) {
 export function endCommand(area, run) {
     const out = handler(run.cmd).end?.(area, run.cmd, run.state) ?? {};
     // A height changed by any other edit is the builder's: a stream no longer owns it (streams.js).
-    if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area);
+    if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area, carvedNow(area));
     // (a member taken out by this edit, or by someone else's before it, leaves its group: groups.js)
     if (tidyGroups(area)) out.groups = true;
     // (a curve or picture taken away leaves its layer: layers.js)
@@ -207,6 +220,13 @@ export function endCommand(area, run) {
     area.asSaved();
     if (run.before) area.beginStroke(run.before);
     return out;
+}
+
+/** Whether a sample's height is as an entrance's carving left it: a cut over the curves' ground, not a builder's change. */
+function carvedNow(area) {
+    const cut = new Map();
+    for (const e of area.entrances) for (const [k, h] of cutSamples(area, e) ?? []) cut.set(k, h);
+    return k => cut.has(k) && cut.get(k) === area.heights[k];
 }
 
 /** Takes back a run of a set that took no undo step of its own (takesStep): its fields as they were. A live session (share.js)
@@ -586,7 +606,7 @@ const HANDLERS = {
             if (curve.featureKind === 'stream') after = underRoads(area, after, curve, old);
             after = causewaysUnder(area, after, curve);
             // (`at`: its place before, where a live session's undo puts it back: curveBack)
-            Object.assign(state, { old, id, at: old ? area.curves.indexOf(old) : null, plan: planStack(area, area.curves, after, id) });
+            Object.assign(state, { old, id, at: old ? area.curves.indexOf(old) : null, plan: barePlan(area, area.curves, after, id) });
         },
         apply(area, cmd, state) {
             const out = drawCurve(area, cmd, state);
@@ -612,7 +632,7 @@ const HANDLERS = {
             Object.assign(state, {
                 old,
                 at: area.curves.indexOf(old),
-                plan: planStack(
+                plan: barePlan(
                     area,
                     area.curves,
                     area.curves.filter(c => c !== old),
@@ -691,8 +711,9 @@ const HANDLERS = {
             area.entrances.push(e);
             // (unpainted when the area has 255 textures without it)
             const rock = paintable(area, e.rock);
-            const rect = carveKept(area, e, rock, earthOf(area, e));
-            return { entrance: e, painted: rock !== undefined, rect, wet: reflood(area) };
+            const was = area.waterLevel.slice(),
+                rect = waterOver(area, () => carveKept(area, e, rock, earthOf(area, e)));
+            return { entrance: e, painted: rock !== undefined, rect, wet: reflood(area, false, was) };
         },
     },
     /** `{ id, entrance: { ... } }`: entrance `id` changed (its kind, size, options, place or textures): the ground its carving
@@ -705,16 +726,19 @@ const HANDLERS = {
         apply(area, cmd) {
             const k = area.entrances.findIndex(x => x.id === cmd.id);
             const old = area.entrances[k];
-            const back = uncarve(area, old);
+            const wasWet = area.waterLevel.slice(),
+                back = uncarve(area, old);
+            waterAgain(area);
             const e = { ...structuredClone(cmd.entrance), id: old.id };
             if (old.link !== undefined && cmd.entrance.link === undefined) e.link = old.link;
             delete e.was;
+            delete e.cut;
             area.entrances[k] = e;
             const rock = paintable(area, e.rock);
-            const rect = carveKept(area, e, rock, earthOf(area, e));
+            const rect = waterOver(area, () => carveKept(area, e, rock, earthOf(area, e)));
             const join = (a, b) =>
                 a ? { i0: Math.min(a.i0, b.i0), i1: Math.max(a.i1, b.i1), j0: Math.min(a.j0, b.j0), j1: Math.max(a.j1, b.j1) } : b;
-            return { entrance: e, was: old, painted: rock !== undefined, rect: join(back, rect), wet: reflood(area) };
+            return { entrance: e, was: old, painted: rock !== undefined, rect: join(back, rect), wet: reflood(area, false, wasWet) };
         },
     },
     /** `{ id, restore? }`: takes entrance `id` out; its carving stays, or with `restore` the ground it changed is put back. */
@@ -722,9 +746,12 @@ const HANDLERS = {
         apply(area, cmd) {
             const e = area.entrances.find(x => x.id === cmd.id);
             area.entrances = area.entrances.filter(x => x !== e);
+            if (e && !cmd.restore) freeCut(area, e);
             // (from a copy: uncarve takes `was` off, which undo needs)
-            const rect = e && cmd.restore ? uncarve(area, { ...e }) : null;
-            return { entrance: e ?? null, ...(rect && { rect, wet: reflood(area) }) };
+            const was = area.waterLevel.slice(),
+                rect = e && cmd.restore ? uncarve(area, { ...e }) : null;
+            if (rect) waterAgain(area);
+            return { entrance: e ?? null, ...(rect && { rect, wet: reflood(area, false, was) }) };
         },
     },
     /** `{ bridge: { id?, from, to, width, deck, style, rails }, clear? }` (bridges.js): a new bridge (no id), or bridge `id`
@@ -1236,6 +1263,20 @@ function notStreamWater(area, k) {
     if (streamWater(area, area.water[k])) throw new Error("that water is a stream's: change or remove the stream with Draw");
 }
 
+/** Leaves the ground entrance `e`, being taken out, was carved to as the builder's: the curves under it no longer own it. */
+function freeCut(area, e) {
+    const samples = cutSamples(area, e);
+    if (!samples) return;
+    const now = samples.map(([k]) => area.heights[k]);
+    for (const s of samples) area.heights[s[0]] = s[4];
+    const watch = watchCurves(area);
+    samples.forEach(([k], q) => {
+        area.heights[k] = now[q];
+        area.paintLog?.add(k);
+    });
+    watch.done();
+}
+
 /** The palette index a sinkhole's slope is painted (added when new), else undefined. */
 const earthOf = (area, e) => (paintsEarth(e) ? paintable(area, SINK_EARTH) : undefined);
 
@@ -1245,10 +1286,9 @@ function paintable(area, id) {
 }
 
 /** Floods the water again after the ground or the water changed (`always`; else only when the area has water: without any its
- *  levels are all dry already). Returns the samples that got wetter or drier, for the view. */
-function reflood(area, always = false) {
+ *  levels are all dry already). `was`: the levels before. Returns the samples that got wetter or drier, for the view. */
+function reflood(area, always = false, was = area.waterLevel.slice()) {
     if (!always && !area.water.length) return null;
-    const was = area.waterLevel.slice();
     area.floodWater();
     const now = area.waterLevel,
         nx = area.nx;
@@ -1277,7 +1317,7 @@ function planBack(area, cmd, state) {
         if (Array.isArray(cmd.b.frame)) rec.frame = cmd.b.frame;
         const after = [...area.curves];
         after.splice(Math.min(cmd.at ?? after.length, after.length), 0, rec);
-        Object.assign(state, { old: null, id: cmd.id, plan: planStack(area, area.curves, after, cmd.id) });
+        Object.assign(state, { old: null, id: cmd.id, plan: barePlan(area, area.curves, after, cmd.id) });
         return true;
     }
     if (!cur || cur.featureKind !== cmd.a.featureKind) return false;
@@ -1286,7 +1326,7 @@ function planBack(area, cmd, state) {
         if (!eq(now, cmd.a)) return false;
         Object.assign(state, {
             old: cur,
-            plan: planStack(
+            plan: barePlan(
                 area,
                 area.curves,
                 area.curves.filter(c => c !== cur),
@@ -1391,7 +1431,7 @@ function curveRecord(area, cmd, old, id) {
 }
 
 /**
- * Makes plan `state.plan` (planStack's, for curve `state.old` changed or removed): the old one's paint lifted, the curves, heights
+ * Makes plan `state.plan` (barePlan's, for curve `state.old` changed or removed): the old one's paint lifted, the curves, heights
  * and water the plan's, and curve `id` (if any) painted. The curves drawn over the old one whose paint meets it are lifted first
  * and laid again after, each on the samples it owned, so a soft edge blends over what is beneath it now. What it changed, as a
  * command returns it: `heights` the rectangle when any height did (the view redraws the shadows there), `wet` the water
@@ -1411,7 +1451,9 @@ function drawCurve(area, cmd, state) {
 function stacked(area, { old, plan, bases }, id) {
     // (the objects standing on ground it moves move with it, and a forest's stay its own)
     const under = plan.rect || plan.bandChanged ? standing(area, bases) : null,
-        owning = under && forestsOwning(area);
+        owning = under && forestsOwning(area),
+        wasWet = area.waterLevel.slice(),
+        caves = liftEntrances(area);
     const next = id === undefined ? null : plan.curves.find(c => c.id === id),
         over = old || next?.featureKind === 'stream' || plan.curves.at(-1) !== next ? paintedOver(area, old, next, plan.curves) : [];
     let rect = null,
@@ -1450,7 +1492,11 @@ function stacked(area, { old, plan, bases }, id) {
         rect = union(rect, o.rect);
         band ||= o.band;
     }
-    const moved = !!plan.rect || plan.bandChanged;
+    rect = union(
+        rect,
+        layEntrances(area, caves, e => carveKept(area, e, paintable(area, e.rock), earthOf(area, e))),
+    );
+    const moved = !!plan.rect || plan.bandChanged || caves.length > 0;
     rect = union(union(rect, union(lifted.rect, laid.rect)), plan.rect);
     const objects = under ? followFrom(area, under) : [];
     if (objects.length) followTrees(area, owning, objects);
@@ -1458,7 +1504,7 @@ function stacked(area, { old, plan, bases }, id) {
         rect,
         band: band || lifted.band || laid.band || plan.bandChanged,
         heights: moved ? rect : null,
-        wet: moved || waterChanged ? reflood(area, true) : null,
+        wet: moved || waterChanged ? reflood(area, true, wasWet) : null,
         ...(curve && { curve: id }),
         ...(objects.length && { objects }),
     };
