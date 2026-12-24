@@ -1222,7 +1222,7 @@ export const TOOLS = {
             'pouring over each step; the answer’s `water` has them. Or set them yourself with `level`: it is cut `depth` below the ' +
             'level, like a canal, and holds water to it, only in its bed, its banks above the water sloping up to the ground at 45 ' +
             'degrees. From a lake or a pond, `water_depth` starts at that water’s level. The answer’s `dry` lists the stretches left ' +
-            'without water. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
+            'without water, and `spills` where it falls out over its bank. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
             'the line ends. Where it meets other water it joins: at one level one surface; higher, it steps down at its mouth (a ' +
             'sill 2 cm over its water, rapids under 1 m, a fall from 1 m); lower, a lake, sea, pond or the main stream it ends in ' +
             'backs up its bed. Refused, nothing changed, when the water would spill sideways out of its bed (in the area or the ' +

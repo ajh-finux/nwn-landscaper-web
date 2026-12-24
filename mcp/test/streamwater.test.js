@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // streamwater.js: a stream whose levels come from its ground holds water all the way down it; one cut too shallow for the levels it
-// was given says where it stays dry, and by how much; levels given by hand leave no dry ledge on a rise away from their steps; and a
-// lake's outlet starts at the lake's level.
+// was given says where it stays dry, and by how much; levels given by hand leave no dry ledge on a rise away from their steps; a
+// lake's outlet starts at the lake's level; and water that falls out over its bank is told.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -113,4 +113,30 @@ test('a stream out of a lake starts at its level, drawn from either end, and aga
             again = wetFields(a, line, size, own);
         assert.deepEqual([again.level, again.anchors], [fields.level, fields.anchors]);
     }
+});
+
+test('water that falls out over its bank is told, with where it lands; its own steps are not', () => {
+    // (along the top of a slope and back along its foot, three parts, the third below the first)
+    const a = ground(() => 9);
+    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 9 - Math.min(3, Math.max(0, (k % a.nx) * 0.625 - 33) * 0.9);
+    const line = [
+            { x: 30, y: 60 },
+            { x: 30, y: 30, section: { level: 7 } },
+            { x: 33, y: 21, section: { level: 5.4 } },
+            { x: 40, y: 27 },
+            { x: 40, y: 60 },
+        ],
+        r = cut(a, { anchors: line, level: 8.5, faces: facesFor(line, 1) });
+    assert.equal(r.spills, undefined, JSON.stringify(r));
+    // (the bank between them dug away)
+    for (let j = 0; j < a.ny; j++)
+        for (let i = 0; i < a.nx; i++)
+            if (Math.abs(j * 0.625 - 45) < 2 && i * 0.625 > 31.5 && i * 0.625 < 38.5)
+                a.heights[j * a.nx + i] = Math.min(a.heights[j * a.nx + i], 7.9 - (i * 0.625 - 31.5) / 2.5);
+    const { spills } = waterReport(a, a.curves.at(-1));
+    assert.equal(spills?.length, 1, JSON.stringify(spills));
+    assert.ok(
+        Math.abs(spills[0].from.y - 45) < 2.5 && spills[0].from.x < 32.5 && spills[0].to.x > 36 && spills[0].drop_m > 3,
+        JSON.stringify(spills),
+    );
 });
