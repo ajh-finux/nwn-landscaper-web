@@ -7,6 +7,8 @@
 // engine's header keeps them (`{ id, name, x, y, w, h }`, its src/canvas.rs check_pieces).
 
 import { TILE } from './area.js';
+import { bridgeLine } from './bridgeline.js';
+import { wallLine, wallNoun } from './walls.js';
 
 /** A piece's least and most tiles a side: an NWN area's limits. */
 export const PIECE_MIN = 3;
@@ -285,6 +287,13 @@ function ownerOf(pieces, t, tiles, tilesY) {
     return pieceAt(pieces, t.x, t.y, tiles, tilesY);
 }
 
+/** Bridge `b`'s sides, half a metre apart. */
+function bridgeSides(b) {
+    const line = bridgeLine(b),
+        n = Math.max(1, Math.ceil(line.length / 0.5));
+    return Array.from({ length: n + 1 }, (_, k) => [-b.width / 2, b.width / 2].map(t => line.at((line.length * k) / n, t))).flat();
+}
+
 /** The pieces sharing a side with piece `p`, and how many tiles of it: `[{ piece, side: 'north'|..., tiles }]`. */
 export function neighbours(pieces, p) {
     const out = [];
@@ -307,8 +316,8 @@ export function gapTiles(pieces, tiles, tilesY) {
 }
 
 /**
- * What a change of pieces (`before` to `after`) does to canvas `a`'s contents (question 7, mock-up 2): every entrance, game
- * object and thing that ends up in another piece, or in a gap (not exported), or across a cut (refused at export), and the
+ * What a change of pieces (`before` to `after`) does to canvas `a`'s contents (question 7, mock-up 2): every entrance, bridge,
+ * wall, game object and thing that ends up in another piece, or in a gap (not exported), or across a cut (refused at export), and the
  * baked objects, lakes and chasms counted by the pair of pieces they move between. Tags never change (they are the canvas's),
  * so the list says what each keeps. `[{ kind, label, tag?, from, to, count? }]`, `from` and `to` piece names or null for a gap.
  */
@@ -323,6 +332,25 @@ export function whatMoves(a, before, after) {
         const b = pieceAt(before, e.x, e.y, T, TY),
             n = pieceAt(after, e.x, e.y, T, TY);
         if (changed(b, n)) out.push({ kind: 'entrance', label: 'Cave entrance', tag: `${canvas}_ent${e.id}`, from: name(b), to: name(n) });
+    }
+    for (const b of a.bridges ?? []) {
+        const outline = bridgeSides(b),
+            was = ownerOf(before, { outline }, T, TY),
+            now = ownerOf(after, { outline }, T, TY);
+        if (changed(was, now)) out.push({ kind: 'bridge', label: 'Bridge', from: name(was), to: name(now) });
+    }
+    // (a wall may cross a cut: each piece has its part, so only one that changes piece whole is listed)
+    for (const w of a.walls ?? []) {
+        const outline = wallLine(w.points, w.closed, w.corners),
+            was = ownerOf(before, { outline }, T, TY),
+            now = ownerOf(after, { outline }, T, TY);
+        if (was !== 'across' && now !== 'across' && changed(was, now))
+            out.push({
+                kind: 'wall',
+                label: { wall: 'Wall', fence: 'Fence', hedge: 'Hedge' }[wallNoun(w.style)],
+                from: name(was),
+                to: name(now),
+            });
     }
     const counted = new Map();
     const count = (kind, label, b, n, what) => {

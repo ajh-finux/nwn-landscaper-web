@@ -8,6 +8,7 @@
 
 import { Band, BAND } from './band.js';
 import { blendForSave, blendFromSave } from './blend.js';
+import { coverFrom } from './cover.js';
 import { generateHeightMap } from './noise.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
 import { validCurves, CURVES_MAX } from './roads.js';
@@ -39,7 +40,7 @@ export function dryShallows(surface, heights, out) {
     for (let k = 0; k < surface.length; k++) out[k] = surface[k] - heights[k] < WET_DEPTH ? NaN : surface[k];
     return out;
 }
-// A cave starts as rock this high over its floor; its tops (from VOID_BELOW
+// A cave starts as rock this high over its floor unless told (roof.js); its tops (from VOID_BELOW
 // under the roof up) are void, drawn black (landscaper's VOID_BELOW).
 export const CAVE_ROCK = 6;
 export const VOID_BELOW = 0.3;
@@ -94,6 +95,8 @@ export const UNDO_FIELDS = [
     'settings',
     'originals',
     'clearance',
+    'roof',
+    'rock',
     'atmosphere',
     'export',
     'shadow',
@@ -148,6 +151,8 @@ export class Area {
         // The samples that drop away into a chasm (1), as a mask in the heights' order; null: none. Their heights stay as they
         // were (filling a chasm in brings the ground back); what is drawn and exported is chasmFit's.
         this.chasm = null;
+        // Painted ground cover (cover.js), one byte a sample; null: none.
+        this.cover = null;
         // Baked shadows' strength, 0 (none) to 1; null: the engine's default (an import's file sets none).
         this.shadow = 0.6;
         // Each tile's two main lights (the Light tool, lights.js): [light1, light2], rows of lightcolor.2da, tiles in rows from
@@ -198,6 +203,8 @@ export class Area {
         // 'interior' (rooms cut out of a solid mass, the same way).
         this.kind = 'surface';
         this.roof = null;
+        // Metres of rock from the floor it is dug down to up to `roof` (roof.js).
+        this.rock = CAVE_ROCK;
         // Metres of headroom the roof keeps over the floor everywhere (null: one flat roof, so a floor that drops gets more).
         this.clearance = null;
         // The NWN module it is exported into (another area's, to link them).
@@ -242,15 +249,17 @@ export class Area {
     }
 
     /** A new area; its ground (or a cave's floor) at `base` metres: start
-     *  high to dig valleys and canyons down into it. */
-    static create(name, tiles, start, base = 5, tilesY = tiles) {
+     *  high to dig valleys and canyons down into it. `rock`: how high a cave's
+     *  or interior's roof is over its floor. */
+    static create(name, tiles, start, base = 5, tilesY = tiles, rock = CAVE_ROCK) {
         const area = new Area(name, tiles, undefined, undefined, undefined, tilesY);
         area.created = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
         const { nx, ny } = area;
         if (start === 'interior') {
             // A solid mass with walls of stone; rooms are cut out of it.
             area.kind = 'interior';
-            area.roof = base + CAVE_ROCK;
+            area.rock = rock;
+            area.roof = base + rock;
             area.heights.fill(area.roof);
             area.palette = ['wallFieldstone'];
             area.atmosphere = copyPreset(PRESETS.find(p => p.id === 'indoors'));
@@ -258,7 +267,8 @@ export class Area {
         } else if (start === 'cave') {
             // Solid rock to dig out: its floor at the base, its roof above.
             area.kind = 'underground';
-            area.roof = base + CAVE_ROCK;
+            area.rock = rock;
+            area.roof = base + rock;
             area.heights.fill(area.roof);
             area.palette = ['rock'];
             area.atmosphere = copyPreset(PRESETS.find(p => p.id === 'cave'));
@@ -491,7 +501,7 @@ export class Area {
     }
 
     /** With a `clearance`, the roof follows the floor: each sample's ceiling is the nearest open ground's height plus the
-     *  clearance, and the rock is cut down to it (as landscaper's fit_ceiling does). `ceiling` is each sample's roof and
+     *  clearance, the roof at most, and the rock is cut down to it (as landscaper's fit_ceiling does). `ceiling` is each sample's roof and
      *  `shown` the heights with the rock cut down; null for one flat roof. */
     ceilingFit() {
         if (!this.enclosed() || !(this.clearance > 0)) return null;
@@ -535,7 +545,7 @@ export class Area {
         const ceiling = new Float32Array(n),
             shown = new Float32Array(h);
         for (let k = 0; k < n; k++) {
-            ceiling[k] = from[k] < 0 ? roof : h[from[k]] + this.clearance;
+            ceiling[k] = from[k] < 0 ? roof : Math.min(roof, h[from[k]] + this.clearance);
             if (h[k] >= roof - VOID_BELOW) shown[k] = Math.min(ceiling[k], h[k]);
         }
         return { ceiling, shown };
@@ -734,7 +744,18 @@ export class Area {
      */
     beginStroke(before = null) {
         this.settle(this.undoStack.at(-1), before?.meta);
-        this.undoStack.push({ rect: null, h: null, m: null, b: null, ch: null, chNull: this.chasm === null, meta: {}, band: null });
+        this.undoStack.push({
+            rect: null,
+            h: null,
+            m: null,
+            b: null,
+            ch: null,
+            cv: null,
+            chNull: this.chasm === null,
+            cvNull: this.cover === null,
+            meta: {},
+            band: null,
+        });
         if (this.undoStack.length > UNDO_STEPS) this.undoStack.shift();
         this.redoStack = [];
     }
@@ -776,6 +797,7 @@ export class Area {
                 m: this.materials.slice(),
                 b: this.blend.slice(),
                 ch: this.chasm?.slice() ?? new Uint8Array(n),
+                cv: this.cover?.slice() ?? new Uint8Array(n),
                 meta: structuredClone(pick(now, UNDO_FIELDS)),
             };
             return;
@@ -789,7 +811,8 @@ export class Area {
         for (const f of fields) base.meta[f] = structuredClone(now[f]);
         if (!rect) return;
         const { nx } = this,
-            c = this.chasm;
+            c = this.chasm,
+            cv = this.cover;
         for (let j = rect.j0; j <= rect.j1; j++) {
             const a = j * nx + rect.i0,
                 b = j * nx + rect.i1 + 1;
@@ -798,6 +821,8 @@ export class Area {
             base.b.set(this.blend.subarray(a, b), a);
             if (c) base.ch.set(c.subarray(a, b), a);
             else base.ch.fill(0, a, b);
+            if (cv) base.cv.set(cv.subarray(a, b), a);
+            else base.cv.fill(0, a, b);
         }
     }
 
@@ -853,7 +878,7 @@ export class Area {
         return back;
     }
 
-    /** The samples whose height, paint or chasm differ from undo base `base` (i0..i1, j0..j1), null when none do. Heights are
+    /** The samples whose height, paint, chasm or cover differ from undo base `base` (i0..i1, j0..j1), null when none do. Heights are
      *  compared as bits, so a NaN is the same as itself. */
     changedSince(base) {
         const { nx, ny } = this,
@@ -864,7 +889,9 @@ export class Area {
             bl = this.blend,
             bb = base.b,
             c = this.chasm,
-            bc = base.ch;
+            bc = base.ch,
+            v = this.cover,
+            bv = base.cv;
         let i0 = nx,
             i1 = -1,
             j0 = -1,
@@ -873,7 +900,7 @@ export class Area {
             let first = -1,
                 last = -1;
             for (let i = 0; i < nx; i++, k++) {
-                if (h[k] === bh[k] && m[k] === bm[k] && bl[k] === bb[k] && (c ? c[k] : 0) === bc[k]) continue;
+                if (h[k] === bh[k] && m[k] === bm[k] && bl[k] === bb[k] && (c ? c[k] : 0) === bc[k] && (v ? v[k] : 0) === bv[k]) continue;
                 if (first < 0) first = i;
                 last = i;
             }
@@ -889,7 +916,7 @@ export class Area {
     /**
      * Goes back to the state step `s` holds, and returns the way back to now (a step of the same rectangle and fields). Notes
      * what changed in `lastChange`, for the view to redraw only that: `rect`, the samples whose height, paint or chasm differ
-     * (i0..i1, j0..j1; null when none do, the whole area when the ceiling height differs); `heights`, those whose height or
+     * (i0..i1, j0..j1; null when none do, the whole area when the ceiling or roof height differs); `heights`, those whose height or
      * chasm differ (the shadows follow the drawn heights, not the paint); `entrances`, the ones added, taken out or changed
      * (their dark mouths are in the shadows); and `shadow`, whether the shadows' strength differs.
      */
@@ -902,7 +929,9 @@ export class Area {
                 m: null,
                 b: null,
                 ch: null,
+                cv: null,
                 chNull: this.chasm === null,
+                cvNull: this.cover === null,
                 meta: {},
                 band: this.applyBand(s.band),
             };
@@ -910,6 +939,7 @@ export class Area {
             heights = null;
         // (a state with a chasm array has one again, if only of zeros, as a whole snapshot gave it back)
         if (s.rect || !s.chNull) this.chasm ??= new Uint8Array(nx * ny);
+        if (s.rect || !s.cvNull) this.cover ??= new Uint8Array(nx * ny);
         if (s.rect) {
             const { i0, i1, j0, j1 } = s.rect,
                 size = (i1 - i0 + 1) * (j1 - j0 + 1);
@@ -917,10 +947,12 @@ export class Area {
             back.m = new Uint8Array(size);
             back.b = new Uint16Array(size);
             back.ch = new Uint8Array(size);
+            back.cv = new Uint8Array(size);
             const h = this.heights,
                 m = this.materials,
                 bl = this.blend,
-                c = this.chasm;
+                c = this.chasm,
+                cv = this.cover;
             for (let j = j0, r = 0; j <= j1; j++)
                 for (let i = i0, k = j * nx + i0; i <= i1; i++, k++, r++) {
                     const oh = h[k],
@@ -939,19 +971,23 @@ export class Area {
                     m[k] = base.m[k] = nm;
                     bl[k] = base.b[k] = nb;
                     c[k] = base.ch[k] = nc;
+                    const ov = cv[k];
+                    back.cv[r] = ov;
+                    cv[k] = base.cv[k] = s.cv[r];
                     const moved = oh !== nh || oc !== nc;
-                    if (moved || om !== nm || ob !== nb) rect = grow(rect, i, j);
+                    if (moved || om !== nm || ob !== nb || ov !== s.cv[r]) rect = grow(rect, i, j);
                     // (a chasm opened or filled in moves the drawn ground, and so the shadows)
                     if (moved) heights = grow(heights, i, j);
                 }
         }
         // (a state from before any chasm: none, once nothing is in one)
         if (s.chNull && this.chasm && !this.chasm.includes(1)) this.chasm = null;
+        if (s.cvNull && this.cover && !this.cover.some(v => v)) this.cover = null;
         const was = this.entrances;
         let entrances = [],
             shadow = false;
         for (const f in s.meta) {
-            if (f === 'clearance' && s.meta.clearance !== this.clearance) rect = { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
+            if ((f === 'clearance' || f === 'roof') && s.meta[f] !== this[f]) rect = { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
             if (f === 'shadow') shadow = s.meta.shadow !== this.shadow;
             if (f === 'entrances') {
                 const key = e => JSON.stringify(e),
@@ -982,6 +1018,8 @@ export class Area {
             // (no key at all for an area that never had weights)
             ...(blend && { blend }),
             chasm: this.hasChasm() ? toBase64(this.chasm) : null,
+            // (no key for an area without any)
+            ...(this.cover?.some(v => v) && { cover: toBase64(this.cover) }),
             palette: this.palette,
             atmosphere: this.atmosphere,
             ...(this.export && { export: this.export }),
@@ -995,6 +1033,8 @@ export class Area {
             ambience: this.ambience,
             kind: this.kind,
             roof: this.roof,
+            // (no key at the usual height, so its file is as before)
+            ...(this.enclosed() && this.rock !== CAVE_ROCK && { rock: this.rock }),
             clearance: this.clearance,
             module: this.module,
             things: this.things,
@@ -1039,6 +1079,7 @@ export class Area {
             const chasm = fromBase64(o.chasm);
             if (chasm.length === area.nx * area.ny) area.chasm = chasm;
         }
+        if (typeof o.cover === 'string' && o.cover) area.cover = coverFrom(fromBase64(o.cover), area.nx * area.ny);
         if (o.atmosphere) area.atmosphere = o.atmosphere;
         if (o.export && typeof o.export === 'object') area.export = o.export;
         if (o.lastExport && typeof o.lastExport === 'object') area.lastExport = o.lastExport;
@@ -1054,6 +1095,7 @@ export class Area {
         if (o.kind) {
             area.kind = o.kind;
             area.roof = o.roof;
+            if (Number.isFinite(o.rock) && o.rock > 0) area.rock = o.rock;
             area.clearance = o.clearance ?? null;
         }
         if (o.module) area.module = o.module;
@@ -1261,13 +1303,16 @@ function widen(s, r, base, nx) {
         h = new Float32Array(size),
         m = new Uint8Array(size),
         b = new Uint16Array(size),
-        ch = new Uint8Array(size);
+        ch = new Uint8Array(size),
+        // (the band has no cover of its own)
+        cv = base.cv ? new Uint8Array(size) : null;
     for (let j = u.j0, q = 0; j <= u.j1; j++, q += w) {
         const a = j * nx + u.i0;
         h.set(base.h.subarray(a, a + w), q);
         m.set(base.m.subarray(a, a + w), q);
         b.set(base.b.subarray(a, a + w), q);
         ch.set(base.ch.subarray(a, a + w), q);
+        cv?.set(base.cv.subarray(a, a + w), q);
         if (!was || j < was.j0 || j > was.j1) continue;
         const ww = was.i1 - was.i0 + 1,
             p = (j - was.j0) * ww,
@@ -1276,6 +1321,7 @@ function widen(s, r, base, nx) {
         m.set(s.m.subarray(p, p + ww), at);
         b.set(s.b.subarray(p, p + ww), at);
         ch.set(s.ch.subarray(p, p + ww), at);
+        cv?.set(s.cv.subarray(p, p + ww), at);
     }
-    Object.assign(s, { rect: u, h, m, b, ch });
+    Object.assign(s, { rect: u, h, m, b, ch, cv });
 }

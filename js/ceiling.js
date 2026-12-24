@@ -11,6 +11,8 @@ import { SPACING, TILE, VOID_BELOW } from './area.js';
 /** Metres between the ceiling's vertices: 5 cells a tile (ceiling.rs STEP). */
 export const STEP = 2;
 const CELLS = TILE / STEP;
+/** How far (m) the ceiling's highest is under the roof (ceiling.rs UNDER): under the walls' black tops, or they show as a gap. */
+export const UNDER = VOID_BELOW + 0.1;
 /** The relief never brings the ceiling closer than this (m) to the floor or the water under it. */
 export const HEADROOM = 2.5;
 /** How deep (m) the domes and hollows go when the area doesn't say, and the most it may say (export_settings.rs). */
@@ -101,7 +103,7 @@ function eased(gi, gj, roof, floor, relief) {
                 x = a * STEP,
                 y = b * STEP,
                 r = roof(x, y);
-            allowed[j * side + i] = Math.min(drop(a, b, x, y, relief), r == null ? 0 : Math.max(r - floor(x, y) - HEADROOM, 0));
+            allowed[j * side + i] = Math.min(drop(a, b, x, y, relief), r == null ? 0 : Math.max(r - UNDER - floor(x, y) - HEADROOM, 0));
         }
     const out = [];
     for (let j = 0; j < n; j++)
@@ -129,7 +131,7 @@ export function tileCeiling(tx, ty, roof, floor, relief = CEILING_RELIEF) {
         for (let i = 0; i < n; i++) {
             const r = roof((gi + i) * STEP, (gj + j) * STEP);
             if (r == null) return null;
-            tops.push(r);
+            tops.push(r - UNDER);
         }
     const drops = eased(gi, gj, roof, floor, relief),
         verts = tops.map((r, k) => [(gi + (k % n)) * STEP, (gj + Math.floor(k / n)) * STEP, r - drops[k]]);
@@ -178,7 +180,7 @@ export function fitCeiling(h, nx, roof, clearance) {
                 queue[tail++] = m;
             }
     }
-    return Float32Array.from(from, f => (f < 0 ? roof : h[f] + clearance));
+    return Float32Array.from(from, f => (f < 0 ? roof : Math.min(roof, h[f] + clearance)));
 }
 
 /**

@@ -5,7 +5,8 @@
 // water, an entrance, placing, scattering), dragging carries it on each frame, and letting go ends it. Also the right-click menu
 // on a marker, the status line's position, and ?debug's pointer readout.
 
-import { TILE, DEFAULT_TEXTURE, SHALLOW, CAVE_ROCK } from './area.js';
+import { TILE, DEFAULT_TEXTURE, SHALLOW } from './area.js';
+import { digFloor } from './roof.js';
 import { roomRect, roomFloor, rampPlan, descentPlan, DIG_MIN } from './tools.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
@@ -14,7 +15,7 @@ import { models, transformer, selectObject, placeDown, placeDrag } from './place
 import { scatterMix, scatterCommand, showScatter } from './scatter.js';
 import { ambienceCommand, ambienceReady, showAmbienceStroke } from './ambiencetool.js';
 import { waterDown, waterDrag, showWater } from './water.js';
-import { entranceDown } from './entrancetool.js';
+import { entranceCursor, entranceDown } from './entrancetool.js';
 import { live } from './live.js';
 import { showLightTool } from './lighttool.js';
 import { saveSoon, unsaved } from './save.js';
@@ -22,8 +23,9 @@ import { edit, editLive, editLog, replayEdits } from './edits.js';
 import { placeText } from './piecesui.js';
 import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } from './shapetool.js';
 import { initReplaceTool, replaceDown, replacing } from './replacetool.js';
-import { initDrawTool, drawDown, drawMove, drawUp, roadWidth, drawHandles, drawFrame } from './drawtool.js';
+import { initDrawTool, drawCursor, drawDown, drawMove, drawUp, roadWidth, drawsWidth, drawHandles, drawFrame } from './drawtool.js';
 import { turnedId } from './turn.js';
+import { coverSource } from './coverpanel.js';
 
 /** How long a brush that moves the ground waits for the models standing on it (ms). */
 const MODELS_WAIT_MS = 4000;
@@ -57,6 +59,25 @@ function capture(pointerId) {
         dbg.note = `(capture failed: ${err.message})`;
         showDebug();
     }
+}
+
+/** The pointer's look with nothing held, at event `e`. */
+function hoverCursor(e) {
+    const canvas = ctx.view.renderer.domElement,
+        tool = ctx.tool(),
+        at = () => ctx.view.pick(e.clientX, e.clientY);
+    if (tool === 'things') {
+        canvas.style.cursor = ctx.thingsTool.cursor(at(), e);
+        return;
+    }
+    if (tool === 'place') {
+        canvas.style.cursor = ctx.view.pickObject(e.clientX, e.clientY) != null ? 'pointer' : '';
+        return;
+    }
+    if (ctx.view.pickThing(e.clientX, e.clientY, true) != null) {
+        ctx.view.setSpots(null);
+        canvas.style.cursor = 'pointer';
+    } else canvas.style.cursor = tool === 'draw' ? drawCursor(at(), e) : tool === 'entrance' ? entranceCursor(at(), e) : '';
 }
 
 /** The stroke under way (null between strokes). */
@@ -488,7 +509,8 @@ export function initStrokes(c) {
             return;
         }
         // A mix's textures, or the texture, must fit in the area's palette before the stroke starts.
-        const src = ctx.tool() === 'paint' ? paintSource() : null;
+        const cover = ctx.tool() === 'paint' ? coverSource(ctx.area()) : undefined;
+        const src = ctx.tool() === 'paint' && !cover?.only ? paintSource() : null;
         if (src?.error) {
             say(src.error);
             return;
@@ -522,14 +544,16 @@ export function initStrokes(c) {
             const cmd = { type: 'stroke', tool, radius: +ctx.sizeIn.value, strength: +ctx.strengthIn.value, points: [] };
             if (tool === 'flatten') cmd.flattenTo = a.heightAt(p.x, p.y);
             if (tool === 'paint') {
-                if (mix) cmd.mix = mix;
+                if (cover) cmd.cover = cover;
+                if (cover?.only) cmd.softness = +ctx.softnessIn.value;
+                else if (mix) cmd.mix = mix;
                 else Object.assign(cmd, { texture, softness: src.softness });
             }
             if (tool === 'dig') {
                 // Down to the floor, or to the level of dug ground where it starts;
                 // the floor painted with the picked texture (dirt unless painted).
                 const start = a.heightAt(p.x, p.y);
-                Object.assign(cmd, { texture, flattenTo: a.enclosed() && start >= a.roof - 0.5 ? a.roof - CAVE_ROCK : start });
+                Object.assign(cmd, { texture, flattenTo: a.enclosed() && start >= a.roof - 0.5 ? digFloor(a) : start });
             }
             Object.assign(stroke, { brush: true, radius: cmd.radius, strength: cmd.strength, live: null });
             const s = stroke,
@@ -590,8 +614,8 @@ export function initStrokes(c) {
         // No button held: its release never came (let go outside the window), so the stroke ends here rather than follow the pointer.
         if (stroke && e.buttons === 0 && e.pointerType === 'mouse') endStroke();
         // A marker you can click shows a pointer, whichever tool is on.
-        if (!['things', 'place', 'select'].includes(ctx.tool()) && !stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0)
-            canvas.style.cursor = ctx.view.pickThing(e.clientX, e.clientY, true) != null ? 'pointer' : '';
+        // Over the ground, Draw, Entrance and Things show what a click there would do, and light where it goes.
+        if (!stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0 && ctx.tool() !== 'select') hoverCursor(e);
         transformer.move(e);
         ctx.thingsTool.transformer.move(e);
         drawHandles()?.move(e);
@@ -638,6 +662,7 @@ export function initStrokes(c) {
         }
     });
     canvas.addEventListener('pointerleave', () => {
+        ctx.view.setSpots(null);
         mouse = null;
         ctx.view.setCursor(null);
         $('statusPos').textContent = '';
@@ -674,10 +699,10 @@ export function initStrokes(c) {
             stroke?.tool === 'chasm'
                 ? ctx.view.pickLevel(mouse.x, mouse.y, stroke.level)
                 : ctx.view.pick(mouse.x, mouse.y, ctx.tool() === 'light');
-        // (in Draw, the ring is the road's width)
-        const radius = ctx.tool() === 'draw' ? roadWidth() / 2 : +ctx.sizeIn.value;
-        // (the Select tool has no brush)
-        ctx.view.setCursor(ctx.tool() === 'select' ? null : p, radius);
+        // (in Draw, the ring is the road's width; the other tools here have no brush)
+        const drawing = ctx.tool() === 'draw',
+            ring = drawing ? drawsWidth() : !['select', 'things', 'entrance'].includes(ctx.tool());
+        ctx.view.setCursor(ring ? p : null, drawing ? roadWidth() / 2 : +ctx.sizeIn.value);
         if (p) {
             const tx = Math.floor(p.x / TILE),
                 ty = Math.floor(p.y / TILE);
@@ -706,7 +731,8 @@ export function initStrokes(c) {
             stroke.last = now;
             // (a scatter stroke whose models are still being read places nothing yet)
             if (!stroke.live) return;
-            const pt = { x: metres(p.x), y: metres(p.y) };
+            const pt = { x: metres(p.x), y: metres(p.y) },
+                radius = +ctx.sizeIn.value;
             if (radius !== stroke.radius) pt.radius = radius;
             if (SCULPT.has(stroke.tool)) pt.dt = Math.round(Math.min(dt, 0.1) * 1e4) / 1e4;
             if ((SCULPT.has(stroke.tool) || stroke.tool === 'paint') && +ctx.strengthIn.value !== stroke.strength)

@@ -754,4 +754,18 @@ test("a backed-up stream that already couldn't hold its water doesn't stop a cha
         level: true,
     });
     assert.equal(a.curves.filter(c => c.featureKind === 'road').length, 1);
+    // Nor does it stop one that does reach it: its bed's far end cut wider, and the stream taken away.
+    applyCommand(a, {
+        type: 'curve',
+        featureKind: 'road',
+        anchors: [
+            { x: 15, y: 24 },
+            { x: 15, y: 40 },
+        ],
+        width: 4,
+        texture: 'grassMedium',
+        level: true,
+        ford: true,
+    });
+    assert.equal(a.curves.filter(c => c.featureKind === 'road').length, 2);
 });

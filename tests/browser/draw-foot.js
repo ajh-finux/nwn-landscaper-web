@@ -65,23 +65,23 @@ const soilAt = (x, y) =>
         },
         [x, y],
     );
-const STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'hedge'];
+const STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'zigzag', 'buck', 'hedge', 'deadhedge'];
 try {
-    await ed.newArea('foot', { tiles: 6 });
+    await ed.newArea('foot', { tiles: 8 });
     // (the notice about software rendering lies over the ground)
     await L(() => document.querySelector('#softGpu button')?.click());
     await ed.frameAll({ top: true });
     await ed.press('g');
     await ed.page.click('#drawWall');
-    await click(8, 50);
-    await click(24, 50);
+    await click(8, 75);
+    await click(24, 75);
     await ed.press('Enter');
     const [plain] = await walls();
     assert.deepEqual([plain.soil, plain.weeds], [undefined, undefined]);
     await shown();
     const bare = await model();
     assert.equal(bare.stained, false);
-    assert.equal(await soilAt(16, 50.45), 0);
+    assert.equal(await soilAt(16, 75.45), 0);
     const set = async (id, v) => {
         await ed.page.fill(id, String(v));
         await ed.page.press(id, 'Tab');
@@ -90,7 +90,7 @@ try {
     assert.equal((await walls())[0].soil, 0.7);
     await shown();
     assert.deepEqual(await model(), { ...bare, stained: true }, 'soil adds no triangles');
-    assert.ok((await soilAt(16, 50.45)) > 0.1 && (await soilAt(16, 52)) === 0);
+    assert.ok((await soilAt(16, 75.45)) > 0.1 && (await soilAt(16, 77)) === 0);
     await set('#drawWallWeeds', 60);
     assert.equal((await walls())[0].weeds, 0.6);
     await shown();
@@ -101,7 +101,7 @@ try {
     assert.equal((await walls())[0].weeds, undefined, 'one step each');
     await ed.press('Control+z');
     assert.deepEqual(await walls(), [plain]);
-    assert.equal(await soilAt(16, 50.45), 0);
+    assert.equal(await soilAt(16, 75.45), 0);
     // Every style, with little and with much of both. (Small pictures: the software renderer is slow over so much.)
     await ed.page.setViewportSize({ width: 900, height: 600 });
     const wall = (points, more) =>

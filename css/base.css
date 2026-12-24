@@ -586,7 +586,7 @@ body:has(> #report:not([hidden])) #compass {
     min-width: 0;
 }
 #shareWho {
-    max-width: 25%;
+    max-width: 40%;
 }
 #statusMsg {
     max-width: 35%;

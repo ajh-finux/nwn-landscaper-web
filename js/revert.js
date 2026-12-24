@@ -16,13 +16,15 @@ import { toBase64, fromBase64, savedObject, OBJECT_DEFAULTS, same } from './area
 import { clashes } from './groups.js';
 import { LAYERS_MAX } from './layers.js';
 import { PICTURES_MAX } from './pictures.js';
+import { CURVES_MAX } from './roads.js';
 
 /** The engine's limit on one command (session.rs COMMAND_MAX), less room for the rest of its request. */
 export const CARRY_MAX = (2 << 20) - 256;
-/** The band's heights are saved to 1/CM metres. */
-const CM = 100;
 /** The lists of records with ids: one is put back field by field. */
-const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays'];
+const RECORDS = ['objects', 'things', 'entrances', 'water', 'groups', 'layers', 'underlays', 'curves'];
+/** Draw's curves with no bed in the ground, which can go back one by one; a change to any other carries the whole stack, as each
+ *  bed keeps what the curves under it left. */
+const BEDLESS = ['waterfall', 'forest-edge'];
 
 /** `v` as JSON with every object's keys sorted, so the same data reads the same whatever order its keys were written in. */
 export function canonical(v) {
@@ -78,11 +80,16 @@ export function carryChange(area, before) {
         if (eq(b, a)) continue;
         if (RECORDS.includes(f) && Array.isArray(b) && Array.isArray(a)) {
             const r = carryRecords(b, a);
-            if (r) {
+            if (r && (f !== 'curves' || r.every(e => bedless(e, b)))) {
                 out.records ??= {};
                 out.records[f] = r;
                 continue;
             }
+        }
+        const beds = f === 'curves' && Array.isArray(b) && Array.isArray(a) ? carryBeds(b, a) : null;
+        if (beds) {
+            out.beds = beds;
+            continue;
         }
         if (f === 'ambience' && Array.isArray(b) && Array.isArray(a)) out.ambience = carryParticles(b, a);
         else if (f === 'lights') out.lights = carryLights(b, a, area.tiles * area.tilesY);
@@ -111,8 +118,8 @@ function bandRect(band, base, area) {
 }
 
 /**
- * The samples of `rect` in grids `t` (`heights`, `materials`, `blend`, and `chasm` for the area) that differ from `base`
- * (`h`, `m`, `b`, `ch`), for `keep(i, j)` samples only (the band's: it has no chasm). Each channel (height, paint, chasm) holds a mask of the rectangle's
+ * The samples of `rect` in grids `t` (`heights`, `materials`, `blend`, and `chasm` and `cover` for the area) that differ from `base`
+ * (`h`, `m`, `b`, `ch`, `cv`), for `keep(i, j)` samples only (the band's: it has neither). Each channel (height, paint, chasm, cover) holds a mask of the rectangle's
  * samples it changed, and their values before and after, in the mask's order.
  */
 function carrySamples(t, base, rect, keep) {
@@ -121,9 +128,10 @@ function carrySamples(t, base, rect, keep) {
         bytes = (size + 7) >> 3;
     const hb = bits(base.h),
         ha = bits(t.heights),
-        chasm = keep ? null : (t.chasm ?? new Uint8Array(t.heights.length));
-    const mask = { h: new Uint8Array(bytes), p: new Uint8Array(bytes), c: new Uint8Array(bytes) };
-    const v = { hb: [], ha: [], mb: [], ma: [], bb: [], ba: [], cb: [], ca: [] };
+        chasm = keep ? null : (t.chasm ?? new Uint8Array(t.heights.length)),
+        cover = keep ? null : (t.cover ?? new Uint8Array(t.heights.length));
+    const mask = { h: new Uint8Array(bytes), p: new Uint8Array(bytes), c: new Uint8Array(bytes), v: new Uint8Array(bytes) };
+    const v = { hb: [], ha: [], mb: [], ma: [], bb: [], ba: [], cb: [], ca: [], vb: [], va: [] };
     for (let j = rect.j0, r = 0; j <= rect.j1; j++)
         for (let i = rect.i0, k = j * t.nx + i; i <= rect.i1; i++, k++, r++) {
             if (keep && !keep(i, j)) continue;
@@ -147,6 +155,11 @@ function carrySamples(t, base, rect, keep) {
                 v.cb.push(base.ch[k]);
                 v.ca.push(chasm[k]);
             }
+            if (cover && base.cv[k] !== cover[k]) {
+                mask.v[r >> 3] |= bit;
+                v.vb.push(base.cv[k]);
+                v.va.push(cover[k]);
+            }
         }
     const out = { rect: { ...rect } };
     if (v.hb.length) out.h = { mask: enc(mask.h), b: enc(Uint32Array.from(v.hb)), a: enc(Uint32Array.from(v.ha)) };
@@ -157,7 +170,8 @@ function carrySamples(t, base, rect, keep) {
             a: { m: enc(Uint8Array.from(v.ma)), bl: enc(Uint16Array.from(v.ba)) },
         };
     if (v.cb.length) out.c = { mask: enc(mask.c), b: enc(Uint8Array.from(v.cb)), a: enc(Uint8Array.from(v.ca)) };
-    return out.h || out.p || out.c ? out : null;
+    if (v.vb.length) out.v = { mask: enc(mask.v), b: enc(Uint8Array.from(v.vb)), a: enc(Uint8Array.from(v.va)) };
+    return out.h || out.p || out.c || out.v ? out : null;
 }
 
 /** Records lists `b` and `a` (as saved) by id: each record added, taken out (with its place, to put it back there) or changed
@@ -179,6 +193,87 @@ function carryRecords(b, a) {
         else out.push({ id, a: clone(a[ai]), ai });
     }
     return out;
+}
+
+/** Whether carried curve `e` (carryRecords', from list `b`) has no bed. */
+const bedless = (e, b) => BEDLESS.includes((e.a ?? e.b ?? b.find(c => c.id === e.id)).featureKind);
+
+/** What a curve keeps besides its bed that a brush over it changes: a road's paint and heights, the band's past the edge. */
+const KEPT = ['runs', 'bandRuns', 'heights', 'bandHeights', 'bandKept'];
+
+/** What curves `b` and `a` differ by when it is only what a brush over them changes (the ground a bed left there, in the area
+ *  and past its edge): `{ id, e, o }` for each curve, `e` each bed sample's entry `[k, before, after]` (null: none), `o` a patch
+ *  of the rest it keeps (KEPT). null when anything else differs. */
+function carryBeds(b, a) {
+    if (b.length !== a.length) return null;
+    const out = [];
+    for (const [n, x] of b.entries()) {
+        const y = a[n];
+        if (x === y) continue;
+        const { bed: bx, ...rx } = x,
+            { bed: by, ...ry } = y,
+            o = {};
+        for (const f of KEPT) {
+            const p = patch(rx[f], ry[f]);
+            if (p) o[f] = p;
+            delete rx[f];
+            delete ry[f];
+        }
+        if (!eq(rx, ry)) return null;
+        // (a cliff or a road has none)
+        if (!Array.isArray(bx) || !Array.isArray(by)) {
+            if (bx !== by) return null;
+            if (Object.keys(o).length) out.push({ id: x.id, e: [], o });
+            continue;
+        }
+        const was = new Map(bx.map(v => [v[0], v])),
+            e = [];
+        for (const v of by) {
+            const w = was.get(v[0]);
+            was.delete(v[0]);
+            if (!w || `${w}` !== `${v}`) e.push([v[0], w ? [...w] : null, [...v]]);
+        }
+        for (const [k, w] of was) e.push([k, [...w], null]);
+        if (e.length || Object.keys(o).length) out.push({ id: x.id, e, o });
+    }
+    return out.length ? out : null;
+}
+
+/** Puts back the bed samples of `list` (carryBeds') that still hold what the change left, in new records: a step of the area's
+ *  own undo may hold the old ones. */
+function revertBeds(area, list, out) {
+    let any = false;
+    for (const { id, e, o } of list) {
+        const at = area.curves.findIndex(c => c.id === id),
+            bed = area.curves[at]?.bed ?? [];
+        if (at < 0) {
+            out.kept += e.length || 1;
+            continue;
+        }
+        const now = new Map(bed.map(v => [v[0], v]));
+        let n = 0;
+        for (const [k, b, a] of e) {
+            if (eq(now.get(k) ?? null, a)) {
+                if (b) now.set(k, [...b]);
+                else now.delete(k);
+                n++;
+            } else if (!eq(now.get(k) ?? null, b)) out.kept++;
+        }
+        const rec = { ...area.curves[at] },
+            before = out.done;
+        if (n) rec.bed = [...now.values()].sort((p, q) => p[0] - q[0]);
+        out.done += n;
+        for (const f of KEPT)
+            if (o?.[f]) {
+                // (patched in a copy too: roads.js keeps what it read of the old one by its object)
+                if (plain(rec[f])) rec[f] = { ...rec[f] };
+                applyPatch(rec, f, o[f], out);
+            }
+        if (out.done === before) continue;
+        any = true;
+        area.curves = area.curves.map((c, m) => (m === at ? rec : c));
+    }
+    if (any) out.fields.push('curves');
 }
 
 /** Particle lists `b` and `a` as multisets: those only in `b` and those only in `a`. */
@@ -236,7 +331,14 @@ function patch(b, a) {
 /** The change `c` (carryChange's) the other way round: what a redo carries. */
 export function flip(c) {
     const swap = x => (x ? { ...x, b: x.a, a: x.b } : x);
-    const samples = g => g && { rect: g.rect, ...(g.h && { h: swap(g.h) }), ...(g.p && { p: swap(g.p) }), ...(g.c && { c: swap(g.c) }) };
+    const samples = g =>
+        g && {
+            rect: g.rect,
+            ...(g.h && { h: swap(g.h) }),
+            ...(g.p && { p: swap(g.p) }),
+            ...(g.c && { c: swap(g.c) }),
+            ...(g.v && { v: swap(g.v) }),
+        };
     const out = {};
     if (c.pal) out.pal = swap(c.pal);
     if (c.grid) out.grid = samples(c.grid);
@@ -249,6 +351,7 @@ export function flip(c) {
             ]),
         );
     if (c.fields) out.fields = Object.fromEntries(Object.entries(c.fields).map(([f, p]) => [f, flipPatch(p)]));
+    if (c.beds) out.beds = c.beds.map(({ id, e, o }) => ({ id, e: e.map(([k, b, a]) => [k, a, b]), o: flipPatch({ o }).o }));
     if (c.ambience) out.ambience = swap(c.ambience);
     if (c.lights) out.lights = c.lights.map(([k, b, a]) => [k, a, b]);
     return JSON.parse(JSON.stringify(out));
@@ -289,6 +392,7 @@ export function revert(area, cmd) {
         if (out.done > before) out.fields.push(f);
         if (f === 'water') out.water = true;
     }
+    if (cmd.beds) revertBeds(area, cmd.beds, out);
     if (cmd.ambience) revertParticles(area, cmd.ambience, out);
     if (cmd.lights) revertLights(area, cmd.lights, out);
     return out;
@@ -296,7 +400,7 @@ export function revert(area, cmd) {
 
 /**
  * Puts back the samples of `g` in grids `t` (the area, or its band: `band`) where they still hold the values after: height
- * (the band's to the centimetre), paint (by texture id: `pal`'s palettes before and after) and chasm, each on its own. Returns
+ * (the band's to the centimetre), paint (by texture id: `pal`'s palettes before and after), chasm and cover, each on its own. Returns
  * how many values it wrote.
  */
 function revertSamples(area, t, g, pal, band, out) {
@@ -313,13 +417,17 @@ function revertSamples(area, t, g, pal, band, out) {
         n: 0,
     };
     const C = !band && g.c && { mask: fromBase64(g.c.mask), b: fromBase64(g.c.b), a: fromBase64(g.c.a), n: 0 };
+    const V = !band && g.v && { mask: fromBase64(g.v.mask), b: fromBase64(g.v.b), a: fromBase64(g.v.a), n: 0 };
     const h = bits(t.heights),
         f32 = new Float32Array(1),
         u32 = new Uint32Array(f32.buffer);
-    const level = x => {
+    // (a cliff taken off the ground and laid back, as its own undo does, leaves the last digits different)
+    const off = band ? 0.011 : 0.00002;
+    const metres = x => {
         u32[0] = x;
-        return band ? Math.round(f32[0] * CM) : x;
+        return f32[0];
     };
+    const near = (x, y) => x === y || Math.abs(metres(x) - metres(y)) <= off;
     const palette = area.palette;
     const index = id => {
         if (id === undefined) return -1;
@@ -337,13 +445,12 @@ function revertSamples(area, t, g, pal, band, out) {
             let moved = false,
                 touched = false;
             if (H && has(H.mask, r)) {
-                const n = H.n++,
-                    now = level(h[k]);
-                if (now === level(H.a[n])) {
+                const n = H.n++;
+                if (near(h[k], H.a[n])) {
                     if (h[k] !== H.b[n]) moved = true;
                     h[k] = H.b[n];
                     out.done++;
-                } else if (now !== level(H.b[n])) out.kept++;
+                } else if (!near(h[k], H.b[n])) out.kept++;
             }
             if (P && has(P.mask, r)) {
                 const n = P.n++,
@@ -371,6 +478,16 @@ function revertSamples(area, t, g, pal, band, out) {
                     moved ||= now !== C.b[n];
                     out.done++;
                 } else if (now !== C.b[n]) out.kept++;
+            }
+            if (V && has(V.mask, r)) {
+                const n = V.n++,
+                    now = area.cover ? area.cover[k] : 0;
+                if (now === V.a[n]) {
+                    if (V.b[n] && !area.cover) area.cover = new Uint8Array(area.nx * area.ny);
+                    if (area.cover) area.cover[k] = V.b[n];
+                    touched ||= now !== V.b[n];
+                    out.done++;
+                } else if (now !== V.b[n]) out.kept++;
             }
             if (band || (!moved && !touched)) continue;
             out.rect = grow(out.rect, i, j);
@@ -457,8 +574,8 @@ function revertRecords(area, f, list, out) {
                 out.kept++;
                 continue;
             }
-            // (at the most layers or pictures an area keeps, the undo gives way: not someone else's newer one)
-            const most = f === 'layers' ? LAYERS_MAX : f === 'underlays' ? PICTURES_MAX : Infinity;
+            // (at the most layers, pictures or curves an area keeps, the undo gives way: not someone else's newer one)
+            const most = { layers: LAYERS_MAX, underlays: PICTURES_MAX, curves: CURVES_MAX }[f] ?? Infinity;
             if (area[f].length - gone.size + back.length >= most) {
                 out.kept++;
                 continue;

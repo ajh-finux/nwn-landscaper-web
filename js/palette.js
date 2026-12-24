@@ -58,6 +58,14 @@ export function swatchHidden(collapsed, category, id, selected) {
     return collapsed.has(category) && id !== selected;
 }
 
+/** The Paint panel's kind that is no category: the textures the area has. */
+export const IN_AREA = '@area';
+
+/** Whether texture `t` is of the kind chosen beside the search: any (''), those in `used` (the ids an area has), or a category. */
+export function ofKind(t, kind, used) {
+    return !kind || (kind === IN_AREA ? used.has(t.id) : t.category === kind);
+}
+
 /** Whether texture `t` ({ id, name, category, source }) matches the Paint panel's search `query`: every word of it is in one of
  *  those, ignoring case and accents ("dry gra" finds Dry grass). An empty query matches every texture. */
 export function textureMatches(t, query) {

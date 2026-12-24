@@ -17,6 +17,7 @@ const CONFIRM_MS = 15000;
 const JOIN_MS = 60000;
 /** Messages the session said that are kept for the tools, and chat heard. */
 const NOTES_KEEP = 20;
+const SAID_KEEP = 100;
 /** Models asked of the engine at once, for their bases; how long an edit waits for them (ms), and how long a model the
  *  engine refused is taken as having none before it is asked for again (ms). */
 const MODELS_AT_ONCE = 16;
@@ -34,6 +35,13 @@ export class Participant {
         this.notes = [];
         /** Chat from others not yet handed to wait_for_chat, and whether the first hello's history has come. */
         this.unread = [];
+        /** The others' chat since this participant came, read or not, each with when it was `heard` (ms) and in which `area`:
+         *  consent.js. */
+        this.said = [];
+        /** Each area's last chat message this participant heard or read (its number), so what is said there while it is away is
+         *  unread when it comes back; and the pids it has had, whose messages are its own. */
+        this.heardTo = new Map();
+        this.pids = new Set();
         this.live = false;
         this.wakers = new Set();
         this.want = null;
@@ -148,7 +156,6 @@ export class Participant {
         if (this.share.status !== 'off') await this.share.stop();
         this.want = { name };
         this.live = false;
-        this.unread = [];
         try {
             await this.share.start(this.name);
         } catch (err) {
@@ -163,10 +170,22 @@ export class Participant {
         await this.share.stop();
     }
 
-    /** Chat from the stream: a hello's history before this participant is live is read already; later, others' is unread. */
+    /** Chat from the stream. A hello's history before this participant is live is read already, but for what was said since it left
+     *  this area; later, others' is unread. */
     heard(list) {
-        if (!this.live) return;
-        for (const m of list) if (m.pid !== this.share.pid) this.unread.push(m);
+        const area = this.want?.name,
+            was = this.heardTo.get(area);
+        this.pids.add(this.share.pid);
+        if (list.length) this.heardTo.set(area, Math.max(was ?? 0, ...list.map(m => m.no)));
+        if (!this.live && was === undefined) return;
+        // (one said while it was away counts from when it was said: an old yes doesn't answer a newer question)
+        const others = list
+            .filter(m => !this.pids.has(m.pid) && (this.live || m.no > was))
+            .map(m => ({ ...m, heard: this.live ? Date.now() : Math.min(Date.now(), m.at), area }));
+        if (!others.length) return;
+        this.unread.push(...others);
+        this.said.push(...others);
+        if (this.said.length > SAID_KEEP) this.said.splice(0, this.said.length - SAID_KEEP);
         if (this.unread.length > 200) this.unread.splice(0, this.unread.length - 200);
         this.wake();
     }

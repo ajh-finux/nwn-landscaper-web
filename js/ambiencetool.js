@@ -4,7 +4,8 @@
 // The Ambience tool's panel: the particle pack's kinds (the brush's kind, and the ones Fill and Clear take), the density, the
 // wind, and the particles the area keeps alive. The rules and the brush are ambience.js's; the stroke is strokes.js's.
 
-import { AREA_LIVE_HEAVY, WINDS, FILL_KINDS, kindsOf, liveOf, isTreeName } from './ambience.js';
+import { AREA_LIVE_HEAVY, WINDS, FILL_KINDS, fillLookups, kindsOf, liveOf } from './ambience.js';
+import { blueprintModel } from './preview.js';
 import { edit } from './edits.js';
 import { api, json, engine, NEEDS_ENGINE } from './api.js';
 import { $, el } from './dom.js';
@@ -131,31 +132,16 @@ export function showAmbienceTool() {
     showLive(a);
 }
 
-/** What Fill reads of the area beyond its ground, as an ambienceFill edit carries it (commands.js): the placeables' names (trees,
- *  fires), the trees' crowns and the textures' categories. The trees' models are read first, for their size. */
-async function fillLookups(a) {
+/** Fill's lookups (ambience.js fillLookups) from the page's models and textures. */
+async function lookupsOf(a) {
     const models = ctx.models();
     await models.load();
-    const all = new Map(models.list.map(p => [p.model, `${p.name} ${p.label} ${p.model}`]));
-    const names = {},
-        crowns = {},
-        categories = {};
-    const used = [...new Set(a.objects.map(o => o.model))];
-    for (const m of used) if (all.has(m)) names[m] = all.get(m);
-    await Promise.all(
-        used
-            .filter(m => isTreeName(names[m] ?? m ?? ''))
-            .map(m =>
-                models.flat(m).then(
-                    f => {
-                        crowns[m] = Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1]) / 2;
-                    },
-                    () => {},
-                ),
-            ),
-    );
-    for (const id of a.palette) categories[id] = ctx.library.byId.get(id)?.category ?? '';
-    return { names, crowns, categories };
+    return fillLookups(a, {
+        placeables: models.list,
+        flat: m => models.flat(m),
+        categoryOf: id => ctx.library.byId.get(id)?.category,
+        modelOf: blueprint => blueprintModel('placeable', blueprint),
+    });
 }
 
 /** The edit an ambience stroke makes (commands.js): the brush kind's placements added, or (Shift's `erase`) cleared, at the
@@ -201,7 +187,7 @@ export function initAmbienceTool(c) {
         const ids = kinds.filter(k => ticked.has(k.id)).map(k => k.id);
         if (!ids.length) return ctx.say('Tick the kinds to fill first.');
         ctx.say('Filling…');
-        const lookups = await fillLookups(a);
+        const lookups = await lookupsOf(a);
         if (ctx.area() !== a) return;
         const r = edit(a, {
             type: 'ambienceFill',

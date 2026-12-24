@@ -64,9 +64,12 @@ try {
         s.value = 'painting tree';
         s.dispatchEvent(new Event('input'));
     });
-    await ed.waitFor(() => /found|Nothing/.test(document.getElementById('placeCount').textContent + placeResults.textContent), {
-        what: 'the typed search',
-    });
+    await ed.waitFor(
+        () => /found|Nothing/.test(document.getElementById('placeCount').textContent + document.getElementById('placeResults').textContent),
+        {
+            what: 'the typed search',
+        },
+    );
     console.log(`"painting tree" typed: ${await ed.eval(() => document.getElementById('placeCount').textContent || 'none')}`);
     await list('tree');
     await ed.screenshot(join(out, 'place-chips-tree.png'));

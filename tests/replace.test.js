@@ -149,6 +149,9 @@ test('with no outline the band past the edge is replaced too, and undo takes it 
     assert.ok(!b.materials.includes(dirt), 'no dirt left in the band');
     a.undo();
     assert.deepEqual(a.band.materials, before, 'undone with the area');
+    // (as the MCP tool sends it)
+    applyCommand(a, { type: 'rule', action: 'replace', where: {}, from: 'dirt', texture: 'sand', fade: 0 });
+    assert.ok(!a.band.materials.includes(dirt), 'no conditions are none');
 });
 
 test("an outline's edge fades in over the soft edge too", () => {

@@ -11,6 +11,7 @@
 import { createNoise2D } from 'simplex-noise';
 import { fromBase64, SPACING, toBase64 } from './area.js';
 import * as dm from './dmath.js';
+import { spansTile } from './footing.js';
 import { paintPartsOver, pinned, secondOf, weightOf } from './blend.js';
 import { mixPlan, patchShares } from './mix.js';
 import { insideShape, SHAPE_MIN } from './shapefill.js';
@@ -21,10 +22,6 @@ export const CLIFF_SLOPE = 45;
 export const CONDITIONS = ['slope', 'height', 'water', 'cliff', 'objects', 'texture', 'samples'];
 /** How far (metres) distances are measured: further counts as this far. */
 const FAR = 200;
-
-/** Whether object `o` is an import tile's fixed part (`@import:<area>:<xx><yy>`): it stands at the tile's middle but spans the
- * tile, so it is no thing to measure from or keep clear of. */
-const spans = o => /^@import:[^:]+:\d{4}$/.test(o.model ?? '');
 
 /** Mulberry32: a seeded generator of numbers in [0, 1). */
 export function seededRandom(seed) {
@@ -173,7 +170,7 @@ export function ruleWeights(a, rule) {
         const models = w.objects.models?.length ? new Set(w.objects.models) : null;
         const marks = new Uint8Array(nx * ny);
         for (const o of a.objects) {
-            if (spans(o) || (models && !models.has(o.model))) continue;
+            if (spansTile(o) || (models && !models.has(o.model))) continue;
             const i = Math.round(o.x / SPACING),
                 j = Math.round(o.y / SPACING);
             if (i >= 0 && j >= 0 && i < nx && j < ny) marks[j * nx + i] = 1;
@@ -314,7 +311,7 @@ export function applyRule(a, cmd, { painter, pick, base }) {
         y1 = rect.j1 * SPACING;
     const added = [];
     const skipped = { near: 0, steep: 0 };
-    const near = (x, y) => a.objects.some(o => !spans(o) && Math.abs(o.x - x) < spacing * 0.7 && Math.abs(o.y - y) < spacing * 0.7);
+    const near = (x, y) => a.objects.some(o => !spansTile(o) && Math.abs(o.x - x) < spacing * 0.7 && Math.abs(o.y - y) < spacing * 0.7);
     for (let y = y0; y < y1 && added.length < RULE_MAX_OBJECTS; y += spacing)
         for (let x = x0; x < x1 && added.length < RULE_MAX_OBJECTS; x += spacing) {
             const px = Math.min(x1, x + rand() * spacing),
@@ -375,7 +372,7 @@ function replaceTexture(a, cmd, weights, rect, touch) {
     const partsAt = (x, y) => one ?? patchShares(plan, x, y, 1).map(([q, s]) => [plan.indices[q], s]);
     const fade = Math.max(0, cmd.fade ?? 0);
     const band = a.band,
-        plain = !cmd.where && !cmd.noise && !cmd.region && !cmd.keep;
+        plain = !Object.keys(cmd.where ?? {}).length && !cmd.noise && !cmd.region && !cmd.keep;
     let past = false;
     if (band && plain) {
         // (its middle the area's as it is before, so the fade reaches across the edge both ways)

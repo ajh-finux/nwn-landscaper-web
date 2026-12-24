@@ -265,6 +265,20 @@ test('a scatter stroke with shares places by them, the same for the same seed', 
     assert.ok(birch / a.objects.length > 0.8, `${birch} of ${a.objects.length} are birch`);
 });
 
+test('scatter keeps its distance from things, not from an import tile’s fixed part, which spans its tile', () => {
+    const near = model => {
+        const a = flat();
+        a.objects.push({ id: a.nextObjectId++, model, x: 15, y: 15, z: 5, bearing: 0, scale: 1 });
+        const models = [{ model: 'oak', appearance: 1, base: null }];
+        // (2 per 100 m2: 7.1 m apart, more than a tile's middle is from its corners)
+        const points = Array.from({ length: 40 }, () => ({ x: 15, y: 15 }));
+        applyCommand(a, stroke('scatter', points, { radius: 5, seed: 3, density: 2, min: 1, max: 1, solid: true, models }));
+        return a.objects.length - 1;
+    };
+    assert.ok(near('@import:center:0101') > 0, 'on a tile with a fixed part');
+    assert.equal(near('@import:center:0101_0'), 0, 'not beside a thing');
+});
+
 test('scatter places the same objects for the same seed, on their ground, and Shift erases them', () => {
     const models = [{ model: 'rock_a', appearance: 3, base: { min: [-0.5, -0.5], max: [0.5, 0.5] } }];
     const cmd = stroke('scatter', line(10, 30, 20, 20), {
@@ -394,6 +408,22 @@ test('entrances are carved with their ids and taken out; water is added, levelle
     a.undo();
     assert.equal(a.entrances[0].id, 1);
     assert.equal(a.entranceNextId, 2, 'the counter never goes back');
+
+    const b = flat();
+    for (let k = 0; k < b.heights.length; k++) b.heights[k] = 5 + (k % b.nx) * 0.1;
+    b.asSaved();
+    const [h0, m0] = [[...b.heights], [...b.materials].map(m => b.palette[m])];
+    const ground = () => [[...b.heights], [...b.materials].map(m => b.palette[m])];
+    for (let round = 0; round < 2; round++) {
+        applyCommand(b, round ? { type: 'redo' } : { type: 'entranceAdd', entrance: e });
+        assert.notDeepEqual(ground()[0], h0);
+        applyCommand(b, { type: 'entranceRemove', id: 1, restore: true });
+        assert.deepEqual(ground(), [h0, m0], 'restore puts back the ground, after an undo too');
+        applyCommand(b, { type: 'undo' });
+        assert.equal(b.entrances.length, 1);
+        assert.notDeepEqual(ground()[0], h0);
+        applyCommand(b, { type: 'undo' });
+    }
 
     const w = flat();
     applyCommand(w, { type: 'waterAdd', i: 32, j: 32, level: 5.5 });
@@ -697,6 +727,8 @@ test('every command type is covered here', () => {
             'room',
             'ramp',
             'descent',
+            // (roof.test.js)
+            'roof',
             'entranceAdd',
             'entranceRemove',
             // (bridges.test.js)

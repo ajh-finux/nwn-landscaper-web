@@ -274,6 +274,12 @@ node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
 a stroke go over the tool panel, once with a right-click in the middle of it, and checks the stroke ended there.
 
 ```sh
+node tests/browser/brush-stamps.js
+```
+
+`brush-stamps.js` drags each brush over the ground and checks it changed the area, with no error in the page.
+
+```sh
 node tests/browser/keys-dialog.js             # keys-*.png in tests/browser/out/
 ```
 
@@ -354,3 +360,10 @@ The `Editor` it returns:
 - **The engine:** `engine.log` (its log file) and `engine.data` (its data folder), when the driver started it.
 
 An error from a click names the area point, where on the page it fell and why it can't be clicked, and says what to frame.
+
+```sh
+node tests/browser/cover.js                   # cover-*.png in the folder given
+```
+
+`cover.js` paints each kind of ground cover with the brush and checks its plants are drawn, undone, redone, taken off with None and
+there again after a reload.

@@ -39,6 +39,9 @@
     gap: 6px;
     margin: 2px 0 -4px;
 }
+.palette-all[hidden] {
+    display: none;
+}
 .palette-all button {
     padding: 2px 8px;
     font-size: 0.75rem;
@@ -98,9 +101,9 @@
     position: sticky;
     top: -10px;
     z-index: 1;
-    margin: 0 -12px;
+    margin: 0 -12px 6px;
     padding: 6px 12px 4px;
-    background: rgba(38, 44, 52, 0.98);
+    background: rgb(38, 44, 52);
     border-bottom: 1px solid rgba(0, 0, 0, 0.5);
 }
 .mix .note {
@@ -156,11 +159,87 @@
     background: #3a4452;
 }
 /* (Turn and Mirror: the swatches show the texture as it is laid) */
-.paint-turn-head {
+.paint-turn {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 4px 6px;
+    margin: 6px 0;
+}
+.paint-turn .check {
+    gap: 5px;
+    margin: 0 0 0 auto;
+    font-size: 0.8125rem;
+}
+/* The search and the kind of texture, over the list and in view as it scrolls. */
+.texture-find {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+    margin: 4px 0;
+}
+#paletteSearch,
+#paletteKind {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: calc(32px * var(--editor-text-scale));
+    margin: 0;
+    padding: 4px 8px;
+    font-size: 0.8125rem;
+}
+.icon.swatched {
+    background-size: cover;
+    border-radius: 4px;
+}
+.icon.swatched svg {
+    display: none;
+}
+/* A few short values, one of them on. */
+.seg {
+    display: flex;
+    padding: 2px;
+    background: var(--bg);
+    border-radius: 7px;
+}
+.seg button {
+    padding: 3px 4px;
+    font-size: 0.6875rem;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 5px;
+}
+.seg button:hover {
+    color: var(--text);
+}
+.seg button.active {
+    color: #fff;
+    background: #3d3a30;
+    border-color: var(--accent);
+}
+/* (how it paints, then what; Draw has the second alone) */
+.paint-modes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 13px;
+    margin-bottom: 4px;
+}
+.paint-modes > :last-child {
+    position: relative;
+}
+.paint-modes > :not([hidden]) + :last-child::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: -7px;
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+.paint-acts {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    justify-content: start;
 }
 .paint-turn-name {
     font-size: 0.8125rem;
@@ -175,9 +254,26 @@
     justify-content: space-between;
     gap: 8px;
 }
-.mix-options button {
-    padding: 3px 10px;
+.mix-options .check {
+    margin: 0;
     font-size: 0.8125rem;
+}
+.mix-options .acts {
+    flex-wrap: nowrap;
+    margin: 0;
+}
+/* (on one line: the mix stays in view over the textures) */
+#mixPanel .slider {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 3rem;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0 2px;
+    font-size: 0.8125rem;
+}
+#mixPanel .slider output {
+    order: 1;
+    text-align: right;
 }
 #mixPanel[hidden] {
     display: none;
@@ -286,6 +382,9 @@ select.from[hidden] {
     align-items: center;
     margin: 6px 0;
     font-size: 0.875rem;
+}
+.side-panel .check[hidden] {
+    display: none;
 }
 .presets {
     display: grid;
@@ -401,23 +500,212 @@ input[type="color"] {
 #drawSecBankRow[hidden] {
     display: none;
 }
-/* (one line per kind; the fields under it in one grid, with the same order in every kind) */
-/* (its children's margins inside it, so its measured height is all it takes) */
-#drawFields {
-    display: flow-root;
+.cover-box {
+    margin: 0 0 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.35);
+}
+.cover-box[hidden],
+#coverAmountRow[hidden] {
+    display: none;
+}
+.cover-head {
+    margin: 0 0 3px;
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+#coverAmountRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0 2px;
+}
+#coverAmount {
+    flex: 1;
+    min-width: 0;
+}
+#coverAmountOut {
+    min-width: 2.5em;
+    text-align: right;
+}
+/* A choice as tiles, an icon over its name; what is done at once is a quiet button (.acts), so neither looks like the other. */
+.tiles {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+}
+.tiles.two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tiles.beside {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+}
+.tiles.beside button {
+    flex-direction: row;
+    gap: 5px;
+    padding: 3px 5px;
+}
+.tiles.four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tiles[hidden],
+.acts[hidden] {
+    display: none;
+}
+.tiles button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    padding: 5px 0 4px;
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 7px;
+}
+.tiles .icon,
+.acts .icon,
+#drawDelete .icon {
+    display: block;
+    width: calc(20px * var(--editor-ui-scale));
+    height: calc(20px * var(--editor-ui-scale));
+}
+.tiles button:hover {
+    color: var(--text);
+    background: var(--panel-2);
+}
+.tiles button.active {
+    color: #fff;
+    background: #3d3a30;
+    border-color: var(--accent);
+}
+.acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    margin: 4px 0 6px -6px;
+}
+.acts button {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 6px;
+    font-size: 0.8125rem;
+    color: var(--accent);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+.acts .icon {
+    width: calc(16px * var(--editor-ui-scale));
+    height: calc(16px * var(--editor-ui-scale));
+}
+.acts button:hover:not(:disabled) {
+    background: var(--panel-2);
+}
+.acts button.active {
+    color: #fff;
+    background: #3d3a30;
+    border-color: var(--accent);
+}
+.acts button:disabled {
+    color: var(--muted);
+    opacity: 0.6;
+}
+/* What Draw draws stays at the panel's top, as Paint's mix does, and the mix under it where the window is tall enough for both. */
+#drawKinds {
+    position: sticky;
+    top: -10px;
+    z-index: 2;
+    margin: -10px -12px 8px;
+    padding: 10px 12px 8px;
+    background: rgb(38, 44, 52);
+    border-bottom: 1px solid #000;
+}
+#drawKinds[hidden] ~ .mix {
+    margin-top: -10px;
+}
+#drawKinds:not([hidden]) ~ .mix {
+    top: calc(var(--draw-kinds, 0px) - 10px);
+}
+@media (max-height: 900px) {
+    #drawKinds:not([hidden]) ~ .mix:has(#mixPanel:not([hidden])) {
+        position: static;
+    }
+}
+@media (max-height: 760px) {
+    #drawKinds:not([hidden]) ~ .mix {
+        position: static;
+    }
+}
+/* A number with its slider: the name, the slider, the number. */
+.slide {
+    display: grid;
+    grid-template-columns: 4.6rem minmax(0, 1fr) 3.4rem;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 4px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+.slide input[type="number"] {
+    order: 1;
+    width: 100%;
+    padding: 3px 4px;
+    font: inherit;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 6px;
+}
+.slide input[type="range"] {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent);
+}
+.slide input:disabled {
+    opacity: 0.5;
+}
+#drawWallFields .numgrid > .wide {
+    grid-column: 1 / -1;
 }
 /* Draw's Apply stays at the panel's foot while the textures under the box scroll, so a builder never scrolls back up for it. */
 #drawButtons {
     position: sticky;
-    bottom: -10px;
+    bottom: -12px;
     z-index: 1;
-    margin: 8px -12px -10px;
-    padding: 8px 12px 10px;
+    margin: 8px -12px -12px;
+    padding: 8px 12px 12px;
     background: var(--panel);
     border-top: 1px solid #000;
 }
 #drawButtons[hidden] {
     display: none;
+}
+#drawApply {
+    flex: 1;
+    color: #1d2228;
+    font-weight: 600;
+    background: var(--accent);
+}
+#drawApply:disabled {
+    color: var(--muted);
+    background: var(--panel-2);
+}
+#drawDelete {
+    flex: none;
+    padding: 5px 8px;
+    color: var(--muted);
+    background: none;
+    border-color: transparent;
+}
+#drawDelete:hover {
+    color: var(--bad);
+    background: var(--panel-2);
 }
 /* (with only the box above it, the box's own rule would double the footer's) */
 #palette.draw-stream #drawBox {
@@ -495,7 +783,7 @@ input[type="color"] {
     margin: 2px 0 0;
 }
 /* (a stream that paints nothing: Draw shows its box alone) */
-#palette.draw-stream > :not(h3, #drawBox, #drawButtons) {
+#palette.draw-stream > :not(#drawKinds, #drawBox, #drawButtons) {
     display: none;
 }
 .chips button {
@@ -976,4 +1264,54 @@ input[type="color"] {
     grid-column: 1 / -1;
     margin: 4px;
     opacity: 0.7;
+}
+
+/* What a wall is made of: each set as strips of its textures over its name. */
+.wall-looks {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    margin: 4px 0 8px;
+}
+.wall-look {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    padding: 2px;
+    font-size: 0.625rem;
+    line-height: 1.15;
+    border: 1px solid transparent;
+    background: none;
+}
+.wall-look > span:last-child {
+    overflow-wrap: anywhere;
+}
+.wall-look:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+.wall-look[aria-pressed="true"] {
+    border-color: var(--accent, #6cf);
+}
+.wall-look.missing:not([aria-pressed="true"]) {
+    display: none;
+}
+.wall-look-pictures {
+    display: flex;
+    width: 100%;
+    height: 34px;
+    overflow: hidden;
+    border-radius: 2px;
+}
+.wall-look-pictures img {
+    flex: 1 1 0;
+    width: 0;
+    height: 100%;
+    object-fit: cover;
+}
+.wall-look-other {
+    align-items: center;
+    justify-content: center;
+    border-color: rgba(255, 255, 255, 0.18);
 }

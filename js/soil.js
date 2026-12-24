@@ -12,8 +12,8 @@ export const SOIL_DARK = [0.4, 0.31, 0.22];
 const STEP = 0.125;
 const TEXELS_MAX = 4096;
 /** How far (m) a wall's faces are from its middle at the ground (the engine's Stand::half). */
-const HALF = { rough: 0.33, hedge: 0.44, rail: 0.06, picket: 0.06, wattle: 0.06 };
-const halfOf = w => HALF[w.style] ?? 0.425 - (0.185 / 1.56) * (1.8288 - w.height);
+const HALF = { rough: 0.33, hedge: 0.44, rail: 0.06, picket: 0.06, wattle: 0.06, zigzag: 0.15, buck: 0.1, iron: 0.014, deadhedge: 0.3 };
+const halfOf = w => (w.base ? 0.15 : HALF[w.style]) ?? 0.425 - (0.185 / 1.56) * (1.8288 - w.height);
 
 const smooth = (from, to, v) => {
     const t = Math.min(1, Math.max(0, (v - from) / (to - from)));

@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Walls, fences and hedges (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, cap?, wear?, moss?, soil?, weeds?, seed, gates? }`
+// Walls, fences and hedges (Draw > Wall): `{ id, points: [[x, y], ...], closed?, corners?, height, style, base?, cap?, wear?, moss?, soil?, weeds?, ivy?,
+// textures?, brightness?, seed, gates? }`
 // in area metres, the points its middle runs through in a smooth curve, `closed` round to the first. At those numbered in
 // `corners` (from 0) it turns at once instead. The engine builds each, stone by stone or pale by pale (its wall.rs), bakes them into the tiles and blocks
 // walking along the line; this file holds what the editor checks and asks the engine for.
-// `wear` and `moss` (0 to 1): how broken down it is and how mossy; `soil` and `weeds` (0 to 1): what has gathered at its foot.
+// `wear` and `moss` (0 to 1): how broken down it is and how mossy; `soil` and `weeds` (0 to 1): what has gathered at its foot;
+// `ivy` (0 to 1): how much of it climbs it. `base`: an iron fence stands on a low stone wall.
+// An iron fence rusts with its wear and grows no moss but on that wall; a hedge grows no ivy.
+// `textures`: up to three of the game's or a hak's it is made of in place of its style's; `brightness` (0.4 to 1.6): how bright they are.
 // A wall that ends in another's side, or crosses it, is joined to it: the engine cuts it off at the other's face.
 // `gates`: `[{ id, kind, at, flip? }]`, the ways through it, `at` how far along its line each middle is (0 to 1).
 
@@ -13,10 +17,10 @@ import * as dm from './dmath.js';
 
 const tanHalf = a => dm.sin(a / 2) / dm.cos(a / 2);
 
-/** How far (m) a wall stands out of the ground: the engine's HEIGHT, and its HEDGE_MOST for a hedge. */
+/** How far (m) a wall stands out of the ground: the engine's HEIGHT, and its TALL_MOST for a hedge or an iron fence. */
 export const WALL_HEIGHT_MIN = 0.6;
 export const WALL_HEIGHT_MAX = 1.8;
-export const HEDGE_HEIGHT_MAX = 2.5;
+export const TALL_HEIGHT_MAX = 2.5;
 export const WALL_HEIGHT_DEFAULT = 1.2;
 /** The most points a wall runs through (the engine's MAX_POINTS) and the least between two (its APART_MIN). */
 export const WALL_POINTS_MAX = 64;
@@ -27,12 +31,73 @@ const LENGTH_MAX = 400;
 /** At most this many walls an area. */
 export const WALLS_MAX = 128;
 /** `coursed`: squared stones in rows under a coping (ajh's); `rough`: weathered rubble with loose stones on top; `rail`: split
- *  rails between posts; `picket`: pointed pales; `wattle`: rods woven between stakes; `hedge`: a clipped one. */
-export const WALL_STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'hedge'];
-/** The most a wall of `style` stands out of the ground (m). */
-export const heightMost = style => (style === 'hedge' ? HEDGE_HEIGHT_MAX : WALL_HEIGHT_MAX);
+ *  rails between posts; `picket`: pointed pales; `wattle`: rods woven between stakes; `zigzag`: split rails
+ *  stacked crosswise; `buck`: poles on crossed legs; `iron`: wrought iron bars; `hedge`: a clipped one; `deadhedge`: cut branches between stakes. */
+export const WALL_STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'hedge', 'deadhedge'];
+/** The least height (m) of an iron fence on a low wall, the two together (the engine's plinth.rs WITH_FENCE). */
+export const BASE_HEIGHT_MIN = 1;
+/** Whether `w` is an iron fence on a low stone wall. */
+export const onBase = w => w.style === 'iron' && !!w.base;
+/** The least `w` stands out of the ground (m), and the most a wall of `style` does. */
+export const heightLeast = w => (onBase(w) ? BASE_HEIGHT_MIN : WALL_HEIGHT_MIN);
+export const heightMost = style => (['hedge', 'iron'].includes(style) ? TALL_HEIGHT_MAX : WALL_HEIGHT_MAX);
+/** Whether moss grows on `w` (on the low wall under an iron fence), and whether ivy does on one of `style`. */
+export const growsMoss = w => onBase(w) || !['hedge', 'iron'].includes(w.style);
+export const growsIvy = style => wallNoun(style) !== 'hedge';
 /** What to call one of `style`. */
-export const wallNoun = style => (style === 'hedge' ? 'hedge' : ['rail', 'picket', 'wattle'].includes(style) ? 'fence' : 'wall');
+export const wallNoun = style =>
+    ['hedge', 'deadhedge'].includes(style) ? 'hedge' : ['coursed', 'rough'].includes(style) ? 'wall' : 'fence';
+/** What one of `style` is made of: `stone`, `wood`, `iron` or `leaves`. */
+export const wallMaterial = style => ({ hedge: 'leaves', coursed: 'stone', rough: 'stone', iron: 'iron' })[style] ?? 'wood';
+/** The textures one of `style` is made of when it names none (the engine's STONES, ROUGH, WOOD, IRON, LEAVES and BRUSH). */
+export const ownTextures = style =>
+    ({
+        coursed: ['tts01_stone18', 'tts02_rock00', 'ttf01_rock00'],
+        rough: ['tts02_rock00', 'tts01_stone18', 'ttf02_stone06'],
+        iron: ['tts02_metal03'],
+        hedge: ['trm02_leaves04'],
+        deadhedge: ['tno01_bark02', 'twc03_wood02', 'tno01_bark04'],
+    })[style] ?? ['twc03_wood02', 'tno01_wood04', 'ttd01_wood04'];
+/** Ready-made sets of the game's textures for each material: `[name, textures]`. A hedge's are its leaves, then what is behind them. */
+export const WALL_SETS = {
+    stone: [
+        ['Dark stone', ['tts02_rock03', 'trm02_stone06', 'tcm02_rock05']],
+        ['Slate', ['ttu01_rock3', 'tdm01_rock03', 'tti01_rock3']],
+        ['Limestone', ['ttf02_stone06', 'tcn01_stone18', 'trs02_rock01']],
+        ['Sandstone', ['tts01_rock00', 'ttf01_rock00', 'twc03_stone03']],
+        ['Red stone', ['ttr01_stone06', 'ttd01_rock00', 'ttd01_stone06']],
+        ['Lichened', ['tno01_stone06', 'tno01_rock00', 'trm02_rock02']],
+    ],
+    wood: [
+        ['Dark', ['trm02_wood01', 'tcm02_wood03', 'trm02_wood04']],
+        ['Silver', ['plc_driftwood', 'tts02_wood05', 'ttd01_wood04']],
+        ['Red-brown', ['tno01_wood011', 'tno01_wood02', 'tno01_wood011']],
+        ['Bark on', ['tno01_bark02', 'tni01_bark01', 'tno01_bark04']],
+        ['Birch', ['trm02_bark04']],
+        ['Whitewashed', ['tts02_wood01']],
+    ],
+    // (each without a material of its own, which would hide its rust)
+    iron: [
+        ['Black paint', ['tm_marble01_s']],
+        ['White paint', ['ttf02_stone06']],
+        ['Brown', ['tni01_irony']],
+        ['Weathered', ['tno01_metal01']],
+        ['Verdigris', ['trs02_metal01']],
+    ],
+    leaves: [
+        ['Olive', ['tno01_leaves08']],
+        ['Grey-green', ['ttf02_leaves02']],
+        ['Light green', ['ttf02_treefol03']],
+        ['Ivy', ['trm02_ivy01', 'ttf02_grass01']],
+        ['Brown', ['tno01_leaves04', 'ttd01_bark01']],
+        ['Autumn', ['ttr01_treefol04', 'ttd01_bark01']],
+    ],
+};
+export const TEXTURES_MAX = 3;
+export const BRIGHTNESS_MIN = 0.4;
+export const BRIGHTNESS_MAX = 1.6;
+/** A texture's name as the game's are. */
+const TEXTURE_NAME = /^[a-z0-9_]{1,16}$/;
 /** A coursed wall's coping. */
 export const WALL_CAPS = ['broad', 'pointed'];
 /** What a wall's gate may be: the game's own doors between posts, or a plain way through. */
@@ -220,11 +285,20 @@ export function checkWall(w) {
         if (!Array.isArray(w.corners) || !w.corners.every((k, i) => inner(k) && (!i || w.corners[i - 1] < k)))
             throw new Error("a wall's corners are the numbers of its points, from 0, in order, and not of its ends");
     }
+    if (w.base !== undefined && typeof w.base !== 'boolean') throw new Error('a fence is on a low wall or not');
     if (!WALL_STYLES.includes(w.style)) throw new Error(`a wall's style is one of ${WALL_STYLES.join(', ')}`);
-    if (!finite(w.height) || w.height < WALL_HEIGHT_MIN || w.height > heightMost(w.style))
-        throw new Error(`a ${wallNoun(w.style)} is ${WALL_HEIGHT_MIN} to ${heightMost(w.style)} m high`);
-    for (const name of ['wear', 'moss', 'soil', 'weeds'])
+    if (!finite(w.height) || w.height < heightLeast(w) || w.height > heightMost(w.style))
+        throw new Error(`a ${wallNoun(w.style)}${onBase(w) ? ' on a low wall' : ''} is ${heightLeast(w)} to ${heightMost(w.style)} m high`);
+    for (const name of ['wear', 'moss', 'soil', 'weeds', 'ivy'])
         if (w[name] !== undefined && !(finite(w[name]) && w[name] >= 0 && w[name] <= 1)) throw new Error(`a wall's ${name} is 0 to 1`);
+    if (w.textures !== undefined) {
+        if (!Array.isArray(w.textures) || w.textures.length > TEXTURES_MAX)
+            throw new Error(`a wall's textures are up to ${TEXTURES_MAX} names`);
+        const odd = w.textures.find(t => typeof t !== 'string' || !TEXTURE_NAME.test(t));
+        if (odd !== undefined) throw new Error(`a wall's texture is a texture's name, up to 16 letters, digits and _, not ${odd}`);
+    }
+    if (w.brightness !== undefined && !(finite(w.brightness) && w.brightness >= BRIGHTNESS_MIN && w.brightness <= BRIGHTNESS_MAX))
+        throw new Error(`a wall's brightness is ${BRIGHTNESS_MIN} to ${BRIGHTNESS_MAX}`);
     if (w.cap !== undefined && !WALL_CAPS.includes(w.cap)) throw new Error(`a wall's coping is ${WALL_CAPS.join(' or ')}`);
     if (!Number.isInteger(w.seed) || w.seed < 0 || w.seed > 0xffffffff) throw new Error("a wall's seed is a whole number");
     const next = w.closed ? [...w.points.slice(1), w.points[0]] : w.points.slice(1);
@@ -392,12 +466,16 @@ export function wallRecord(w) {
         ...(w.corners?.length && { corners: [...w.corners] }),
         height: metres(w.height),
         style: w.style,
-        // (only courses have a coping, and broad is the engine's own; leaves grow no moss)
+        ...(onBase(w) && { base: true }),
+        // (only courses have a coping, and broad is the engine's own; leaves and iron grow no moss, a hedge no ivy)
         ...(w.style === 'coursed' && w.cap === 'pointed' && { cap: 'pointed' }),
         ...(w.wear > 0 && { wear: metres(w.wear) }),
-        ...(w.moss > 0 && w.style !== 'hedge' && { moss: metres(w.moss) }),
+        ...(w.moss > 0 && growsMoss(w) && { moss: metres(w.moss) }),
         ...(w.soil > 0 && { soil: metres(w.soil) }),
         ...(w.weeds > 0 && { weeds: metres(w.weeds) }),
+        ...(w.ivy > 0 && growsIvy(w.style) && { ivy: metres(w.ivy) }),
+        ...(w.textures?.length && { textures: [...w.textures] }),
+        ...(w.brightness != null && w.brightness !== 1 && { brightness: metres(w.brightness) }),
         seed: w.seed,
         ...(w.gates?.length && {
             gates: w.gates.map(g => ({ id: g.id, kind: g.kind, at: Math.round(g.at * 1e6) / 1e6, ...(g.flip && { flip: true }) })),

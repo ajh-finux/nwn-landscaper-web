@@ -50,7 +50,7 @@ import {
     COAST_WIDTH_MAX,
     COAST_SHELF_MIN,
 } from './lakes.js';
-import { stepsOf, firstGround, withoutSteps } from './streamsteps.js';
+import { stepsOf, facesFor, firstGround, withoutSteps } from './streamsteps.js';
 import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
 import { linePath, curveLine, lineHandles, sideReach } from './sides.js';
 import { CLIFF_WIDTH_MAX, CLIFF_HEIGHT_MAX, CLIFF_FALLOFF_MAX, OUTLINE_MIN } from './cliffs.js';
@@ -62,6 +62,7 @@ import {
     initBridgeTool,
     bridgeDown,
     bridgeMove,
+    bridgeCursor,
     bridgeUp,
     bridgeKey,
     bridgeOverlay,
@@ -110,6 +111,7 @@ const BUILT = {
     bridge: {
         down: bridgeDown,
         move: bridgeMove,
+        cursor: bridgeCursor,
         up: bridgeUp,
         key: bridgeKey,
         apply: applyBridge,
@@ -147,6 +149,8 @@ export const openCurveId = () => draft?.id ?? null;
 
 const metres = v => Math.round(v * 1000) / 1000;
 const spot = p => ({ x: metres(p.x), y: metres(p.y) });
+/** Whether what Draw draws has a width for the pointer's ring to show: not what it builds, nor a stone circle. */
+export const drawsWidth = () => !built() && kind !== 'megalith';
 /** The road's or stream's width the panel sets, metres. */
 export const roadWidth = () =>
     kind === 'coast'
@@ -507,6 +511,13 @@ function readSection() {
     refreshDraw();
 }
 
+/** The bin in the panel's foot, by what it takes away. */
+function nameDelete() {
+    const what = `Delete ${noun()}`;
+    $('drawDelete').title = `${what} (Delete)`;
+    $('drawDelete').setAttribute('aria-label', what);
+}
+
 function showButtons() {
     showSection();
     const own = built();
@@ -514,7 +525,7 @@ function showButtons() {
         $('drawApply').disabled = $('drawCancel').disabled = !own.isOpen();
         $('drawApply').title = `Build the ${noun()} (Enter)`;
         $('drawDelete').hidden = own.openId() == null;
-        $('drawDelete').textContent = `Delete ${noun()}`;
+        nameDelete();
         $('drawOwnRow').hidden = true;
         $('palette').classList.toggle('draw-stream', ctx?.tool() === 'draw');
     }
@@ -524,7 +535,6 @@ function showButtons() {
     const stone = kind === 'megalith';
     if (own) {
         showFields(kind);
-        steadyFields();
         showKinds();
         return;
     }
@@ -543,7 +553,7 @@ function showButtons() {
     }[kind].concat(' (Enter)');
     $('drawCancel').disabled = !draft;
     $('drawDelete').hidden = draft?.id == null;
-    $('drawDelete').textContent = `Delete ${noun()}`;
+    nameDelete();
     // (a reopened curve keeps its own texture or mix, or a forest its trees, unless this is unticked)
     $('drawOwnRow').hidden = draft?.id == null || !(forest || (paints() && draft?.own));
     $('drawOwnWhat').textContent = forest ? 'Keep its trees' : 'Keep its texture or mix';
@@ -562,7 +572,6 @@ function showButtons() {
     $('drawWaterDepth').disabled = $('drawSteps').disabled = !$('drawWet').checked;
     $('drawWaterDepth').max = String(depth());
     $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
-    steadyFields();
     showKinds();
 }
 
@@ -647,25 +656,6 @@ function showFields(k) {
     for (const id of ALL_FIELDS) $(id).hidden = !on.has(id);
 }
 
-/** Holds the Draw box's fields at the height of the tallest kind's, so its buttons and the texture list below don't move when
- *  the kind does. Measured (four layouts) once the panel is laid out, and again when its width or font changes: not on every
- *  pointer move, which refreshes the panel too. */
-let tallest = 0;
-function steadyFields(again = false) {
-    const box = $('drawFields');
-    if (!box.offsetParent) return;
-    if (again || !tallest) {
-        box.style.minHeight = '';
-        tallest = 0;
-        for (const k of Object.keys(FIELDS)) {
-            showFields(k);
-            tallest = Math.max(tallest, box.getBoundingClientRect().height);
-        }
-        showFields(kind);
-    }
-    box.style.minHeight = `${tallest}px`;
-}
-
 /** The trees a forest edge will plant, as the Draw panel says them: the reopened forest's own, or Scatter's mix. */
 function showTrees() {
     const own = draft?.id != null && $('drawOwn').checked ? draft.own?.models : null;
@@ -677,6 +667,8 @@ function showTrees() {
 
 /** Draws `k` (a curve kind) from now on; a curve under way of another kind is dropped. */
 function setKind(k) {
+    // (the lit one too: back up to its settings)
+    $('palette').scrollTop = 0;
     if (k === kind) return;
     if (draft) cancelDraw();
     closeBuilt();
@@ -729,16 +721,11 @@ export function initDrawTool(c, paintSource) {
         say('');
     };
     $('drawDelete').onclick = remove;
-    // (measured again when the panel is shown, or its width changes the fields' wrapping)
-    let boxWidth = 0;
+    // (Paint's mix stays in view under the kinds: panels.css)
     if (globalThis.ResizeObserver)
-        new ResizeObserver(([e]) => {
-            const w = Math.round(e.contentRect.width);
-            if (w === boxWidth) return;
-            boxWidth = w;
-            steadyFields(true);
-        }).observe($('drawBox'));
-    document.fonts?.ready.then(() => steadyFields(true));
+        new ResizeObserver(() => $('palette').style.setProperty('--draw-kinds', `${$('drawKinds').offsetHeight}px`)).observe(
+            $('drawKinds'),
+        );
     $('drawWidth').oninput = refreshDraw;
     for (const id of ['drawDepth', 'drawBank', 'drawShelf', 'drawCap', 'drawWaterLevel', 'drawWaterDepth']) $(id).oninput = refreshDraw;
     for (const id of ['drawProfile', 'drawSea']) $(id).onchange = refreshDraw;
@@ -861,6 +848,14 @@ function groundCurveAt(a, p) {
     return best;
 }
 
+/** Where area point `p` is on the draft's line (nearestOnCurve's answer), or null when it is off it. */
+function onDraft(p) {
+    if (draft.anchors.length < 2) return null;
+    const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
+        near = nearestOnCurve(ring ? [...draft.anchors, draft.anchors[0]] : draft.anchors, p);
+    return near && near.distance <= Math.max(1, sided() ? 1 : width() / 2) ? near : null;
+}
+
 /** The anchor or handle of the draft within GRAB_PX of the pointer, as a drag, or null. */
 function grab(e) {
     const close = q => {
@@ -901,9 +896,8 @@ export function drawDown(e, p) {
             return true;
         }
         // A click on the curve puts a point in it there.
-        const ring = closed() && draft.anchors.length >= OUTLINE_MIN,
-            near = draft.anchors.length > 1 ? nearestOnCurve(ring ? [...draft.anchors, draft.anchors[0]] : draft.anchors, p) : null;
-        if (near && near.distance <= Math.max(1, sided() ? 1 : width() / 2)) {
+        const near = onDraft(p);
+        if (near) {
             if (draft.anchors.length >= ANCHORS_MAX) {
                 say(`A ${noun()} has at most ${ANCHORS_MAX} points.`);
                 return false;
@@ -1007,6 +1001,18 @@ function hint() {
         say(
             `${n} points, ${Math.round(pathLength(linePath(draft.anchors, closed())))} m. Enter applies it; click on it to put a point in; Backspace takes ${draft.chosen != null ? 'the chosen' : 'the last'} point out; Escape drops it.`,
         );
+}
+
+/** The pointer's look over ground point `p` (null: off the ground; event `e`) in Draw, nothing held: what a press there would do. */
+export function drawCursor(p, e) {
+    if (built()) return built().cursor(p, e);
+    if (!p) return '';
+    if (draft && draft.area === ctx.area()) {
+        if (grab(e)) return 'grab';
+        const line = draft.anchors.length > 1 && kind !== 'megalith' ? onDraft(p) : null;
+        return line ? 'copy' : 'crosshair';
+    }
+    return kind !== 'megalith' && curveAt(ctx.area(), p, e) ? 'pointer' : 'crosshair';
 }
 
 /** The pointer moved to ground point `p` (null: off the ground), with event `e`. */
@@ -1240,6 +1246,9 @@ function applyStream() {
         say(src.error);
         return;
     }
+    // (a stepped stream changed by hand keeps how it runs down its faces; one given its levels by hand runs down below each step)
+    const byHand = stream && wet && !plan && !$('drawSteps').checked && ownStream(a)?.faces == null,
+        faces = plan?.faces ?? (byHand ? facesFor(sent(draft.anchors), held.depth) : null);
     const cmd = {
         type: 'curve',
         featureKind: 'stream',
@@ -1249,8 +1258,7 @@ function applyStream() {
             : sent(draft.anchors).map(p => (p.section?.level == null ? p : { ...p, section: dropLevel(p.section) })),
         ...(kind === 'stream' ? { width: roadWidth(), depth: held?.depth ?? depth() } : shapeFields()),
         ...(held && { level: held.level }),
-        // (a stepped stream changed by hand keeps how it runs down its faces)
-        ...(stream && plan && { faces: plan.faces }),
+        ...(faces != null && { faces }),
         ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
         ...(src && fade() > 0 && { fade: fade() }),
         ...(draft.id != null && { id: draft.id }),

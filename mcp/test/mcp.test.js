@@ -121,6 +121,7 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'scatter',
         'add_things',
         'set_area',
+        'set_roof',
         'undo',
         'chat_send',
         'wait_for_chat',
@@ -175,6 +176,23 @@ test("the AI's edits and the person's, made at once, end with the same area ever
     assert.equal(near.textures[0].id, 'grassMedium');
 });
 
+test('inspect_region and view_map take a rectangle’s corners bare or as a region, and say what is missing', async () => {
+    const box = { x0: 12, y0: 12, x1: 18, y1: 18 };
+    const bare = await call('inspect_region', box);
+    assert.equal(bare.error, undefined);
+    assert.deepEqual(bare, await call('inspect_region', { region: box }));
+    assert.deepEqual((await call('view_map', box)).region, box);
+    // (a small one, and a point, as they are: none of the ground round them)
+    const a = ctx.p.area,
+        at = (x, y) => Math.round(a.heights[Math.round(y / 0.625) * a.nx + Math.round(x / 0.625)] * 100) / 100;
+    const small = await call('inspect_region', { x0: 14.9, y0: 14.9, x1: 15.1, y1: 15.1 });
+    assert.deepEqual([small.samples, small.heights_m.min, small.heights_m.max], [1, at(15, 15), at(15, 15)]);
+    const spot = await call('inspect_region', { x0: 12.3, y0: 15, x1: 12.3, y1: 15 });
+    assert.deepEqual([spot.samples, spot.heights_m.mean], [1, at(12.3, 15)]);
+    assert.match((await call('inspect_region', { x0: 1, y0: 1, x1: 5 })).error, /all four of x0, y0, x1 and y1/);
+    assert.match((await call('inspect_region')).error, /give the rectangle: x0, y0, x1 and y1/);
+});
+
 test('undo takes back only the AI’s own last change', async () => {
     const before = fingerprint(ctx.p.area);
     const r = await call('stroke', { tool: 'raise', points: [{ x: 25, y: 5 }], radius: 2, strength: 1 });
@@ -205,6 +223,25 @@ test('fill_shape paints the inside of its outline for everyone', async () => {
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
     assert.equal(human.share.area.textureAt(6, 5), 'sand');
     assert.notEqual(human.share.area.textureAt(14, 5), 'sand');
+});
+
+test('stroke and fill_shape grow cover for everyone, alone or with a texture', async () => {
+    const points = [
+        { x: 12, y: 12 },
+        { x: 28, y: 12 },
+        { x: 28, y: 28 },
+        { x: 12, y: 28 },
+    ];
+    let r = await call('fill_shape', { points, fade: 0, cover: 'grass', cover_amount: 20, cover_only: true });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    const inside = { x0: 14, y0: 14, x1: 26, y1: 26 };
+    assert.equal((await call('inspect_region', { region: inside })).cover.grass, 1);
+    r = await call('stroke', { tool: 'paint', radius: 16, points: [{ x: 20, y: 20 }], cover: 'none', cover_only: true, softness: 0 });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    assert.equal((await call('inspect_region', { region: inside })).cover, undefined);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.match((await call('stroke', { tool: 'paint', radius: 2, points: [{ x: 28, y: 5 }] })).error, /texture/);
 });
 
 test('edit_by_rule replace repaints one texture with another for everyone, and nothing else', async () => {
@@ -306,7 +343,13 @@ test('draw_wall builds a wall for everyone, changes only what it is given by id,
     assert.deepEqual([old.wall.wear, old.wall.moss], [0.5, 0.7]);
     assert.equal((await call('draw_wall', { id, height: 1.1 })).wall.moss, 0.7, 'moss stays when it isn’t named');
     assert.equal((await call('draw_wall', { id, wear: 0, moss: 0 })).wall.moss, undefined);
+    const slate = await call('draw_wall', { id, look: 'Slate', brightness: 0.8 });
+    assert.deepEqual([slate.wall.textures[0], slate.wall.brightness], ['ttu01_rock3', 0.8], JSON.stringify(slate));
+    assert.equal((await call('draw_wall', { id, style: 'coursed' })).wall.textures.length, 3, 'stone stays stone');
+    assert.match((await call('draw_wall', { id, look: 'autumn' })).error, /dark stone, slate/);
+    assert.deepEqual((await call('draw_wall', { id, textures: ['my_rock'] })).wall.textures, ['my_rock']);
     const hedge = await call('draw_wall', { id, style: 'hedge', height: 2.2 });
+    assert.equal(hedge.wall.textures, undefined, 'a hedge isn’t made of stone');
     assert.deepEqual([hedge.wall.style, hedge.wall.height], ['hedge', 2.2], JSON.stringify(hedge));
     assert.match((await call('draw_wall', { id, style: 'rail' })).error, /a fence is 0.6 to 1.8 m high/);
     assert.equal((await call('draw_wall', { id, style: 'picket', height: 1.1 })).wall.style, 'picket');
@@ -390,8 +433,8 @@ test('draw_lake and draw_coast cut for everyone; remove_stream gives the ground 
     assert.equal(r.changed, true, JSON.stringify(r));
     const c = await call('draw_coast', {
         anchors: [
-            { x: 24, y: 3 },
-            { x: 24, y: 27 },
+            { x: 24, y: -5 },
+            { x: 24, y: 35 },
         ],
         sea: 'right',
         width: 4,
@@ -675,6 +718,40 @@ test('draw_road fords a stream: it dips onto the bed, the same for everyone; a f
     assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
 });
 
+test('draw_stream says where it left a road a player can’t walk along, and keeps its own levels from drying a rise', async () => {
+    const anchors = [
+        { x: 18, y: 6 },
+        { x: 18, y: 28 },
+    ];
+    const road = await call('draw_road', { anchors, width: 4, texture: 'dirt' });
+    assert.equal(road.changed, true, JSON.stringify(road));
+    assert.equal(road.stops_players, undefined);
+    const level = Math.min(...[6, 12, 18, 24, 28].flatMap(x => [11, 16, 21].map(y => ctx.p.area.groundAt(x, y)))) - 0.2,
+        s = await call('draw_stream', {
+            anchors: [
+                { x: 6, y: 16 },
+                { x: 24, y: 16, section: { level: level - 1.5 } },
+                { x: 28, y: 16 },
+            ],
+            width: 6,
+            depth: 2,
+            level,
+        });
+    assert.equal(s.changed, true, JSON.stringify(s));
+    assert.deepEqual(
+        s.stops_players?.map(p => [p.at.x, p.why]),
+        [[18, 'deep water']],
+        JSON.stringify(s),
+    );
+    const { id, faces } = ctx.p.area.curves.at(-1);
+    assert.equal(faces, 2);
+    assert.equal((await call('remove_stream', { id })).changed, true);
+    const { roads } = await call('session_info', {});
+    assert.equal((await call('remove_road', { id: roads.at(-1).id })).changed, true);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+});
+
 test('paint, fill_shape and the draw tools lay a texture turned and mirrored, the same for everyone', async () => {
     const synced = () => until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
     const square = (x, y) => [0, 1, 2, 3].map(k => ({ x: x + (k === 1 || k === 2 ? 4 : 0), y: y + (k >= 2 ? 4 : 0) }));
@@ -881,6 +958,9 @@ test('input out of bounds is refused by the schema, before anything is sent', as
     // Within the schema but off the area, or too many points once repeated.
     const off = await call('stroke', { tool: 'raise', points: [{ x: 500, y: 5 }], radius: 2 });
     assert.match(off.error, /off the area/);
+    // (a picture may stand in the scenery past the edge, and look out to sea; not beyond it)
+    const shot = await call('look_around', { shots: [{ from: { x: -60, y: 5 }, to: { x: -20, y: 5 } }] });
+    assert.match(shot.error, /\(-60, 5\) is off the area/);
     const many = await call('stroke', {
         tool: 'raise',
         points: Array.from({ length: 100 }, () => ({ x: 1, y: 1 })),
@@ -984,4 +1064,14 @@ test('the server over standard input and output joins the area it is given, and 
     await until(() => human.share.people.some(p => p.by === 'Helper'));
     await c.close();
     await until(() => !human.share.people.some(p => p.by === 'Helper'));
+});
+
+test('taking away ids that are not there says which, and nothing at all is an error', async () => {
+    const a = ctx.p.area;
+    const added = await call('add_things', { things: [{ kind: 'waypoint', x: 5, y: 5, tag: 'gone_soon' }] });
+    assert.equal(added.changed, true, JSON.stringify(added));
+    const id = a.things.find(t => t.tag === 'gone_soon').id;
+    const r = await call('remove_things', { ids: [id, 9999] });
+    assert.deepEqual([r.changed, r.removed, r.not_there], [true, 1, [9999]]);
+    assert.match((await call('remove_objects', { ids: [9999] })).error, /no objects 9999/);
 });

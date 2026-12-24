@@ -37,26 +37,28 @@ import {
 } from './roads.js';
 import { checkStream, releaseStreams, streamWater, streamReach, bedPath, bedSamplesOf } from './streams.js';
 import { shapeReach, LAKE_FADE_WIDTH } from './lakes.js';
-import { planStack } from './stack.js';
 import { checkSections, widest } from './sections.js';
 import { checkCliff, cliffRecord } from './cliffs.js';
 import { checkForest, drawForest, removeForest, forestsOwning, followTrees } from './forests.js';
 import { waterfallRecord } from './waterfalls.js';
-import { carveKept, uncarve, checkEntrance, paintsEarth, SINK_EARTH } from './entrance.js';
+import { carveKept, uncarve, cutSamples, checkEntrance, paintsEarth, SINK_EARTH } from './entrance.js';
+import { barePlan, layEntrances, liftEntrances, waterOver, waterAgain } from './entrancelayer.js';
 import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
 import { checkWall, joinedTo, wallRecord, WALLS_MAX } from './walls.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
-import { pointsOnBase, firmUnder, standing, followFrom, addBases, cleanBases } from './footing.js';
+import { pointsOnBase, firmUnder, spansTile, standing, followFrom, addBases, cleanBases } from './footing.js';
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
 import { planStoneCircle } from './megalith.js';
 import { applyRule, checkRule } from './rules.js';
+import { CoverPaint, coverOk } from './cover.js';
 import { Band } from './band.js';
 import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId, curveForFile } from './layers.js';
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
-import { stampGeomorph, stampLayout, checkStamp } from './geomorph.js';
+import { stampGeomorph, stampLayout, checkStamp, slotEdited, slotSum } from './geomorph.js';
+import { roofProblem, setRoof } from './roof.js';
 import { applyTileSwap, checkTileSwap } from './tilefits.js';
 import * as dm from './dmath.js';
 
@@ -64,11 +66,11 @@ import * as dm from './dmath.js';
 const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
 /** The brushes that move the ground, so the water floods again when they end. */
 const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chasm']);
-/** What a `set` may change: the fields undo brings back. */
-const SETTABLE = new Set(UNDO_FIELDS);
+/** What a `set` may change: the fields undo brings back, but the roof, whose rock goes with it (`roof`). */
+const SETTABLE = new Set(UNDO_FIELDS.filter(f => f !== 'roof' && f !== 'rock'));
 /** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
-const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'entranceSet', 'heights', 'rule']);
+const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'entranceSet', 'entranceRemove', 'heights', 'rule']);
 /** Whether `cmd` may move the ground under objects (grounded, stacked): what carries the wide objects' bases (footing.js
  *  widesOf) as `bases`. */
 export const movesGround = cmd =>
@@ -109,7 +111,20 @@ export function editBox(cmd) {
 }
 
 /** The commands that leave the roads' ground to the roads (roads.js watchCurves): theirs, and those that put a state back. */
-const KEEPS_CURVES = new Set(['curve', 'curveRemove', 'curveBack', 'layerImport', 'undo', 'redo', 'revert', 'set', 'legacyPurge']);
+const KEEPS_CURVES = new Set([
+    'entranceAdd',
+    'entranceSet',
+    'entranceRemove',
+    'curve',
+    'curveRemove',
+    'curveBack',
+    'layerImport',
+    'undo',
+    'redo',
+    'revert',
+    'set',
+    'legacyPurge',
+]);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
 const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'curveBack', 'layerImport', 'undo', 'redo']);
 /** The lists `add` and `remove` work on, with the counter that gives their ids. */
@@ -197,7 +212,7 @@ function watched(area, cmd, f) {
 export function endCommand(area, run) {
     const out = handler(run.cmd).end?.(area, run.cmd, run.state) ?? {};
     // A height changed by any other edit is the builder's: a stream no longer owns it (streams.js).
-    if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area);
+    if (!KEEPS_STREAMS.has(run.cmd.type)) releaseStreams(area, carvedNow(area));
     // (a member taken out by this edit, or by someone else's before it, leaves its group: groups.js)
     if (tidyGroups(area)) out.groups = true;
     // (a curve or picture taken away leaves its layer: layers.js)
@@ -206,6 +221,13 @@ export function endCommand(area, run) {
     area.asSaved();
     if (run.before) area.beginStroke(run.before);
     return out;
+}
+
+/** Whether a sample's height is as an entrance's carving left it: a cut over the curves' ground, not a builder's change. */
+function carvedNow(area) {
+    const cut = new Map();
+    for (const e of area.entrances) for (const [k, h] of cutSamples(area, e) ?? []) cut.set(k, h);
+    return k => cut.has(k) && cut.get(k) === area.heights[k];
 }
 
 /** Takes back a run of a set that took no undo step of its own (takesStep): its fields as they were. A live session (share.js)
@@ -277,12 +299,16 @@ export function takesStep(cmd) {
  * A brush stroke: `{ type: 'stroke', tool, radius, points: [{ x, y, dt, radius?, strength? }, ...] }` (area metres, seconds
  * since the last point; a point's own radius or strength when the builder changed them mid-stroke) and the tool's own:
  * sculpting `strength` (and `flattenTo`); paint `strength` and a `texture` with its `softness`, or a `mix` ({ textures: [{ id,
- * weight }], patch, soft, seed }); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
+ * weight }], patch, soft, seed }), and `cover` ({ kind, amount, only }, cover.js: the ground cover it paints too, 'none' taking it
+ * off, `only` leaving the texture as it is); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
  * (`keep`: the ids of the hidden objects it passes by), `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model,
  * appearance, base }]); ambience `kind`, `erase`, `density`, `wind` and `seed`.
  */
 function strokeState(area, cmd, state) {
     if (cmd.tool === 'paint') {
+        if (coverOk(cmd.cover)) state.cover = new CoverPaint(area, cmd.cover);
+        // (the ground keeps its texture: the palette gains none)
+        if (state.cover && cmd.cover.only) return;
         if (cmd.mix)
             state.mix = mixPlan(
                 cmd.mix,
@@ -322,6 +348,7 @@ function stampPoints(area, cmd, from, state) {
             });
             out.changed ||= r.added > 0 || r.removed > 0;
         } else if (cmd.tool === 'chasm') out.rect = union(out.rect, chasmStamp(area, p.x, p.y, radius, cmd.fill));
+        else if (state.cover && cmd.cover.only) out.rect = union(out.rect, coverStamp(cmd, state, p, radius));
         else {
             out.rect = union(
                 out.rect,
@@ -341,17 +368,22 @@ function stampPoints(area, cmd, from, state) {
                           state.painter,
                       ),
             );
+            if (state.cover) coverStamp(cmd, state, p, radius);
             out.band = bandStamp(area, cmd, state, p, radius, strength) || out.band;
         }
     }
     // Paint brushed over a road is the builder's: the road no longer owns it, the same texture too (roads.js).
-    if (cmd.tool === 'paint' && area.curves.length) {
+    // Cover alone grows on it too, so it does as well; taking cover off leaves it the road's.
+    if (cmd.tool === 'paint' && area.curves.length && !(cmd.cover?.only && cmd.cover.kind === 'none')) {
         const pts = cmd.points.slice(from);
         const { box, covers } = brushCover(pts, Math.max(...pts.map(p => p.radius ?? cmd.radius)));
         releaseCurves(area, box, covers);
     }
     return out;
 }
+
+/** Paints a stroke's cover at point `p`: the brush's whole width, fading in over its outer part as its texture does. */
+const coverStamp = (cmd, state, p, radius) => state.cover.stamp(p.x, p.y, radius, Math.max(0.25, cmd.mix ? 0.4 : (cmd.softness ?? 0)));
 
 /** Runs `f`, a part of an edit that moves the ground, and moves the objects standing on it with it (footing.js followFrom), a
  *  forest's trees staying its own. `run`: a stroke's state, which keeps where they stood when it began, and `bases` the command's
@@ -441,7 +473,7 @@ function scatterAt(area, cmd, p, radius, rand, out) {
             y = p.y + dm.sin(a) * d;
         // (On the band too, where it has one: scenery past the edge.)
         if (!area.onGround(x, y, 0.5)) continue;
-        if (area.objects.some(o => dm.hypot(o.x - x, o.y - y) < spacing)) continue;
+        if (area.objects.some(o => !spansTile(o) && dm.hypot(o.x - x, o.y - y) < spacing)) continue;
         const m = pickWeighted(mix, rand());
         const bearing = rand() * Math.PI * 2,
             scale = lo + rand() * (hi - lo);
@@ -495,13 +527,23 @@ const HANDLERS = {
         apply(area, cmd) {
             if (!Array.isArray(cmd.points) || cmd.points.length < SHAPE_MIN) throw new Error(`a shape needs ${SHAPE_MIN} points`);
             const opts = { fade: Math.max(0, cmd.fade ?? 0), strength: cmd.strength ?? 1 };
+            let covered = null;
+            if (coverOk(cmd.cover)) {
+                const painter = new CoverPaint(area, cmd.cover);
+                covered = fillShape(area, cmd.points, { fade: opts.fade, each: (k, w) => painter.put(k, w) });
+                if (cmd.cover.only) {
+                    if (covered && cmd.cover.kind !== 'none')
+                        releaseCurves(area, covered, (i, j) => insideShape(cmd.points, i * SPACING, j * SPACING));
+                    return { rect: covered, band: false };
+                }
+            }
             if (cmd.mix)
                 opts.plan = mixPlan(
                     cmd.mix,
                     cmd.mix.textures.map(t => area.materialIndex(t.id)),
                 );
             else opts.paintIndex = area.materialIndex(cmd.texture);
-            const rect = fillShape(area, cmd.points, opts);
+            const rect = union(covered, fillShape(area, cmd.points, opts));
             if (rect) releaseCurves(area, rect, (i, j) => insideShape(cmd.points, i * SPACING, j * SPACING));
             const band = area.band,
                 past = cmd.points.some(p => p.x < 0 || p.y < 0 || p.x > area.sizeX || p.y > area.sizeY);
@@ -565,7 +607,7 @@ const HANDLERS = {
             if (curve.featureKind === 'stream') after = underRoads(area, after, curve, old);
             after = causewaysUnder(area, after, curve);
             // (`at`: its place before, where a live session's undo puts it back: curveBack)
-            Object.assign(state, { old, id, at: old ? area.curves.indexOf(old) : null, plan: planStack(area, area.curves, after, id) });
+            Object.assign(state, { old, id, at: old ? area.curves.indexOf(old) : null, plan: barePlan(area, area.curves, after, id) });
         },
         apply(area, cmd, state) {
             const out = drawCurve(area, cmd, state);
@@ -591,7 +633,7 @@ const HANDLERS = {
             Object.assign(state, {
                 old,
                 at: area.curves.indexOf(old),
-                plan: planStack(
+                plan: barePlan(
                     area,
                     area.curves,
                     area.curves.filter(c => c !== old),
@@ -641,6 +683,20 @@ const HANDLERS = {
             return { rect, wet: reflood(area) };
         },
     },
+    /** `{ height }`: the roof `height` metres over the floor a cave or interior is dug down to, its rock with it (roof.js). */
+    roof: {
+        check(area, cmd) {
+            const no = roofProblem(area, cmd.height);
+            if (no) throw new Error(no);
+        },
+        apply(area, cmd) {
+            const fresh = area.layout?.slots.filter(s => s.sum !== undefined && !slotEdited(area, s)) ?? [];
+            setRoof(area, cmd.height);
+            // (the rock moved, not the builder's work: a slot as it was generated still is)
+            for (const s of fresh) s.sum = slotSum(area, area.layout, s);
+            return { rect: { i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 }, wet: reflood(area) };
+        },
+    },
     /** `{ from, to, rise, keepWalkable, width, step, carve }`: a ramp (rampPlan, cutRamp). */
     ramp: {
         apply(area, cmd) {
@@ -670,8 +726,9 @@ const HANDLERS = {
             area.entrances.push(e);
             // (unpainted when the area has 255 textures without it)
             const rock = paintable(area, e.rock);
-            const rect = carveKept(area, e, rock, earthOf(area, e));
-            return { entrance: e, painted: rock !== undefined, rect, wet: reflood(area) };
+            const was = area.waterLevel.slice(),
+                rect = waterOver(area, () => carveKept(area, e, rock, earthOf(area, e)));
+            return { entrance: e, painted: rock !== undefined, rect, wet: reflood(area, false, was) };
         },
     },
     /** `{ id, entrance: { ... } }`: entrance `id` changed (its kind, size, options, place or textures): the ground its carving
@@ -684,24 +741,32 @@ const HANDLERS = {
         apply(area, cmd) {
             const k = area.entrances.findIndex(x => x.id === cmd.id);
             const old = area.entrances[k];
-            const back = uncarve(area, old);
+            const wasWet = area.waterLevel.slice(),
+                back = uncarve(area, old);
+            waterAgain(area);
             const e = { ...structuredClone(cmd.entrance), id: old.id };
             if (old.link !== undefined && cmd.entrance.link === undefined) e.link = old.link;
             delete e.was;
+            delete e.cut;
             area.entrances[k] = e;
             const rock = paintable(area, e.rock);
-            const rect = carveKept(area, e, rock, earthOf(area, e));
+            const rect = waterOver(area, () => carveKept(area, e, rock, earthOf(area, e)));
             const join = (a, b) =>
                 a ? { i0: Math.min(a.i0, b.i0), i1: Math.max(a.i1, b.i1), j0: Math.min(a.j0, b.j0), j1: Math.max(a.j1, b.j1) } : b;
-            return { entrance: e, was: old, painted: rock !== undefined, rect: join(back, rect), wet: reflood(area) };
+            return { entrance: e, was: old, painted: rock !== undefined, rect: join(back, rect), wet: reflood(area, false, wasWet) };
         },
     },
-    /** `{ id }`: takes entrance `id` out; its carving stays. */
+    /** `{ id, restore? }`: takes entrance `id` out; its carving stays, or with `restore` the ground it changed is put back. */
     entranceRemove: {
         apply(area, cmd) {
             const e = area.entrances.find(x => x.id === cmd.id);
             area.entrances = area.entrances.filter(x => x !== e);
-            return { entrance: e ?? null };
+            if (e && !cmd.restore) freeCut(area, e);
+            // (from a copy: uncarve takes `was` off, which undo needs)
+            const was = area.waterLevel.slice(),
+                rect = e && cmd.restore ? uncarve(area, { ...e }) : null;
+            if (rect) waterAgain(area);
+            return { entrance: e ?? null, ...(rect && { rect, wet: reflood(area, false, was) }) };
         },
     },
     /** `{ bridge: { id?, from, to, width, deck, style, rails }, clear? }` (bridges.js): a new bridge (no id), or bridge `id`
@@ -736,7 +801,7 @@ const HANDLERS = {
             return { bridge: b };
         },
     },
-    /** `{ wall: { id?, points, closed?, corners?, height, style, cap?, wear?, moss?, soil?, weeds?, seed, gates? } }` (walls.js): a new wall (no id), or wall `id`
+    /** `{ wall: { id?, points, closed?, corners?, height, style, base?, cap?, wear?, moss?, soil?, weeds?, ivy?, textures?, brightness?, seed, gates? } }` (walls.js): a new wall (no id), or wall `id`
      *  changed or moved, and with it the ends of the walls joined to it. The engine lays it on the ground as that is. */
     wall: {
         check(area, cmd) {
@@ -1213,6 +1278,20 @@ function notStreamWater(area, k) {
     if (streamWater(area, area.water[k])) throw new Error("that water is a stream's: change or remove the stream with Draw");
 }
 
+/** Leaves the ground entrance `e`, being taken out, was carved to as the builder's: the curves under it no longer own it. */
+function freeCut(area, e) {
+    const samples = cutSamples(area, e);
+    if (!samples) return;
+    const now = samples.map(([k]) => area.heights[k]);
+    for (const s of samples) area.heights[s[0]] = s[4];
+    const watch = watchCurves(area);
+    samples.forEach(([k], q) => {
+        area.heights[k] = now[q];
+        area.paintLog?.add(k);
+    });
+    watch.done();
+}
+
 /** The palette index a sinkhole's slope is painted (added when new), else undefined. */
 const earthOf = (area, e) => (paintsEarth(e) ? paintable(area, SINK_EARTH) : undefined);
 
@@ -1222,10 +1301,9 @@ function paintable(area, id) {
 }
 
 /** Floods the water again after the ground or the water changed (`always`; else only when the area has water: without any its
- *  levels are all dry already). Returns the samples that got wetter or drier, for the view. */
-function reflood(area, always = false) {
+ *  levels are all dry already). `was`: the levels before. Returns the samples that got wetter or drier, for the view. */
+function reflood(area, always = false, was = area.waterLevel.slice()) {
     if (!always && !area.water.length) return null;
-    const was = area.waterLevel.slice();
     area.floodWater();
     const now = area.waterLevel,
         nx = area.nx;
@@ -1254,7 +1332,7 @@ function planBack(area, cmd, state) {
         if (Array.isArray(cmd.b.frame)) rec.frame = cmd.b.frame;
         const after = [...area.curves];
         after.splice(Math.min(cmd.at ?? after.length, after.length), 0, rec);
-        Object.assign(state, { old: null, id: cmd.id, plan: planStack(area, area.curves, after, cmd.id) });
+        Object.assign(state, { old: null, id: cmd.id, plan: barePlan(area, area.curves, after, cmd.id) });
         return true;
     }
     if (!cur || cur.featureKind !== cmd.a.featureKind) return false;
@@ -1263,7 +1341,7 @@ function planBack(area, cmd, state) {
         if (!eq(now, cmd.a)) return false;
         Object.assign(state, {
             old: cur,
-            plan: planStack(
+            plan: barePlan(
                 area,
                 area.curves,
                 area.curves.filter(c => c !== cur),
@@ -1368,7 +1446,7 @@ function curveRecord(area, cmd, old, id) {
 }
 
 /**
- * Makes plan `state.plan` (planStack's, for curve `state.old` changed or removed): the old one's paint lifted, the curves, heights
+ * Makes plan `state.plan` (barePlan's, for curve `state.old` changed or removed): the old one's paint lifted, the curves, heights
  * and water the plan's, and curve `id` (if any) painted. The curves drawn over the old one whose paint meets it are lifted first
  * and laid again after, each on the samples it owned, so a soft edge blends over what is beneath it now. What it changed, as a
  * command returns it: `heights` the rectangle when any height did (the view redraws the shadows there), `wet` the water
@@ -1388,7 +1466,9 @@ function drawCurve(area, cmd, state) {
 function stacked(area, { old, plan, bases }, id) {
     // (the objects standing on ground it moves move with it, and a forest's stay its own)
     const under = plan.rect || plan.bandChanged ? standing(area, bases) : null,
-        owning = under && forestsOwning(area);
+        owning = under && forestsOwning(area),
+        wasWet = area.waterLevel.slice(),
+        caves = liftEntrances(area);
     const next = id === undefined ? null : plan.curves.find(c => c.id === id),
         over = old || next?.featureKind === 'stream' || plan.curves.at(-1) !== next ? paintedOver(area, old, next, plan.curves) : [];
     let rect = null,
@@ -1427,7 +1507,11 @@ function stacked(area, { old, plan, bases }, id) {
         rect = union(rect, o.rect);
         band ||= o.band;
     }
-    const moved = !!plan.rect || plan.bandChanged;
+    rect = union(
+        rect,
+        layEntrances(area, caves, e => carveKept(area, e, paintable(area, e.rock), earthOf(area, e))),
+    );
+    const moved = !!plan.rect || plan.bandChanged || caves.length > 0;
     rect = union(union(rect, union(lifted.rect, laid.rect)), plan.rect);
     const objects = under ? followFrom(area, under) : [];
     if (objects.length) followTrees(area, owning, objects);
@@ -1435,7 +1519,7 @@ function stacked(area, { old, plan, bases }, id) {
         rect,
         band: band || lifted.band || laid.band || plan.bandChanged,
         heights: moved ? rect : null,
-        wet: moved || waterChanged ? reflood(area, true) : null,
+        wet: moved || waterChanged ? reflood(area, true, wasWet) : null,
         ...(curve && { curve: id }),
         ...(objects.length && { objects }),
     };

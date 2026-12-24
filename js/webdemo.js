@@ -198,8 +198,8 @@ export function initWebDemo(ctx) {
         .append(
             el('a', { className: 'brand-badge', href: DESKTOP_URL, target: '_blank', rel: 'noopener', textContent: 'Download to desktop' }),
         );
-    // (Texture packs come from the Internet, which the engine here can't reach yet.)
-    $('btnPacks').hidden = true;
+    // (Texture packs come from the Internet, which the engine here can't reach yet, and it has no haks.)
+    $('btnPacks').hidden = $('btnOwnTextures').hidden = true;
     for (const id of ['sepAreaFile', 'btnDownloadArea', 'btnOpenFile']) $(id).hidden = false;
     $('btnDownloadArea').onclick = () => downloadArea(ctx);
     $('btnOpenFile').onclick = () => $('areaFile').click();

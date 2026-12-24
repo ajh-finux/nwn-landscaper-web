@@ -4,8 +4,12 @@
 // What the engine offers to build with, as the editor reads it: the texture library (and each texture's colour, from its
 // swatch, for the map), the placeables and their models' bases, and the blueprints of things. Read once and kept.
 
+import { kindsOf } from '../js/ambience.js';
 import { baseOf } from '../js/footing.js';
 import { decodePng } from './png.js';
+
+/** Models asked of the engine at once, for their sizes. */
+const SIZES_AT_ONCE = 12;
 
 export class Library {
     /** `engine`: engineAt()'s. */
@@ -14,8 +18,11 @@ export class Library {
         this.catalog = null;
         this.colours = new Map();
         this.placeables = null;
+        this.thingKinds = null;
         this.bases = new Map();
         this.models = new Map();
+        this.sizes = new Map();
+        this.blueprints = new Map();
     }
 
     /** Model `model` as the engine gives it (`/api/model`: its triangles, texture groups, `min`, `max`, `fixed`), or null when
@@ -29,6 +36,35 @@ export class Library {
         return this.models.get(model);
     }
 
+    /** The sizes of `models` as they are made: a Map of each one's `[east, north, up]` metres, at bearing 0 and scale 1; null for one
+     *  the engine can't give. Asked once a model, a few at a time. */
+    async sizesOf(models) {
+        const want = [...new Set(models)].filter(m => m && !this.sizes.has(m));
+        const next = async () => {
+            for (let m = want.pop(); m; m = want.pop()) {
+                const r = await this.engine.get(`/api/model/${encodeURIComponent(m)}`);
+                const { min, max } = r.status === 200 ? r.body : {};
+                // (one refused for good is kept as none; one the engine failed on is asked for again)
+                if (r.status < 500) this.sizes.set(m, min && max ? max.map((v, k) => Math.round((v - min[k]) * 10) / 10) : null);
+            }
+        };
+        await Promise.all(Array.from({ length: SIZES_AT_ONCE }, next));
+        return new Map(models.map(m => [m, this.sizes.get(m) ?? null]));
+    }
+
+    /** The model a placeable's or door's blueprint is drawn as, or null. Asked once a blueprint. */
+    async blueprintModel(kind, resref) {
+        const key = `${kind}:${resref}`;
+        if (!this.blueprints.has(key))
+            this.blueprints.set(
+                key,
+                this.engine
+                    .get(`/api/blueprint-model?kind=${kind}&resref=${encodeURIComponent(resref)}`)
+                    .then(r => (r.status === 200 && r.body.model) || null),
+            );
+        return this.blueprints.get(key);
+    }
+
     /** The texture library's catalog: [{ id, name, category, swatch, ... }]. */
     async textures() {
         if (!this.catalog) {
@@ -36,6 +72,15 @@ export class Library {
             this.catalog = r.status === 200 ? (r.body.textures ?? []) : [];
         }
         return this.catalog;
+    }
+
+    /** The particle pack's kinds (ambience.js kindsOf); [] when the engine has no pack. Asked until it answers with some. */
+    async particles() {
+        if (!this.kinds?.length) {
+            const r = await this.engine.get('/api/particles');
+            this.kinds = r.status === 200 ? kindsOf(r.body) : [];
+        }
+        return this.kinds;
     }
 
     /** The mean colour (RGB) of every texture in `ids`, read from their swatches. */
@@ -70,9 +115,9 @@ export class Library {
         }
     }
 
-    /** The game's and haks' surface textures whose names hold `q`: [{ name, source }], at most `limit`. */
-    async gameTextures(q, limit) {
-        const r = await this.engine.get(`/api/game-textures?q=${encodeURIComponent(q)}&limit=${limit}`);
+    /** The game's and haks' surface textures whose names hold `q`: [{ name, source }], at most `limit`; `cut`: only cut-out ones. */
+    async gameTextures(q, limit, cut) {
+        const r = await this.engine.get(`/api/game-textures?q=${encodeURIComponent(q)}&limit=${limit}${cut ? '&cut=1' : ''}`);
         return r.status === 200 ? (r.body.textures ?? []) : [];
     }
 
@@ -88,6 +133,16 @@ export class Library {
     /** The placeable row whose model is `model`, or undefined. */
     async placeable(model) {
         return (await this.placeableList()).find(p => p.model === model);
+    }
+
+    /** The names of the fields a thing of `kind` takes over its blueprint's, as the export allows them; null when the engine
+     *  doesn't say. */
+    async thingFields(kind) {
+        if (!this.thingKinds) {
+            const r = await this.engine.get('/api/things-meta');
+            this.thingKinds = (r.status === 200 && r.body.kinds) || null;
+        }
+        return this.thingKinds?.find(k => k.kind === kind)?.fields?.map(f => f.label) ?? null;
     }
 
     /** Model `model`'s base (footing.js baseOf): what it stands on. Throws when the engine has no such model. */

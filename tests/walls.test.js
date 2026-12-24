@@ -11,7 +11,9 @@ import assert from 'node:assert/strict';
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
 const {
+    WALL_SETS,
     WALL_STYLES,
+    wallMaterial,
     checkWall,
     gateAt,
     joinAt,
@@ -98,8 +100,31 @@ test('soil and weeds are kept for every style and asked for, and none is left ou
         const asked = JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w'));
         assert.deepEqual([asked.soil, asked.weeds], [0.4, 0.25]);
     }
+    // (ivy climbs all but hedges)
+    for (const style of WALL_STYLES)
+        assert.equal(wallRecord({ ...wall, style, ivy: 0.5 }).ivy, ['hedge', 'deadhedge'].includes(style) ? undefined : 0.5);
+    checkWall({ ...wall, style: 'iron', height: 2.5 });
+    assert.throws(() => checkWall({ ...wall, ivy: 2 }), /ivy is 0 to 1/);
+    // (only iron stands on a low wall, which may be mossy and leaves room for the fence)
+    for (const style of WALL_STYLES) assert.equal(wallRecord({ ...wall, style, base: true }).base, style === 'iron' ? true : undefined);
+    assert.equal(wallRecord({ ...wall, style: 'iron', base: true, moss: 0.5 }).moss, 0.5);
+    checkWall({ ...wall, style: 'iron', base: true, height: 1 });
+    assert.throws(() => checkWall({ ...wall, style: 'iron', base: true, height: 0.9 }), /on a low wall is 1 to 2.5 m high/);
     const bare = wallRecord({ ...wall, soil: 0, weeds: 0 });
     assert.equal('soil' in bare || 'weeds' in bare, false);
+});
+
+test('textures and brightness are kept and asked for, a wall with neither is as before, and every ready-made set can be saved', () => {
+    const a = Area.create('w', 4, 'flat', 5);
+    for (const style of WALL_STYLES)
+        for (const [name, textures] of WALL_SETS[wallMaterial(style)]) {
+            const w = wallRecord({ ...wall, style, textures, brightness: 0.7 });
+            checkWall(w);
+            const asked = JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w'));
+            assert.deepEqual([asked.textures, asked.brightness], [textures, 0.7], name);
+        }
+    const bare = wallRecord({ ...wall, textures: [], brightness: 1 });
+    assert.equal('textures' in bare || 'brightness' in bare, false);
 });
 
 test('a wall’s runs are what is between its gates', () => {
@@ -140,11 +165,11 @@ test('a wall’s runs are what is between its gates', () => {
     assert.ok(Math.abs(long - 38) < 0.01, `${long}`);
 });
 
-test('a fence keeps its moss, a hedge has none, and the engine is asked for each by its style', () => {
+test('a fence keeps its moss, a clipped hedge has none, and the engine is asked for each by its style', () => {
     const a = Area.create('w', 4, 'flat', 5);
-    for (const style of ['rail', 'picket', 'wattle', 'hedge']) {
+    for (const style of ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'hedge', 'deadhedge']) {
         const w = wallRecord({ ...wall, style, cap: 'pointed', wear: 0.5, moss: 0.5 });
-        assert.deepEqual([w.style, w.cap, w.wear, w.moss], [style, undefined, 0.5, style === 'hedge' ? undefined : 0.5]);
+        assert.deepEqual([w.style, w.cap, w.wear, w.moss], [style, undefined, 0.5, ['hedge', 'iron'].includes(style) ? undefined : 0.5]);
         assert.equal(JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w')).style, style);
     }
 });
@@ -154,7 +179,7 @@ test('what the engine can’t build is refused, saying why', () => {
     no({ points: [[5, 5]] }, /2 to 64 points/);
     no({ points: wall.points.slice(0, 2), closed: true }, /3 to 64/);
     no({ height: 2 }, /0.6 to 1.8 m high/);
-    no({ style: 'brick' }, /coursed, rough, rail, picket, wattle, hedge/);
+    no({ style: 'brick' }, /coursed, rough, rail, picket, wattle, zigzag, buck, iron, hedge, deadhedge/);
     no({ style: 'rail', height: 2 }, /a fence is 0.6 to 1.8 m high/);
     no({ style: 'hedge', height: 2.6 }, /a hedge is 0.6 to 2.5 m high/);
     checkWall({ ...wall, style: 'hedge', height: 2.5 });
@@ -164,6 +189,10 @@ test('what the engine can’t build is refused, saying why', () => {
     no({ moss: -0.1 }, /moss is 0 to 1/);
     no({ soil: 2 }, /soil is 0 to 1/);
     no({ weeds: '1' }, /weeds is 0 to 1/);
+    no({ textures: 'rock' }, /up to 3 names/);
+    no({ textures: ['a', 'b', 'c', 'd'] }, /up to 3 names/);
+    no({ textures: ['../rock'] }, /up to 16 letters/);
+    no({ brightness: 2 }, /brightness is 0.4 to 1.6/);
     const at = points => ({ points });
     no(
         at([
@@ -243,11 +272,20 @@ function tool(a) {
         ['drawWallHeight', '1.2'],
         ['drawWallStyle', 'coursed'],
         ['drawWallCap', 'broad'],
+        ['drawWallTextures', ''],
+        ['drawWallBrightness', '100'],
     ])
         document.getElementById(id).value = value;
     document.getElementById('drawWallClosed').checked = false;
     document.getElementById('drawWallCorners').checked = false;
-    const view = { screenAt: (x, y) => ({ x: x * 20, y: 1000 - y * 20 }), updateWalls: async () => {} };
+    let spots = null;
+    const view = {
+        screenAt: (x, y) => ({ x: x * 20, y: 1000 - y * 20 }),
+        updateWalls: async () => {},
+        setSpots: o => {
+            spots = o;
+        },
+    };
     initWallTool({ area: () => a, view, refresh() {} });
     wallTool.close();
     const e = (x, y, more) => ({ clientX: x * 20, clientY: 1000 - y * 20, ...more });
@@ -262,6 +300,7 @@ function tool(a) {
             wallTool.up();
         },
         key: k => wallTool.key({ key: k }),
+        spots: () => spots,
     };
 }
 
@@ -404,6 +443,47 @@ test('gates stand where there is room for them, and are saved and sent with thei
     assert.deepEqual(Area.fromJSON(JSON.parse(json(a))).walls, a.walls);
 });
 
+test("a gate chosen lights where it goes on the open wall, red where it can't, and the pointer says so", () => {
+    const a = flat(),
+        t = tool(a),
+        over = (x, y) => {
+            const look = wallTool.cursor({ x, y }, { clientX: x * 20, clientY: 1000 - y * 20 });
+            return [look, t.spots()];
+        };
+    applyCommand(a, { type: 'wall', wall: straight() });
+    assert.equal(over(15, 5)[0], 'pointer', 'a wall to open');
+    assert.equal(over(15, 12)[0], 'crosshair');
+    t.click(15, 5);
+    assert.deepEqual(over(15, 5), ['move', null]);
+    assert.equal(over(...a.walls[0].points[0])[0], 'grab');
+    document.getElementById('drawGateField').onclick();
+    const [look, spots] = over(15, 5);
+    assert.equal(look, 'pointer');
+    assert.ok(!spots.bad && Math.abs((spots.at.ends[0][0] + spots.at.ends[1][0]) / 2 - 15) < 0.1);
+    assert.deepEqual(over(15, 9), ['default', null]);
+    t.click(15, 5);
+    assert.equal(t.spots(), null, 'gone once it is placed');
+    // (a wall too short for a field gate)
+    t.key('Escape');
+    t.key('Escape');
+    applyCommand(a, {
+        type: 'wall',
+        wall: {
+            ...straight(),
+            points: [
+                [5, 15],
+                [9, 15],
+            ],
+        },
+    });
+    t.click(7, 15);
+    document.getElementById('drawGateField').onclick();
+    assert.equal(over(7, 15)[0], 'not-allowed');
+    assert.equal(t.spots().bad, true);
+    t.key('Escape');
+    assert.equal(t.spots(), null);
+});
+
 test('a gate is put in the open wall, slid, changed, turned and taken out, each one step', () => {
     const a = flat(),
         t = tool(a),
@@ -447,16 +527,24 @@ test('a gate is put in the open wall, slid, changed, turned and taken out, each 
     assert.equal(a.walls.length, 0);
 });
 
-test('a gate put on a slope says how far it hangs off it', () => {
+test('a gate put on a slope too steep for it says how far it is off the ground', () => {
     const a = flat(),
         t = tool(a),
         said = () => document.getElementById('statusMsg').textContent;
-    for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + 0.2 * i * 0.625;
+    const slope = by => {
+        for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + by * i * 0.625;
+    };
+    slope(0.2);
     applyCommand(a, { type: 'wall', wall: straight() });
     t.click(15, 5);
     document.getElementById('drawGateField').onclick();
     t.click(15, 5);
-    assert.match(said(), /Gate 1 hangs level, 4\d cm off this slope/);
+    assert.doesNotMatch(said(), /off the ground/, 'it follows a gentle one');
+    t.key('Delete');
+    slope(0.6);
+    document.getElementById('drawGateField').onclick();
+    t.click(15, 5);
+    assert.match(said(), /Gate 1 is 5\d cm off the ground at one end/);
 });
 
 /** A garden 10 m by 8, square at its four corners. */
@@ -691,4 +779,22 @@ test('corners are made with the pointer: at every point drawn, or at the one cho
     t.key('Enter');
     assert.deepEqual(a.walls[1].corners, [1]);
     assert.ok(nearestOnWall(a.walls[0], { x: a.walls[1].points[3][0], y: a.walls[1].points[3][1] }).distance < 0.002);
+});
+
+test('a slider and its number are one setting, and the wall follows once the slider is let go', () => {
+    const a = flat(),
+        t = tool(a),
+        $ = id => document.getElementById(id);
+    applyCommand(a, { type: 'wall', wall: straight() });
+    t.click(15, 5);
+    $('drawWallWear').value = '40';
+    $('drawWallWear').onchange();
+    assert.equal(a.walls[0].wear, 0.4);
+    assert.equal(+$('drawWallWearSlide').value, 40);
+    $('drawWallWearSlide').value = '70';
+    $('drawWallWearSlide').oninput();
+    assert.equal(+$('drawWallWear').value, 70);
+    assert.equal(a.walls[0].wear, 0.4, 'still held');
+    $('drawWallWearSlide').onchange();
+    assert.equal(a.walls[0].wear, 0.7);
 });

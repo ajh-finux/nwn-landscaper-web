@@ -113,9 +113,12 @@ export function kindsOf(pack) {
                 name: k.name || k.id,
                 where: k.where ?? '',
                 shows: ['day', 'night'].includes(k.shows) ? k.shows : 'always',
-                live: { day: +k.live?.day || 0, night: +k.live?.night || 0 },
+                // (mist sheets keep no particles alive, as the engine counts)
+                live: { day: k.sheets ? 0 : +k.live?.day || 0, night: k.sheets ? 0 : +k.live?.night || 0 },
                 day: hex(look.day?.colorStart),
                 night: hex(look.night?.colorStart),
+                // (mist sheets the export draws it as, in place of its particles: mistview.js)
+                sheets: k.sheets ?? null,
             };
         });
 }
@@ -469,8 +472,58 @@ function thin(points, spacing, rand) {
     return kept;
 }
 
+/** The least a pool's middle lies from its shore (m) for mist of its own: less is a puddle, or a brook. */
+const POOL_MIN = 2;
+
+/** Each body of still water of `g` (a Ground) wide enough for mist, by its widest place: `{ x, y, holds(point) }`. */
+function pools(g) {
+    const a = g.area,
+        nx = a.nx,
+        body = new Int32Array(nx * a.ny),
+        out = [];
+    for (let k0 = 0; k0 < body.length; k0++) {
+        if (body[k0] || !g.wet(k0 % nx, Math.floor(k0 / nx))) continue;
+        const n = out.length + 1,
+            todo = [k0];
+        body[k0] = n;
+        let widest = k0;
+        while (todo.length) {
+            const k = todo.pop(),
+                i = k % nx,
+                j = (k - i) / nx;
+            if (g.toShore[k] > g.toShore[widest]) widest = k;
+            for (const [p, q] of [
+                [i + 1, j],
+                [i - 1, j],
+                [i, j + 1],
+                [i, j - 1],
+            ]) {
+                const m = q * nx + p;
+                if (p < 0 || q < 0 || p >= nx || q >= a.ny || body[m] || !g.wet(p, q)) continue;
+                body[m] = n;
+                todo.push(m);
+            }
+        }
+        out.push({ widest, n });
+    }
+    const placed = p => {
+        const { i, j } = a.sampleAt(p.x, p.y);
+        return body[j * nx + i];
+    };
+    return out
+        .filter(({ widest }) => g.toShore[widest] >= POOL_MIN && !g.steepBed(widest % nx, Math.floor(widest / nx)))
+        .map(({ widest, n }) => ({
+            x: (widest % nx) * SPACING,
+            y: Math.floor(widest / nx) * SPACING,
+            holds: p => placed(p) === n,
+        }));
+}
+
 /** Fill's rules (the design's "Placing them"): by kind id, where on `g` (a Ground) a kind belongs, as points `{ x, y, bearing? }`
  *  about `spacing` metres apart. */
+/** What an ambienceFill edit's `names` calls a placeable placed as a thing: by its blueprint, where an object goes by its model. */
+const thingName = t => `placeable:${t.blueprint}`;
+
 const RULES = {
     // On water, more where it is wide and still (rapids and falls churn it).
     mist(g, spacing, rand) {
@@ -482,6 +535,8 @@ const RULES = {
             const wide = Math.min(Math.max(g.toShore[j * a.nx + i] / WIDE, 0.15), 1);
             if (rand() < wide * (g.steepBed(i, j) ? 0.3 : 1)) out.push({ x, y });
         }
+        // (a pool smaller than the spread's cells is often missed by all of it: one at its middle)
+        for (const p of pools(g)) if (!out.some(q => p.holds(q))) out.push({ x: p.x, y: p.y });
         return out;
     },
     // At the foot of a drop between two bodies of water.
@@ -554,7 +609,8 @@ const RULES = {
     },
     // Over each fire.
     embers(g, _spacing, rand, density) {
-        return g.area.objects.filter(o => isFireName(g.env.nameOf(o)) && rand() < density).map(o => ({ x: o.x, y: o.y }));
+        const things = g.area.things.filter(t => t.kind === 'placeable').map(t => ({ model: thingName(t), x: t.x, y: t.y }));
+        return [...g.area.objects, ...things].filter(o => isFireName(g.env.nameOf(o)) && rand() < density).map(o => ({ x: o.x, y: o.y }));
     },
 };
 
@@ -579,6 +635,36 @@ function crests(g, spacing, rand, category, run, rise) {
 
 /** The kinds Fill has a rule for. */
 export const FILL_KINDS = Object.keys(RULES);
+
+/** What Fill reads of `area` beyond its ground, as an ambienceFill edit carries it (commands.js): its placeables' names (trees,
+ *  fires), its trees' crowns and its textures' categories. `placeables`: the engine's list; `flat(model)`: a model's shape (its
+ *  `min` and `max`), for the trees' sizes; `categoryOf(id)`: a texture's category; `modelOf(blueprint)`: a placeable's model, for
+ *  the fires among the things. */
+export async function fillLookups(area, { placeables, flat, categoryOf, modelOf }) {
+    const all = new Map(placeables.map(p => [p.model, `${p.name} ${p.label} ${p.model}`]));
+    const names = {},
+        crowns = {},
+        categories = {};
+    const used = [...new Set(area.objects.map(o => o.model))];
+    for (const m of used) if (all.has(m)) names[m] = all.get(m);
+    await Promise.all(
+        used
+            .filter(m => isTreeName(names[m] ?? m ?? ''))
+            .map(async m => {
+                const f = await flat(m).catch(() => null);
+                if (f) crowns[m] = Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1]) / 2;
+            }),
+    );
+    const things = new Map(area.things.filter(t => t.kind === 'placeable' && t.blueprint).map(t => [thingName(t), t.blueprint]));
+    await Promise.all(
+        [...things].map(async ([name, blueprint]) => {
+            const model = await modelOf(blueprint);
+            if (all.has(model)) names[name] = all.get(model);
+        }),
+    );
+    for (const id of area.palette) categories[id] = categoryOf(id) ?? '';
+    return { names, crowns, categories };
+}
 
 /** A random number generator from `seed`: the same numbers for the same seed (mulberry32), for tests and repeatable fills. */
 export function seeded(seed) {

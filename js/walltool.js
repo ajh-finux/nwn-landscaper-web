@@ -7,26 +7,34 @@
 // it slides it along. A point made a corner turns the wall at once there. An end put down on another wall joins it. Each change is
 // one edit (commands.js `wall`, `wallRemove`), undone with Ctrl+Z and shared in a live session.
 
-import { $, say } from './dom.js';
+import { $, el, say } from './dom.js';
 import { edit } from './edits.js';
 import { saveSoon } from './save.js';
+import { closePicker, openPicker, swatch } from './texturepicker.js';
 import {
+    BRIGHTNESS_MAX,
+    BRIGHTNESS_MIN,
     GATE_KINDS,
     WALL_HEIGHT_DEFAULT,
-    WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
+    WALL_SETS,
     WALL_STYLES,
     checkWall,
     gateAt,
     gateSpots,
     gatesKept,
+    growsIvy,
+    growsMoss,
+    heightLeast,
     heightMost,
     joinAt,
     nearestOnWall,
     nextGateId,
+    ownTextures,
     wallAt,
     wallLength,
     wallLine,
+    wallMaterial,
     wallNoun,
     wallRecord,
     withGate,
@@ -49,6 +57,11 @@ let hover = null;
 let shown = null;
 /** The kind of gate the next click on the open wall puts in it, or null. */
 let placing = null;
+/** No gate waits for its place, nor is one lit. */
+function disarm() {
+    placing = null;
+    ctx?.view.setSpots?.(null);
+}
 
 const copy = points => points.map(p => [...p]);
 const savedWall = () => (open?.id == null ? null : (ctx.area()?.walls.find(w => w.id === open.id) ?? null));
@@ -60,11 +73,17 @@ const inner = k => ring() || (k > 0 && k < open.points.length - 1);
 /** A percentage field as 0 to 1. */
 const share = id => Math.min(100, Math.max(0, +$(id).value || 0)) / 100;
 
+/** The textures the panel has chosen (its hidden field, names with commas between); none: the style's own. */
+const chosenTextures = () => $('drawWallTextures').value.split(',').filter(Boolean);
+/** The Brightness field as 0.4 to 1.6; 1 for one it can't read. */
+const brightness = () => Math.min(BRIGHTNESS_MAX, Math.max(BRIGHTNESS_MIN, (+$('drawWallBrightness').value || 100) / 100));
+
 /** The wall the panel and `open` make. */
 function made() {
     const picked = $('drawWallStyle').value,
         style = WALL_STYLES.includes(picked) ? picked : 'coursed',
-        height = Math.min(heightMost(style), Math.max(WALL_HEIGHT_MIN, +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
+        base = $('drawWallBase').checked,
+        height = Math.min(heightMost(style), Math.max(heightLeast({ style, base }), +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
     return wallRecord({
         id: open.id,
         points: open.points,
@@ -72,11 +91,15 @@ function made() {
         corners: open.corners.filter(inner),
         height,
         style,
+        base,
         cap: $('drawWallCap').value,
         wear: share('drawWallWear'),
         moss: share('drawWallMoss'),
         soil: share('drawWallSoil'),
         weeds: share('drawWallWeeds'),
+        ivy: share('drawWallIvy'),
+        textures: chosenTextures(),
+        brightness: brightness(),
         seed: open.seed,
         gates: open.gates,
     });
@@ -87,11 +110,15 @@ function showFields(w) {
     shown = JSON.stringify(w);
     $('drawWallHeight').value = w.height;
     $('drawWallStyle').value = w.style;
+    $('drawWallBase').checked = !!w.base;
     $('drawWallCap').value = w.cap ?? 'broad';
     $('drawWallWear').value = Math.round((w.wear ?? 0) * 100);
     $('drawWallMoss').value = Math.round((w.moss ?? 0) * 100);
     $('drawWallSoil').value = Math.round((w.soil ?? 0) * 100);
     $('drawWallWeeds').value = Math.round((w.weeds ?? 0) * 100);
+    $('drawWallIvy').value = Math.round((w.ivy ?? 0) * 100);
+    $('drawWallTextures').value = (w.textures ?? []).join(',');
+    $('drawWallBrightness').value = Math.round((w.brightness ?? 1) * 100);
     $('drawWallClosed').checked = !!w.closed;
     // (ticked when every point that may be a corner is one)
     const most = w.closed ? w.points.length : w.points.length - 2;
@@ -99,12 +126,96 @@ function showFields(w) {
     styleFields();
 }
 
-/** Only courses have a coping, a hedge has no moss, and may be higher. */
+/** The style and textures the look tiles were last drawn for. */
+let looksFor = null;
+const MATERIALS = {
+    stone: ['Stone', ['rock', 'stone']],
+    wood: ['Wood', ['wood', 'bark', 'plank']],
+    iron: ['Iron', ['metal', 'iron']],
+    leaves: ['Leaves', ['leaves', 'treefol', 'ivy']],
+};
+
+/** The panel's looks for the style: its own, the ready-made sets of its material, and Other, any texture of the game's or a hak's
+ *  (walls.js WALL_SETS), the chosen one lit. */
+function lookTiles() {
+    const style = $('drawWallStyle').value,
+        input = $('drawWallTextures'),
+        box = $('drawWallLooks');
+    if (looksFor === `${style}|${input.value}`) return;
+    looksFor = `${style}|${input.value}`;
+    closePicker();
+    const material = wallMaterial(style),
+        [label, words] = MATERIALS[material],
+        own = ownTextures(style),
+        sets = [["Style's own", []], ...WALL_SETS[material]],
+        other = sets.some(([, t]) => t.join() === input.value) ? null : chosenTextures();
+    const pick = names => {
+        input.value = names.join();
+        input.dispatchEvent(new Event('change'));
+    };
+    // (a hedge's second texture is hidden behind its leaves; an install without a set's textures doesn't offer it)
+    const pictures = (names, tile) =>
+        el(
+            'span',
+            { className: 'wall-look-pictures' },
+            ...(material === 'leaves' ? names.slice(0, 1) : [...new Set(names)]).map(t => {
+                const img = el('img', { alt: '', loading: 'lazy', src: swatch(t, 64) });
+                img.onerror = () => tile().classList.add('missing');
+                return img;
+            }),
+        );
+    const tile = (name, names, chosen, title) => {
+        const b = el('button', { type: 'button', className: 'wall-look', title });
+        b.append(
+            pictures(names, () => b),
+            el('span', { textContent: name }),
+        );
+        b.setAttribute('aria-pressed', String(chosen));
+        return b;
+    };
+    const tiles = sets.map(([name, names]) => {
+        const b = tile(name, names.length ? names : own, names.join() === input.value, (names.length ? names : own).join(', '));
+        b.onclick = () => pick(names);
+        return b;
+    });
+    const any = other
+        ? tile(other.join(', '), other, true, `${other.join(', ')}: click to pick another`)
+        : el('button', { type: 'button', className: 'wall-look wall-look-other', textContent: 'Other…' });
+    any.id = 'drawWallLookOther';
+    any.title ||= "Any texture of the game's or a hak's";
+    // (the picker sets a field of its own: the panel's holds a set)
+    any.onclick = () => {
+        const one = el('input', { type: 'hidden', value: other?.length === 1 ? other[0] : '' });
+        one.addEventListener('change', () => pick(one.value ? [one.value] : []));
+        openPicker(box, one, ['wall', label, own[0], words, "style's", material === 'leaves']);
+    };
+    $('drawWallLookLabel').textContent = label;
+    const held = box.contains(document.activeElement);
+    box.replaceChildren(...tiles, any);
+    if (held) box.querySelector('[aria-pressed="true"]')?.focus();
+}
+
+/** Only courses have a coping, only iron a low wall under it, leaves and iron grow no moss, a hedge no ivy, and some may be higher. */
 function styleFields() {
     const style = $('drawWallStyle').value;
     $('drawWallCap').disabled = style !== 'coursed';
-    $('drawWallMoss').disabled = style === 'hedge';
+    $('drawWallBaseRow').hidden = style !== 'iron';
+    const w = { style, base: $('drawWallBase').checked };
+    $('drawWallMoss').disabled = !growsMoss(w);
+    $('drawWallIvy').disabled = !growsIvy(style);
+    $('drawWallHeight').min = heightLeast(w);
     $('drawWallHeight').max = heightMost(style);
+    showSliders();
+    lookTiles();
+}
+
+/** The numbers of the panel that have a slider beside them. */
+const SLIDERS = ['drawWallWear', 'drawWallMoss', 'drawWallSoil', 'drawWallWeeds', 'drawWallIvy', 'drawWallBrightness'];
+function showSliders() {
+    for (const id of SLIDERS) {
+        $(`${id}Slide`).value = $(id).value;
+        $(`${id}Slide`).disabled = $(id).disabled;
+    }
 }
 
 const opened = w => ({
@@ -124,7 +235,7 @@ const sentence = err => `${err.message[0].toUpperCase()}${err.message.slice(1)}.
 const KEYS = 'Drag it or a point · Shift+click adds or removes a point · Delete, Esc';
 
 function openWall(w) {
-    placing = null;
+    disarm();
     open = opened(w);
     showFields(w);
     say(`${named(w)}, ${Math.round(wallLength(w))} m. ${KEYS}`);
@@ -269,6 +380,46 @@ function down(e, p) {
     return true;
 }
 
+/** Where the gate chosen in the panel goes in the open wall with the pointer at `p` (event `e`): `{ at, bad? }` as the view shows
+ *  it (`why` it can't go there), or null off the wall. */
+function landing(p, e) {
+    const m = ctx.view.pickWall?.(e.clientX, e.clientY) ?? null,
+        w = made(),
+        q = m ?? p;
+    if (!q || !(m ? m.id === open.id : nearestOnWall(w, q).distance <= 0.6)) return null;
+    const gate = { id: nextGateId(w), kind: placing, at: nearestOnWall(w, q).at },
+        spot = x => ({ ends: gateSpots(x).find(s => s.id === gate.id).ends, height: w.height });
+    try {
+        return { at: spot(withGate(w, gate)) };
+    } catch (err) {
+        return { at: spot({ ...w, gates: [...(w.gates ?? []), gate] }), bad: true, why: sentence(err) };
+    }
+}
+
+/** The pointer's look over `p` (event `e`), nothing held: what a press there would do. Lights where a gate chosen would go. */
+function cursor(p, e) {
+    if (open && placing) {
+        const to = landing(p, e);
+        ctx.view.setSpots?.(to && { at: to.at, bad: to.bad });
+        say(to?.why ?? PLACE);
+        return !to ? 'default' : to.bad ? 'not-allowed' : 'pointer';
+    }
+    ctx.view.setSpots?.(null);
+    const m = ctx.view.pickWall?.(e.clientX, e.clientY) ?? null;
+    if (open) {
+        const drawing = open.id == null;
+        if (pointAt(e) >= 0) return 'grab';
+        if (!drawing && (m || p)) {
+            if (gateAt(made(), m?.id === open.id ? m : (p ?? m))) return 'grab';
+            if (m ? m.id === open.id : open.points.length > 1 && nearestOnWall(made(), p).distance <= 0.6)
+                return e.shiftKey ? 'copy' : 'move';
+        }
+        if (drawing) return 'crosshair';
+    }
+    if (m || (p && wallAt(ctx.area().walls, p))) return 'pointer';
+    return open ? 'default' : 'crosshair';
+}
+
 function move(p, e) {
     if (!drag) {
         hover = open?.id == null && open?.points.length && p ? { x: p.x, y: p.y } : null;
@@ -332,7 +483,7 @@ function addGate(p) {
     const w = made(),
         gate = { id: nextGateId(w), kind: placing, at: nearestOnWall(w, p).at };
     if (!setGate(gate)) return;
-    placing = null;
+    disarm();
     open.gate = gate.id;
     apply();
 }
@@ -365,15 +516,18 @@ function removeGate() {
     apply();
 }
 
-/** What to say when the chosen gate of `w` hangs off the ground at one end, or null: a leaf is level whatever the slope. */
+/** The steepest slope a gate follows, as metres up a metre along (20 degrees: the engine's TILT_MOST). */
+const GATE_SLOPE = 0.364;
+/** What to say when the chosen gate of `w` hangs off the ground at one end, or null: on a slope steeper than a gate follows. */
 function hangs(a, w) {
     const spot = gateSpots(w).find(s => s.id === open.gate);
     if (!spot || spot.kind === 'gap') return null;
     const [l, r] = spot.ends.map(([x, y]) => a.groundAt(x, y)),
-        off = Math.abs(l - r) / 2;
+        [p, q] = spot.ends,
+        off = (Math.abs(l - r) - GATE_SLOPE * Math.hypot(q[0] - p[0], q[1] - p[1])) / 2;
     return off < 0.15
         ? null
-        : `Gate ${spot.id} hangs level, ${Math.round(off * 100)} cm off this slope at one end: flatten the ground under it (Flatten, 4).`;
+        : `Gate ${spot.id} is ${Math.round(off * 100)} cm off the ground at one end: this slope is too steep for it. Flatten the ground under it (Flatten, 4).`;
 }
 
 /** The panel's gate buttons as the open wall and its chosen gate have them. */
@@ -449,7 +603,7 @@ function close() {
     open = null;
     drag = null;
     hover = null;
-    placing = null;
+    disarm();
 }
 
 /** Enter, Backspace, Delete and Escape with a wall open. Whether `e` was one of them. */
@@ -457,7 +611,7 @@ function key(e) {
     if (!open || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === 'Enter') apply();
     else if (e.key === 'Escape') {
-        if (placing) placing = null;
+        if (placing) disarm();
         else if (open.gate != null) open.gate = null;
         else close();
         say('');
@@ -514,13 +668,25 @@ function follow(a) {
 export function initWallTool(c) {
     ctx = c;
     const changed = () => {
+        // (stone's textures are no use to a fence)
+        const style = $('drawWallStyle').value;
+        if (wallMaterial(style) !== wallMaterial(looksFor?.split('|')[0])) $('drawWallTextures').value = '';
         styleFields();
         // (closed in a ring, its ends may be corners too)
         if (open && ring() && $('drawWallCorners').checked) open.corners = [...open.points.keys()];
         if (open?.id != null) apply();
         ctx.refresh();
     };
-    for (const field of ['Style', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Closed']) $(`drawWall${field}`).onchange = changed;
+    for (const field of ['Style', 'Base', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Ivy', 'Textures', 'Brightness', 'Closed'])
+        $(`drawWall${field}`).onchange = changed;
+    for (const id of SLIDERS) {
+        const slide = $(`${id}Slide`);
+        slide.oninput = () => {
+            $(id).value = slide.value;
+        };
+        // (once it is let go: each change builds the wall again)
+        slide.onchange = changed;
+    }
     $('drawWallSeed').onclick = () => {
         if (!open) {
             say('Click a wall first: this builds it another way.');
@@ -546,7 +712,9 @@ export function initWallTool(c) {
             if (gate) {
                 if (gate.kind !== kind && setGate({ ...gate, kind })) apply();
             } else {
-                placing = placing === kind ? null : kind;
+                const now = placing === kind ? null : kind;
+                disarm();
+                placing = now;
                 say(placing ? PLACE : '');
             }
             ctx.refresh();
@@ -567,6 +735,7 @@ export function initWallTool(c) {
 export const wallTool = {
     down,
     move,
+    cursor,
     up,
     key,
     apply,

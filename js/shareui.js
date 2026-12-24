@@ -7,16 +7,17 @@
 import { Share, shareTransport, fingerprint } from './share.js';
 import { shareEdits, relog, editing } from './edits.js';
 import { ask } from './ask.js';
-import { $, store, say } from './dom.js';
+import { $, el, store, say } from './dom.js';
 import { web } from './web.js';
 import { noteVersion } from './save.js';
 import { guest, shareButton } from './guest.js';
 import { backToMine } from './inviteui.js';
 import { initChat, sender } from './chatui.js';
+import { placeOf, Whereabouts } from './whereabouts.js';
 
 const NAME_KEY = 'landscaper.shareName';
 
-/** What app.js gives this file: `area()`, `me()`, `viewing()` (someone else's workspace on show), `replace(a)` (opens `a` in
+/** What app.js gives this file: `area()`, `view`, `me()`, `viewing()` (someone else's workspace on show), `replace(a)` (opens `a` in
  *  the open area's place, keeping the session), `refresh()` (redraws from `area.lastChange`) and `ended(why)` (the engine let
  *  this invitee go: inviteui.js says so). */
 let ctx = null;
@@ -24,6 +25,8 @@ let ctx = null;
 export let share = null;
 /** The chat panel (chatui.js). */
 let chat = null;
+/** Where the others work, and who the camera follows (whereabouts.js). */
+let others = null;
 // What changed since the last redraw, drawn at the next frame.
 let change = null;
 let frame = 0;
@@ -43,7 +46,9 @@ export function initShare(c) {
         saved: noteVersion,
         ended: why => ctx.ended?.(why),
         chat: messages => chat.heard(messages),
+        worked: (pid, cmd, out) => others.worked(pid, placeOf(ctx.area(), cmd, out.rect ?? out.heights)),
     });
+    others = new Whereabouts({ view: ctx.view, area: ctx.area, changed: show });
     chat = initChat(share);
     shareEdits(share);
     $('btnShare').onclick = toggle;
@@ -179,12 +184,31 @@ function show() {
     const who = $('shareWho');
     who.hidden = !on;
     who.classList.toggle('offline', share.status === 'offline');
+    others.people(on ? share.people : [], share.pid);
     if (!on) {
         who.textContent = '';
         return;
     }
     // (An AI that joined through the MCP server is marked as one.)
-    const names = share.people.map(p => (p.pid === share.pid ? `${sender(p)} (you)` : sender(p)));
     const state = STATUS[share.status] ?? '';
-    who.textContent = `Live: ${names.join(', ') || '…'}${state ? ` · ${state}` : ''}`;
+    const names = share.people.flatMap((p, k) => [
+        `${k ? ', ' : ''}${sender(p)}${p.pid === share.pid ? ' (you)' : ''}`,
+        ...(p.pid === share.pid ? [] : [followButton(p)]),
+    ]);
+    who.replaceChildren('Live: ', ...(names.length ? names : ['…']), state ? ` · ${state}` : '');
+}
+
+/** Follow, beside the name of `p` in the status bar. */
+function followButton(p) {
+    const on = others.following === p.pid;
+    const b = el('button', {
+        type: 'button',
+        className: `follow${on ? ' active' : ''}`,
+        textContent: on ? 'Following' : 'Follow',
+        title: on ? 'The camera goes where they work. Click, or move the view, to stop' : `Move the camera with ${sender(p)}'s changes`,
+    });
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', `Follow ${sender(p)}`);
+    b.onclick = () => others.toggle(p.pid);
+    return b;
 }

@@ -59,6 +59,8 @@ export async function fakeEngine(area) {
                 textures: [
                     { id: 'grassMedium', name: 'Medium grass', category: 'Grass', swatch: 'grassMedium_128.png' },
                     { id: 'dirt', name: 'Dirt', category: 'Dirt', swatch: 'dirt_128.png' },
+                    { id: 'sand', name: 'Sand', category: 'Sand', swatch: 'sand_128.png' },
+                    { id: 'rock', name: 'Rock', category: 'Rock', swatch: 'rock_128.png' },
                 ],
             });
         if (u.pathname.startsWith('/textures/')) {
@@ -142,7 +144,7 @@ export async function fakeEngine(area) {
             return send(200, {});
         }
         if (p('GET /api/links'))
-            return send(200, { links: [{ tag: 'bay_from_town', area: 'bay', kind: 'waypoint', module: 'm', created: null }] });
+            return send(200, { links: e.links ?? [{ tag: 'bay_from_town', area: 'bay', kind: 'waypoint', module: 'm', created: null }] });
         if (p('GET /api/placeables'))
             return send(200, {
                 placeables: [

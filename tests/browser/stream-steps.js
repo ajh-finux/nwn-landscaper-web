@@ -138,8 +138,17 @@ try {
     assert.equal(hand.anchors[step].section.level, Math.fround(level), 'the level set by hand');
     assert.equal(hand.level, was.level);
     assert.equal(hand.anchors.length, was.anchors.length);
+    assert.equal(hand.faces, was.faces, 'how it runs down its faces');
     await ed.press('Control+z');
     assert.deepEqual(await curve(), was);
+
+    // One whose levels were all given by hand runs down a face only below a step.
+    await L(() => delete window.landscaper.area().curves.at(-1).faces);
+    await ed.clickGround(mx, my);
+    await ed.waitFor(() => !document.getElementById('drawDelete').hidden, { what: 'the stream open' });
+    await ed.press('Enter');
+    await ed.drawn();
+    assert.ok((await curve()).faces > 0, 'levels by hand: faces below its steps');
     console.log(`ok: streams step down their slopes; screenshots and area files in ${out}`);
     if (ed.errors.length) console.log(`the page's errors (not failures):\n  ${ed.errors.join('\n  ')}`);
 } catch (err) {

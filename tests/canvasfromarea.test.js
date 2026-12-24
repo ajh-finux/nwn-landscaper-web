@@ -55,6 +55,23 @@ function sample() {
     ];
     a.entrances = [{ id: 1, x: 20, y: 20, dir: 0, width: 4, depth: 4, floor: 0 }];
     a.ambience = [{ kind: 'fireflies', x: 15, y: 16, z: 2 }];
+    a.bridges = [{ id: 3, from: [4, 30], to: [16, 30], via: [[10, 31]], width: 3, deck: 8, style: 'planks', rails: true }];
+    a.nextBridgeId = 4;
+    a.walls = [
+        {
+            id: 2,
+            points: [
+                [2, 36],
+                [30, 36],
+            ],
+            height: 1.2,
+            style: 'coursed',
+            cap: 'broad',
+            seed: 7,
+            gates: [{ id: 1, kind: 'field', at: 0.5 }],
+        },
+    ];
+    a.nextWallId = 3;
     a.originals.moved['Placeable List:2'] = { x: 3, y: 4, bearing: 1 };
     a.settings = { tag: 'fa', pvp: 3 };
     a.floodWater();
@@ -102,6 +119,16 @@ test('the area becomes piece 1 where it was: its own samples, its band round it,
         [72, 72],
     ]);
     assert.deepEqual([c.entrances[0].x, c.ambience[0].x], [80, 75]);
+    assert.deepEqual(c.bridges, [{ ...a.bridges[0], from: [64, 90], to: [76, 90], via: [[70, 91]] }]);
+    assert.deepEqual(c.walls, [
+        {
+            ...a.walls[0],
+            points: [
+                [62, 96],
+                [90, 96],
+            ],
+        },
+    ]);
     // An imported area's own objects stay with its piece, in its metres.
     assert.equal(c.canvas.pieces[0].originals.moved['Placeable List:2'].x, 3);
     assert.deepEqual(c.originals.moved, {});
@@ -122,6 +149,15 @@ test('a canvas made from an area keeps its tag prefix when it is opened again', 
     assert.equal(back.canvas.tagPrefix, 'fa');
     assert.equal(back.header().tagPrefix, 'fa');
     assert.equal(new CanvasArea('plain', 4).header().tagPrefix, undefined);
+});
+
+test('a canvas keeps its bridges and walls when it is opened again, and has no keys for them without any', () => {
+    const c = CanvasArea.fromArea(sample(), 'facv', 5);
+    const back = CanvasArea.fromHeader({ header: JSON.parse(JSON.stringify(c.header())), version: 'v', blocks: {} }, {});
+    assert.deepEqual([back.bridges, back.walls], [c.bridges, c.walls]);
+    assert.deepEqual([back.nextBridgeId, back.nextWallId], [4, 3]);
+    const plain = new CanvasArea('plain', 4).header();
+    for (const k of ['bridges', 'nextBridgeId', 'walls', 'nextWallId']) assert.ok(!(k in plain), k);
 });
 
 test('a cave, or a canvas past 128 tiles, is refused', () => {
@@ -187,6 +223,8 @@ function areaBody(a) {
             settings: a.settings,
             originals: a.originals,
             ambience: a.ambience,
+            bridges: a.bridges.length ? a.bridges : undefined,
+            walls: a.walls.length ? a.walls : undefined,
         }),
     );
     a.band.sync(a);

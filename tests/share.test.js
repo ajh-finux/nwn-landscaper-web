@@ -440,6 +440,53 @@ test('undo takes back your own change after others edited since, keeping theirs 
     await stopAll(all);
 });
 
+test('a cliff, the ground on it smoothed, and the cliff redrawn: each undone in turn leaves the ground as it was and no cliff', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds,
+        s0 = ann.area.heights.slice(),
+        cliff = more => ({
+            type: 'curve',
+            featureKind: 'cliff',
+            anchors: [
+                { x: 4, y: 20 },
+                { x: 34, y: 20 },
+            ],
+            height: 12,
+            width: 8,
+            ...more,
+        });
+    for (const cmd of [cliff(), stroke('smooth', 16, 19), stroke('smooth', 24, 21), cliff({ id: 1, height: 11 })]) {
+        edit(ann, cmd);
+        await converge(engine, eds);
+    }
+    // (someone else's curve since: the curves are no longer the list her undo carries)
+    edit(bob, {
+        type: 'curve',
+        featureKind: 'waterfall',
+        anchors: [
+            { x: 6, y: 6 },
+            { x: 9, y: 6 },
+        ],
+        height: 3,
+    });
+    await converge(engine, eds);
+    for (let n = 0; n < 4; n++) {
+        assert.equal(undo(ann).done, true);
+        await convergeSaved(engine, eds);
+    }
+    assert.deepEqual(
+        ann.area.curves.map(c => c.featureKind),
+        ['waterfall'],
+    );
+    let off = 0;
+    for (let k = 0; k < s0.length; k++) off = Math.max(off, Math.abs(ann.area.heights[k] - s0[k]));
+    assert.ok(off < 0.001, `${off} m from the ground she began with`);
+    assert.equal(redo(ann).done, true);
+    await convergeSaved(engine, eds);
+    assert.ok(Math.max(...ann.area.heights) > Math.max(...s0) + 11, 'redone: the cliff is back');
+    await stopAll(eds);
+});
+
 test('undo and redo wait while your last change is on its way, and a change of your own ends redo', async () => {
     const { engine, eds } = await session('Ann', 'Bob');
     const [ann] = eds;
@@ -586,6 +633,102 @@ const bigCoast = {
     level: 4.5,
 };
 const k513 = (x, y) => Math.round(y / 0.625) * 513 + Math.round(x / 0.625);
+
+test('a waterfall beside a coast is undone and redone while sharing, whatever curves others drew since', async () => {
+    const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    const fall = x => ({
+        type: 'curve',
+        featureKind: 'waterfall',
+        anchors: [
+            { x, y: 100 },
+            { x: x + 4, y: 100 },
+        ],
+        height: 3,
+    }); // prettier-ignore
+    edit(bob, bigCoast);
+    await converge(engine, eds);
+    edit(ann, fall(250));
+    await converge(engine, eds);
+    const id = ann.area.curves.at(-1).id;
+    // (Bob draws one of his own, and a road, after hers)
+    edit(bob, fall(270));
+    edit(bob, {
+        type: 'curve',
+        featureKind: 'road',
+        width: 3,
+        texture: 'dirt',
+        fade: 1,
+        anchors: [
+            { x: 230, y: 200 },
+            { x: 290, y: 200 },
+        ],
+    }); // prettier-ignore
+    await converge(engine, eds);
+    const all = ann.area.curves.map(c => c.id),
+        sent = engine.head;
+    assert.equal(undo(ann).done, true, 'undone');
+    await converge(engine, eds);
+    assert.ok(JSON.stringify(engine.log.slice(sent)).length < 4096, 'by a short command, without the coast');
+    for (const ed of eds)
+        assert.deepEqual(
+            ed.area.curves.map(c => c.id),
+            all.filter(c => c !== id),
+            "hers gone, Bob's stay",
+        );
+    assert.equal(redo(ann).done, true, 'redone');
+    await converge(engine, eds);
+    for (const ed of eds)
+        assert.deepEqual(
+            ed.area.curves.map(c => c.id),
+            all,
+            'back in its place',
+        );
+    await stopAll(eds);
+});
+
+test('paint over a road is undone and redone while sharing beside a big coast', async () => {
+    const { engine, eds } = await sessionOf(Area.create('sea', 32, 'flat', 5), 'Ann', 'Bob');
+    const [ann, bob] = eds;
+    edit(bob, bigCoast);
+    edit(bob, {
+        type: 'curve',
+        featureKind: 'road',
+        width: 3,
+        texture: 'dirt',
+        fade: 1,
+        anchors: [
+            { x: 230, y: 200 },
+            { x: 290, y: 200 },
+        ],
+    }); // prettier-ignore
+    await converge(engine, eds);
+    const road = () => eds.map(ed => ed.area.curves.at(-1).runs),
+        [was] = road();
+    edit(ann, {
+        type: 'shapePaint',
+        points: [
+            { x: 250, y: 190 },
+            { x: 270, y: 190 },
+            { x: 270, y: 210 },
+            { x: 250, y: 210 },
+        ],
+        texture: 'rockGrey',
+        fade: 1,
+    }); // prettier-ignore
+    await converge(engine, eds);
+    const [painted] = road(),
+        sent = engine.head;
+    assert.notDeepEqual(painted, was, 'the road gives up the paint laid over it');
+    assert.equal(undo(ann).done, true, 'undone');
+    await converge(engine, eds);
+    assert.ok(JSON.stringify(engine.log.slice(sent)).length < 40000, 'without the coast');
+    assert.deepEqual(road(), [was, was]);
+    assert.equal(redo(ann).done, true, 'redone');
+    await converge(engine, eds);
+    assert.deepEqual(road(), [painted, painted]);
+    await stopAll(eds);
+});
 
 test('a coast too big to carry is undone and redone while sharing, by a short command each editor lays over its own area', async () => {
     const { CARRY_MAX } = await import('../js/revert.js');
@@ -856,6 +999,78 @@ test('a join answered after the editor stopped, or started again, leaves the eng
     assert.equal(bob.share.status, 'live');
     assert.deepEqual([...engine.people.keys()], [bob.share.pid], 'only the latest join is in the session');
     await bob.share.stop();
+});
+
+test('started again once its first join is in, an editor is in the session once: the first place is left, its stream closed', async () => {
+    // (Share pressed as the page joined by itself: the first place stayed in the list for as long as the page was open)
+    for (const [until, name] of [
+        ['syncing', 'James'],
+        ['live', 'Jim'],
+        ['live', 'James'],
+    ]) {
+        const engine = new Engine(Area.create('cc', 4, 'flat', 5));
+        const c = editor(engine, 'James');
+        const one = c.share.start('James');
+        if (until === 'live') {
+            await one;
+            engine.deliver(c);
+        } else while (c.share.status !== until) await Promise.resolve();
+        assert.equal(c.share.status, until);
+        await c.share.start(name);
+        await one;
+        await settle();
+        engine.deliver(c);
+        assert.equal(c.share.status, 'live');
+        assert.deepEqual(
+            [...engine.people.values()].map(p => [p.pid, p.by]),
+            [[c.share.pid, name]],
+            `${until}, then ${name}`,
+        );
+        assert.deepEqual([...engine.queues.keys()], [c.share.pid], 'one stream');
+        await c.share.stop();
+        assert.equal(engine.people.size, 0);
+    }
+});
+
+test('a session restarted, or lost, leaves no second place behind for this editor', async () => {
+    const { engine, eds } = await session('Ann');
+    const [ann] = eds;
+    engine.push(ann.share.pid, 'reload', { why: 'you were away too long' });
+    engine.deliver(ann);
+    await settle();
+    engine.deliver(ann);
+    assert.deepEqual([...engine.people.keys()], [ann.share.pid]);
+    ann.share.h.transport.snapshot = () => Promise.resolve({ status: 500, body: { error: 'disk full' } });
+    await ann.share.resync();
+    await settle();
+    assert.equal(ann.share.status, 'off');
+    assert.equal(engine.people.size, 0);
+});
+
+test('an editor tells the engine it is there while it is live, and stops when it leaves or the engine has no such route', async () => {
+    const { eds } = await session('Ann', 'Bob');
+    const beats = { Ann: 0, Bob: 0 };
+    for (const c of eds) {
+        await c.share.stop();
+        c.share.h.transport.here = () => {
+            beats[c.name]++;
+            return Promise.resolve({ status: c.name === 'Bob' ? 405 : 200, body: {} });
+        };
+        await c.share.start(c.name);
+        c.share.event('hello', {});
+    }
+    for (let k = 0; k < 30; k++) {
+        mock.timers.tick(2000);
+        for (const c of eds) c.share.event('ping', {});
+        await settle();
+    }
+    assert.ok(beats.Ann >= 3, `${beats.Ann} in a minute`);
+    assert.equal(beats.Bob, 1, 'an engine from before the route is asked once');
+    await stopAll(eds);
+    const was = beats.Ann;
+    mock.timers.tick(60000);
+    await settle();
+    assert.equal(beats.Ann, was);
 });
 
 test('the event stream is asked for before the area is drawn again (the engine drops one who joined without a stream)', async () => {

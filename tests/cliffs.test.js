@@ -148,7 +148,7 @@ test('cliffChange is the same on any frame: the area, or a part of the band roun
     assert.equal(area.size, off.size);
 });
 
-test('moving a cliff puts back the heights it left; a height changed by hand since stays; removing it gives the ground back', () => {
+test('moving a cliff puts back the heights it left; a hand raise since stays, without the cliff under it; removing it gives the ground back', () => {
     const a = flat(),
         was = heights(a);
     applyCommand(a, cliff());
@@ -168,7 +168,7 @@ test('moving a cliff puts back the heights it left; a height changed by hand sin
     );
     near(h(a, 20, 22), 5, 'the old top comes down');
     near(h(a, 20, 32), 9, 'the new one is up');
-    assert.equal(h(a, 15, 23), mine, 'the hand raise stays');
+    near(h(a, 15, 23), mine - 4, 'the hand raise stays, the top under it comes down');
     applyCommand(a, { type: 'curveRemove', id: 1 });
     near(h(a, 20, 32), 5, 'removed: down');
     assert.equal(a.curves.length, 0);
@@ -178,6 +178,24 @@ test('moving a cliff puts back the heights it left; a height changed by hand sin
     applyCommand(b, cliff({ id: 1, side: 'both', closed: false, height: 3 }));
     applyCommand(b, { type: 'curveRemove', id: 1 });
     assert.equal(heights(b), was);
+});
+
+test('a cliff redrawn over ground smoothed since stands on that ground, not on itself; removed, it leaves no part of itself', () => {
+    const a = flat(),
+        top = () => Math.max(...a.heights);
+    applyCommand(a, cliff({ height: 12 }));
+    const tall = top();
+    // Smoothed along its foot and face, and a strip of its top flattened to the ground.
+    const points = [];
+    for (let x = 4; x <= 36; x += 2) points.push({ x, y: 19, dt: 0.2 });
+    applyCommand(a, { type: 'stroke', tool: 'smooth', radius: 4, strength: 1, points });
+    applyCommand(a, { type: 'stroke', tool: 'flatten', radius: 1.5, strength: 1, flattenTo: 5, points: [{ x: 12, y: 24, dt: 3 }] });
+    for (let n = 0; n < 3; n++) applyCommand(a, cliff({ id: 1, height: 12, rough: n / 2 }));
+    assert.ok(top() < tall + 1, `${top()} m after redraws, ${tall} m before`);
+    assert.ok(h(a, 12, 24) >= 5, 'no pit where it was flattened');
+    applyCommand(a, { type: 'curveRemove', id: 1 });
+    assert.ok(top() < 5 + 4, `${top()} m left`);
+    assert.ok(Math.min(...a.heights) > 5 - 4);
 });
 
 test('undo and redo take a cliff back and bring it again', () => {
@@ -644,6 +662,61 @@ test('a cliff runs on to the area’s edge rather than leave a sliver of ground 
     const bh = y => b.heights[Math.round((y + o) / S) * b.nx + Math.round((20 + o) / S)];
     assert.ok(bh(40.625) > 9.5, `the band just past it raised too: ${bh(40.625)}`);
     near(bh(42.5), 5, 'its back eased down past the edge');
+});
+
+test('a cliff drawn on past the area’s edge comes out whole: no prongs in front of its wall where the line crosses the edge', () => {
+    // (each line crosses an edge or two well past 45 degrees; on its low side the ground stays from its foot on, to the edge)
+    const lines = [
+        [-30, 21, 0, 23, 20, 18, 40, 24, 70, 21],
+        [-20, 5, 20, 20, 60, 35],
+        [20, -30, 22, 0, 17, 20, 21, 40, 20, 70],
+    ];
+    const bounds = { w: 40, h: 40 },
+        n = 40 / S + 1,
+        band = 40,
+        frames = [
+            { x0: 0, y0: 0, nx: n, ny: n },
+            { x0: -band * S, y0: -band * S, nx: n + 2 * band, ny: n + 2 * band },
+        ];
+    for (const xy of lines)
+        for (const [side, falloff] of [
+            ['left', 60],
+            ['right', 60],
+            ['left', 0],
+            ['both', 0],
+        ])
+            for (const frame of frames) {
+                const anchors = [];
+                for (let q = 0; q < xy.length; q += 2) anchors.push({ x: xy[q], y: xy[q + 1] });
+                const c = { id: 1, anchors, side, width: 6, height: 6, falloff, rough: 1 },
+                    with_ = cliffChange(frame, c, bounds),
+                    without = cliffChange(frame, c);
+                // (without bounds there is no edge to run to: the wall as its line has it)
+                for (const k of new Set([...with_.keys(), ...without.keys()])) {
+                    const x = frame.x0 + (k % frame.nx) * S,
+                        y = frame.y0 + Math.floor(k / frame.nx) * S;
+                    assert.equal(with_.get(k), without.get(k), `${side} ${falloff}, line from ${xy[0]},${xy[1]}, at ${x},${y}`);
+                }
+            }
+});
+
+test('a cliff that runs along the area’s edge and then out over it fills the strip there, and no more past the edge', () => {
+    // (its low side's strip is under 5 m from x 0 to 25; then it turns out over the south edge)
+    const anchors = [
+            { x: -20, y: 4 },
+            { x: 20, y: 4 },
+            { x: 32, y: 1 },
+            { x: 60, y: -14 },
+        ],
+        frame = { x0: -25, y0: -25, nx: 145, ny: 145 },
+        add = cliffChange(frame, { id: 1, anchors, side: 'left', width: 10, height: 6, falloff: 30, rough: 0 }, { w: 40, h: 40 }),
+        at = (x, y) => add.get(Math.round((y + 25) / S) * frame.nx + Math.round((x + 25) / S)) ?? 0;
+    near(at(10, 0), 6, 'the strip is raised to the edge');
+    for (const [k, v] of add) {
+        const x = frame.x0 + (k % frame.nx) * S,
+            y = frame.y0 + Math.floor(k / frame.nx) * S;
+        if (x > 0 && x < 30 && y < -2 * 1.875 - S) assert.fail(`raised ${v} m past the edge at ${x},${y}`);
+    }
 });
 
 test('a cliff is rough by default, the same every time from its id, and its roughness turns down', () => {
