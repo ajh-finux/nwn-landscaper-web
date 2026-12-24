@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Moss on a dry-stone wall's stones and the soil splashed up its foot, drawn over their texture as the game's shader draws them (the
-// engine's shared.rs, patch_moss: the same numbers). The soil: `aSoil`, how much its foot has there and the height (m) over the ground. The moss: as much as `aMoss` says at each corner (0 to 1), laid on by the place in the area, its edge broken up into tufts by the moss's own light and
+// engine's shared.rs, patch_moss: the same numbers). The soil: `aSoil`, how much its foot has there and the height (m) over the ground. The moss: as much as `aMoss` says at each corner (0 to 1; less than 0 is rust), laid on by the place in the area, its edge broken up into tufts by the moss's own light and
 // dark, the stone beside it damp.
 
 /** The game's moss texture (the engine's wall.rs MOSS). */
@@ -32,15 +32,19 @@ export function mossy(material, moss, sizeY) {
                 `#include <map_fragment>
     float soil = vSoil.x * (1.0 - smoothstep(0.0, 0.14 + 0.34 * vSoil.x, vSoil.y));
     diffuseColor.rgb *= pow(mix(vec3(1.0), vec3(0.52, 0.39, 0.27), clamp(soil, 0.0, 1.0)), vec3(2.2));
-    if (vMoss > 0.0) {
+    if (vMoss != 0.0) {
         // (weighed as the game does, in the picture's own colours, not the light's)
         const vec3 grey = vec3(0.3, 0.59, 0.11);
         vec3 w = pow(abs(normalize(vMossUp)), vec3(4.0));
         w /= w.x + w.y + w.z;
         vec3 tuft = pow(MOSS(2.2, 0.0), vec3(1.0 / 2.2)), clump = pow(MOSS(0.55, 2.0), vec3(1.0 / 2.2));
-        float over = vMoss * 1.35 - 0.15 - (0.5 + (dot(tuft, grey) - 0.285) * 0.9 + (dot(clump, grey) - 0.285) * 4.5);
+        float over = abs(vMoss) * 1.35 - 0.15 - (0.5 + (dot(tuft, grey) - 0.285) * 0.9 + (dot(clump, grey) - 0.285) * 4.5);
         diffuseColor.rgb *= pow(1.0 - 0.35 * smoothstep(-0.25, 0.1, over), 2.2);
-        diffuseColor.rgb = mix(diffuseColor.rgb, pow(tuft * vec3(0.92, 0.98, 0.85), vec3(2.2)), smoothstep(-0.02, 0.14, over));
+        // (a little rust stains what it has run down)
+        diffuseColor.rgb *= pow(mix(vec3(1.0), vec3(0.74, 0.53, 0.37), clamp(-1.6 * vMoss, 0.0, 1.0)), vec3(2.2));
+        // (less than 0: rust, on an iron fence)
+        vec3 grown = vMoss > 0.0 ? tuft * vec3(0.92, 0.98, 0.85) : vec3(0.27, 0.178, 0.118) * (0.45 + 1.9 * dot(tuft, grey));
+        diffuseColor.rgb = mix(diffuseColor.rgb, pow(grown, vec3(2.2)), smoothstep(-0.02, 0.14, over));
     }`,
             );
     };

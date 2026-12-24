@@ -100,6 +100,16 @@ test('soil and weeds are kept for every style and asked for, and none is left ou
         const asked = JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w'));
         assert.deepEqual([asked.soil, asked.weeds], [0.4, 0.25]);
     }
+    // (ivy climbs all but hedges)
+    for (const style of WALL_STYLES)
+        assert.equal(wallRecord({ ...wall, style, ivy: 0.5 }).ivy, ['hedge', 'deadhedge'].includes(style) ? undefined : 0.5);
+    checkWall({ ...wall, style: 'iron', height: 2.5 });
+    assert.throws(() => checkWall({ ...wall, ivy: 2 }), /ivy is 0 to 1/);
+    // (only iron stands on a low wall, which may be mossy and leaves room for the fence)
+    for (const style of WALL_STYLES) assert.equal(wallRecord({ ...wall, style, base: true }).base, style === 'iron' ? true : undefined);
+    assert.equal(wallRecord({ ...wall, style: 'iron', base: true, moss: 0.5 }).moss, 0.5);
+    checkWall({ ...wall, style: 'iron', base: true, height: 1 });
+    assert.throws(() => checkWall({ ...wall, style: 'iron', base: true, height: 0.9 }), /on a low wall is 1 to 2.5 m high/);
     const bare = wallRecord({ ...wall, soil: 0, weeds: 0 });
     assert.equal('soil' in bare || 'weeds' in bare, false);
 });
@@ -157,9 +167,9 @@ test('a wall’s runs are what is between its gates', () => {
 
 test('a fence keeps its moss, a clipped hedge has none, and the engine is asked for each by its style', () => {
     const a = Area.create('w', 4, 'flat', 5);
-    for (const style of ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'hedge', 'deadhedge']) {
+    for (const style of ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'hedge', 'deadhedge']) {
         const w = wallRecord({ ...wall, style, cap: 'pointed', wear: 0.5, moss: 0.5 });
-        assert.deepEqual([w.style, w.cap, w.wear, w.moss], [style, undefined, 0.5, style === 'hedge' ? undefined : 0.5]);
+        assert.deepEqual([w.style, w.cap, w.wear, w.moss], [style, undefined, 0.5, ['hedge', 'iron'].includes(style) ? undefined : 0.5]);
         assert.equal(JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w')).style, style);
     }
 });
@@ -169,7 +179,7 @@ test('what the engine can’t build is refused, saying why', () => {
     no({ points: [[5, 5]] }, /2 to 64 points/);
     no({ points: wall.points.slice(0, 2), closed: true }, /3 to 64/);
     no({ height: 2 }, /0.6 to 1.8 m high/);
-    no({ style: 'brick' }, /coursed, rough, rail, picket, wattle, zigzag, buck, hedge, deadhedge/);
+    no({ style: 'brick' }, /coursed, rough, rail, picket, wattle, zigzag, buck, iron, hedge, deadhedge/);
     no({ style: 'rail', height: 2 }, /a fence is 0.6 to 1.8 m high/);
     no({ style: 'hedge', height: 2.6 }, /a hedge is 0.6 to 2.5 m high/);
     checkWall({ ...wall, style: 'hedge', height: 2.5 });

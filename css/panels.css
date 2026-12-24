@@ -383,6 +383,9 @@ select.from[hidden] {
     margin: 6px 0;
     font-size: 0.875rem;
 }
+.side-panel .check[hidden] {
+    display: none;
+}
 .presets {
     display: grid;
     grid-template-columns: repeat(2, 1fr);

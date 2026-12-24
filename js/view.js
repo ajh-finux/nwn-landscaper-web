@@ -1892,9 +1892,9 @@ export class View {
                 soil = map && f.soil?.slice(first * 3, (first + count) * 3),
                 plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a,
                 backed =
-                    /leaves|grass3d|bush|plants/i.test(texture) ||
+                    /leaves|ivy|grass3d|bush|plants/i.test(texture) ||
                     (wallMaterial(item?.style) === 'leaves' && item.textures?.[0] === texture);
-            // (a gate's leaf is cut out of its texture, as the library's models are; a hedge's leaves and the weeds come with their backs)
+            // (a gate's leaf is cut out of its texture, as the library's models are; a hedge's leaves, ivy and the weeds come with their backs)
             const material = new THREE.MeshLambertMaterial({
                 map,
                 color: map ? 0xffffff : plain,
@@ -1902,7 +1902,7 @@ export class View {
             });
             // (in the picture's own colours, as the engine's shader does: shared.rs lsTone)
             if (f.tones?.[n]) material.color.multiplyScalar((1 + f.tones[n] / 100) ** 2.2);
-            if (moss?.some(v => v > 0) || soil?.some(v => v[0] > 0)) {
+            if (moss?.some(v => v !== 0) || soil?.some(v => v[0] > 0)) {
                 geo.setAttribute('aMoss', new THREE.Float32BufferAttribute(moss?.length ? moss : new Float32Array(count * 3), 1));
                 geo.setAttribute('aSoil', new THREE.Float32BufferAttribute(soil?.length ? soil.flat() : new Float32Array(count * 6), 2));
                 mossy(material, this.models.texture(MOSS_TEXTURE), size);
