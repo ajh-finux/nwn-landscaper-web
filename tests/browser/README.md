@@ -104,6 +104,14 @@ straight down, that a click on it turns the view back to north round the same po
 metres, and that the compass stays clear of the report, the inspector and an open piece's panel, in a large and a small window.
 
 ```sh
+node tests/browser/tilt.js [OUT] [--export]   # tilt-*.png
+```
+
+`tilt.js` tips and leans a headstone from the Selected box, checks the view turns it as the game's visual transform does and
+Ctrl+Z puts it back, then scatters headstones with **Lean up to**. With `--export` it leaves pairs of a baked and a real
+placeable at the same tilt in `OUT/tilt-export`, to compare.
+
+```sh
 node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
 ```
 

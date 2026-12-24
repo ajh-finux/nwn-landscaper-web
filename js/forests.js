@@ -94,6 +94,8 @@ function stillOwned(area, curve) {
             kept(o.z, z, 1e-3) &&
             kept(o.bearing, bearing, 1e-4) &&
             kept(o.scale, scale, 1e-4) &&
+            !o.pitch &&
+            !o.roll &&
             o.model === curve.models[m]?.model
         )
             mine.add(id);

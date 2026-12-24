@@ -136,7 +136,11 @@ export function turnLists(lists, size, turn, mirror) {
             const [x, y] = turnPoint(r.x, r.y, s, turn, mirror);
             return { x: round(x), y: round(y) };
         };
-    const turned = r => ('bearing' in r ? { bearing: turnBearing(r.bearing ?? 0, turn, mirror) } : {});
+    // (Mirrored, a tilt tips the other way: its own X stays its X, its Y points the other way.)
+    const turned = r => ({
+        ...('bearing' in r && { bearing: turnBearing(r.bearing ?? 0, turn, mirror) }),
+        ...(mirror && r.pitch && { pitch: -r.pitch }),
+    });
     return {
         objects: (lists?.objects ?? []).map(o => ({ ...structuredClone(o), ...at(o), ...turned(o) })),
         ambience: (lists?.ambience ?? []).map(o => ({ ...structuredClone(o), ...at(o), ...turned(o) })),

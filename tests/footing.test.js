@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { baseOf, basePoints, groundUnder, BASE_BAND } = await import('../js/footing.js');
-const { Area, SPACING } = await import('../js/area.js');
+const { baseOf, basePoints, groundUnder, lyingOutline, outlineOf, standsAt, BASE_BAND } = await import('../js/footing.js');
+const { Area, SPACING, savedObject, setTilt } = await import('../js/area.js');
 const { groundSuits } = await import('../js/scatter.js');
 
 /** An upright quad from (x0, y) to (x1, y), z0 to z1, as two triangles. */
@@ -140,4 +140,38 @@ test("Scatter's water test looks under the base's corners, not only its middle",
     assert.equal(groundSuits(a, o, rock), false);
     // Turned to run north and south along the shore, it stays dry.
     assert.equal(groundSuits(a, { ...o, bearing: Math.PI / 2 }, rock), true);
+});
+
+test('a tilt is left out at 0, kept to a ten-thousandth, and a post lying down takes the ground along it', () => {
+    const o = { x: 0, y: 0, z: 0, bearing: 0, scale: 1 };
+    setTilt(o, 0.123456, 0);
+    assert.deepEqual(o, { x: 0, y: 0, z: 0, bearing: 0, scale: 1, pitch: 0.1235 });
+    assert.equal(savedObject(o).pitch, 0.1235);
+    setTilt(o, 0, 0);
+    assert.ok(!('pitch' in o) && !('roll' in o));
+    // A post 4 m tall and 0.4 m across.
+    const r = 0.2,
+        ring = [
+            [-r, -r],
+            [r, -r],
+            [r, r],
+            [-r, r],
+        ];
+    const positions = ring.flatMap((a, k) => {
+        const b = ring[(k + 1) % 4];
+        return [...a, 0, ...b, 0, ...b, 4, ...a, 0, ...b, 4, ...a, 4];
+    });
+    const flat = { positions, footprint: [[ring[0], ring[1], ring[2]]], min: [-r, -r, 0], max: [r, r, 4] };
+    assert.deepEqual(lyingOutline({ ...o, roll: 0.1 }, flat), outlineOf(flat));
+    const xs = lyingOutline({ ...o, roll: Math.PI / 2 }, flat).map(p => p[0]);
+    assert.ok(Math.min(...xs) === 0 && Math.max(...xs) === 4, `${xs}`);
+});
+
+test('a leaning object stands as deep as keeps its whole base in the ground, a lying one on it', () => {
+    const base = { min: [-1, -0.2], max: [1, 0.2] },
+        at = more => standsAt({ x: 0, y: 0, bearing: 0.3, scale: 2, ...more }, base, () => 5);
+    assert.equal(at({}), 5);
+    assert.ok(Math.abs(at({ roll: 0.2 }) - (5 - 2 * Math.sin(0.2))) < 1e-9, 'its raised end, 1 m out at size 2');
+    assert.ok(Math.abs(at({ pitch: -0.2 }) - (5 - 0.4 * Math.sin(0.2))) < 1e-9);
+    assert.equal(at({ pitch: Math.PI / 2 }), 5);
 });

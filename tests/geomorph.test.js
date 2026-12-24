@@ -256,3 +256,18 @@ test('a reroll asks for the same plan with another fill, its entrance and exit k
     assert.equal('fill_seed' in all, false);
     assert.deepEqual(all.locked, [{ x: 0, y: 0, id: 'bend', turn: 1, mirror: true, level: 0 }]);
 });
+
+test('mirrored, a tilted object leans the mirrored way', () => {
+    const up = o => {
+        // Where its up points: Rz(bearing) Rx(pitch) Ry(roll).
+        const [x, y] = [Math.sin(o.roll ?? 0), -Math.sin(o.pitch ?? 0) * Math.cos(o.roll ?? 0)];
+        const [c, s] = [Math.cos(o.bearing), Math.sin(o.bearing)];
+        return [c * x - s * y, s * x + c * y];
+    };
+    const o = { id: 1, model: 'm', x: 3, y: 4, z: 0, bearing: 0.7, pitch: 0.4, roll: -0.3 };
+    const [m] = g.turnLists({ objects: [o] }, 2, 0, true).objects;
+    const [a, b] = [up(o), up(m)];
+    assert.ok(Math.abs(a[0] + b[0]) < 1e-5 && Math.abs(a[1] - b[1]) < 1e-5, `${a} ${b}`);
+    const [t] = g.turnLists({ objects: [o] }, 2, 1, false).objects;
+    assert.deepEqual([t.pitch, t.roll], [0.4, -0.3]);
+});
