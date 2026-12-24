@@ -35,7 +35,8 @@ export class Participant {
         this.notes = [];
         /** Chat from others not yet handed to wait_for_chat, and whether the first hello's history has come. */
         this.unread = [];
-        /** The others' chat since this participant came, read or not, each with when it was `heard` (ms): consent.js. */
+        /** The others' chat since this participant came, read or not, each with when it was `heard` (ms) and in which `area`:
+         *  consent.js. */
         this.said = [];
         this.live = false;
         this.wakers = new Set();
@@ -171,7 +172,7 @@ export class Participant {
         if (!this.live) return;
         const others = list.filter(m => m.pid !== this.share.pid);
         this.unread.push(...others);
-        this.said.push(...others.map(m => ({ ...m, heard: Date.now() })));
+        this.said.push(...others.map(m => ({ ...m, heard: Date.now(), area: this.want?.name })));
         if (this.said.length > SAID_KEEP) this.said.splice(0, this.said.length - SAID_KEEP);
         if (this.unread.length > 200) this.unread.splice(0, this.unread.length - 200);
         this.wake();

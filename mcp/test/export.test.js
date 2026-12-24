@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// export_area against a fake engine: nothing is built until a person in the chat asks for it or says yes, one yes is one export,
-// and another AI's yes counts for nothing. And the request it and check_paths send holds the area's walls and bridges.
+// export_area against a fake engine: nothing is built until a person in the chat asks for it or says yes, a yes covers the
+// areas it was asked for or names, and another AI's yes counts for nothing. And the request it and check_paths send holds the
+// area's walls and bridges.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ const { requestOf } = await import('../../js/arearequest.js');
 const { engineAt } = await import('../engine.js');
 const { makeServer } = await import('../serve.js');
 const { callTool } = await import('../tools.js');
-const { answerTo, YES_MS } = await import('../consent.js');
+const { Consent, YES_MS } = await import('../consent.js');
 const { fakeEngine } = await import('./fakeengine.js');
 
 let engine, ctx;
@@ -50,7 +51,7 @@ after(async () => {
     await engine.close();
 });
 
-test('it asks in the chat first, and exports only on a person’s yes, once', async () => {
+test('it asks in the chat first, and exports only on a person’s yes, which covers an export again', async () => {
     says('nice hill');
     let r = await call('export_area');
     assert.match(r.asked, /May I export vale\?/, JSON.stringify(r));
@@ -70,24 +71,40 @@ test('it asks in the chat first, and exports only on a person’s yes, once', as
     assert.equal(r.exported, true, JSON.stringify(r));
     assert.equal(r.module, 'vale');
     assert.deepEqual(r.warnings, { failed_route: 1 });
+    r = await call('export_area', { wait_s: 10 });
+    assert.equal(r.exported, true, 'again, after a fix');
+    assert.equal(started, 2);
+    says('stop, no more exports');
     r = await call('export_area');
-    assert.ok(r.asked, 'the yes is spent');
-    assert.equal(started, 1);
+    assert.match(r.error, /Ann said: stop/);
+    assert.equal(started, 2);
 });
 
-test('what counts as a yes', () => {
+test('what counts as a yes, and for which areas', () => {
     const now = 1e9,
-        m = (text, heard = now - 1000, kind = 'human') => ({ by: 'Ann', kind, text, heard });
-    const said = (list, o = {}) => answerTo(list, { now, ...o })?.said ?? null;
-    assert.equal(said([m('Looks good, export it')]), 'yes', 'asked for unprompted');
-    assert.equal(said([m('yes')]), null, 'a yes to something else');
-    assert.equal(said([m('yes')], { askedAt: now - 2000 }), 'yes');
-    assert.equal(said([m('what does the export do?')]), null);
-    assert.equal(said([m("don't export yet")]), 'no');
-    assert.equal(said([m('export it'), m('wait')], { askedAt: now - 2000 }), 'no', 'the last word counts');
-    assert.equal(said([m('export it', now - YES_MS - 1)]), null, 'too long ago');
-    assert.equal(said([m('export it', now - 5000)], { usedAt: now - 4000 }), null, 'spent');
-    assert.equal(said([m('export it', now - 1000, 'agent')]), null);
+        all = ['cove', 'covecave', 'vale'],
+        m = (text, o = {}) => ({ by: 'Ann', kind: 'human', text, heard: now - 1000, area: 'cove', ...o });
+    /** The areas allowed after `list`, with the question out for `asked` since a moment before. */
+    const allowed = (list, asked) => {
+        const c = new Consent();
+        if (asked) c.asked = { at: now - 2000, areas: asked };
+        c.hear(list, all);
+        return all.filter(a => c.allows(a, now)).join();
+    };
+    assert.equal(allowed([m('Looks good, export it')]), 'cove', 'asked for unprompted: the area it was said in');
+    assert.equal(allowed([m('yes')]), '', 'a yes to something else');
+    assert.equal(allowed([m('yes')], ['cove', 'covecave']), 'cove,covecave', 'all it was asked for');
+    assert.equal(allowed([m('yes, covecave')], ['cove', 'covecave']), 'covecave', 'only the one named');
+    assert.equal(allowed([m('Export both areas')]), all.join());
+    assert.equal(allowed([m('export covecave')]), 'covecave', 'not the one it was said in');
+    assert.equal(allowed([m('what does the export do?')]), '');
+    assert.equal(allowed([m("don't export yet")]), '');
+    assert.equal(allowed([m('export it'), m('wait')], ['cove']), '', 'a plain stop takes it back');
+    assert.equal(allowed([m('export it'), m("I don't like that wall")]), 'cove', 'about something else');
+    assert.equal(allowed([m('export it'), m('no more exports')]), '', 'the last word counts');
+    assert.equal(allowed([m("don't export yet"), m('ok, now')]), 'cove');
+    assert.equal(allowed([m('export it', { heard: now - YES_MS - 1 })]), '', 'too long ago');
+    assert.equal(allowed([m('export it', { kind: 'agent' })]), '');
 });
 
 test('the request holds the walls and bridges', () => {

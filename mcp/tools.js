@@ -14,7 +14,7 @@ import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { exportProgressOf } from '../js/exportjob.js';
-import { answerTo } from './consent.js';
+import { Consent } from './consent.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
 import { newGroupId } from '../js/groups.js';
@@ -233,6 +233,12 @@ function spread(list) {
 async function editing(ctx, cmd) {
     const a = areaOf(ctx);
     return answer(edited(a, await ctx.p.edit(cmd)));
+}
+
+/** Every area's name on the engine; without its list, just this one's. */
+async function areaNames(ctx) {
+    const r = await ctx.engine.get('/api/areas');
+    return (r.status === 200 && r.body.areas?.map(x => x.name)) || [areaOf(ctx).name];
 }
 
 /** The images of area `a`'s pictures `list` (references.js picturesOf), in its order, from the engine: `{ images, missing }`, those
@@ -2840,31 +2846,42 @@ export const TOOLS = {
         description:
             'Builds the area into its module and hak in the game’s folders, over its last export, so it can be played. Only once a ' +
             'person in the chat has asked for it or said yes: this reads the chat itself, and asks there when nobody has. ' +
-            'Then wait_for_chat for the answer and call it again. Check your work first (review_area, check_paths). It takes ' +
+            'Then wait_for_chat for the answer and call it again. A yes covers the areas it was asked for, or names (\u201cexport both ' +
+            'areas\u201d), for half an hour: fix what the export shows and export again without asking. For several areas, name the others ' +
+            'in `also` the first time, then join each and call this there. Check your work first (review_area, check_paths). It takes ' +
             'from seconds to many minutes; when it says it is still going, call it again to follow it. It never publishes: people do that.',
-        input: { wait_s: z.number().int().min(0).max(300).optional().describe('How long to wait for it here (default 60)') },
-        async run(ctx, { wait_s = 60 }) {
+        input: {
+            wait_s: z.number().int().min(0).max(300).optional().describe('How long to wait for it here (default 60)'),
+            also: z.array(z.string().regex(AREA_NAME)).max(8).optional().describe('Other areas to ask for in the same question'),
+        },
+        async run(ctx, { wait_s = 60, also = [] }) {
             const a = areaOf(ctx);
             const end = Date.now() + wait_s * 1000;
-            ctx.exports ??= { askedAt: null, usedAt: 0, running: null };
+            ctx.exports ??= { consent: new Consent(), running: null };
             const x = ctx.exports;
             let job;
             if (x.running) job = await ctx.engine.exportJob();
             else {
-                const word = answerTo(ctx.p.said, x);
-                if (word?.said === 'no') return answer({ exported: false, error: `${word.by} said: ${word.text}` });
-                if (!word) {
-                    if (x.askedAt !== null) return answer({ exported: false, note: 'asked in the chat, no answer yet: wait_for_chat' });
-                    const ask = `May I export ${a.name}? It builds module ${a.module || a.name} in your game folders, over its last export. Yes or no?`;
-                    const sent = await ctx.p.say(ask);
+                const c = x.consent;
+                c.hear(ctx.p.said, await areaNames(ctx));
+                if (!c.allows(a.name)) {
+                    if (c.no) return answer({ exported: false, error: `${c.no.by} said: ${c.no.text}` });
+                    const ask = [...new Set([a.name, ...also])];
+                    if (c.asked && ask.every(n => c.asked.areas.includes(n)))
+                        return answer({ exported: false, note: 'asked in the chat, no answer yet: wait_for_chat' });
+                    const text =
+                        `May I export ${ask.join(' and ')}? ` +
+                        (ask.length > 1 ? 'Each builds its module' : `It builds module ${a.module || a.name}`) +
+                        ' in your game folders, over its last export. Yes or no?';
+                    const sent = await ctx.p.say(text);
                     if (sent?.error) return answer({ exported: false, error: sent.error });
-                    x.askedAt = Date.now();
-                    return answer({ exported: false, asked: ask, note: 'wait_for_chat for the answer, then call this again' });
+                    c.asked = { at: Date.now(), areas: ask };
+                    return answer({ exported: false, asked: text, note: 'wait_for_chat for the answer, then call this again' });
                 }
                 const { query, body } = checkRequest(a);
                 job = await ctx.engine.startExport(query, body);
                 if (job.status >= 200 && job.status < 300)
-                    Object.assign(x, { askedAt: null, usedAt: Date.now(), running: { area: a.name, module: a.module || a.name } });
+                    x.running = { area: a.name, module: a.module || a.name };
             }
             while (job.status < 300 && job.body.running && Date.now() < end) {
                 await new Promise(res => setTimeout(res, Math.min(1000, Math.max(0, end - Date.now()))));
