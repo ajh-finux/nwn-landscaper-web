@@ -104,7 +104,7 @@ test('with people in it, an area is replaced once one of them says yes, for ever
     assert.match((await over()).error, /Ann said: no, keep it/);
     assert.equal(ctx.p.area.tiles, 8, 'still the old one');
     await heard('ok, start over');
-    // (a change just made is saved with the old area before it goes)
+    // (a new change is saved with the old area before it goes)
     r = await call('stroke', { tool: 'raise', points: [{ x: 20, y: 20 }], radius: 4 });
     assert.equal(r.isError, false, r.error);
     let old = null;
