@@ -118,6 +118,7 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'remove_waterfall',
         'draw_megalith',
         'place_objects',
+        'age_objects',
         'scatter',
         'add_things',
         'set_area',
@@ -186,6 +187,37 @@ test('a building is placed baked, never as a placeable', async () => {
     const o = ctx.p.area.objects.find(x => x.id === added[0]);
     assert.equal(o.baked, true);
     assert.ok(!('appearance' in o) || o.appearance === undefined);
+    assert.ok((await call('remove_objects', { ids: added })).changed);
+});
+
+test('objects are placed aged and aged later, each its own way', async () => {
+    const stone = { model: 'plc_oak', x: 21, y: 9 };
+    assert.match((await call('place_objects', { objects: [{ ...stone, baked: false, age: { wear: 1 } }] })).error, /only a baked/);
+    const { added } = await call('place_objects', {
+        objects: [
+            { ...stone, age: { wear: 0.5, state: 'ruined' } },
+            { ...stone, x: 23 },
+            { ...stone, x: 25, baked: false },
+        ],
+    });
+    const at = k => ctx.p.area.objects.find(o => o.id === added[k]);
+    assert.equal(at(0).age.wear, 0.5);
+    assert.equal(at(0).age.state, 'ruined');
+    const r = await call('age_objects', { ids: [...added, 9999], moss: 0.4, state: 'standing' });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    assert.deepEqual([r.cannot_age, r.not_there], [[added[2]], [9999]]);
+    assert.deepEqual([at(0).age.wear, at(0).age.moss, at(0).age.state], [0.5, 0.4, undefined]);
+    assert.notEqual(at(0).age.seed, at(1).age.seed);
+    assert.equal(at(2).age, undefined);
+    const listed = (await call('inspect_region', { x0: 20, y0: 8, x1: 24, y1: 10 })).objects.listed;
+    assert.equal(listed.find(o => o.id === added[1]).age.moss, 0.4);
+    const seed = at(1).age.seed;
+    assert.ok((await call('age_objects', { ids: [added[1]], reshuffle: true })).changed);
+    assert.notEqual(at(1).age.seed, seed);
+    assert.equal((await call('age_objects', { ids: [added[1]], moss: 0.4 })).changed, false);
+    assert.ok((await call('age_objects', { ids: added.slice(0, 2), wear: 0, moss: 0 })).changed);
+    assert.ok(!('age' in at(0)) && !('age' in at(1)), 'as new again');
+    assert.match((await call('age_objects', { ids: [added[2]], ivy: 1 })).error, /only what is baked/);
     assert.ok((await call('remove_objects', { ids: added })).changed);
 });
 

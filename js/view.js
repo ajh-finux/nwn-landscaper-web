@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PAN_STATES, anchorDistance, controlsInternals, moveOrbitPoint, releasePointer } from './camanchor.js';
-import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
+import { drawnModel, SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { capDrop, digFloor } from './roof.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
 import { coverCaves, FLOW_SPEED, fallStrips, mouthStrips, flowTexture, sheetColumns } from './falls.js';
@@ -1021,6 +1021,7 @@ export class View {
         stand(inst, o.bearing, o);
         inst.scale.setScalar(o.scale);
         inst.userData.at = PLACED.map(k => o[k]);
+        inst.userData.drawn ??= drawnModel(o);
         const casts = o.baked !== false,
             batched = !inst.userData.standIn;
         inst.traverse(m => {
@@ -1999,6 +2000,7 @@ export class View {
      *  shared by every copy and kept; what this group made itself (the ground patches) is freed with it. */
     async updateObjects() {
         this.objectBatches.rebuild();
+        if (this.models) this.models.agedSize.value = this.area.sizeY;
         if (this.objectGroup) {
             this.scene.remove(this.objectGroup);
             for (const c of this.objectGroup.children) if (c.userData.decal) disposeDecal(c);
@@ -2015,7 +2017,7 @@ export class View {
             this.area.objects.map(async o => {
                 let model;
                 try {
-                    model = await this.models.group(o.model);
+                    model = await this.models.group(drawnModel(o));
                 } catch {
                     return;
                 }
@@ -2046,7 +2048,8 @@ export class View {
         }
         const gone = new Set(),
             moved = new Set(),
-            drawn = new Set();
+            drawn = new Set(),
+            aged = [];
         for (const c of group.children) {
             const was = c.userData.object,
                 now = byId.get(was.id);
@@ -2060,7 +2063,9 @@ export class View {
             // object in place, so it is matched against where it was drawn too)
             const at = c.userData.at;
             if (c.userData.decal || PLACED.some((k, i) => now[k] !== was[k] || now[k] !== at?.[i])) moved.add(now);
+            else if (drawnModel(now) !== c.userData.drawn) aged.push([c, now]);
         }
+        for (const [c, o] of aged) this.dress(c, o);
         this.removeObjects(gone);
         for (const o of moved) if (drawn.has(o)) this.moveObject(o);
         for (const o of objects) if (!drawn.has(o)) this.addObject(o);
@@ -2076,6 +2081,7 @@ export class View {
             return;
         }
         this.place(inst, o);
+        if (inst.userData.drawn !== drawnModel(o)) this.dress(inst, o);
         const old = group.children.find(c => c.userData.object === o && c.userData.decal);
         if (old) {
             group.remove(old);
@@ -2084,6 +2090,30 @@ export class View {
         this.addDecal(group, o, inst.userData.flat);
         if (o === this.selected) this.showSelection(inst);
         this.updateObjectShadows();
+    }
+
+    /** Swaps `inst`, object `o` as it was drawn, for its model as `o` has now aged, once that is in: the old one shows until then. */
+    async dress(inst, o) {
+        const group = this.objectGroup,
+            want = drawnModel(o);
+        let model;
+        try {
+            model = await this.models.group(want);
+        } catch {
+            return;
+        }
+        // (undone, aged further or drawn again meanwhile)
+        if (group !== this.objectGroup || inst.parent !== group || inst.userData.object !== o || drawnModel(o) !== want) return;
+        const next = model.clone();
+        next.userData.object = o;
+        group.remove(inst);
+        this.place(next, o);
+        group.add(next);
+        this.objectBatches.rebuild();
+        if (o === this.selected) this.showSelection(next);
+        this.onAged?.();
+        this.updateObjectShadows();
+        this.models.forgetAged(new Set(group.children.map(c => c.userData.drawn).concat(this.area.objects.map(drawnModel))));
     }
 
     /** An imported thing's patch of ground, draped on the ground where it
@@ -2150,7 +2180,7 @@ export class View {
         if (!group || !this.models) return;
         let model;
         try {
-            model = await this.models.group(o.model);
+            model = await this.models.group(drawnModel(o));
         } catch {
             return;
         }
@@ -2170,7 +2200,7 @@ export class View {
         if (!group || !this.models) return;
         const loaded = await Promise.all(
             list.map(o =>
-                this.models.group(o.model).then(
+                this.models.group(drawnModel(o)).then(
                     m => [o, m],
                     () => null,
                 ),

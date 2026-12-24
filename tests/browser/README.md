@@ -127,6 +127,14 @@ Ctrl+Z puts it back, then scatters headstones with **Lean up to**. With `--expor
 placeable at the same tilt in `OUT/tilt-export`, to compare.
 
 ```sh
+node tests/browser/ageing.js [OUT] [--export]   # ageing-*.png
+```
+
+`ageing.js` ages a building from the Place panel and a row of headstones from Select, checks each draws the engine's aged model and
+Ctrl+Z puts them back, then sets out a village and a graveyard gone to ruin. With `--export` it exports the area and copies the game
+folder it wrote to `OUT/ageing-export`.
+
+```sh
 node tests/browser/draw-waterfalls.js         # waterfalls-*.png in tests/browser/out/
 ```
 
