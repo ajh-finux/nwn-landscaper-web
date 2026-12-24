@@ -7,7 +7,7 @@ import './browser.js';
 
 const { Area, VOID_BELOW } = await import('../js/area.js');
 const { Band } = await import('../js/band.js');
-const { tileCeiling, caveCeiling, HEADROOM, CEILING_RELIEF_MOST, deepest, reliefOf, texturesOf } = await import('../js/ceiling.js');
+const { tileCeiling, caveCeiling, HEADROOM, UNDER, CEILING_RELIEF_MOST, deepest, reliefOf, texturesOf } = await import('../js/ceiling.js');
 
 const normal = c => {
     const u = [0, 1, 2].map(k => c[1][k] - c[0][k]),
@@ -37,13 +37,14 @@ test('the ceiling looks down, leans 25° at most and keeps its headroom, as the 
             }
         // Domes and hollows nearly as deep as the relief; flat without one.
         assert.ok(hi - lo >= 0.75 * relief && (relief > 0 || hi === lo), `${relief} m: ${lo} to ${hi}`);
-        assert.ok(hi <= 8 && lo >= 8 - deepest(relief) - 1e-9);
+        // (under the walls' black tops, which would show as a gap between wall and ceiling)
+        assert.ok(hi < 8 - VOID_BELOW - 0.05 && hi <= 8 - UNDER && lo >= 8 - UNDER - deepest(relief) - 1e-9);
     }
     // Under a flat roof over ground rising steeply to a ledge, the relief eases off: its headroom and its lean kept.
     const ramp = x => Math.min(Math.max((x - 20) * 0.6, 0), 5);
     for (let tx = 0; tx < 5; tx++) {
         const g = tileCeiling(tx, 1, () => 8, ramp, CEILING_RELIEF_MOST);
-        for (const v of g.verts) assert.ok(v[2] >= Math.min(ramp(v[0]) + HEADROOM, 8) - 1e-9, `${v}`);
+        for (const v of g.verts) assert.ok(v[2] >= Math.min(ramp(v[0]) + HEADROOM, 8 - UNDER) - 1e-9, `${v}`);
         for (const c of faces(g)) assert.ok(normal(c)[2] <= -lean, `${c}`);
     }
     const g = tileCeiling(
@@ -55,7 +56,8 @@ test('the ceiling looks down, leans 25° at most and keeps its headroom, as the 
     assert.equal(g.tris.length, 50);
     // (the engine's own drops at this tile's first vertices: ceiling.rs, its default relief)
     const engine = [1.4655118, 1.6226945, 1.6811786, 2.070477, 1.6330223, 1.045816];
-    for (const [k, d] of engine.entries()) assert.ok(Math.abs(8 - g.verts[k][2] - d) < 1e-4, `${k}: ${8 - g.verts[k][2]} for ${d}`);
+    for (const [k, d] of engine.entries())
+        assert.ok(Math.abs(8 - UNDER - g.verts[k][2] - d) < 1e-4, `${k}: ${8 - UNDER - g.verts[k][2]} for ${d}`);
     // 1 m over the water: no relief; and the headroom over a floor that climbs under the roof.
     assert.ok(
         tileCeiling(
@@ -63,7 +65,7 @@ test('the ceiling looks down, leans 25° at most and keeps its headroom, as the 
             0,
             () => 5,
             () => 4,
-        ).verts.every(v => v[2] === 5),
+        ).verts.every(v => v[2] === 5 - UNDER),
     );
     const floor = x => x * 0.1;
     for (const v of tileCeiling(0, 0, x => floor(x) + 3, floor).verts) assert.ok(v[2] >= floor(v[0]) + HEADROOM - 1e-4);
