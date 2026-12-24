@@ -132,6 +132,13 @@ test('check_paths names the gates that can’t be used, the ground cut off, and 
                           { kind: 'gate_not_reached', wall: 1, gate: 2, at: [12.34, 8], why: 'slide it' },
                           { kind: 'closed_passage', at: [5.55, 6], why: 'too tight' },
                           { kind: 'expensive_crossing', tile: [2, 3], why: 'slow' },
+                          {
+                              kind: 'failed_route',
+                              from: [1.23456, 2],
+                              to: [28, 28],
+                              stops_at: [24.04, 30],
+                              why: 'partial line (tile route out of calls)',
+                          },
                       ],
                   },
               };
@@ -140,5 +147,15 @@ test('check_paths names the gates that can’t be used, the ground cut off, and 
     assert.deepEqual(r.gates, [{ wall: 1, gate: 2, at: [12.3, 8], why: 'slide it' }], JSON.stringify(r));
     assert.deepEqual(r.cut_off_ground, [{ m2: 420, at: [30, 33], box: [20, 25, 40, 40] }]);
     assert.deepEqual(r.other_warnings.closed_passage, { count: 1, first: [{ at: [5.6, 6], why: 'too tight' }] });
-    assert.deepEqual(r.other_warnings.expensive_crossing, { count: 1, first: [{ at: 'tile 2, 3', why: 'slow' }] });
+    assert.deepEqual(r.other_warnings.expensive_crossing, { count: 1, tiles: [[2, 3]], first: [{ at: 'tile 2, 3', why: 'slow' }] });
+    const f = r.failed_routes.at(-1);
+    assert.deepEqual(
+        [f.from, f.stops_at, f.costly_tile_near],
+        [
+            [1.2, 2],
+            [24, 30],
+            [2, 3],
+        ],
+    );
+    assert.match(f.why, /search gives up/);
 });

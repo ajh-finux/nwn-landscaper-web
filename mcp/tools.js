@@ -235,6 +235,25 @@ async function editing(ctx, cmd) {
     return answer(edited(a, await ctx.p.edit(cmd)));
 }
 
+/** A failed route of the check's, plainly: where from, where to, where it stops, why, and the costly tile nearest there. */
+function routeSaid(w, costly) {
+    const m = p => p?.map(c => round(c, 1));
+    const gave_up = /out of calls/.test(w.why ?? '');
+    const out = {
+        from: m(w.from),
+        to: m(w.to),
+        stops_at: m(w.stops_at),
+        why: gave_up
+            ? 'the game\u2019s path search gives up: too much winding ground or too many things in the way between them. Shorter clicks may still walk it'
+            : w.why,
+    };
+    // (a tile is 10 m)
+    const away = t => Math.hypot(t[0] * 10 + 5 - w.stops_at[0], t[1] * 10 + 5 - w.stops_at[1]);
+    const near = w.stops_at && costly.filter(t => away(t) < 20).sort((p, q) => away(p) - away(q))[0];
+    if (near) out.costly_tile_near = near;
+    return out;
+}
+
 /** How many of the check's warnings `list` there are of each kind, with the first few's place and reason. */
 function warningsByKind(list) {
     const out = {};
@@ -243,6 +262,8 @@ function warningsByKind(list) {
         const k = out[w.kind];
         k.count++;
         const at = w.at?.map(c => round(c, 1)) ?? (w.tile && `tile ${w.tile.join(', ')}`);
+        // (a tile's fix is at that tile: every one named, the reason once for the first few)
+        if (w.tile) k.tiles = [...(k.tiles ?? []), w.tile];
         if (k.first.length < 3) k.first.push({ ...(at && { at }), ...(w.why && { why: w.why.split(' (The worst')[0] }) });
     }
     return out;
@@ -2038,8 +2059,8 @@ export const TOOLS = {
             'it, and whether every transition and door can be walked to from the others: `all_joined`, and for each its group ' +
             '(one group: all joined; a door counts as reached from ground within 4 m of it), the Landscaper’s own waypoints, ' +
             'transition triggers and entrances among them. `apart_from_most` names those cut off from the rest. `waypoints_apart` ' +
-            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `failed_routes` says where routes stopped; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
-            'gate that can\u2019t be used, where and why; `cut_off_ground`, walkable ground no way leads to (a cliff\u2019s top may be ' +
+            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `routes.long` were walked in shorter clicks; `failed_routes` says where and why others stopped, with the costly tile ([east, north], 10 m each, from 0) near there; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
+            'gate that can\u2019t be used, where and why, or that every one can; `cut_off_ground`, walkable ground no way leads to (a cliff\u2019s top may be ' +
             'meant so; a yard isn\u2019t); `other_warnings`, the rest, by kind. Takes a few seconds; saves nothing.',
         input: {},
         async run(ctx) {
@@ -2102,6 +2123,7 @@ export const TOOLS = {
             const gates = (rep.warnings ?? []).filter(w => w.kind === 'gate_not_reached');
             const others = (rep.warnings ?? []).filter(w => !failed.includes(w) && !gates.includes(w));
             const near = list => list.map(c => round(c, 1));
+            const gated = (a.walls ?? []).some(w => w.gates?.length);
             return answer({
                 all_joined: must.every(p => p.on_walkmesh && p.group) && groups.size <= 1,
                 routes: rep.routes,
@@ -2110,10 +2132,19 @@ export const TOOLS = {
                 waypoints_apart: places
                     .filter(p => p.kind === 'waypoint' && String(p.group) !== main)
                     .map(p => ({ name: p.name, at: p.at, on_walkmesh: p.on_walkmesh })),
-                failed_routes: failed.slice(0, 8),
+                failed_routes: failed.slice(0, 8).map(w =>
+                    routeSaid(
+                        w,
+                        others.filter(o => o.kind === 'expensive_crossing' && o.tile).map(o => o.tile),
+                    ),
+                ),
                 // (each bridge walked end to end, 3 m past each end: crossed or not)
                 ...(rep.bridges?.length && { bridges: rep.bridges.map((b, k) => ({ id: a.bridges[k]?.id, crossed: b.crossed })) }),
-                ...(gates.length && { gates: gates.map(g => ({ wall: g.wall, gate: g.gate, at: near(g.at), why: g.why })) }),
+                ...((gated || gates.length) && {
+                    gates: gates.length
+                        ? gates.map(g => ({ wall: g.wall, gate: g.gate, at: near(g.at), why: g.why }))
+                        : 'every gate can be used',
+                }),
                 ...(rep.apart?.length && { cut_off_ground: rep.apart.map(p => ({ m2: p.m2, at: near(p.at), box: near(p.box) })) }),
                 ...(others.length && { other_warnings: warningsByKind(others) }),
                 took_s: round((Date.now() - t0) / 1000, 1),
