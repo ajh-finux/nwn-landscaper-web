@@ -6,7 +6,7 @@
 // from any camera. Nothing here saves, joins a live session or changes the engine: it only reads.
 
 import * as THREE from 'three';
-import { Area } from './area.js';
+import { Area, SHALLOW } from './area.js';
 import { blueprintModel, creatureModel } from './preview.js';
 import { View } from './view.js';
 import { TextureLibrary } from './textures.js';
@@ -116,6 +116,15 @@ function undrawn() {
         .map(t => ({ kind: t.kind, blueprint: blueprintOf(t), at: [t.x, t.y] }));
 }
 
+/** What a camera's height is over at (x, y): the ground, or the water where it is deeper than a person wades. */
+function standsAt(a, x, y) {
+    const ground = a.groundAt(x, y);
+    if (a.beyond(x, y)) return ground;
+    const { i, j } = a.sampleAt(x, y),
+        depth = a.depth(i, j);
+    return depth > SHALLOW ? ground + depth : ground;
+}
+
 /** The view's point for game point (x, y) at height z. */
 const point = (a, x, y, z) => new THREE.Vector3(x, z, a.sizeY - y);
 
@@ -130,10 +139,15 @@ async function pictures(shots) {
     // (its marks for things without a model)
     if (view.thingGroup) view.thingGroup.visible = false;
     view.resize();
+    // (the editor's camera orbits over the ground, never level or looking up: it would be lifted off the eye it was given)
+    Object.assign(view.controls, { maxPolarAngle: Math.PI, minDistance: 0, maxDistance: Infinity });
     const out = [];
     for (const s of shots) {
-        const eye = point(a, s.from.x, s.from.y, a.groundAt(s.from.x, s.from.y) + s.from.height);
-        const at = point(a, s.to.x, s.to.y, a.groundAt(s.to.x, s.to.y) + (s.to.height ?? 0));
+        const z = standsAt(a, s.from.x, s.from.y) + s.from.height,
+            { i, j } = a.sampleAt(s.to.x, s.to.y);
+        const eye = point(a, s.from.x, s.from.y, z);
+        // (at a cave's rock: level, not at its top)
+        const at = point(a, s.to.x, s.to.y, a.void(i, j) ? z : standsAt(a, s.to.x, s.to.y) + (s.to.height ?? 0));
         view.camera.fov = s.fov ?? 50;
         view.camera.updateProjectionMatrix();
         view.camera.position.copy(eye);
