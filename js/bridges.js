@@ -8,6 +8,7 @@
 // file holds what the editor checks and asks the engine for. `deck` is the deck's height: its ends ramp to it from the
 // ground at each end (the engine's Bridge::height_along). A kit's may be null: it slopes straight from bank to bank.
 
+import { patchAge } from './area.js';
 import { bendMin, bridgeLine } from './bridgeline.js';
 
 /** A deck's width (m): 2 at least, room for one medium creature between the rails, and at most the engine's 10. A new one is 4,
@@ -99,6 +100,8 @@ export function checkBridge(b) {
     if (b.turn !== undefined && typeof b.turn !== 'boolean') throw new Error("a bridge's deck is turned or not");
     if (b.surface !== undefined && b.surface !== null && !(Number.isInteger(b.surface) && b.surface >= 0 && b.surface <= SURFACE_MAX))
         throw new Error(`a bridge's footsteps are a surfacemat.2da row, 0 to ${SURFACE_MAX}`);
+    if (b.age !== undefined && !(b.age && typeof b.age === 'object' && !Array.isArray(b.age)))
+        throw new Error("a bridge's age is { wear, moss, ivy, seed }");
     if (b.textures !== undefined) {
         if (!b.textures || typeof b.textures !== 'object' || Array.isArray(b.textures))
             throw new Error("a bridge's textures are { deck, wood, stone, rope }");
@@ -111,8 +114,18 @@ export function checkBridge(b) {
     }
 }
 
+/** What years have done to bridge `b` as its record keeps it (area.js patchAge; none of an object's states), its seed its id's until it
+ *  has one: undefined as new. */
+function agedRecord(b) {
+    const o = { id: b.id };
+    patchAge(o, { ...b.age, state: '' });
+    if (o.age && b.id == null && b.age.seed === undefined) delete o.age.seed;
+    return o.age;
+}
+
 /** Bridge `b` as an area keeps it: its numbers to the millimetre, its fields alone (and its id, when it has one). */
 export function bridgeRecord(b) {
+    const age = b.age && agedRecord(b);
     return {
         ...(b.id != null && { id: b.id }),
         from: b.from.map(metres),
@@ -132,6 +145,7 @@ export function bridgeRecord(b) {
         // (each only when set: a record without them lays its deck as the engine reads its texture, with its style's footsteps)
         ...(b.turn === true && !isKit(b.style) && { turn: true }),
         ...(Number.isInteger(b.surface) && { surface: b.surface }),
+        ...(age && { age }),
     };
 }
 

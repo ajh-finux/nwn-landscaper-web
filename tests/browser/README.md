@@ -135,6 +135,13 @@ Ctrl+Z puts them back, then sets out a village and a graveyard gone to ruin. Wit
 folder it wrote to `OUT/ageing-export`.
 
 ```sh
+node tests/browser/bridge-ageing.js [OUT]   # bridge-ageing-*.png
+```
+
+`bridge-ageing.js` wears and grows over a plank bridge from the Draw panel, reshuffles it and puts it back with Ctrl+Z, then lays one of
+each style new beside old.
+
+```sh
 node tests/browser/draw-waterfalls.js         # waterfalls-*.png in tests/browser/out/
 ```
 

@@ -44,6 +44,7 @@ import { Coarse, QUARTER, windowAt, wholeWindow } from './canvasview.js';
 import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
 import { api } from './api.js';
+import { AGED } from './aged.js';
 import { bridgeQuery } from './bridges.js';
 import { MOSS_TEXTURE, mossy } from './mossy.js';
 import { SOIL_DARK, soilMap } from './soil.js';
@@ -1981,10 +1982,16 @@ export class View {
                 map,
                 color: map ? 0xffffff : plain,
                 ...(kind === 'wall' && map && { alphaTest: 0.3, side: backed ? THREE.FrontSide : THREE.DoubleSide }),
+                // (an old bridge's ivy)
+                ...(kind === 'bridge' && f.tones && map && { alphaTest: 0.3 }),
             });
             // (in the picture's own colours, as the engine's shader does: shared.rs lsTone)
-            if (f.tones?.[n]) material.color.multiplyScalar((1 + f.tones[n] / 100) ** 2.2);
-            if (moss?.some(v => v !== 0) || soil?.some(v => v[0] > 0)) {
+            const old = map && f.tones?.[n] === AGED;
+            if (old) {
+                this.models.agedSize.value = size;
+                this.models.ageMesh(geo, material, f, first * 3, count * 3);
+            } else if (f.tones?.[n]) material.color.multiplyScalar((1 + f.tones[n] / 100) ** 2.2);
+            if (!old && (moss?.some(v => v !== 0) || soil?.some(v => v[0] > 0))) {
                 geo.setAttribute('aMoss', new THREE.Float32BufferAttribute(moss?.length ? moss : new Float32Array(count * 3), 1));
                 geo.setAttribute('aSoil', new THREE.Float32BufferAttribute(soil?.length ? soil.flat() : new Float32Array(count * 6), 2));
                 mossy(material, this.models.texture(MOSS_TEXTURE), size);
