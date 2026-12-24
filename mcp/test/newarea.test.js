@@ -10,6 +10,7 @@ import '../modules.js';
 
 const { Area } = await import('../../js/area.js');
 const { START_GROUPS } = await import('../../js/makearea.js');
+const { shareEdits } = await import('../../js/edits.js');
 const { engineAt } = await import('../engine.js');
 const { makeServer } = await import('../serve.js');
 const { callTool } = await import('../tools.js');
@@ -80,6 +81,49 @@ test('a taken name is refused, and replaced when asked, though this participant 
     assert.equal(r.isError, false, r.error);
     assert.ok(r.ground_m.high > r.ground_m.low);
     assert.equal(ctx.p.area.tiles, 8);
+});
+
+test('with people in it, an area is replaced once one of them says yes, for everyone', async () => {
+    const { e } = engine;
+    const ann = makeServer(engineAt(engine.url), { name: 'Ann' }).ctx.p;
+    ann.share.h.kind = undefined;
+    // (one session's edits a process: this participant's, not Ann's)
+    shareEdits(ctx.p.share);
+    assert.deepEqual(await ann.join('coast'), {});
+    await ctx.p.until(() => ctx.p.share.people.length === 2, 5000);
+    const heard = async text => {
+        await ann.say(text);
+        await ctx.p.until(() => ctx.p.said.at(-1)?.text === text, 5000);
+    };
+    const over = () => call('new_area', { name: 'coast', tiles: 5, replace: true });
+    await heard('yes, lovely');
+    let r = await over();
+    assert.match(r.asked, /May I start coast over\?/, JSON.stringify(r));
+    assert.match((await over()).note, /no answer yet/);
+    await heard('no, keep it');
+    assert.match((await over()).error, /Ann said: no, keep it/);
+    assert.equal(ctx.p.area.tiles, 8, 'still the old one');
+    await heard('ok, start over');
+    // (a new change is saved with the old area before it goes)
+    r = await call('stroke', { tool: 'raise', points: [{ x: 20, y: 20 }], radius: 4 });
+    assert.equal(r.isError, false, r.error);
+    let old = null;
+    e.replacing = text => (old = text);
+    r = await over();
+    assert.equal(r.isError, false, r.error);
+    assert.deepEqual([r.tiles.east, ctx.p.area.tiles, r.note], [5, 5, 'It took the old one\u2019s place for everyone here.']);
+    assert.ok(await ann.until(() => ann.share.status === 'live' && ann.area?.tiles === 5, 5000), 'Ann has the new one');
+    assert.match(ann.notes.join(), /Claude put a new area in the place of this one: loading it/);
+    assert.ok(Area.fromJSON(JSON.parse(old)).heightAt(20, 20) > ctx.p.area.heightAt(20, 20), 'the old one with its last change');
+    // Nothing of the old one can be undone into it, and both go on in the new.
+    assert.match((await call('undo')).error, /nothing/i);
+    r = await call('stroke', { tool: 'raise', points: [{ x: 20, y: 20 }], radius: 4 });
+    assert.equal(r.isError, false, r.error);
+    assert.ok(await ann.until(() => ann.area.heightAt(20, 20) > 5, 5000), 'and hear of each other');
+    assert.match((await over()).asked, /May I/, 'one yes, one replacement');
+    await ann.leave();
+    await ctx.p.until(() => ctx.p.share.people.length === 1, 5000);
+    assert.equal(e.people.size, 1);
 });
 
 test('every start of New area makes an area, a landscape at its own size and painted from the library', async () => {

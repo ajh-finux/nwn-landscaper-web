@@ -15,6 +15,9 @@ import { tileKey } from '../js/tilefits.js';
 /** How long an edit waits for the engine to take it, and a join for the area to load (ms). */
 const CONFIRM_MS = 15000;
 const JOIN_MS = 60000;
+/** How often a replacement is tried again while others draw on the old area, and how long each waits for its save (ms). */
+const SAVE_TRIES = 5;
+const SAVED_MS = 20000;
 /** Messages the session said that are kept for the tools, and chat heard. */
 const NOTES_KEEP = 20;
 const SAID_KEEP = 100;
@@ -164,6 +167,29 @@ export class Participant {
         if (!(await this.until(() => this.share.status === 'live' || this.share.status === 'off', JOIN_MS)) || !this.area)
             return { error: this.notes.at(-1) ?? `the area ${name} didn't load` };
         return {};
+    }
+
+    /** Puts `area`, a new one of the same name, in the place of the one in this session, for everyone in it. What was changed is
+     *  saved first (by the session itself, once its editors agree on the area), so the copy the engine keeps of the old one has
+     *  it all. `{ error }` when it couldn't. */
+    async replaceWith(area) {
+        const s = this.share,
+            text = JSON.stringify(area.toJSON());
+        let r;
+        for (let tries = 0; tries < SAVE_TRIES; tries++) {
+            const why = this.blocked();
+            if (why) return { error: why };
+            await this.until(() => !s.pending.length && s.saved >= s.seq, SAVED_MS);
+            const was = s.session;
+            r = await this.engine.replaceLive(area.name, s.pid, text);
+            if (r.status === 200) {
+                if (await this.until(() => s.status === 'live' && s.session !== was, JOIN_MS)) return {};
+                return { error: this.notes.at(-1) ?? `the new ${area.name} didn't load` };
+            }
+            // (someone drew on it meanwhile: saved again, with theirs)
+            if (!r.body.unsaved) break;
+        }
+        return { error: r.body.error ?? `the engine answered ${r.status}` };
     }
 
     async leave() {
