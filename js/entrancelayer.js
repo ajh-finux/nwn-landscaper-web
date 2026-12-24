@@ -9,6 +9,7 @@
 // carving dries, or which it parts, keeps the rest of its water (waterOver).
 
 import { cutSamples, uncarve } from './entrance.js';
+import { roadLevelAt } from './roads.js';
 import { planStack } from './stack.js';
 
 /** stack.js planStack over the ground without the entrances' carvings; the area is as it was after. */
@@ -30,7 +31,8 @@ export function barePlan(area, ...args) {
 }
 
 /** Puts back the ground under the entrances' carvings; returns them, first carved first, each with what the builder changed over
- *  its carving since, for layEntrances. */
+ *  its carving since, for layEntrances. A height they set where no curve's lay under the carving is the ground there: a curve is
+ *  planned over it, not over the ground from before the carving, long gone. */
 export function liftEntrances(area) {
     const out = [];
     for (const e of [...area.entrances].reverse()) {
@@ -46,7 +48,24 @@ export function liftEntrances(area) {
                 ]);
         out.unshift({ e, own });
         uncarve(area, { ...e });
+        const beds = own.length ? bedsShown(area) : null;
+        for (const o of own) {
+            const [k, h] = o;
+            if (h === false) continue;
+            // (the ground shows already, a curve's or not: put back over the carving before)
+            if (area.heights[k] !== h && (beds.has(k) || roadLevelAt(area, k))) continue;
+            area.heights[k] = h;
+            o.push(true);
+        }
     }
+    return out;
+}
+
+/** The samples where a stream's bed shows. */
+function bedsShown(area) {
+    const out = new Set();
+    for (const c of area.curves)
+        if (c.featureKind === 'stream') for (const [k, , cut, free] of c.bed) if (free !== 0 && area.heights[k] === cut) out.add(k);
     return out;
 }
 
@@ -60,8 +79,11 @@ export function layEntrances(area, lifted, carve) {
         area.entrances = area.entrances.map(x => (x === e ? next : x));
         area.floodWater();
         const r = waterOver(area, () => {
+            // (their ground may have been cut or raised by a curve since)
+            const now = own.map(([k, h, , ground]) => (ground ? area.heights[k] : h));
             const r = carve(next);
-            for (const [k, h, paint] of own) {
+            for (const [q, [k, , paint]] of own.entries()) {
+                const h = now[q];
                 if (h !== false) area.heights[k] = h;
                 if (paint) [area.materials[k], area.blend[k]] = paint;
             }

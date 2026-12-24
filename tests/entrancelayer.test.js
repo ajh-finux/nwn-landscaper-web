@@ -105,6 +105,33 @@ test('what the builder changes over a cave’s carving stays when the stream und
     assert.equal(a.heights[k], h);
 });
 
+test('a stream drawn where the builder filled a cave’s old approach is cut into the ground there now', () => {
+    const a = stream();
+    applyCommand(a, { type: 'curveRemove', id: a.curves[0].id });
+    // (a pit in front of the mouth, which its carving fills to the floor)
+    const pit = (i, j) => i * S > 22.5 && i * S < 27 && Math.abs(j * S - 20) < 6;
+    for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) if (pit(i, j)) a.heights[j * a.nx + i] = 5;
+    applyCommand(a, {
+        type: 'entranceAdd',
+        entrance: { ...plan(a, { x: 21.8, y: 20 }, Math.PI, { kind: 'waterfall', size: 'person' }).entrance, floor: 8, id: 1 },
+    });
+    const filled = cutSamples(a, a.entrances[0]).filter(([, , , , was]) => was === 5);
+    assert.ok(filled.length > 0, 'the carving fills some of the pit');
+    for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) if (pit(i, j)) a.heights[j * a.nx + i] = 8.2;
+    a.floodWater();
+    const was = ground(a);
+    applyCommand(a, { ...structuredClone(STREAM), depth: 0.5 });
+    const bed = new Map(a.curves[0].bed.map(e => [e[0], e]));
+    for (const [k] of filled) {
+        if (bed.has(k)) assert.ok(Math.abs(bed.get(k)[1] - 8.2) < 1e-5, `cut from ${bed.get(k)[1]}`);
+        assert.ok(a.heights[k] > 7, `no pit at ${k}: ${a.heights[k]}`);
+    }
+    const [q] = filled.find(([k]) => bed.has(k));
+    assert.ok(a.heights[q] < 8.2, 'the bed shows, not the ground it was cut into');
+    applyCommand(a, { type: 'curveRemove', id: a.curves[0].id });
+    same(a, was, 'the stream gone');
+});
+
 test('undo and redo over a cave and its stream', () => {
     const a = stream(),
         steps = [ground(a)];
