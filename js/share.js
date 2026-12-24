@@ -70,8 +70,9 @@ export function redrawOf(a, change, out, cmd) {
     const everything =
         cmd.type === 'heights' ||
         (cmd.type === 'set' && cmd.changes.some(x => x.path[0] === 'clearance')) ||
-        (cmd.type === 'revert' && !!cmd.fields?.clearance) ||
-        cmd.type === 'descent';
+        (cmd.type === 'revert' && (!!cmd.fields?.clearance || !!cmd.fields?.roof)) ||
+        cmd.type === 'descent' ||
+        cmd.type === 'roof';
     const r = everything ? all : union(union(out?.rect ?? null, out?.wet ?? null), out?.heights ?? null);
     c.rect = union(c.rect, r);
     c.heights = union(c.heights, r);

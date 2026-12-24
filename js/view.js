@@ -15,6 +15,7 @@ import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PAN_STATES, anchorDistance, controlsInternals, moveOrbitPoint, releasePointer } from './camanchor.js';
 import { SPACING, TILE, VOID_BELOW, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
+import { capDrop, digFloor } from './roof.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
 import { coverCaves, FLOW_SPEED, fallStrips, mouthStrips, flowTexture, sheetColumns } from './falls.js';
 import { REACH, groundNormals } from './normals.js';
@@ -103,6 +104,9 @@ const PLACED = ['x', 'y', 'z', 'bearing', 'scale'];
 // lower palette index). Every texture is drawn from three sides by
 // the ground's slope (triplanar.js), as the game's shader and landscaper's
 // bake draw it, so it keeps its size on every slope.
+// A triangle whose three corners are this near (m) their ceiling is a rock top (a band's heights are whole centimetres).
+const AT_ROOF = 0.0101;
+
 // Baked shadows over the lit ground, as the game's shadow-map shader
 // multiplies them (fog comes after, in three.js as in the game).
 // Only over the area: the edge scenery has no shadow map. With baked
@@ -130,6 +134,8 @@ const SHADE_FRAGMENT = `
             // (the soil at walls' feet, which the engine puts in the same map: soil.js)
             if (uSoiled) diffuseColor.rgb *= pow(mix(vec3(1.0), vec3(${SOIL_DARK.join(', ')}), texture2D(uSoil, vArea / uSoilSize).r), vec3(2.2));
         }
+        // (rock tops drawn lower down by the cap mesh: capMesh)
+        if (uCapped && vGap <= ${AT_ROOF}) discard;
         if (vGap <= ${VOID_BELOW.toFixed(2)}) diffuseColor.rgb = vec3(0.0);
         // A chasm's walls fade to black going down, as landscaper's fade darkens them (chasmFade, in the game's colours).
         if (vDeep > 0.0) diffuseColor.rgb *= pow(pow(max(0.0, 1.0 - vDeep / ${CHASM_DARK.toFixed(2)}), 1.6), 2.2);
@@ -439,6 +445,8 @@ export class View {
             uShadeCells: { value: new THREE.Vector2(1, 1) },
             // The soil at walls' feet (updateSoil), and the metres its map covers.
             uSoiled: { value: false },
+            // Whether a cave's rock tops are drawn lower than they are (capMesh).
+            uCapped: { value: false },
             uSoil: { value: null },
             uSoilSize: { value: new THREE.Vector2(1, 1) },
             // The baked objects' shadows (updateObjectShadows), and the area's shadow strength they are drawn at.
@@ -557,7 +565,7 @@ export class View {
         if (!on) {
             this.fog = null;
             this.scene.fog = null;
-            this.renderer.setClearColor(0x1d2228);
+            this.renderer.setClearColor(this.backdrop());
             return;
         }
         const s = night ? atmosphere.moon : atmosphere.sun;
@@ -711,6 +719,7 @@ export class View {
         this.mesh.receiveShadow = true;
         this.mesh.renderOrder = GROUND_ORDER;
         this.scene.add(this.mesh);
+        if (area.enclosed()) this.mesh.add(this.capMesh(this.mesh.geometry));
         if (area.canvas) this.coarse = new Coarse(this);
         this.buildSkirt();
         this.buildBand();
@@ -752,6 +761,8 @@ export class View {
         geo.setAttribute('aGap', new THREE.BufferAttribute(new Float32Array(nx * ny).fill(1e9), 1));
         // How far down a chasm each sample is, over its depth: 0 out of one, 1 on its floor (drawn black, its walls fading).
         geo.setAttribute('aDeep', new THREE.BufferAttribute(new Float32Array(nx * ny), 1));
+        // How far down a rock top's black is drawn from it, under a tall roof (roof.js capDrop).
+        geo.setAttribute('aCap', new THREE.BufferAttribute(new Float32Array(nx * ny), 1));
         // Each sample's own slope's up part: whether it is too steep to walk (its normal, steep ground's taken wider, isn't).
         geo.setAttribute('aUp', new THREE.BufferAttribute(new Float32Array(nx * ny).fill(1), 1));
         // How far an interior's wall top was moved onto its foot's line (uprightShift; m east, north): its paint is read where
@@ -799,6 +810,47 @@ export class View {
         this.updateAmbience();
     }
 
+    /** The rock tops of a cave with a tall roof, black, drawn lower than they are (aCap) from the ground's own geometry `geo`, whose
+     *  own are left out (uCapped): what the engine writes in their place. */
+    capMesh(geo) {
+        const material = new THREE.MeshBasicMaterial({ color: 0x000000 });
+        material.onBeforeCompile = shader => {
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nattribute float aGap;\nattribute float aCap;\nvarying float vGap;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y -= aCap;\nvGap = aGap;');
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', '#include <common>\nvarying float vGap;')
+                .replace('#include <color_fragment>', `#include <color_fragment>\nif (vGap > ${AT_ROOF}) discard;`);
+        };
+        const m = new THREE.Mesh(geo, material);
+        m.renderOrder = GROUND_ORDER;
+        // (its own bounds are the ground's, higher up)
+        m.frustumCulled = false;
+        // (only under a tall roof: flush)
+        m.visible = this.uniforms.uCapped.value;
+        return m;
+    }
+
+    /** What shows behind everything in the working light: black under a tall roof, whose lowered rock tops leave gaps the game shows black. */
+    backdrop() {
+        return this.uniforms.uCapped.value ? 0x000000 : 0x1d2228;
+    }
+
+    /** Whether the rock tops are drawn lower (capMesh). The ground is then drawn from its front only, as the game draws it, or the
+     *  near wall's back would hide what the lower tops show. */
+    showCaps(on) {
+        this.uniforms.uCapped.value = on;
+        if (!this.fog) this.renderer.setClearColor(this.backdrop());
+        for (const m of [this.mesh, this.band]) {
+            if (!m?.children[0]) continue;
+            m.children[0].visible = on;
+            const side = on ? THREE.FrontSide : THREE.DoubleSide;
+            if (m.material.side === side) continue;
+            m.material.side = side;
+            m.material.needsUpdate = true;
+        }
+    }
+
     /** The ground's material; `uniforms`: the band's (its own paint grid and origin, the rest the area's). */
     splatMaterial(uniforms = this.uniforms, shadeBehind = false) {
         const material = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -813,7 +865,7 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uSoiled;\nuniform sampler2D uSoil;\nuniform vec2 uSoilSize;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform bool uCapped;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uSoiled;\nuniform sampler2D uSoil;\nuniform vec2 uSoilSize;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
                 )
                 .replace(
                     '#include <color_fragment>',
@@ -1306,7 +1358,10 @@ export class View {
             i1 = Math.min(n - 1, Math.ceil((r.i1 + 1) / q) * q),
             j0 = Math.max(0, Math.floor((r.j0 - 1) / q) * q),
             j1 = Math.min(area.ny - 1, Math.ceil((r.j1 + 1) / q) * q);
-        const gap = this.mesh.geometry.attributes.aGap,
+        const drop = capDrop(area);
+        this.showCaps(!!drop);
+        const cap = this.mesh.geometry.attributes.aCap,
+            gap = this.mesh.geometry.attributes.aGap,
             deep = this.mesh.geometry.attributes.aDeep,
             shift = this.mesh.geometry.attributes.aShift,
             upright = area.kind === 'interior',
@@ -1339,13 +1394,14 @@ export class View {
                 pos.setZ(v, area.sizeY - j * SPACING - dy);
                 shift.setXY(v, dx, dy);
                 gap.setX(v, !area.enclosed() ? 1e9 : fit ? fit.ceiling[j * n + i] - shown : area.roof - shown);
+                cap.setX(v, drop ? drop(fit ? fit.ceiling[j * n + i] : area.roof) : 0);
                 deep.setX(v, chasm ? chasm.deep[j * n + i] : 0);
                 this.sampleColour(i, j, c, lo, span, z);
                 col.setXYZ(v, c.r, c.g, c.b);
             }
         }
         this.coarse?.seal(pos, inside);
-        for (const a of [pos, gap, deep, col, shift]) this.uploadRows(a, i0, i1, j0, j1);
+        for (const a of [pos, gap, cap, deep, col, shift]) this.uploadRows(a, i0, i1, j0, j1);
         // A foot depends on its neighbour's neighbours: a sample further out.
         const wall = this.mesh.geometry.attributes.aWall,
             [w0, w1, v0, v1] = [Math.max(0, i0 - 1), Math.min(n - 1, i1 + 1), Math.max(0, j0 - 1), Math.min(area.ny - 1, j1 + 1)];
@@ -2768,6 +2824,7 @@ export class View {
         geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nx * ny * 3).fill(0.8), 3));
         geo.setAttribute('aDeep', new THREE.BufferAttribute(new Float32Array(nx * ny), 1));
         geo.setAttribute('aGap', new THREE.BufferAttribute(new Float32Array(nx * ny).fill(1e9), 1));
+        geo.setAttribute('aCap', new THREE.BufferAttribute(new Float32Array(nx * ny), 1));
         geo.setAttribute('aUp', new THREE.BufferAttribute(new Float32Array(nx * ny).fill(1), 1));
         const index = [],
             inside = (i, j) => i >= n && j >= n && i + 1 <= n + area.nx - 1 && j + 1 <= n + area.ny - 1;
@@ -2788,6 +2845,7 @@ export class View {
         this.band.material.side = THREE.DoubleSide;
         this.band.receiveShadow = true;
         this.band.renderOrder = GROUND_ORDER;
+        if (area.enclosed()) this.band.add(this.capMesh(geo));
         this.scene.add(this.band);
         this.updateBand();
     }
@@ -2807,7 +2865,10 @@ export class View {
         const { n, nx, ny, heights: h } = band,
             sy = area.sizeY,
             pos = this.band.geometry.attributes.position,
-            gap = this.band.geometry.attributes.aGap;
+            gap = this.band.geometry.attributes.aGap,
+            cap = this.band.geometry.attributes.aCap,
+            drop = capDrop(area);
+        this.showCaps(!!drop);
         // A cave's band as the export cuts it: rock down to its ceiling, and void (black) from VOID_BELOW under it up.
         const cave = area.enclosed() && Number.isFinite(area.roof),
             fit = cave && area.clearance > 0 ? fitCeiling(h, nx, area.roof, area.clearance) : null;
@@ -2817,8 +2878,10 @@ export class View {
                     shown = Math.min(h[k], top);
                 pos.setXYZ(k, (i - n) * SPACING, shown, sy - (j - n) * SPACING);
                 gap.setX(k, cave ? top - shown : 1e9);
+                cap.setX(k, drop ? drop(top) : 0);
             }
         pos.needsUpdate = true;
+        cap.needsUpdate = true;
         gap.needsUpdate = true;
         if (cave) this.ceilingDirty = true;
         const geo = this.band.geometry;
@@ -3168,7 +3231,11 @@ export class View {
         }
         const a = attr.array,
             ground = this.mesh.geometry.attributes.position.array,
-            shift = this.mesh.geometry.attributes.aShift.array;
+            shift = this.mesh.geometry.attributes.aShift.array,
+            cap = this.mesh.geometry.attributes.aCap.array,
+            gap = this.mesh.geometry.attributes.aGap.array;
+        // (over a rock top drawn lower, the grid with it)
+        const down = (p, q) => (gap[p] <= AT_ROOF && gap[q] <= AT_ROOF ? [cap[p], cap[q]] : [0, 0]);
         // Each segment between two samples as the ground draws them, lifted off it. One up an interior's upright wall
         // (uprightShift) is moved off the wall into the room instead, the way its top was moved: on the wall, the wall hid it.
         const put = (seg, i0, j0, i1, j1) => {
@@ -3177,14 +3244,15 @@ export class View {
             const dx = shift[p * 2] + shift[q * 2],
                 dy = shift[p * 2 + 1] + shift[q * 2 + 1],
                 d = Math.hypot(dx, dy);
+            const [dp, dq] = down(p, q);
             const [ox, oz, up] = d > 0 ? [(0.05 * dx) / d, (-0.05 * dy) / d, 0] : [0, 0, 0.05];
             a.set(
                 [
                     ground[p * 3] + ox,
-                    ground[p * 3 + 1] + up,
+                    ground[p * 3 + 1] + up - dp,
                     ground[p * 3 + 2] + oz,
                     ground[q * 3] + ox,
-                    ground[q * 3 + 1] + up,
+                    ground[q * 3 + 1] + up - dq,
                     ground[q * 3 + 2] + oz,
                 ],
                 seg * 6,
@@ -3258,7 +3326,8 @@ export class View {
         const { nx, ny, sizeX, sizeY } = this.area,
             y = this.mesh.geometry.attributes.position.array,
             box = this.coarse ? this.coarse.box : this.mesh.geometry.boundingBox,
-            gap = open && !this.coarse ? this.mesh.geometry.attributes.aGap.array : null,
+            gap = this.coarse ? null : this.mesh.geometry.attributes.aGap.array,
+            cap = this.coarse || !this.uniforms.uCapped.value ? null : this.mesh.geometry.attributes.aCap.array,
             drawn = this.drawn;
         // The part of the ray over the area, between the ground's lowest and highest point.
         let t0 = 0,
@@ -3296,7 +3365,15 @@ export class View {
                   const v = (k * nx + i) * 3;
                   return [y[v], y[v + 1], y[v + 2]];
               };
-        const rock = (...corners) => gap && corners.every(([i, k]) => gap[k * nx + i] <= VOID_BELOW);
+        const rock = (...corners) => open && gap && corners.every(([i, k]) => gap[k * nx + i] <= VOID_BELOW);
+        // (a rock top where it is drawn under a tall roof: capMesh)
+        const low = (points, corners) => {
+            const at = corners.map(([i, k]) => k * nx + i);
+            if (!cap || at.some(v => gap[v] > AT_ROOF)) return points;
+            return points.map((p, n) => [p[0], p[1] - cap[at[n]], p[2]]);
+        };
+        // (nor is a wall's back hit there: it isn't drawn, showCaps)
+        const hits = (points, corners) => (cap && fromBehind(d, ...points) ? Infinity : rayTriangle(o, d, ...low(points, corners)));
         for (;;) {
             const a = corner(cx, cz),
                 b = corner(cx, cz + 1),
@@ -3309,8 +3386,8 @@ export class View {
                 [cx + 1, cz],
             ];
             const t = Math.min(
-                rock(ka, kb, ke) ? Infinity : rayTriangle(o, d, a, b, e),
-                rock(kb, kc, ke) ? Infinity : rayTriangle(o, d, b, c, e),
+                rock(ka, kb, ke) ? Infinity : hits([a, b, e], [ka, kb, ke]),
+                rock(kb, kc, ke) ? Infinity : hits([b, c, e], [kb, kc, ke]),
             );
             if (t < Infinity) return new THREE.Vector3().copy(o).addScaledVector(d, t);
             const across = nextX < nextZ;
@@ -3600,7 +3677,7 @@ export class View {
             ];
             for (let i = 0; i < 4; i++) for (const [x, y] of [c[i], c[(i + 1) % 4]]) pts.push(new THREE.Vector3(x, z + 0.1, s - y));
         };
-        const top = plan.halls[0]?.floor ?? this.area.roof - 6;
+        const top = plan.halls[0]?.floor ?? digFloor(this.area);
         rect(plan.box, top);
         for (const h of plan.halls) rect(h.rect, h.floor);
         for (const r of plan.ramps)
@@ -3811,6 +3888,13 @@ function meanLuma(image) {
     let sum = 0;
     for (let k = 0; k < px.length; k += 4) sum += 0.3 * px[k] + 0.59 * px[k + 1] + 0.11 * px[k + 2];
     return sum / (64 * 64 * 255);
+}
+
+/** Whether a ray along `d` meets the triangle a, b, c (counter-clockwise from its front) from behind. */
+function fromBehind(d, a, b, c) {
+    const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+        [vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    return d.x * (uy * vz - uz * vy) + d.y * (uz * vx - ux * vz) + d.z * (ux * vy - uy * vx) > 0;
 }
 
 /** The distance along the ray from `o` along `d` to triangle (a, b, c), seen from either side (the ground's material is

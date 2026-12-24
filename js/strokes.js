@@ -5,7 +5,8 @@
 // water, an entrance, placing, scattering), dragging carries it on each frame, and letting go ends it. Also the right-click menu
 // on a marker, the status line's position, and ?debug's pointer readout.
 
-import { TILE, DEFAULT_TEXTURE, SHALLOW, CAVE_ROCK } from './area.js';
+import { TILE, DEFAULT_TEXTURE, SHALLOW } from './area.js';
+import { digFloor } from './roof.js';
 import { roomRect, roomFloor, rampPlan, descentPlan, DIG_MIN } from './tools.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
@@ -552,7 +553,7 @@ export function initStrokes(c) {
                 // Down to the floor, or to the level of dug ground where it starts;
                 // the floor painted with the picked texture (dirt unless painted).
                 const start = a.heightAt(p.x, p.y);
-                Object.assign(cmd, { texture, flattenTo: a.enclosed() && start >= a.roof - 0.5 ? a.roof - CAVE_ROCK : start });
+                Object.assign(cmd, { texture, flattenTo: a.enclosed() && start >= a.roof - 0.5 ? digFloor(a) : start });
             }
             Object.assign(stroke, { brush: true, radius: cmd.radius, strength: cmd.strength, live: null });
             const s = stroke,

@@ -5,7 +5,7 @@
 // export hold all a person's do.
 
 import { ambienceForExport } from './ambience.js';
-import { toBase64 } from './area.js';
+import { CAVE_ROCK, toBase64 } from './area.js';
 import { blendForSave } from './blend.js';
 import { coverShown } from './cover.js';
 import { bandSent } from './exportsettings.js';
@@ -66,6 +66,7 @@ export function requestOf(a, extra = []) {
     if (a.enclosed()) {
         query.set('kind', a.kind);
         query.set('roof', a.roof);
+        if (a.rock !== CAVE_ROCK) query.set('rock', a.rock);
         if (a.clearance > 0) query.set('clearance', a.clearance);
     }
     query.set('module', a.module || a.name);

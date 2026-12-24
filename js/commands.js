@@ -57,7 +57,8 @@ import { CoverPaint, coverOk } from './cover.js';
 import { Band } from './band.js';
 import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId, curveForFile } from './layers.js';
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
-import { stampGeomorph, stampLayout, checkStamp } from './geomorph.js';
+import { stampGeomorph, stampLayout, checkStamp, slotEdited, slotSum } from './geomorph.js';
+import { roofProblem, setRoof } from './roof.js';
 import { applyTileSwap, checkTileSwap } from './tilefits.js';
 import * as dm from './dmath.js';
 
@@ -65,8 +66,8 @@ import * as dm from './dmath.js';
 const BAND_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten', 'paint']);
 /** The brushes that move the ground, so the water floods again when they end. */
 const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chasm']);
-/** What a `set` may change: the fields undo brings back. */
-const SETTABLE = new Set(UNDO_FIELDS);
+/** What a `set` may change: the fields undo brings back, but the roof, whose rock goes with it (`roof`). */
+const SETTABLE = new Set(UNDO_FIELDS.filter(f => f !== 'roof' && f !== 'rock'));
 /** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
 const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'entranceSet', 'entranceRemove', 'heights', 'rule']);
@@ -680,6 +681,20 @@ const HANDLERS = {
             const floor = roomFloor(area, cmd.from),
                 rect = cutRoom(area, roomRect(cmd.from, cmd.to, area.sizeX, area.sizeY), floor, paintable(area, cmd.texture));
             return { rect, wet: reflood(area) };
+        },
+    },
+    /** `{ height }`: the roof `height` metres over the floor a cave or interior is dug down to, its rock with it (roof.js). */
+    roof: {
+        check(area, cmd) {
+            const no = roofProblem(area, cmd.height);
+            if (no) throw new Error(no);
+        },
+        apply(area, cmd) {
+            const fresh = area.layout?.slots.filter(s => s.sum !== undefined && !slotEdited(area, s)) ?? [];
+            setRoof(area, cmd.height);
+            // (the rock moved, not the builder's work: a slot as it was generated still is)
+            for (const s of fresh) s.sum = slotSum(area, area.layout, s);
+            return { rect: { i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 }, wet: reflood(area) };
         },
     },
     /** `{ from, to, rise, keepWalkable, width, step, carve }`: a ramp (rampPlan, cutRamp). */

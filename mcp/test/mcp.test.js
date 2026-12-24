@@ -121,6 +121,7 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'scatter',
         'add_things',
         'set_area',
+        'set_roof',
         'undo',
         'chat_send',
         'wait_for_chat',

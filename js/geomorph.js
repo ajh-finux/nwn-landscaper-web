@@ -13,7 +13,8 @@
 // metres from the geomorph's south-west corner, water seeds its samples, lights a pair a tile. Nothing here reads the page:
 // commands.js applies it.
 
-import { TILE, VOID_BELOW, CAVE_ROCK, toBase64, fromBase64 } from './area.js';
+import { TILE, VOID_BELOW, toBase64, fromBase64 } from './area.js';
+import { digFloor, moveCarve, roofMove } from './roof.js';
 import { blendValue, secondOf, weightOf } from './blend.js';
 import { coverFrom } from './cover.js';
 
@@ -31,9 +32,33 @@ export function kindOf(area) {
     return area.enclosed() ? area.kind : null;
 }
 
-/** The floor level a cave's or interior's sockets count from: its rock's foot (the roof less the rock a new one starts with). */
+/** The floor level a cave's or interior's sockets count from: the floor it is dug down to. */
 export function baseOf(area) {
-    return area.roof != null ? area.roof - CAVE_ROCK : 0;
+    return digFloor(area);
+}
+
+/** Geomorph `gm` (cutGeomorph's) as set `info` (its roof and rock) holds its geomorphs: its rock at the set's roof and its floor
+ *  at the set's, so one cut from a higher or lower cave joins the others. */
+export function fitToSet(gm, info) {
+    const lift = baseOf(info) - baseOf(gm);
+    if (gm.roof == null || info.roof == null || (gm.roof === info.roof && lift === 0)) return gm;
+    const out = structuredClone(gm),
+        move = roofMove(gm.roof, info.roof, lift),
+        heights = new Float32Array(fromBase64(gm.ground.heights).buffer),
+        top = info.roof - VOID_BELOW;
+    if (heights.some(v => v < gm.roof - VOID_BELOW && v + lift >= top && v <= gm.roof - 2))
+        throw new Error(
+            `its floors reach higher than this set's roof, ${round(info.roof - baseOf(info))} m over the floor: start a new set`,
+        );
+    out.ground.heights = toBase64(new Uint8Array(heights.map(move).buffer));
+    for (const list of ['objects', 'things', 'entrances', 'ambience'])
+        for (const r of out.lists?.[list] ?? []) if (Number.isFinite(r.z)) r.z = round(r.z + lift);
+    for (const e of out.lists?.entrances ?? []) {
+        if (Number.isFinite(e.floor)) e.floor = round(e.floor + lift);
+        moveCarve(e, move);
+    }
+    for (const w of out.lists?.water ?? []) w.level += lift;
+    return Object.assign(out, { roof: info.roof, rock: info.rock, base: baseOf(info) });
 }
 
 // --- Turning and mirroring ----------------------------------------------------------------------------------------------------
@@ -257,7 +282,7 @@ export function cutGeomorph(area, tx, ty, size) {
             }),
         ...(g.lights?.some(p => p[0] || p[1]) && { lights: g.lights }),
     };
-    return { kind, roof: area.roof, clearance: area.clearance, base: baseOf(area), palette, ground: groundJSON(g), lists };
+    return { kind, roof: area.roof, rock: area.rock, clearance: area.clearance, base: baseOf(area), palette, ground: groundJSON(g), lists };
 }
 
 // --- Sockets --------------------------------------------------------------------------------------------------------------------
@@ -339,7 +364,7 @@ export function checkStamp(area, gm, tx, ty) {
  * turned `turn` × 90° anticlockwise: every grid copied (paint mapped to the area's palette by texture id), the area's records
  * standing in the square taken out and the geomorph's put in with fresh ids and tags, then the seam blended where the square
  * meets ground already there (`seam`). Its rock stays rock at the area's roof; its floor is lifted by the difference of the two
- * roofs, or for a slot of a layout by `level` 5 m steps over `floor` (the layout's lift at level 0: geomorph.js keepLayout's).
+ * floors (roof.js digFloor), or for a slot of a layout by `level` 5 m steps over `floor` (the layout's lift at level 0: geomorph.js keepLayout's).
  * Returns { rect (samples), added, removed, entrances }.
  */
 export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam = true, level = null, floor = 0 }) {
@@ -351,7 +376,7 @@ export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam
         j0 = ty * PER_TILE,
         roof = gm.roof ?? area.roof,
         rockTop = roof - VOID_BELOW,
-        lift = Number.isInteger(level) ? level * LEVEL_STEP + floor : area.roof - roof;
+        lift = Number.isInteger(level) ? level * LEVEL_STEP + floor : gm.roof == null ? 0 : baseOf(area) - baseOf(gm);
     const map = (gm.palette ?? []).map(id => area.materialIndex(id));
     const mat = m => map[m] ?? 0;
     // The rows where the square meets ground already there, as they were.
@@ -373,7 +398,7 @@ export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam
         for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) area.setLight(tx + x, ty + y, g.lights?.[y * size + x] ?? [0, 0]);
     for (const e of edges) blendSeam(area, e);
     const lists = turnLists(gm.lists, size, turn, mirror);
-    const { added, removed, entrances } = placeLists(area, lists, tx, ty, size, lift);
+    const { added, removed, entrances } = placeLists(area, lists, tx, ty, size, lift, roofMove(roof, area.roof, lift));
     const pad = edges.length ? SEAM : 0;
     return {
         rect: {
@@ -389,8 +414,9 @@ export function stampGeomorph(area, gm, { tx, ty, turn = 0, mirror = false, seam
 }
 
 /** The area's records in the square (tx, ty, `size` tiles) taken out and `lists` (turned, from the square's corner) put in, with
- *  fresh ids, tags (a cave entrance's door from the area's next id) and heights lifted by `lift`. */
-function placeLists(area, lists, tx, ty, size, lift) {
+ *  fresh ids, tags (a cave entrance's door from the area's next id) and heights lifted by `lift` (`move`: the ground's, kept under an
+ *  entrance). */
+function placeLists(area, lists, tx, ty, size, lift, move) {
     const x0 = tx * TILE,
         y0 = ty * TILE,
         s = size * TILE,
@@ -422,6 +448,7 @@ function placeLists(area, lists, tx, ty, size, lift) {
     const entrances = lists.entrances.map(e => {
         const r = { ...e, ...moved(e), id: area.newEntranceId() };
         if (Number.isFinite(e.floor)) r.floor = round(e.floor + lift);
+        moveCarve(r, move);
         area.entrances.push(r);
         return r;
     });
@@ -611,11 +638,11 @@ export function stampLayout(area, given, geomorphs, which = null) {
 }
 
 /** Layout `layout` (the engine's) as area `area` keeps it: at its south-west corner, its `floor` the lift that puts the highest
- *  level's geomorphs under the area's roof as they were under their set's (`roof`), so the top level keeps the set's headroom
- *  and a lower one 5 m more a level; the slots in `locked` (by place) kept locked. */
-export function keepLayout(area, layout, roof, locked = []) {
+ *  level's geomorphs on the area's floor as they were on their set's (`info`: its roof and rock), a lower one 5 m further down
+ *  a level; the slots in `locked` (by place) kept locked. */
+export function keepLayout(area, layout, info, locked = []) {
     const top = Math.max(0, ...layout.slots.map(x => x.level ?? 0));
-    const out = { ...structuredClone(layout), origin: [0, 0], floor: area.roof - roof - top * LEVEL_STEP };
+    const out = { ...structuredClone(layout), origin: [0, 0], floor: baseOf(area) - baseOf(info) - top * LEVEL_STEP };
     for (const x of out.slots) if (locked.some(l => l.x === x.x && l.y === x.y)) x.locked = true;
     return out;
 }
