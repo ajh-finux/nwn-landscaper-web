@@ -66,6 +66,15 @@ export function engineAt(base = ENGINE_URL) {
             });
             return { status: res.status, body: await json(res) };
         },
+        /** Puts `text`, a new area as a save holds it, in the place of the live session's `area`, which everyone in it then loads. */
+        async replaceLive(area, pid, text) {
+            const res = await send(`/api/session/replace?${q(area, pid)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: text,
+            });
+            return { status: res.status, body: await json(res) };
+        },
         /** Starts an area's export (requestOf's) as a job: `{ status, body }`, body the job as exportJob() answers it. */
         async startExport(query, body) {
             const res = await send(`/api/export/job?${query}`, {

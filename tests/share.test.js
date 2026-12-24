@@ -1047,6 +1047,32 @@ test('a session restarted, or lost, leaves no second place behind for this edito
     assert.equal(engine.people.size, 0);
 });
 
+test('a new area in this one’s place: what was not sent goes with the old one, and so does undo', async () => {
+    const { engine, eds } = await session('Ann');
+    const [ann] = eds;
+    const raise = x => ({ type: 'stroke', tool: 'raise', radius: 4, points: [{ x, y: 20, dt: 0.5 }] });
+    edit(ann, raise(20));
+    await settle();
+    engine.deliver(ann);
+    assert.equal(ann.share.undos.length, 1);
+    ann.share.status = 'offline';
+    edit(ann, raise(10));
+    assert.equal(ann.share.pending.length, 1);
+    const flat = Area.create(ann.area.name, 5, 'flat', 7);
+    Object.assign(engine, { saved: JSON.stringify(flat.toJSON()), log: [], savedSeq: 0, session: 'new' });
+    ann.share.dropped({ status: 409, body: { rejoin: true, replaced: true, error: 'Bob put a new area in the place of this one' } });
+    await settle();
+    engine.deliver(ann);
+    await settle();
+    assert.deepEqual([ann.share.status, ann.area.tiles, ann.area.heightAt(10, 20)], ['live', 5, 7]);
+    assert.deepEqual([engine.log.length, ann.share.pending.length, ann.share.undos.length], [0, 0, 0]);
+    // The new log's numbers begin again: a change that has one reported before is reported, and saved, all the same.
+    ann.share.reported = 1;
+    await ann.share.resync();
+    await settle();
+    assert.equal(ann.share.reported, -1);
+});
+
 test('an editor tells the engine it is there while it is live, and stops when it leaves or the engine has no such route', async () => {
     const { eds } = await session('Ann', 'Bob');
     const beats = { Ann: 0, Bob: 0 };

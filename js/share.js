@@ -236,6 +236,8 @@ export class Share {
         this.session = snap.session;
         this.seq = this.saved = snap.seq;
         this.version = snap.version;
+        // (another session's log has the same numbers again: a report of one is not of the other)
+        this.reported = -1;
         this.applied = [];
         this.waiting = [];
         this.sending = null;
@@ -297,7 +299,7 @@ export class Share {
         } else if (name === 'resync') {
             this.h.say?.("This editor's area differed from the others': loading it again from the engine.");
             this.resync();
-        } else if (name === 'reload') this.reload(data.why);
+        } else if (name === 'reload') this.reload(data.why, data.replaced);
         else if (name === 'removed') this.ended(data.why);
         else if (name === 'closed' || name === 'error') this.dropped(data);
     }
@@ -306,7 +308,7 @@ export class Share {
     dropped(data) {
         if (this.status === 'off' || this.status === 'syncing') return;
         if (data?.body?.ended) return this.ended(data.body.error);
-        if (data?.status === 409 && data.body?.rejoin) return this.reload(data.body.error);
+        if (data?.status === 409 && data.body?.rejoin) return this.reload(data.body.error, data.body.replaced);
         this.stream?.close();
         this.stream = null;
         clearTimeout(this.quiet);
@@ -321,10 +323,15 @@ export class Share {
     }
 
     /** The session this editor knew is gone (the engine restarted it afresh): join again and load the area. Commands the
-     *  old session took are in its save; those it never took are sent again. */
-    async reload(why) {
-        this.h.say?.(`${why ?? 'The live session restarted'}: loading the area again.`);
-        this.pending = this.pending.filter(p => p.seq === undefined);
+     *  old session took are in its save; those it never took are sent again. `replaced`: a new area took this one's place, and
+     *  what was done here belongs to the old one: none of it is sent, and undo doesn't reach back to it. */
+    async reload(why, replaced = false) {
+        this.h.say?.(`${why ?? 'The live session restarted'}: loading ${replaced ? 'it' : 'the area again'}.`);
+        this.pending = replaced ? [] : this.pending.filter(p => p.seq === undefined);
+        if (replaced) {
+            this.undos = [];
+            this.redos = [];
+        }
         const { run } = this;
         const name = this.area.name;
         // (the place it had, when the session still has it: else this editor is listed twice until the engine finds it gone)
