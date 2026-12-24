@@ -759,7 +759,7 @@ const HANDLERS = {
             return { bridge: b };
         },
     },
-    /** `{ wall: { id?, points, closed?, corners?, height, style, cap?, wear?, moss?, soil?, weeds?, textures?, brightness?, seed, gates? } }` (walls.js): a new wall (no id), or wall `id`
+    /** `{ wall: { id?, points, closed?, corners?, height, style, base?, cap?, wear?, moss?, soil?, weeds?, ivy?, textures?, brightness?, seed, gates? } }` (walls.js): a new wall (no id), or wall `id`
      *  changed or moved, and with it the ends of the walls joined to it. The engine lays it on the ground as that is. */
     wall: {
         check(area, cmd) {

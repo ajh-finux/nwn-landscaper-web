@@ -48,7 +48,7 @@ import {
 import {
     GATE_KINDS,
     GATES_MAX,
-    HEDGE_HEIGHT_MAX,
+    TALL_HEIGHT_MAX,
     BRIGHTNESS_MAX,
     BRIGHTNESS_MIN,
     TEXTURES_MAX,
@@ -1620,13 +1620,14 @@ export const TOOLS = {
             'squared stones in rows under a coping (`cap` broad or pointed), or `rough`, weathered rubble with loose stones along an ' +
             'uneven top, for old field walls; or a fence: `rail` (split rails between posts), `picket` (pointed pales), `wattle` (rods ' +
             'woven between stakes), `zigzag` (split rails stacked crosswise, no posts: a frontier farm’s, about 1 m across), `buck` (poles on ' +
-            'crossed legs, for rocky or frozen ground, as wide); or `hedge`, clipped, up to 2.5 m high, or `deadhedge`, cut branches piled between ' +
+            'crossed legs, for rocky or frozen ground, as wide), `iron` (wrought iron bars with spear heads, up to 2.5 m high: a graveyard’s, a ' +
+            'manor’s or a town garden’s; with `base` on a low stone wall 45 cm high); or `hedge`, clipped, up to 2.5 m high, or `deadhedge`, cut branches piled between ' +
             'stakes. These are a far smaller download than stone, but for wattle and deadhedge, half and three quarters of a rough wall’s. ' +
-            '`wear` slumps a wall’s top and lays fallen stones at its foot, takes rails and pales off a fence, leaves a hedge ragged; ' +
-            '`moss` grows moss on it in patches (not on a clipped hedge); creatures can’t cross even a worn one. `soil` darkens the ground along ' +
+            '`wear` slumps a wall’s top and lays fallen stones at its foot, takes rails and pales off a fence, rusts and bends iron, leaves a hedge ragged; ' +
+            '`moss` grows moss on it in patches (not on a clipped hedge or iron, but on iron’s `base`); `ivy` climbs it (not a hedge); creatures can’t cross even a worn one. `soil` darkens the ground along ' +
             'its foot and `weeds` grows grass, nettles and ferns there: a little of both seats it in its field. ' +
             '`look` makes it of a ready-made set of textures to match its surroundings: for stone ' +
-            `${lookNames('stone')}; for a fence or dead hedge ${lookNames('wood')}; for a clipped hedge ${lookNames('leaves')}; or \`own\`, its style’s. ` +
+            `${lookNames('stone')}; for a fence or dead hedge ${lookNames('wood')}; for iron ${lookNames('iron')}; for a clipped hedge ${lookNames('leaves')}; or \`own\`, its style’s. ` +
             '`textures` names one to three of the game’s instead (find_game_textures; a hedge’s are its leaves, then what is behind them), and ' +
             '`brightness` makes any of them darker or lighter. It follows the ground and blocks walking all ' +
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
@@ -1653,15 +1654,17 @@ export const TOOLS = {
             height: z
                 .number()
                 .min(WALL_HEIGHT_MIN)
-                .max(HEDGE_HEIGHT_MAX)
+                .max(TALL_HEIGHT_MAX)
                 .optional()
-                .describe('Metres out of the ground (0.6 to 1.8, default 1.2)'),
+                .describe('Metres out of the ground (0.6 to 1.8, a clipped hedge or iron to 2.5; default 1.2)'),
             style: z.enum(WALL_STYLES).optional().describe('Default coursed'),
+            base: z.boolean().optional().describe('An iron fence on a low stone wall; its height is the two together, 1 m at least'),
             cap: z.enum(WALL_CAPS).optional().describe('A coursed wall’s coping (default broad)'),
             wear: z.number().min(0).max(1).optional().describe('How broken down: 0 new (default), 0.3 a cared-for old wall, 1 half fallen'),
             moss: z.number().min(0).max(1).optional().describe('How mossy: 0 none (default) to 1 overgrown'),
             soil: z.number().min(0).max(1).optional().describe('Dark soil on the ground at its foot: 0 none (default) to 1'),
             weeds: z.number().min(0).max(1).optional().describe('Weeds at its foot: 0 none (default), 0.3 a kept field, 1 overgrown'),
+            ivy: z.number().min(0).max(1).optional().describe('Ivy climbing it: 0 none (default), 0.3 a few clumps, 1 smothered'),
             look: z.string().max(20).optional().describe('A ready-made set by name, or `own`'),
             textures: z
                 .array(z.string().regex(/^[a-z0-9_]{1,16}$/))

@@ -10,6 +10,7 @@ import { strict as assert } from 'node:assert';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WALL_SETS } from '../../js/walls.js';
 import { openEditor } from './driver.js';
 
 const out = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), 'out'));
@@ -46,24 +47,58 @@ const look = async (name, from, at) => {
     await ed.settle(6);
     await ed.screenshot(join(out, `${name}.png`));
 };
-const STYLES = ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'deadhedge', 'hedge'];
+const STYLES = ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'deadhedge', 'hedge'];
+const mossless = style => ['iron', 'hedge'].includes(style);
 try {
-    await ed.newArea('fences', { tiles: 9 });
+    await ed.newArea('fences', { tiles: 11 });
     // (the notice about software rendering lies over the ground)
     await L(() => document.querySelector('#softGpu button')?.click());
     await ed.frameAll({ top: true });
     await ed.press('g');
     await ed.page.click('#drawWall');
-    await click(8, 87);
-    await click(24, 87);
+    await click(8, 107);
+    await click(24, 107);
     await ed.press('Enter');
     const disabled = id => ed.page.isDisabled(id);
     for (const style of STYLES) {
         await ed.page.selectOption('#drawWallStyle', style);
         assert.equal((await walls())[0].style, style);
-        assert.deepEqual([await disabled('#drawWallCap'), await disabled('#drawWallMoss')], [true, style === 'hedge']);
+        assert.deepEqual([await disabled('#drawWallCap'), await disabled('#drawWallMoss')], [true, mossless(style)]);
+        assert.equal(await disabled('#drawWallIvy'), /hedge/.test(style));
+        assert.equal(await ed.page.isVisible('#drawWallBase'), style === 'iron');
         await shown();
     }
+    // An iron fence on a low wall: at least a metre high, and mossy there.
+    await ed.page.selectOption('#drawWallStyle', 'iron');
+    await ed.page.fill('#drawWallHeight', '0.8');
+    await ed.page.press('#drawWallHeight', 'Tab');
+    await ed.page.check('#drawWallBase');
+    assert.deepEqual([(await walls())[0].base, (await walls())[0].height, await disabled('#drawWallMoss')], [true, 1, false]);
+    await ed.page.fill('#drawWallIvy', '60');
+    await ed.page.press('#drawWallIvy', 'Tab');
+    assert.equal((await walls())[0].ivy, 0.6);
+    await shown();
+    await ed.settle(6);
+    await ed.screenshot(join(out, 'iron-panel.png'));
+    // Every ready-made look of it shows its rust.
+    for (const [name, textures] of WALL_SETS.iron) {
+        await L(
+            ([w, t]) => window.landscaper.apply({ type: 'wall', wall: { ...w, base: false, wear: 1, textures: t } }),
+            [(await walls())[0], textures],
+        );
+        await shown();
+        const rusts = () =>
+            L(t => {
+                let hit = false;
+                window.landscaper.view.wallGroup.traverse(o => {
+                    const a = o.geometry?.attributes.aMoss;
+                    if (a && window.landscaper.area().walls[0].textures?.[0] === t) hit ||= a.array.some(v => v < 0);
+                });
+                return hit;
+            }, textures[0]);
+        assert.ok(await rusts(), `${name} rusts`);
+    }
+    await ed.page.selectOption('#drawWallStyle', 'hedge');
     await ed.page.fill('#drawWallHeight', '2.4');
     await ed.page.press('#drawWallHeight', 'Tab');
     assert.equal((await walls())[0].height, 2.4);
@@ -90,7 +125,7 @@ try {
                 [x + 10, y + k],
             ];
         await wall(line(4), { style, seed: 2 });
-        await wall(line(4, 4), { style, seed: 3, wear: 0.7, ...(style !== 'hedge' && { moss: 0.5 }) });
+        await wall(line(4, 4), { style, seed: 3, wear: 0.7, ...(!mossless(style) && { moss: 0.5 }) });
         await wall(
             [
                 [20, y],
@@ -117,7 +152,7 @@ try {
                 [35, y + 1],
                 [42, y + 2],
             ],
-            { style },
+            { style, ...(style === 'iron' && { base: true }) },
         );
     }
     await shown();

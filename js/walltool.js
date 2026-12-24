@@ -16,7 +16,6 @@ import {
     BRIGHTNESS_MIN,
     GATE_KINDS,
     WALL_HEIGHT_DEFAULT,
-    WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
     WALL_SETS,
     WALL_STYLES,
@@ -24,6 +23,9 @@ import {
     gateAt,
     gateSpots,
     gatesKept,
+    growsIvy,
+    growsMoss,
+    heightLeast,
     heightMost,
     joinAt,
     nearestOnWall,
@@ -80,7 +82,8 @@ const brightness = () => Math.min(BRIGHTNESS_MAX, Math.max(BRIGHTNESS_MIN, (+$('
 function made() {
     const picked = $('drawWallStyle').value,
         style = WALL_STYLES.includes(picked) ? picked : 'coursed',
-        height = Math.min(heightMost(style), Math.max(WALL_HEIGHT_MIN, +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
+        base = $('drawWallBase').checked,
+        height = Math.min(heightMost(style), Math.max(heightLeast({ style, base }), +$('drawWallHeight').value || WALL_HEIGHT_DEFAULT));
     return wallRecord({
         id: open.id,
         points: open.points,
@@ -88,11 +91,13 @@ function made() {
         corners: open.corners.filter(inner),
         height,
         style,
+        base,
         cap: $('drawWallCap').value,
         wear: share('drawWallWear'),
         moss: share('drawWallMoss'),
         soil: share('drawWallSoil'),
         weeds: share('drawWallWeeds'),
+        ivy: share('drawWallIvy'),
         textures: chosenTextures(),
         brightness: brightness(),
         seed: open.seed,
@@ -105,11 +110,13 @@ function showFields(w) {
     shown = JSON.stringify(w);
     $('drawWallHeight').value = w.height;
     $('drawWallStyle').value = w.style;
+    $('drawWallBase').checked = !!w.base;
     $('drawWallCap').value = w.cap ?? 'broad';
     $('drawWallWear').value = Math.round((w.wear ?? 0) * 100);
     $('drawWallMoss').value = Math.round((w.moss ?? 0) * 100);
     $('drawWallSoil').value = Math.round((w.soil ?? 0) * 100);
     $('drawWallWeeds').value = Math.round((w.weeds ?? 0) * 100);
+    $('drawWallIvy').value = Math.round((w.ivy ?? 0) * 100);
     $('drawWallTextures').value = (w.textures ?? []).join(',');
     $('drawWallBrightness').value = Math.round((w.brightness ?? 1) * 100);
     $('drawWallClosed').checked = !!w.closed;
@@ -124,6 +131,7 @@ let looksFor = null;
 const MATERIALS = {
     stone: ['Stone', ['rock', 'stone']],
     wood: ['Wood', ['wood', 'bark', 'plank']],
+    iron: ['Iron', ['metal', 'iron']],
     leaves: ['Leaves', ['leaves', 'treefol', 'ivy']],
 };
 
@@ -187,18 +195,22 @@ function lookTiles() {
     if (held) box.querySelector('[aria-pressed="true"]')?.focus();
 }
 
-/** Only courses have a coping, a hedge has no moss, and may be higher. */
+/** Only courses have a coping, only iron a low wall under it, leaves and iron grow no moss, a hedge no ivy, and some may be higher. */
 function styleFields() {
     const style = $('drawWallStyle').value;
     $('drawWallCap').disabled = style !== 'coursed';
-    $('drawWallMoss').disabled = style === 'hedge';
+    $('drawWallBaseRow').hidden = style !== 'iron';
+    const w = { style, base: $('drawWallBase').checked };
+    $('drawWallMoss').disabled = !growsMoss(w);
+    $('drawWallIvy').disabled = !growsIvy(style);
+    $('drawWallHeight').min = heightLeast(w);
     $('drawWallHeight').max = heightMost(style);
     showSliders();
     lookTiles();
 }
 
 /** The numbers of the panel that have a slider beside them. */
-const SLIDERS = ['drawWallWear', 'drawWallMoss', 'drawWallSoil', 'drawWallWeeds', 'drawWallBrightness'];
+const SLIDERS = ['drawWallWear', 'drawWallMoss', 'drawWallSoil', 'drawWallWeeds', 'drawWallIvy', 'drawWallBrightness'];
 function showSliders() {
     for (const id of SLIDERS) {
         $(`${id}Slide`).value = $(id).value;
@@ -665,7 +677,7 @@ export function initWallTool(c) {
         if (open?.id != null) apply();
         ctx.refresh();
     };
-    for (const field of ['Style', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Textures', 'Brightness', 'Closed'])
+    for (const field of ['Style', 'Base', 'Cap', 'Height', 'Wear', 'Moss', 'Soil', 'Weeds', 'Ivy', 'Textures', 'Brightness', 'Closed'])
         $(`drawWall${field}`).onchange = changed;
     for (const id of SLIDERS) {
         const slide = $(`${id}Slide`);
