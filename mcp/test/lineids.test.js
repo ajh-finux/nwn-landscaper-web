@@ -32,6 +32,8 @@ after(async () => {
 });
 
 for (const [tool, args, list, remove] of [
+    ['draw_road', { anchors: line(5, 40, 70), width: 3, texture: 'dirt' }, 'roads', 'remove_road'],
+    ['draw_stream', { anchors: line(5, 40, 20), width: 3, depth: 1 }, 'streams', 'remove_stream'],
     ['draw_cliff', { anchors: line(5, 40, 60), height: 5 }, 'cliffs', 'remove_cliff'],
     ['draw_coast', { anchors: line(5, 75, 15), sea: 'right', width: 12, depth: 2 }, 'coasts', 'remove_stream'],
     ['draw_waterfall', { anchors: line(50, 55, 40) }, 'waterfalls', 'remove_waterfall'],

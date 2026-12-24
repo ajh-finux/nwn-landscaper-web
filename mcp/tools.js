@@ -1206,7 +1206,7 @@ export const TOOLS = {
                 ...(ford && { ford: true }),
                 ...(id !== undefined && { id }),
             });
-            return answer({ ...edited(a, r), ...(r.changed && stopsReport(a, before)) });
+            return answer({ ...edited(a, r), ...(r.changed && { id: r.result?.curve, ...stopsReport(a, before) }) });
         },
     },
     remove_road: {
