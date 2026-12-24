@@ -90,6 +90,7 @@ export function engineAt(base = ENGINE_URL) {
             status: async area => (await get(`/api/session?${q(area)}`)).body,
             join: (area, name, kind) => post(`/api/session/join?${q(area)}`, kind ? { name, kind } : { name }),
             leave: (area, pid) => post(`/api/session/leave?${q(area, pid)}`, {}),
+            here: (area, pid) => post(`/api/session/here?${q(area, pid)}`, {}),
             command: (area, pid, body) => post(`/api/session/command?${q(area, pid)}`, body),
             report: (area, pid, body) => post(`/api/session/report?${q(area, pid)}`, body),
             chat: (area, pid, body) => post(`/api/session/chat?${q(area, pid)}`, body),

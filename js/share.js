@@ -25,6 +25,9 @@ export { canonical };
 
 /** A stream with nothing on it for this long is taken as dropped (the engine pings every 5 s). */
 const QUIET_MS = 12000;
+/** How often an editor tells the engine it is still there: a computer gone to sleep or off the network keeps its stream open, as
+ *  far as the engine can tell, for many minutes, and would stay in the list of people (session.rs AWAY). */
+const HERE_MS = 20000;
 /** How long the area must stay as it is before its fingerprint is reported, which lets the engine ask for a save. */
 const REPORT_MS = 1000;
 
@@ -101,6 +104,12 @@ export class Share {
 
     off() {
         this.run++;
+        // (a stream left open would keep this editor in the session's list for as long as the page is)
+        this.stream?.close();
+        clearTimeout(this.quiet);
+        clearTimeout(this.reportTimer);
+        clearTimeout(this.hereTimer);
+        this.hereTimer = null;
         this.area = null;
         this.status = 'off';
         this.pid = null;
@@ -142,11 +151,16 @@ export class Share {
         return this.status !== 'off' && this.status !== 'live';
     }
 
-    /** Joins the session of the area open as `name` (a display name; a team server uses the sign-in name). */
+    /** Joins the session of the area open as `name` (a display name; a team server uses the sign-in name). Started
+     *  again (the page joins by itself as Share is pressed, maybe under another name), the latest join goes on and the place the
+     *  one before had is left, or this editor would be listed twice. */
     async start(name) {
         const a = this.h.area();
         if (!a) return false;
+        if (this.has(a) && this.status === 'live' && this.name === name) return true;
+        const { area: old, pid } = this;
         this.off();
+        if (pid) this.gone(old.name, pid);
         const { run } = this;
         this.area = a;
         this.name = name;
@@ -155,7 +169,7 @@ export class Share {
         const r = await this.h.transport.join(a.name, name, this.h.kind);
         if (run !== this.run) {
             // (stopped, or started again, while joining: the place the engine gave this one is left)
-            if (r.status === 200) this.h.transport.leave(a.name, r.body.pid).catch(() => {});
+            if (r.status === 200) this.gone(a.name, r.body.pid);
             return false;
         }
         if (r.status !== 200) {
@@ -172,14 +186,28 @@ export class Share {
         return true;
     }
 
+    /** Gives up place `pid` in the session of area `name`. */
+    gone(name, pid) {
+        this.h.transport.leave(name, pid).catch(() => {});
+    }
+
+    /** Tells the engine now and then that this editor is there (HERE_MS), until the session ends here. An engine without the
+     *  route isn't asked again. */
+    here() {
+        if (!this.h.transport.here || this.hereTimer !== null) return;
+        const { run } = this;
+        const beat = async () => {
+            const r = this.status === 'live' ? await this.h.transport.here(this.area.name, this.pid).catch(() => null) : null;
+            if (run === this.run && r?.status !== 405) this.hereTimer = setTimeout(beat, HERE_MS);
+        };
+        this.hereTimer = setTimeout(beat, 0);
+    }
+
     /** Leaves the session: what this editor has that the engine hasn't saved is saved first, and autosave takes over again. */
     async stop() {
         if (this.status === 'off') return;
         const a = this.area;
         if (this.status === 'live' && !this.pending.length && this.seq > this.saved) await this.upload(this.seq);
-        this.stream?.close();
-        clearTimeout(this.quiet);
-        clearTimeout(this.reportTimer);
         const { pid } = this;
         this.off();
         this.h.changed?.();
@@ -253,6 +281,7 @@ export class Share {
             this.heard(data.chat ?? []);
             this.status = 'live';
             this.h.changed?.();
+            this.here();
             this.send();
             this.settleSoon();
         } else if (name === 'command') this.command(data);
@@ -297,9 +326,11 @@ export class Share {
         this.pending = this.pending.filter(p => p.seq === undefined);
         const { run } = this;
         const name = this.area.name;
+        // (the place it had, when the session still has it: else this editor is listed twice until the engine finds it gone)
+        this.gone(name, this.pid);
         const r = await this.h.transport.join(name, this.name, this.h.kind);
         if (run !== this.run) {
-            if (r.status === 200) this.h.transport.leave(name, r.body.pid).catch(() => {});
+            if (r.status === 200) this.gone(name, r.body.pid);
             return;
         }
         if (r.body?.ended) return this.ended(r.body.error);
@@ -313,9 +344,6 @@ export class Share {
      *  sent again, since the engine would refuse it. The page (`ended` hook) says why; without one, the status line. */
     ended(why) {
         if (this.status === 'off') return;
-        this.stream?.close();
-        clearTimeout(this.quiet);
-        clearTimeout(this.reportTimer);
         this.off();
         this.h.changed?.();
         if (this.h.ended) this.h.ended(why);
@@ -325,9 +353,9 @@ export class Share {
     /** The session can't go on: sharing stops (the area stays as it is here). */
     lost(why) {
         this.h.say?.(`Live sharing stopped: ${why}`);
-        this.stream?.close();
-        clearTimeout(this.quiet);
+        const { area, pid } = this;
         this.off();
+        if (pid) this.gone(area.name, pid);
         this.h.changed?.();
     }
 
@@ -706,6 +734,7 @@ export function shareTransport() {
         join: (area, name, kind) => post(`/api/session/join?${q(area)}`, kind ? { name, kind } : { name }),
         // (keepalive: a leave sent as the page goes still reaches the engine)
         leave: (area, pid) => post(`/api/session/leave?${q(area, pid)}`, {}, { keepalive: true }),
+        here: (area, pid) => post(`/api/session/here?${q(area, pid)}`, {}),
         command: (area, pid, body) => post(`/api/session/command?${q(area, pid)}`, body),
         report: (area, pid, body) => post(`/api/session/report?${q(area, pid)}`, body),
         chat: (area, pid, body) => post(`/api/session/chat?${q(area, pid)}`, body),

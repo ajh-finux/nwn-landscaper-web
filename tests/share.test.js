@@ -954,6 +954,78 @@ test('a join answered after the editor stopped, or started again, leaves the eng
     await bob.share.stop();
 });
 
+test('started again once its first join is in, an editor is in the session once: the first place is left, its stream closed', async () => {
+    // (Share pressed as the page joined by itself: the first place stayed in the list for as long as the page was open)
+    for (const [until, name] of [
+        ['syncing', 'James'],
+        ['live', 'Jim'],
+        ['live', 'James'],
+    ]) {
+        const engine = new Engine(Area.create('cc', 4, 'flat', 5));
+        const c = editor(engine, 'James');
+        const one = c.share.start('James');
+        if (until === 'live') {
+            await one;
+            engine.deliver(c);
+        } else while (c.share.status !== until) await Promise.resolve();
+        assert.equal(c.share.status, until);
+        await c.share.start(name);
+        await one;
+        await settle();
+        engine.deliver(c);
+        assert.equal(c.share.status, 'live');
+        assert.deepEqual(
+            [...engine.people.values()].map(p => [p.pid, p.by]),
+            [[c.share.pid, name]],
+            `${until}, then ${name}`,
+        );
+        assert.deepEqual([...engine.queues.keys()], [c.share.pid], 'one stream');
+        await c.share.stop();
+        assert.equal(engine.people.size, 0);
+    }
+});
+
+test('a session restarted, or lost, leaves no second place behind for this editor', async () => {
+    const { engine, eds } = await session('Ann');
+    const [ann] = eds;
+    engine.push(ann.share.pid, 'reload', { why: 'you were away too long' });
+    engine.deliver(ann);
+    await settle();
+    engine.deliver(ann);
+    assert.deepEqual([...engine.people.keys()], [ann.share.pid]);
+    ann.share.h.transport.snapshot = () => Promise.resolve({ status: 500, body: { error: 'disk full' } });
+    await ann.share.resync();
+    await settle();
+    assert.equal(ann.share.status, 'off');
+    assert.equal(engine.people.size, 0);
+});
+
+test('an editor tells the engine it is there while it is live, and stops when it leaves or the engine has no such route', async () => {
+    const { eds } = await session('Ann', 'Bob');
+    const beats = { Ann: 0, Bob: 0 };
+    for (const c of eds) {
+        await c.share.stop();
+        c.share.h.transport.here = () => {
+            beats[c.name]++;
+            return Promise.resolve({ status: c.name === 'Bob' ? 405 : 200, body: {} });
+        };
+        await c.share.start(c.name);
+        c.share.event('hello', {});
+    }
+    for (let k = 0; k < 30; k++) {
+        mock.timers.tick(2000);
+        for (const c of eds) c.share.event('ping', {});
+        await settle();
+    }
+    assert.ok(beats.Ann >= 3, `${beats.Ann} in a minute`);
+    assert.equal(beats.Bob, 1, 'an engine from before the route is asked once');
+    await stopAll(eds);
+    const was = beats.Ann;
+    mock.timers.tick(60000);
+    await settle();
+    assert.equal(beats.Ann, was);
+});
+
 test('the event stream is asked for before the area is drawn again (the engine drops one who joined without a stream)', async () => {
     const engine = new Engine(Area.create('cc', 4, 'flat', 5));
     const bob = editor(engine, 'Bob');
