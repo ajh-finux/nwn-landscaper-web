@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { Area, SHALLOW } from './area.js';
-import { blueprintModel, creatureModel } from './preview.js';
+import { blueprintModel, creatureModel, creatureName } from './preview.js';
 import { View } from './view.js';
 import { TextureLibrary } from './textures.js';
 import { ModelLibrary } from './models.js';
@@ -39,7 +39,7 @@ const blueprintOf = t => t.blueprint || t.resref || '';
 
 /** The model thing `t` is drawn as: an import's own names it (the engine reads it from the area's file), else its blueprint's. */
 view.thingModel = t => {
-    if (t.kind === 'creature') return blueprintOf(t) ? `creature:${blueprintOf(t)}` : null;
+    if (t.kind === 'creature') return creatureName(t);
     return t.model || named.get(`${t.kind}:${blueprintOf(t)}`) || null;
 };
 
@@ -80,7 +80,7 @@ async function show(key, text) {
     view.setThings([], null, null, [], null, true);
     view.setThings(things, null, null, [], null, true);
     // (the engine bakes them one at a time, each kept once done)
-    const creatures = new Set(placed.filter(t => t.kind === 'creature').map(blueprintOf));
+    const creatures = new Set(placed.filter(t => t.kind === 'creature').map(t => creatureName(t)?.slice('creature:'.length)));
     const now = { key, area: a, things, baking: creatures.size > 0 };
     Promise.all([...creatures].filter(Boolean).map(creatureModel)).then(() => {
         now.baking = false;

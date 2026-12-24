@@ -15,6 +15,7 @@ export class Library {
         this.catalog = null;
         this.colours = new Map();
         this.placeables = null;
+        this.thingKinds = null;
         this.bases = new Map();
         this.models = new Map();
     }
@@ -98,6 +99,16 @@ export class Library {
     /** The placeable row whose model is `model`, or undefined. */
     async placeable(model) {
         return (await this.placeableList()).find(p => p.model === model);
+    }
+
+    /** The names of the fields a thing of `kind` takes over its blueprint's, as the export allows them; null when the engine
+     *  doesn't say. */
+    async thingFields(kind) {
+        if (!this.thingKinds) {
+            const r = await this.engine.get('/api/things-meta');
+            this.thingKinds = (r.status === 200 && r.body.kinds) || null;
+        }
+        return this.thingKinds?.find(k => k.kind === kind)?.fields?.map(f => f.label) ?? null;
     }
 
     /** Model `model`'s base (footing.js baseOf): what it stands on. Throws when the engine has no such model. */

@@ -348,6 +348,20 @@ function spread(list) {
     return { x0: round(Math.min(...xs), 1), y0: round(Math.min(...ys), 1), x1: round(Math.max(...xs), 1), y1: round(Math.max(...ys), 1) };
 }
 
+/** The settings a thing takes over its blueprint's (add_things, edit_thing). */
+const thingFields = z
+    .record(z.string().max(64), z.union([z.string().max(1024), z.number().finite(), z.boolean(), z.null()]))
+    .describe('Settings over its blueprint’s, by name: { "Appearance_Type": 242 }. null puts the blueprint’s own back');
+
+/** `was` with `fields` set over it, those given as null taken away; undefined for none. Throws at one the export would refuse. */
+async function fieldsSet(ctx, kind, was, fields) {
+    const allowed = await ctx.lib.thingFields(kind);
+    const wrong = Object.keys(fields).filter(k => allowed && !allowed.includes(k));
+    if (wrong.length) throw new Error(`a ${kind} has no ${wrong.join(', ')} to set here: ${allowed.join(', ')}`);
+    const next = Object.fromEntries(Object.entries({ ...was, ...fields }).filter(([, v]) => v !== null));
+    return Object.keys(next).length ? next : undefined;
+}
+
 /** Runs edit `cmd` and answers as edits do. */
 async function editing(ctx, cmd) {
     const a = areaOf(ctx);
@@ -968,7 +982,10 @@ export const TOOLS = {
     },
     list_blueprints: {
         title: 'List blueprints',
-        description: 'Blueprints of one kind of thing (creature, door, sound…), searched by name: `resref` is what add_things takes.',
+        description:
+            'Blueprints of one kind of thing (creature, door, sound…), searched by name: `resref` is what add_things takes as `blueprint`. ' +
+            'A result with a `thing` is a look, not a blueprint of its own: give add_things its `thing`’s name and fields too, or ' +
+            'the creature comes in its blueprint’s own look.',
         input: {
             kind: z.enum(['creature', 'door', 'sound', 'encounter', 'store', 'item', 'placeable']),
             query: z.string().max(64).optional(),
@@ -2962,7 +2979,9 @@ export const TOOLS = {
         title: 'Add things',
         description:
             'Adds creatures, waypoints, triggers, sounds, encounters, stores, items, doors or placeables. A kind with a blueprint ' +
-            'takes its `blueprint` resref (list_blueprints); a trigger or an encounter takes an `outline` of 3 or more corners.',
+            'takes its `blueprint` resref (list_blueprints); a trigger or an encounter takes an `outline` of 3 or more corners. ' +
+            '`fields` sets what differs from the blueprint: a creature’s look ({ "Appearance_Type": row }, as list_blueprints ' +
+            'gives it), a trigger’s LinkedTo. `name` is what players see.',
         input: {
             things: z
                 .array(
@@ -2979,6 +2998,7 @@ export const TOOLS = {
                             .optional(),
                         tag: z.string().max(32).optional(),
                         name: z.string().max(64).optional(),
+                        fields: thingFields.optional(),
                     }),
                 )
                 .min(1)
@@ -3004,7 +3024,9 @@ export const TOOLS = {
                 if (t.outline) v.outline = t.outline;
                 v.tag = t.tag ?? (k.blueprint ? undefined : `${t.kind === 'waypoint' ? 'WP' : 'TRG'}_${a.name}_${id}`.slice(0, 32));
                 if (v.tag === undefined) delete v.tag;
-                if (t.name) v.label = t.name;
+                if (t.name) v.name = t.name;
+                const fields = t.fields && (await fieldsSet(ctx, t.kind, {}, t.fields));
+                if (fields) v.fields = fields;
                 values.push(v);
             }
             return editing(ctx, { type: 'add', list: 'things', values });
@@ -3012,7 +3034,9 @@ export const TOOLS = {
     },
     edit_thing: {
         title: 'Edit a thing',
-        description: 'Changes a thing’s tag, name, place, bearing or fields (as its blueprint names them).',
+        description:
+            'Changes a thing’s tag, name (what players see), place, bearing or fields: a creature’s look is ' +
+            '{ "Appearance_Type": row } (list_blueprints gives the rows), and the pictures follow.',
         input: {
             id: z.number().int().min(0),
             tag: z.string().max(32).optional(),
@@ -3020,7 +3044,7 @@ export const TOOLS = {
             x: metres.optional(),
             y: metres.optional(),
             bearing_deg: bearing.optional(),
-            fields: z.record(z.string().max(64), z.union([z.string().max(1024), z.number().finite(), z.boolean(), z.null()])).optional(),
+            fields: thingFields.optional(),
         },
         async run(ctx, args) {
             const a = areaOf(ctx);
@@ -3028,12 +3052,16 @@ export const TOOLS = {
             if (!t) return answer({ error: `no thing ${args.id}` });
             const next = structuredClone(t);
             if (args.tag !== undefined) next.tag = args.tag;
-            if (args.name !== undefined) next.label = args.name;
+            if (args.name !== undefined) next.name = args.name;
             if (args.x !== undefined) next.x = round(args.x);
             if (args.y !== undefined) next.y = round(args.y);
             onArea(a, [next]);
             if (args.bearing_deg !== undefined) next.bearing = rad(args.bearing_deg);
-            if (args.fields) next.fields = { ...(next.fields ?? {}), ...args.fields };
+            if (args.fields) {
+                const fields = await fieldsSet(ctx, t.kind, t.fields, args.fields);
+                if (fields) next.fields = fields;
+                else delete next.fields;
+            }
             const changes = recordChanges(['things', { id: t.id }], t, next);
             if (!changes.length) return answer({ changed: false, seq: null, error: null });
             return editing(ctx, { type: 'set', changes });
