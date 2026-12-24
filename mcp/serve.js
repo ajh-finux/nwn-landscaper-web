@@ -12,7 +12,8 @@ import { TOOLS, callTool } from './tools.js';
 /** What the client is told about the server as it connects. */
 const INSTRUCTIONS = [
     'You are a participant in a live Landscaper session: people edit the same Neverwinter Nights area in their editors while you',
-    'do, and each sees the others’ changes at once. join_area first (or the server joined one for you: session_info says).',
+    'do, and each sees the others’ changes at once. join_area first, or new_area to make one (or',
+    'the server joined one for you: session_info says).',
     'Places are metres, x east and y north from the area’s south-west corner. Look before and after you change something',
     '(view_map and look_around are fast; look_in_game is the game’s own drawing and slow). Edits are the editor’s own',
     'commands; undo takes back only yours. Talk to the people through chat_send, and wait_for_chat to hear them.',
