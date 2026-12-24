@@ -606,7 +606,8 @@ export const TOOLS = {
         title: 'Join an area',
         description:
             'Joins the live session of an area on the engine (it must be saved there), as an AI participant: everyone in it sees ' +
-            'you in their list, marked as an AI. You keep your own copy of the area from then on.',
+            'you in their list, marked as an AI. You keep your own copy of the area from then on. You leave the area you were in, and ' +
+            'its chat with it (wait_for_chat).',
         input: { area: z.string().regex(AREA_NAME).describe('The area’s name (1 to 9 lower case letters, digits or _)') },
         async run(ctx, { area }) {
             const r = await ctx.p.join(area);
@@ -3464,24 +3465,28 @@ export const TOOLS = {
     },
     chat_send: {
         title: 'Chat',
-        description: 'Says something to everyone in the session (plain text). They see it marked as from an AI.',
+        description:
+            'Says something to everyone in this area’s session (plain text). They see it marked as from an AI. Each area has its own ' +
+            'chat: people in another area don’t see it, so say where you are going before you join another.',
         input: { text: z.string().min(1).max(LIMITS.chat) },
         async run(ctx, { text }) {
             const r = await ctx.p.say(text);
-            return answer(r.error ? { sent: false, error: r.error } : { sent: true, no: r.no });
+            return answer(r.error ? { sent: false, error: r.error } : { sent: true, no: r.no, area: ctx.p.area.name });
         },
     },
     wait_for_chat: {
         title: 'Wait for chat',
         description:
             'Waits until a person says something in the session’s chat (or `timeout_s` passes), then gives everything the others ' +
-            'said since you last asked. Call it again to stay in the conversation.',
+            'said since you last asked, each with its `area`. Call it again to stay in the conversation. Only the chat of the area ' +
+            'you are in is heard: what is said in one you left comes when you join it again, so go back there to wait.',
         input: { timeout_s: z.number().int().min(1).max(600).optional().describe('Seconds (default 120)') },
         async run(ctx, { timeout_s = 120 }) {
             const r = await ctx.p.waitForChat(timeout_s * 1000);
             return answer({
-                messages: r.messages.map(m => ({ by: m.by, kind: m.kind, text: m.text, at: new Date(m.at).toISOString() })),
+                messages: r.messages.map(m => ({ by: m.by, kind: m.kind, text: m.text, area: m.area, at: new Date(m.at).toISOString() })),
                 timed_out: r.timedOut,
+                listening_in: ctx.p.area?.name ?? null,
             });
         },
     },
