@@ -32,7 +32,17 @@ import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFa
 import { rampStops, tilesMayShut } from './ways.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
-import { GRASS, installedSkies, PRESETS, setInstalledSkies, WATER_LOOKS, waterLook, withLook } from '../js/atmosphere.js';
+import {
+    customLook,
+    GRASS,
+    installedSkies,
+    PRESETS,
+    setInstalledSkies,
+    startedFrom,
+    WATER_LOOKS,
+    waterLook,
+    withLook,
+} from '../js/atmosphere.js';
 import {
     BRIDGE_WIDTH_DEFAULT,
     BRIDGE_ARCHES_MAX,
@@ -418,12 +428,14 @@ async function skiesOf(ctx) {
 
 /** Atmosphere `at` as set_look says it. */
 function lookSaid(a, skies) {
-    const at = a.atmosphere;
+    const at = a.atmosphere,
+        from = at.preset === 'custom' && startedFrom(at)?.id;
     const sky = at.sky
         ? (skies.ours.find(s => s.id === at.sky)?.name ?? `${at.sky} (not installed)`)
         : (skies.game.find(r => r.row === at.skyRow)?.name ?? null);
     return {
         look: at.preset,
+        ...(from && { started_from: from }),
         time: at.time,
         sky: a.enclosed() ? 'none: under a roof' : sky,
         view_distance_m: at.fogClip,
@@ -3131,7 +3143,7 @@ export const TOOLS = {
                 const { fog_amount, ...rest } = v;
                 at[k] = { ...at[k], ...rest, ...(fog_amount !== undefined && { fogAmount: fog_amount }) };
             }
-            if ([time, view_distance, sun, moon].some(v => v !== undefined)) at.preset = 'custom';
+            if ([time, view_distance, sun, moon].some(v => v !== undefined)) customLook(at);
             if (args.water) {
                 const { water } = WATER_LOOKS.find(l => l.id === args.water);
                 if (water) at.water = { ...water };

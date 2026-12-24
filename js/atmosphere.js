@@ -198,6 +198,15 @@ export function withLook(was, p) {
     return look;
 }
 
+/** Marks `at` as changed by hand: the area's own look, `from` the preset it was. */
+export function customLook(at) {
+    if (at.preset !== 'custom') at.from = at.preset;
+    at.preset = 'custom';
+}
+
+/** The preset `at` is, or was before it was changed by hand; undefined for none (an imported area's own light). */
+export const startedFrom = at => PRESETS.find(p => p.id === (at.preset === 'custom' ? at.from : at.preset));
+
 /** The game's grass as it starts when turned on (the engine's defaults). */
 export const GRASS = { on: false, density: 5, height: 0.9 };
 

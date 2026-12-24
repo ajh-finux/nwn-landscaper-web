@@ -100,6 +100,13 @@ test('a sky by name or row, water, and light by hand', async () => {
     assert.equal((await call('set_look', { water: 'murky' })).changed, false, 'no edit when it is so already');
 });
 
+test('a look changed by hand says which it started from', async () => {
+    const said = async args => (({ look, started_from }) => [look, started_from])((await call('set_look', args)).now);
+    assert.deepEqual(await said({ look: 'dusk' }), ['dusk', undefined]);
+    assert.deepEqual(await said({ time: 'day' }), ['custom', 'dusk']);
+    assert.deepEqual(await said({ sun: { fog_amount: 5 } }), ['custom', 'dusk']);
+});
+
 test('what isn’t there, or could be several, is refused', async () => {
     const no = async (args, why) => assert.match((await call('set_look', args)).error, why);
     await no({}, /give a `look`/);

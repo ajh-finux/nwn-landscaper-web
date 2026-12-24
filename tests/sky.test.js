@@ -149,3 +149,18 @@ test("the game's grass is off in a new area and survives saving", () => {
     const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
     assert.deepEqual(back.atmosphere.grass, { on: true, density: 6, height: 0.7 });
 });
+
+const { customLook, startedFrom } = await import('../js/atmosphere.js');
+
+test('a look changed by hand remembers which one it was', () => {
+    const a = copyPreset(PRESETS.find(p => p.id === 'dusk'));
+    assert.equal(startedFrom(a).id, 'dusk');
+    customLook(a);
+    customLook(a);
+    assert.deepEqual([a.preset, a.from, startedFrom(a).id], ['custom', 'dusk', 'dusk']);
+    // An imported area's light came from no look, nor did one changed before looks were remembered.
+    const imported = { preset: 'imported' };
+    customLook(imported);
+    assert.equal(startedFrom(imported), undefined);
+    assert.equal(startedFrom({ preset: 'custom' }), undefined);
+});
