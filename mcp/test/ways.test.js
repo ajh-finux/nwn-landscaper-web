@@ -35,7 +35,10 @@ test('it says where one stops a player, and why', () => {
     assert.ok(narrow.length, 'too narrow for a creature on a cliff');
     // (eased: it ends in the cliff's face, under its top)
     const short = lay(cliff(25), { x: 32, y: 40 }, { x: 42, y: 40 }, 6);
-    assert.ok(short.some(s => Math.abs(s.at.x - 42) < 1.5 && /degrees steep/.test(s.why)), JSON.stringify(short));
+    assert.ok(
+        short.some(s => Math.abs(s.at.x - 42) < 1.5 && /degrees steep/.test(s.why)),
+        JSON.stringify(short),
+    );
 });
 
 test('a player shut in by cliffs is told', () => {
