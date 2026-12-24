@@ -58,7 +58,6 @@ import {
 } from '../js/walls.js';
 import { readFile } from 'node:fs/promises';
 import { approaches, boxOf, checkRequest, EDGE_BAND, edgeOf, groupsOf, heldUnder, layout, smoothed } from './rebuild.js';
-import { shutIn } from './ways.js';
 import { request } from './engine.js';
 import {
     BED_TEXTURES,
@@ -110,6 +109,7 @@ import {
     rockFor,
     uncarve,
 } from '../js/entrance.js';
+import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 
