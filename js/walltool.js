@@ -55,6 +55,11 @@ let hover = null;
 let shown = null;
 /** The kind of gate the next click on the open wall puts in it, or null. */
 let placing = null;
+/** No gate waits for its place, nor is one lit. */
+function disarm() {
+    placing = null;
+    ctx?.view.setSpots?.(null);
+}
 
 const copy = points => points.map(p => [...p]);
 const savedWall = () => (open?.id == null ? null : (ctx.area()?.walls.find(w => w.id === open.id) ?? null));
@@ -208,7 +213,7 @@ const sentence = err => `${err.message[0].toUpperCase()}${err.message.slice(1)}.
 const KEYS = 'Drag it or a point · Shift+click adds or removes a point · Delete, Esc';
 
 function openWall(w) {
-    placing = null;
+    disarm();
     open = opened(w);
     showFields(w);
     say(`${named(w)}, ${Math.round(wallLength(w))} m. ${KEYS}`);
@@ -353,6 +358,46 @@ function down(e, p) {
     return true;
 }
 
+/** Where the gate chosen in the panel goes in the open wall with the pointer at `p` (event `e`): `{ at, bad? }` as the view shows
+ *  it (`why` it can't go there), or null off the wall. */
+function landing(p, e) {
+    const m = ctx.view.pickWall?.(e.clientX, e.clientY) ?? null,
+        w = made(),
+        q = m ?? p;
+    if (!q || !(m ? m.id === open.id : nearestOnWall(w, q).distance <= 0.6)) return null;
+    const gate = { id: nextGateId(w), kind: placing, at: nearestOnWall(w, q).at },
+        spot = x => ({ ends: gateSpots(x).find(s => s.id === gate.id).ends, height: w.height });
+    try {
+        return { at: spot(withGate(w, gate)) };
+    } catch (err) {
+        return { at: spot({ ...w, gates: [...(w.gates ?? []), gate] }), bad: true, why: sentence(err) };
+    }
+}
+
+/** The pointer's look over `p` (event `e`), nothing held: what a press there would do. Lights where a gate chosen would go. */
+function cursor(p, e) {
+    if (open && placing) {
+        const to = landing(p, e);
+        ctx.view.setSpots?.(to && { at: to.at, bad: to.bad });
+        say(to?.why ?? PLACE);
+        return !to ? 'default' : to.bad ? 'not-allowed' : 'pointer';
+    }
+    ctx.view.setSpots?.(null);
+    const m = ctx.view.pickWall?.(e.clientX, e.clientY) ?? null;
+    if (open) {
+        const drawing = open.id == null;
+        if (pointAt(e) >= 0) return 'grab';
+        if (!drawing && (m || p)) {
+            if (gateAt(made(), m?.id === open.id ? m : (p ?? m))) return 'grab';
+            if (m ? m.id === open.id : open.points.length > 1 && nearestOnWall(made(), p).distance <= 0.6)
+                return e.shiftKey ? 'copy' : 'move';
+        }
+        if (drawing) return 'crosshair';
+    }
+    if (m || (p && wallAt(ctx.area().walls, p))) return 'pointer';
+    return open ? 'default' : 'crosshair';
+}
+
 function move(p, e) {
     if (!drag) {
         hover = open?.id == null && open?.points.length && p ? { x: p.x, y: p.y } : null;
@@ -416,7 +461,7 @@ function addGate(p) {
     const w = made(),
         gate = { id: nextGateId(w), kind: placing, at: nearestOnWall(w, p).at };
     if (!setGate(gate)) return;
-    placing = null;
+    disarm();
     open.gate = gate.id;
     apply();
 }
@@ -536,7 +581,7 @@ function close() {
     open = null;
     drag = null;
     hover = null;
-    placing = null;
+    disarm();
 }
 
 /** Enter, Backspace, Delete and Escape with a wall open. Whether `e` was one of them. */
@@ -544,7 +589,7 @@ function key(e) {
     if (!open || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === 'Enter') apply();
     else if (e.key === 'Escape') {
-        if (placing) placing = null;
+        if (placing) disarm();
         else if (open.gate != null) open.gate = null;
         else close();
         say('');
@@ -637,7 +682,9 @@ export function initWallTool(c) {
             if (gate) {
                 if (gate.kind !== kind && setGate({ ...gate, kind })) apply();
             } else {
-                placing = placing === kind ? null : kind;
+                const now = placing === kind ? null : kind;
+                disarm();
+                placing = now;
                 say(placing ? PLACE : '');
             }
             ctx.refresh();
@@ -658,6 +705,7 @@ export function initWallTool(c) {
 export const wallTool = {
     down,
     move,
+    cursor,
     up,
     key,
     apply,

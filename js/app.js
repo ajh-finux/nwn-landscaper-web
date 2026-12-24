@@ -226,6 +226,7 @@ function selectTool(id) {
     skyOpen = false;
     showStrengthName();
     for (const c of document.querySelectorAll('canvas')) c.style.cursor = '';
+    view.setSpots(null);
     picking = false;
     $('btnPick')?.classList.remove('active');
     $('btnPickMix')?.classList.remove('active');
