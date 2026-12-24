@@ -13,6 +13,8 @@ import { recordChanges } from '../js/commands.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
+import { exportProgressOf } from '../js/exportjob.js';
+import { Consent } from './consent.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
 import { newGroupId } from '../js/groups.js';
@@ -253,6 +255,46 @@ function spread(list) {
 async function editing(ctx, cmd) {
     const a = areaOf(ctx);
     return answer(edited(a, await ctx.p.edit(cmd)));
+}
+
+/** A failed route of the check's, plainly: where from, where to, where it stops, why, and the costly tile nearest there. */
+function routeSaid(w, costly) {
+    const m = p => p?.map(c => round(c, 1));
+    const gave_up = /out of calls/.test(w.why ?? '');
+    const out = {
+        from: m(w.from),
+        to: m(w.to),
+        stops_at: m(w.stops_at),
+        why: gave_up
+            ? 'the game\u2019s path search gives up: too much winding ground or too many things in the way between them. Shorter clicks may still walk it'
+            : w.why,
+    };
+    // (a tile is 10 m)
+    const away = t => Math.hypot(t[0] * 10 + 5 - w.stops_at[0], t[1] * 10 + 5 - w.stops_at[1]);
+    const near = w.stops_at && costly.filter(t => away(t) < 20).sort((p, q) => away(p) - away(q))[0];
+    if (near) out.costly_tile_near = near;
+    return out;
+}
+
+/** How many of the check's warnings `list` there are of each kind, with the first few's place and reason. */
+function warningsByKind(list) {
+    const out = {};
+    for (const w of list) {
+        out[w.kind] ??= { count: 0, first: [] };
+        const k = out[w.kind];
+        k.count++;
+        const at = w.at?.map(c => round(c, 1)) ?? (w.tile && `tile ${w.tile.join(', ')}`);
+        // (a tile's fix is at that tile: every one named, the reason once for the first few)
+        if (w.tile) k.tiles = [...(k.tiles ?? []), w.tile];
+        if (k.first.length < 3) k.first.push({ ...(at && { at }), ...(w.why && { why: w.why.split(' (The worst')[0] }) });
+    }
+    return out;
+}
+
+/** Every area's name on the engine; without its list, only this one's. */
+async function areaNames(ctx) {
+    const r = await ctx.engine.get('/api/areas');
+    return (r.status === 200 && r.body.areas?.map(x => x.name)) || [areaOf(ctx).name];
 }
 
 /** The images of area `a`'s pictures `list` (references.js picturesOf), in its order, from the engine: `{ images, missing }`, those
@@ -1304,7 +1346,8 @@ export const TOOLS = {
             'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
             'the game’s own doors between posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
             'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
-            'every gate and names one to slide along (gate_not_reached). ' +
+            'every gate and names one to slide along (`gates`). A gap left between two walls isn\u2019t a gate to it: keep one off the ' +
+            '10 m tile lines, and look for it among its closed_passage warnings. ' +
             'It can’t cross itself or bend tighter than it is thick. With `id` (session_info’s walls), that wall is changed: what ' +
             'you leave out stays, and `gates` is the whole list again (keep a gate’s id: its door in the module goes by it). ' +
             'remove_wall takes it away.',
@@ -2260,8 +2303,9 @@ export const TOOLS = {
             'it, and whether every transition and door can be walked to from the others: `all_joined`, and for each its group ' +
             '(one group: all joined; a door counts as reached from ground within 4 m of it), the Landscaper’s own waypoints, ' +
             'transition triggers and entrances among them. `apart_from_most` names those cut off from the rest. `waypoints_apart` ' +
-            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `failed_routes` says where routes stopped; `bridges`, whether each bridge is crossed end to end. Takes a few ' +
-            'seconds; saves nothing.',
+            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `routes.long` were walked in shorter clicks; `failed_routes` says where and why others stopped, with the costly tile ([east, north], 10 m each, from 0) near there; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
+            'gate that can\u2019t be used, where and why, or that every one can; `cut_off_ground`, walkable ground no way leads to (a cliff\u2019s top may be ' +
+            'meant so; a yard isn\u2019t); `other_warnings`, the rest, by kind. Takes a few seconds; saves nothing.',
         input: {},
         async run(ctx) {
             const a = areaOf(ctx);
@@ -2320,6 +2364,10 @@ export const TOOLS = {
             for (const p of must) if (p.group) count[p.group] = (count[p.group] ?? 0) + 1;
             const main = Object.keys(count).sort((x, y) => count[y] - count[x])[0] ?? null;
             const failed = (rep.warnings ?? []).filter(w => w.kind === 'failed_route' || w.type === 'failed_route');
+            const gates = (rep.warnings ?? []).filter(w => w.kind === 'gate_not_reached');
+            const others = (rep.warnings ?? []).filter(w => !failed.includes(w) && !gates.includes(w));
+            const near = list => list.map(c => round(c, 1));
+            const gated = (a.walls ?? []).some(w => w.gates?.length);
             return answer({
                 all_joined: must.every(p => p.on_walkmesh && p.group) && groups.size <= 1,
                 routes: rep.routes,
@@ -2328,10 +2376,21 @@ export const TOOLS = {
                 waypoints_apart: places
                     .filter(p => p.kind === 'waypoint' && String(p.group) !== main)
                     .map(p => ({ name: p.name, at: p.at, on_walkmesh: p.on_walkmesh })),
-                failed_routes: failed.slice(0, 8),
+                failed_routes: failed.slice(0, 8).map(w =>
+                    routeSaid(
+                        w,
+                        others.filter(o => o.kind === 'expensive_crossing' && o.tile).map(o => o.tile),
+                    ),
+                ),
                 // (each bridge walked end to end, 3 m past each end: crossed or not)
                 ...(rep.bridges?.length && { bridges: rep.bridges.map((b, k) => ({ id: a.bridges[k]?.id, crossed: b.crossed })) }),
-                other_warnings: (rep.warnings ?? []).length - failed.length,
+                ...((gated || gates.length) && {
+                    gates: gates.length
+                        ? gates.map(g => ({ wall: g.wall, gate: g.gate, at: near(g.at), why: g.why }))
+                        : 'every gate can be used',
+                }),
+                ...(rep.apart?.length && { cut_off_ground: rep.apart.map(p => ({ m2: p.m2, at: near(p.at), box: near(p.box) })) }),
+                ...(others.length && { other_warnings: warningsByKind(others) }),
                 took_s: round((Date.now() - t0) / 1000, 1),
             });
         },
@@ -3075,6 +3134,72 @@ export const TOOLS = {
                 },
                 [...pictures.map(b => ({ data: b.toString('base64'), mimeType: 'image/jpeg' })), ...ref.images],
             );
+        },
+    },
+    export_area: {
+        title: 'Export the area',
+        description:
+            'Builds the area into its module and hak in the game’s folders, over its last export, so it can be played. Only once a ' +
+            'person in the chat has asked for it or said yes: this reads the chat itself, and asks there when nobody has. ' +
+            'Then wait_for_chat for the answer and call it again. A yes covers the areas it was asked for, or names (\u201cexport both ' +
+            'areas\u201d), for half an hour: fix what the export shows and export again without asking. For several areas, name the others ' +
+            'in `also` the first time, then join each and call this there. Check your work first (review_area, check_paths). It takes ' +
+            'from seconds to many minutes; when it says it is still going, call it again to follow it. It never publishes: people do that.',
+        input: {
+            wait_s: z.number().int().min(0).max(300).optional().describe('How long to wait for it here (default 60)'),
+            also: z.array(z.string().regex(AREA_NAME)).max(8).optional().describe('Other areas to ask for in the same question'),
+        },
+        async run(ctx, { wait_s = 60, also = [] }) {
+            const a = areaOf(ctx);
+            const end = Date.now() + wait_s * 1000;
+            ctx.exports ??= { consent: new Consent(), running: null };
+            const x = ctx.exports;
+            let job;
+            if (x.running) job = await ctx.engine.exportJob();
+            else {
+                const c = x.consent;
+                c.hear(ctx.p.said, await areaNames(ctx));
+                if (!c.allows(a.name)) {
+                    if (c.no) return answer({ exported: false, error: `${c.no.by} said: ${c.no.text}` });
+                    const ask = [...new Set([a.name, ...also])];
+                    if (c.asked && ask.every(n => c.asked.areas.includes(n)))
+                        return answer({ exported: false, note: 'asked in the chat, no answer yet: wait_for_chat' });
+                    const text =
+                        `May I export ${ask.join(' and ')}? ` +
+                        (ask.length > 1 ? 'Each builds its module' : `It builds module ${a.module || a.name}`) +
+                        ' in your game folders, over its last export. Yes or no?';
+                    const sent = await ctx.p.say(text);
+                    if (sent?.error) return answer({ exported: false, error: sent.error });
+                    c.asked = { at: Date.now(), areas: ask };
+                    return answer({ exported: false, asked: text, note: 'wait_for_chat for the answer, then call this again' });
+                }
+                const { query, body } = checkRequest(a);
+                job = await ctx.engine.startExport(query, body);
+                if (job.status >= 200 && job.status < 300) x.running = { area: a.name, module: a.module || a.name };
+            }
+            while (job.status < 300 && job.body.running && Date.now() < end) {
+                await new Promise(res => setTimeout(res, Math.min(1000, Math.max(0, end - Date.now()))));
+                job = await ctx.engine.exportJob();
+            }
+            if (job.status >= 300) return answer({ exported: false, error: job.body.error ?? `the engine answered ${job.status}` });
+            const j = job.body;
+            if (j.running) {
+                const p = exportProgressOf(j.progress);
+                return answer({
+                    exported: false,
+                    still_going: p.step,
+                    ...(p.estimate && { estimate: p.estimate }),
+                    note: 'call this again to follow it',
+                });
+            }
+            const built = x.running;
+            x.running = null;
+            if (j.cancelled) return answer({ exported: false, error: 'a person cancelled the export: the last one is as it was' });
+            if (j.error || !j.result) return answer({ exported: false, error: j.error ?? 'the engine lost track of the export' });
+            const r = j.result,
+                kinds = {};
+            for (const w of r.warnings ?? []) kinds[w.kind] = (kinds[w.kind] ?? 0) + 1;
+            return answer({ exported: true, ...built, routes: r.routes, warnings: kinds });
         },
     },
     look_in_game: {

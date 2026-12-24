@@ -4,9 +4,7 @@
 // Export (the area built into the module) and Check paths (the export's planning and route simulation, nothing built): the
 // area sent to the engine, its report shown.
 
-import { thingsForExport } from './things.js';
-import { ambienceForExport } from './ambience.js';
-import { fallsForExport } from './waterfalls.js';
+import { requestOf } from './arearequest.js';
 import { api, engine, failure } from './api.js';
 import { $, el, say } from './dom.js';
 import { exportProgressOf } from './exportjob.js';
@@ -15,72 +13,20 @@ import { web } from './web.js';
 import { downloadExport } from './webdemo.js';
 import { shadersForExport } from './gamefolder.js';
 import { exportBlocked } from './missing.js';
-import { blendForSave } from './blend.js';
 import { pieceOf } from './canvaspub.js';
 import { askExportSettings } from './exportdialog.js';
-import { bandSent, lastFrom, rememberKept, saveSettings, settingsOf } from './exportsettings.js';
+import { lastFrom, rememberKept, saveSettings, settingsOf } from './exportsettings.js';
 
 /** What app.js gives this file (initExport): `area()`, `readOnly()`, `view`, `saveSoon()` and `flushSave()`. */
 let ctx = null;
 
-/** The area open, as landscaper serve takes it: the query string has its name and simple settings (tiles, shadow, kind, roof,
- *  clearance, module, halo: its band's samples a side); the body is its heights (its band's, with one) (f32 a sample), each sample's palette index (u8), then JSON with its lists and
- *  objects (palette, water, chasm, lights, entrances, atmosphere, objects, things, settings, originals, ambience, drawn waterfalls, and the
- *  blend layer when any sample has a weight). */
+/** The area open as landscaper serve takes it (arearequest.js). */
 export function areaRequest() {
     const a = ctx.area();
     if (a.canvas) throw new Error('A canvas is exported and checked by its pieces, once it is cut into areas.');
-    // With a band, its grids (the area's in their middle): the engine's halo, drawn past the edge in the game. The chasm and the
-    // water stay in the area's own samples; the engine moves them into the larger grid.
-    // (An import's band left as it came stays out: bandSent.)
     // (a cave's band follows its open edges while nobody shaped it: Band.follow)
     if (a.band?.follow(a)) ctx.view?.markBand?.();
-    const band = bandSent(a);
-    band?.sync(a);
-    const extra = new TextEncoder().encode(
-        JSON.stringify({
-            palette: a.palette,
-            water: a.water,
-            chasm: a.chasmRuns(),
-            lights: a.lightsForExport(),
-            entrances: a.entrances,
-            atmosphere: a.atmosphere,
-            objects: a.objects,
-            things: thingsForExport(a.things),
-            settings: a.settings,
-            originals: a.originals,
-            // (kept in the export's header with the area's objects; none for an area without them, so its request is as before)
-            groups: a.groups.length ? a.groups : undefined,
-            // (design organisation only: a hidden layer's curves are exported as any; none for an area without them)
-            layers: a.layers.length ? a.layers : undefined,
-            ambience: ambienceForExport(a),
-            falls: fallsForExport(a),
-            // (Draw > Bridge, as saved; none for an area without them)
-            bridges: a.bridges.length ? a.bridges : undefined,
-            walls: a.walls.length ? a.walls : undefined,
-            // (as saved, none when never chosen: the engine reads an older area's ground and download from its atmosphere)
-            export: a.export ?? undefined,
-            // (in the JSON, not after the paint: an engine from before the layer reads all that follows the paint as JSON)
-            blend: blendForSave(band ? band.blend : a.blend) ?? undefined,
-        }),
-    );
-    const h = band ? band.heights : a.heights,
-        paint = band ? band.materials : a.materials;
-    const heights = new Uint8Array(h.buffer, h.byteOffset, h.byteLength);
-    const body = new Uint8Array(heights.byteLength + paint.byteLength + extra.byteLength);
-    body.set(heights);
-    body.set(paint, heights.byteLength);
-    body.set(extra, heights.byteLength + paint.byteLength);
-    const query = new URLSearchParams({ name: a.name, tiles: a.tiles, tilesY: a.tilesY });
-    if (a.shadow != null) query.set('shadow', a.shadow);
-    if (band) query.set('halo', band.n);
-    if (a.enclosed()) {
-        query.set('kind', a.kind);
-        query.set('roof', a.roof);
-        if (a.clearance > 0) query.set('clearance', a.clearance);
-    }
-    query.set('module', a.module || a.name);
-    return { query: query.toString(), body };
+    return requestOf(a);
 }
 
 /** Sends the area to `what` (export or check), as `req` (areaRequest's) asks; its report, or throws. */
