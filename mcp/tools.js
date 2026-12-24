@@ -28,6 +28,7 @@ import { bandStreaks, emptyCells, gameCheckBody, offGround, reviewShots, steepFa
 import { rampStops, tilesMayShut } from './ways.js';
 import { imageOf, KEPT_MAX, picturePath, picturesOf, SHOWN_MAX, SHOWN_SIDE } from './references.js';
 import { newPictureId, NOTE_MAX, PICTURES_MAX } from '../js/pictures.js';
+import { GRASS, installedSkies, PRESETS, setInstalledSkies, WATER_LOOKS, waterLook, withLook } from '../js/atmosphere.js';
 import {
     BRIDGE_WIDTH_DEFAULT,
     BRIDGE_ARCHES_MAX,
@@ -159,6 +160,19 @@ const turn = z
     .union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)])
     .optional()
     .describe('Degrees the texture is turned, clockwise seen from above: 0 (default), 90, 180 or 270');
+/** A sun's or a moon's light, as set_look takes it. */
+const colour = z.string().regex(/^#[0-9a-f]{6}$/i, 'a colour as #rrggbb');
+const skyLight = z
+    .object({
+        ambient: colour.optional().describe('The shade\u2019s light'),
+        diffuse: colour.optional().describe('The direct light'),
+        fog: colour.optional(),
+        fog_amount: z.number().int().min(0).max(40).optional().describe('0 light to 40 thick'),
+        shadows: z.boolean().optional(),
+    })
+    .strict();
+const percent = z.number().int().min(0).max(100);
+const named = z.union([z.string().min(1).max(64), z.number().int().min(0)]);
 const mirror = z.boolean().optional().describe('Lay the texture mirrored, left for right, before its turn (default false)');
 /** Texture `t` (or none) laid turned and mirrored so: its palette id. A texture already turned (`dirt~90`) takes no more. */
 const laid = (t, degrees, flip) => {
@@ -360,6 +374,56 @@ async function geomorphCall(ctx, method, path, body) {
         throw new Error(`${r.body?.error ?? `the engine answered ${r.status}`}${where}`);
     }
     return r.body;
+}
+
+/** The skies the engine offers: `{ ours, game }`, the installed packs' ({ id, name, preset }) and the game's rows ({ row, name }).
+ *  The looks pick theirs from the installed ones (atmosphere.js presetSky). */
+async function skiesOf(ctx) {
+    const { body } = await ctx.engine.get('/api/skies');
+    setInstalledSkies(Array.isArray(body.skies) ? body.skies : []);
+    return { ours: installedSkies, game: Array.isArray(body.game) ? body.game : [] };
+}
+
+/** Atmosphere `at` as set_look says it. */
+function lookSaid(a, skies) {
+    const at = a.atmosphere;
+    const sky = at.sky
+        ? (skies.ours.find(s => s.id === at.sky)?.name ?? `${at.sky} (not installed)`)
+        : (skies.game.find(r => r.row === at.skyRow)?.name ?? null);
+    return {
+        look: at.preset,
+        time: at.time,
+        sky: a.enclosed() ? 'none: under a roof' : sky,
+        view_distance_m: at.fogClip,
+        sun: at.sun,
+        moon: at.moon,
+        water: waterLook(at)?.id ?? 'by hand',
+        grass: at.grass?.on ? { density: at.grass.density, height: at.grass.height } : false,
+        shadow_strength: a.shadow ?? 0,
+        weather: a.settings?.weather ?? null,
+        music: a.settings?.music ?? null,
+        ambient_sound: a.settings?.ambient ?? null,
+    };
+}
+
+/** The row of the game's table `rows` ({ row, name }) that `v` names, by its number or its name; throws when none or several do. */
+function rowOf(rows, v, what) {
+    if (typeof v === 'number') {
+        if (v !== 0 && !rows.some(r => r.row === v)) throw new Error(`no ${what} in row ${v}: list_looks finds them`);
+        return v;
+    }
+    const q = v.trim().toLowerCase();
+    const exact = rows.filter(r => r.name.toLowerCase() === q);
+    if (exact.length) return exact[0].row;
+    const near = rows.filter(r => r.name.toLowerCase().includes(q));
+    if (near.length === 1) return near[0].row;
+    if (!near.length) throw new Error(`no ${what} called ${v}: list_looks finds them`);
+    throw new Error(
+        `${near.length} are called ${v}: ${near
+            .slice(0, 8)
+            .map(r => `${r.name} (${r.row})`)
+            .join(', ')}`,
+    );
 }
 
 const gq = o => new URLSearchParams(o).toString();
@@ -2711,6 +2775,169 @@ export const TOOLS = {
         input: { ids },
         async run(ctx, { ids: list }) {
             return removing(ctx, 'things', list);
+        },
+    },
+    list_looks: {
+        title: 'List looks, skies and music',
+        description:
+            'What set_look takes: the looks (each a light by day and night, fog, a sky and water that go together) with the sky each ' +
+            'gets here, the skies, and the water\u2019s looks. With `music` or `sound`, the game\u2019s music and ambient sounds whose names ' +
+            'hold that word instead ("" for all, up to 60).',
+        input: { music: z.string().max(64).optional(), sound: z.string().max(64).optional() },
+        async run(ctx, { music, sound }) {
+            if (music !== undefined || sound !== undefined) {
+                const lists = await ctx.engine.get('/api/area-lists');
+                if (lists.status !== 200) return answer({ error: lists.body.error ?? `the engine answered ${lists.status}` });
+                const find = (rows, q) => {
+                    const all = (rows ?? []).filter(r => r.name.toLowerCase().includes(q.toLowerCase()));
+                    return { found: all.length, rows: all.slice(0, 60).map(r => ({ row: r.row, name: r.name })) };
+                };
+                return answer({
+                    ...(music !== undefined && { music: find(lists.body.music, music) }),
+                    ...(sound !== undefined && { sounds: find(lists.body.ambient, sound) }),
+                });
+            }
+            const skies = await skiesOf(ctx);
+            return answer({
+                looks: PRESETS.map(p => {
+                    const got = withLook({}, p);
+                    return {
+                        look: p.id,
+                        name: p.name,
+                        time: p.time,
+                        view_distance_m: p.fogClip,
+                        light: p.time === 'night' ? p.moon.diffuse : p.sun.diffuse,
+                        fog: p.time === 'night' ? p.moon.fog : p.sun.fog,
+                        sky: got.sky ?? skies.game.find(r => r.row === got.skyRow)?.name ?? null,
+                    };
+                }),
+                skies: [
+                    ...skies.ours.map(s => ({ sky: s.id, name: s.name, ...(s.preset && { suits: s.preset }) })),
+                    ...skies.game.map(r => ({ sky: r.row, name: r.name })),
+                ],
+                water: WATER_LOOKS.map(l => l.id),
+                ...(ctx.p.area && { now: lookSaid(ctx.p.area, skies) }),
+            });
+        },
+    },
+    set_look: {
+        title: 'Set the light, sky, weather and music',
+        description:
+            'Sets how the area looks and sounds as a whole, by name, as the editor\u2019s Sky & fog panel and Area settings do. `look` sets ' +
+            'its light by day and night, fog, sky and water at once (list_looks); start with it, then change what you want: `sky`, ' +
+            '`time` (cycle, or always day or night), `view_distance`, the `sun`\u2019s and `moon`\u2019s colours and fog, `water`, the game\u2019s ' +
+            'moving `grass` on ground painted with grass, `shadow_strength`, the `weather` (chances in %), the `music` and the ambient ' +
+            '`sound`. What you leave out stays. Everything given is one undo step. Under a roof there is no sky, weather or grass. ' +
+            'look_around shows the light and sky by day; look_in_game the game\u2019s own.',
+        input: {
+            look: z.enum(PRESETS.map(p => p.id)).optional(),
+            sky: z
+                .union([z.string().min(1).max(64), z.number().int().min(0)])
+                .optional()
+                .describe('A sky\u2019s id, row or name (list_looks)'),
+            time: z.enum(['cycle', 'day', 'night']).optional(),
+            view_distance: z.number().min(20).max(200).optional().describe('Metres the fog lets a player see'),
+            sun: skyLight.optional().describe('The light by day'),
+            moon: skyLight.optional().describe('The light by night'),
+            water: z.enum(WATER_LOOKS.map(l => l.id)).optional(),
+            grass: z
+                .union([
+                    z.literal(false),
+                    z.object({ density: z.number().min(1).max(10).optional(), height: z.number().min(0.3).max(2).optional() }).strict(),
+                ])
+                .optional()
+                .describe('false for none; {} as the game\u2019s own (density 5, height 0.9 m)'),
+            shadow_strength: z.number().min(0).max(1).optional().describe('How dark the shadows baked in the ground are'),
+            weather: z
+                .object({
+                    rain: percent.optional(),
+                    snow: percent.optional(),
+                    lightning: percent.optional(),
+                    wind: z.number().int().min(0).max(2).optional().describe('0 none, 1 light, 2 strong'),
+                })
+                .strict()
+                .optional(),
+            music: z
+                .object({ day: named.optional(), night: named.optional(), battle: named.optional() })
+                .strict()
+                .optional()
+                .describe('Each a row or a name of list_looks with `music`; 0 for none'),
+            sound: z
+                .object({
+                    day: named.optional(),
+                    night: named.optional(),
+                    day_volume: z.number().int().min(0).max(127).optional(),
+                    night_volume: z.number().int().min(0).max(127).optional(),
+                })
+                .strict()
+                .optional()
+                .describe('The ambient sound heard all over: a row or a name of list_looks with `sound`; 0 for none'),
+        },
+        async run(ctx, args) {
+            const a = areaOf(ctx);
+            if (!Object.keys(args).length) return answer({ error: 'give a `look`, or what to change' });
+            if (a.enclosed()) {
+                const no = ['sky', 'weather', 'grass'].filter(k => args[k]);
+                if (no.length) return answer({ error: `there is no ${no.join(' or ')} under a roof` });
+            }
+            const skies = await skiesOf(ctx);
+            const changes = [];
+            const was = a.atmosphere;
+            const at = args.look
+                ? withLook(
+                      was,
+                      PRESETS.find(p => p.id === args.look),
+                  )
+                : structuredClone(was);
+            if (args.sky !== undefined) {
+                delete at.sky;
+                delete at.skyRow;
+                const own = skies.ours.find(s => s.id === args.sky || s.name.toLowerCase() === String(args.sky).toLowerCase());
+                if (own) at.sky = own.id;
+                else at.skyRow = rowOf(skies.game, args.sky, 'sky');
+            }
+            // (light changed by hand is the area's own look, as in the panel)
+            const { time, view_distance, sun, moon } = args;
+            if (time !== undefined) at.time = time;
+            if (view_distance !== undefined) at.fogClip = view_distance;
+            for (const [k, v] of [
+                ['sun', sun],
+                ['moon', moon],
+            ]) {
+                if (!v) continue;
+                const { fog_amount, ...rest } = v;
+                at[k] = { ...at[k], ...rest, ...(fog_amount !== undefined && { fogAmount: fog_amount }) };
+            }
+            if ([time, view_distance, sun, moon].some(v => v !== undefined)) at.preset = 'custom';
+            if (args.water) {
+                const { water } = WATER_LOOKS.find(l => l.id === args.water);
+                if (water) at.water = { ...water };
+                else delete at.water;
+            }
+            if (args.grass === false) {
+                if (at.grass) at.grass = { ...at.grass, on: false };
+            } else if (args.grass) at.grass = { ...GRASS, ...at.grass, ...args.grass, on: true };
+            if (JSON.stringify(at) !== JSON.stringify(was)) changes.push({ path: ['atmosphere'], value: at });
+            if (args.shadow_strength !== undefined) changes.push({ path: ['shadow'], value: args.shadow_strength });
+            const { weather, music, sound } = args;
+            if (weather || music || sound) {
+                const s = structuredClone(a.settings ?? {});
+                if (weather) s.weather = { ...s.weather, ...weather };
+                if (music || sound) {
+                    const { status, body } = await ctx.engine.get('/api/area-lists');
+                    if (status !== 200) return answer({ error: body.error ?? `the engine answered ${status}` });
+                    for (const [k, v] of Object.entries(music ?? {})) s.music = { ...s.music, [k]: rowOf(body.music ?? [], v, 'music') };
+                    for (const k of ['day', 'night'])
+                        if (sound?.[k] !== undefined)
+                            s.ambient = { ...s.ambient, [k]: rowOf(body.ambient ?? [], sound[k], 'ambient sound') };
+                    if (sound?.day_volume !== undefined) s.ambient = { ...s.ambient, dayVol: sound.day_volume };
+                    if (sound?.night_volume !== undefined) s.ambient = { ...s.ambient, nightVol: sound.night_volume };
+                }
+                changes.push({ path: ['settings'], value: s });
+            }
+            if (!changes.length) return answer({ changed: false, note: 'it is so already', now: lookSaid(a, skies) });
+            const r = await ctx.p.edit({ type: 'set', changes });
+            return answer({ ...edited(a, r), now: lookSaid(a, skies) });
         },
     },
     set_area: {

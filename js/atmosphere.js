@@ -190,6 +190,17 @@ export function copyPreset(p) {
     };
 }
 
+/** Atmosphere `was` given the look `p`: the preset's light, fog, sky and water. A look sets the light, not the ground: the
+ *  grass, how the ground is drawn and its download stay. */
+export function withLook(was, p) {
+    const look = copyPreset(p);
+    for (const k of ['grass', 'ground', 'download']) if (was[k]) look[k] = was[k];
+    return look;
+}
+
+/** The game's grass as it starts when turned on (the engine's defaults). */
+export const GRASS = { on: false, density: 5, height: 0.9 };
+
 /** How bright colour `hex` ('#rrggbb') is, 0 to 1, as typed (gamma). */
 const brightness = hex => {
     const n = Number.parseInt(String(hex).slice(1), 16);

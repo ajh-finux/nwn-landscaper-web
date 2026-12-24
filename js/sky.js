@@ -7,7 +7,7 @@
 // The sky: a preset sets it (atmosphere.js), and the Sky row shows it and offers the others, the engine's installed
 // Landscaper skies and the module's own skyboxes.2da rows (/api/skies), with a strip of its picture (/api/sky-picture/).
 
-import { PRESETS, WATER_LOOKS, copyPreset, installedSkies, setInstalledSkies, waterLook } from './atmosphere.js';
+import { GRASS, PRESETS, WATER_LOOKS, installedSkies, setInstalledSkies, waterLook, withLook } from './atmosphere.js';
 import { api } from './api.js';
 import { $, el, store } from './dom.js';
 import { edit, editLive } from './edits.js';
@@ -199,8 +199,6 @@ function editSky(e, change) {
     skyChanged();
 }
 let shadeTimer = null;
-/** The game's grass as it starts when turned on (the engine's defaults). */
-const GRASS = { on: false, density: 5, height: 0.9 };
 
 /** Builds the presets and wires the panel's fields. `c`: { area(), view, saveSoon() } from app.js. */
 export function initSky(c) {
@@ -215,13 +213,7 @@ export function initSky(c) {
         look.style.background = `linear-gradient(${s.diffuse}, ${s.fog} 70%, ${s.ambient})`;
         b.append(look, el('span', { textContent: p.name }));
         b.onclick = () => {
-            // (A look sets the light, not the ground: the grass, how the ground is drawn and its download stay.)
-            const { grass, ground, download } = ctx.area().atmosphere,
-                look = copyPreset(p);
-            if (grass) look.grass = grass;
-            if (ground) look.ground = ground;
-            if (download) look.download = download;
-            step(b, false, 'atmosphere', look);
+            step(b, false, 'atmosphere', withLook(ctx.area().atmosphere, p));
             skyNight = p.time === 'night';
             ctx.view.updateWater();
             skyChanged();

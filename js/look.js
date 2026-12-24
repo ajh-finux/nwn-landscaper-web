@@ -85,7 +85,8 @@ async function show(key, text) {
 
 const frame = () => new Promise(ok => requestAnimationFrame(() => ok()));
 
-/** Waits until what the view draws has arrived: the palette's textures, the objects' models and their textures. */
+/** Waits until what the view draws has arrived: the palette's textures, the objects' models and their textures, the
+ *  sky's picture. */
 async function settled(timeout = 60000) {
     const end = performance.now() + timeout;
     for (;;) {
@@ -104,6 +105,7 @@ async function settled(timeout = 60000) {
             (!view.library || view.paletteShown === a.palette.join(',')) &&
             !view.dirty &&
             !view.objectsLoading &&
+            !view.skyLoading &&
             [...models.groups.values(), ...models.loaded.values()].length === waiting.length;
         if (done || performance.now() > end) return done;
     }
@@ -185,6 +187,7 @@ function state() {
         palette: !view.library || view.paletteShown === a?.palette.join(','),
         dirty: !!view.dirty,
         objectsLoading: !!view.objectsLoading,
+        skyLoading: view.skyLoading,
         models: models.groups.size,
         textures: models.loaded.size,
         importLayer: view.uniforms.uImportLayer.value,
