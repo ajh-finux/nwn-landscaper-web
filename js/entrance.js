@@ -1415,24 +1415,49 @@ export function curtain(e, height) {
 
 /** The water over a mouth closed by it: half its width, its lines across less one, where it falls (u) and its level top over
  *  the lip's highest (entrance.rs `curtain_span`, `drop_u`, `spill_top`). */
-/** How far the water over a mouth closed by it keeps off the rock (m), as a fall does (falls.js). */
-const WATER_OFF = 0.12;
+/** How far the water over a mouth closed by it keeps off the rock (m): rock slants up between two of its points. */
+const WATER_OFF = 0.3;
+/** How much further out (m) the water over a mouth may stand from one metre across to the next. */
+const SWELL = 0.5;
+/** How near (m) to its side a line stands clear of rock as if it stood there: rock between two lines came through the sheet. */
+const NEAR = 0.4;
 /** A line of the water over a mouth (area points, top to bottom) moved out from the hill where the ground stands over it: the
  *  rock raised beside the mouth stands out past the sheet, which ran down through it; now it runs down the rock's face. Never
  *  further in lower down; its foot, under the apron, moves with the point over it (entrance.rs `off_rock`). */
 function offRock(e, height, pts) {
     const c = dm.cos(e.dir),
-        s = dm.sin(e.dir);
-    let shift = 0;
-    return pts.map(([x, y, zz]) => {
-        const z = Math.max(zz - e.floor, 0.3);
-        while (shift < 4 && height(x - c * shift, y - s * shift) - e.floor + WATER_OFF > z) shift += 0.05;
-        return [x - c * shift, y - s * shift, zz];
+        s = dm.sin(e.dir),
+        { hw, n } = spillSpan(e),
+        step = (2 * hw) / n,
+        side = local(e, pts[0][0], pts[0][1])[1],
+        inside = (x, y, z, d) => height(x - c * d, y - s * d) - e.floor + WATER_OFF > Math.max(z - e.floor, 0.3),
+        own = [],
+        shifts = pts.map(() => 0);
+    // (each line by its neighbours' shifts too, less SWELL a metre between: a line alone stepped out metres past the next, tearing
+    // the sheet's foot into rags)
+    const most = Math.ceil(4 / (SWELL * step));
+    for (let k = -most; k <= most; k += 0.25) {
+        if (k && Math.abs(side + k * step) > hw + 1) continue;
+        let shift = 0;
+        pts.forEach(([x, y, z], r) => {
+            while (shift < 4 && inside(x - s * k * step, y + c * k * step, z, shift)) shift += 0.05;
+            if (!k) own[r] = shift;
+            shifts[r] = Math.max(shifts[r], shift - SWELL * Math.max(0, Math.abs(k) * step - NEAR));
+        });
+    }
+    // (its own where rock stands further out before it)
+    return pts.map(([x, y, z], r) => {
+        const d = inside(x, y, z, shifts[r]) ? own[r] : shifts[r];
+        return [x - c * d, y - s * d, z];
     });
 }
+/** Half the width of the water over a mouth closed by it, and its lines across less one (entrance.rs `curtain_span`). */
+function spillSpan(e) {
+    const hw = e.width / 2 + 1;
+    return { hw, n: Math.ceil((2 * hw) / 0.5) };
+}
 function spill(e, height) {
-    const hw = e.width / 2 + 1,
-        n = Math.ceil((2 * hw) / 0.5),
+    const { hw, n } = spillSpan(e),
         u = (square(e) ? FACE : LIP) - 0.6;
     const clampV = v => Math.min(e.width / 2, Math.max(-e.width / 2, v));
     let t = -Infinity;
