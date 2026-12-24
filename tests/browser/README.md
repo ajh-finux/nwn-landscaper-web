@@ -360,3 +360,10 @@ The `Editor` it returns:
 - **The engine:** `engine.log` (its log file) and `engine.data` (its data folder), when the driver started it.
 
 An error from a click names the area point, where on the page it fell and why it can't be clicked, and says what to frame.
+
+```sh
+node tests/browser/cover.js                   # cover-*.png in the folder given
+```
+
+`cover.js` paints each kind of ground cover with the brush and checks its plants are drawn, undone, redone, taken off with None and
+there again after a reload.

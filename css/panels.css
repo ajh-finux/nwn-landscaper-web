@@ -497,6 +497,34 @@ input[type="color"] {
 #drawSecBankRow[hidden] {
     display: none;
 }
+.cover-box {
+    margin: 0 0 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.35);
+}
+.cover-box[hidden],
+#coverAmountRow[hidden] {
+    display: none;
+}
+.cover-head {
+    margin: 0 0 3px;
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+#coverAmountRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0 2px;
+}
+#coverAmount {
+    flex: 1;
+    min-width: 0;
+}
+#coverAmountOut {
+    min-width: 2.5em;
+    text-align: right;
+}
 /* A choice as tiles, an icon over its name; what is done at once is a quiet button (.acts), so neither looks like the other. */
 .tiles {
     display: grid;
@@ -505,6 +533,15 @@ input[type="color"] {
 }
 .tiles.two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tiles.beside {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+}
+.tiles.beside button {
+    flex-direction: row;
+    gap: 5px;
+    padding: 3px 5px;
 }
 .tiles.four {
     grid-template-columns: repeat(4, minmax(0, 1fr));

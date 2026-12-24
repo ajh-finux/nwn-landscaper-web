@@ -14,19 +14,20 @@ const { stamp } = await import('../js/tools.js');
 const { StrokePaint } = await import('../js/blend.js');
 
 /** A block file in the engine's format 1 (src/canvas.rs): what `GET /api/canvas-block` answers. */
-function encodeBlock(w, h, heights, paint, chasm, blend = null) {
+function encodeBlock(w, h, heights, paint, chasm, blend = null, cover = null) {
     const n = w * h,
-        out = new Uint8Array(12 + n * (5 + (chasm ? 1 : 0) + (blend ? 2 : 0)) + 8),
+        out = new Uint8Array(12 + n * (5 + (chasm ? 1 : 0) + (blend ? 2 : 0) + (cover ? 1 : 0)) + 8),
         v = new DataView(out.buffer);
     out.set([76, 83, 67, 66]);
     v.setUint16(4, 1, true);
-    v.setUint16(6, (chasm ? 1 : 0) | (blend ? 2 : 0), true);
+    v.setUint16(6, (chasm ? 1 : 0) | (blend ? 2 : 0) | (cover ? 4 : 0), true);
     v.setUint16(8, w, true);
     v.setUint16(10, h, true);
     for (let k = 0; k < n; k++) v.setFloat32(12 + k * 4, heights[k], true);
     out.set(paint, 12 + n * 4);
     if (chasm) out.set(chasm, 12 + n * 5);
     if (blend) out.set(blend, 12 + n * (chasm ? 6 : 5));
+    if (cover) out.set(cover, 12 + n * (5 + (chasm ? 1 : 0) + (blend ? 2 : 0)));
     return out;
 }
 
@@ -39,7 +40,15 @@ function reopen(c, bodies) {
             const [x, y] = b.block.slice(1).split('_').map(Number),
                 { w, h } = c.blockRect(x, y);
             const bytes = key => b[key] && fromB64(b[key]);
-            files[b.block] = encodeBlock(w, h, new Float32Array(fromB64(b.heights).buffer), bytes('paint'), bytes('chasm'), bytes('blend'));
+            files[b.block] = encodeBlock(
+                w,
+                h,
+                new Float32Array(fromB64(b.heights).buffer),
+                bytes('paint'),
+                bytes('chasm'),
+                bytes('blend'),
+                bytes('cover'),
+            );
             blocks[b.block] = `v${body.blocks.indexOf(b)}`;
         }
     const header = bodies.findLast(b => b.header)?.header ?? c.header();
@@ -141,6 +150,8 @@ test('a canvas read back from its blocks has the same grids', () => {
     c.materials[5 * c.nx + 600] = c.materialIndex('rock');
     c.chasm = new Uint8Array(c.nx * c.ny);
     for (let i = 250; i < 270; i++) c.chasm[300 * c.nx + i] = 1;
+    c.cover = new Uint8Array(c.nx * c.ny);
+    for (let i = 250; i < 270; i++) c.cover[200 * c.nx + i] = (2 << 5) | 9;
     c.water = [{ i: 20, j: 20, level: 6 }];
     c.floodWater();
     c.markAll();
@@ -158,6 +169,7 @@ test('a canvas read back from its blocks has the same grids', () => {
     assert.deepEqual(back.heights, c.heights);
     assert.deepEqual(back.materials, c.materials);
     assert.deepEqual(back.chasm, c.chasm);
+    assert.deepEqual(back.cover, c.cover);
     assert.deepEqual(back.palette, c.palette);
     assert.deepEqual(back.water, c.water);
     assert.deepEqual(back.waterLevel, c.waterLevel);

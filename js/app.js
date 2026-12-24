@@ -36,6 +36,7 @@ import { initSelectTool } from './selecttool.js';
 import { initTileSwap } from './tileswap.js';
 import { importName } from './tilefits.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged, mixFromGround } from './mixpanel.js';
+import { initCoverPanel } from './coverpanel.js';
 import { PICK_MIN_SHARE, groundShares, shares } from './mix.js';
 import { initPacks } from './packsdialog.js';
 import { ThingsTool } from './things.js';
@@ -264,7 +265,7 @@ function updatePanels() {
     $('drawKinds').hidden = $('drawBox').hidden = tool !== 'draw';
     $('palette').setAttribute('aria-label', tool === 'draw' ? 'Draw' : 'Textures');
     $('drawButtons').hidden = tool !== 'draw';
-    $('paintModes').hidden = tool === 'draw';
+    $('paintModes').hidden = $('coverBox').hidden = tool === 'draw';
     $('shapeNote').hidden = tool === 'draw' || !shapeOn();
     $('placePanel').hidden = over || tool !== 'place';
     $('rampPanel').hidden = over || tool !== 'ramp';
@@ -535,6 +536,7 @@ function markSwatches() {
     showStrengthName();
 }
 
+initCoverPanel();
 initMixPanel({
     library,
     paintTexture: () => paintTexture,

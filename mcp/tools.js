@@ -18,6 +18,7 @@ import { exportProgressOf } from '../js/exportjob.js';
 import { Consent } from './consent.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
+import { COVER_FULL, KINDS as COVERS } from '../js/cover.js';
 import { newGroupId } from '../js/groups.js';
 import { byKind, leadsAway, originalsOf, placedOriginals, transitions } from './originals.js';
 import { cliffTilesUnder, countKinds, isImport, piecesOf } from './pieces.js';
@@ -518,6 +519,22 @@ function linkNote(a, tag, links) {
 }
 
 /** Each tool: `title`, `description`, `input` (a zod shape) and `run(ctx, args)`. */
+/** Paint's ground cover (js/cover.js), for the tools that paint. */
+const COVER_SAYS =
+    '`cover` grows small plants or stones out of the ground there, part of the ground, not objects: pebbles, grass, weeds, flowers or ' +
+    'mixed, a few here and there in loose patches (`cover_amount`, default 12 of 31); none takes them off. `cover_only` leaves the ' +
+    'texture as it is.';
+const coverInput = {
+    cover: z
+        .enum(['none', ...COVERS])
+        .optional()
+        .describe('Small plants or stones to grow there; none takes them off'),
+    cover_amount: z.number().int().min(1).max(COVER_FULL).optional().describe('How thickly it grows, 1 to 31 (default 12)'),
+    cover_only: z.boolean().optional().describe('Paint the cover alone, no texture (default false)'),
+};
+/** The command's cover for a tool's arguments, or null without one. */
+const coverOf = a => (a.cover ? { kind: a.cover, amount: a.cover_amount ?? 12, only: !!a.cover_only } : null);
+
 export const TOOLS = {
     join_area: {
         title: 'Join an area',
@@ -814,7 +831,7 @@ export const TOOLS = {
     inspect_region: {
         title: 'Inspect a region',
         description:
-            'Numbers for a rectangle: ground height min, max and mean, textures by share, water, and the objects, things and an ' +
+            'Numbers for a rectangle: ground height min, max and mean, textures and ground cover by share, water, and the objects, things and an ' +
             'import’s own objects (originals) in it. An import’s baked pieces say their `kind` (tile: a tile’s fixed part, along ' +
             'its cliffs; tree, plant, rock, structure, other), `size_m` (east, north, up) and textures.',
         input: { region },
@@ -929,7 +946,8 @@ export const TOOLS = {
             'edge, default 0.6: natural ground changes over metres, and a hard edge reads as a shape laid on top; `turn` and `mirror` lay it turned); dig cuts a floor at `flatten_to` painted `texture`; chasm drops the ground away (`fill` true fills it in). ' +
             'Objects standing on the ground it moves move up or down with it. On an imported area the cliffs are its ground, steep ' +
             'and painted with the tile’s cliff texture, with the tile’s fixed rocks and rims along them at fixed heights: a stroke ' +
-            'that would move that ground is refused (it stretches the cliff and strands the rocks) unless `over_cliffs` is true.',
+            'that would move that ground is refused (it stretches the cliff and strands the rocks) unless `over_cliffs` is true. ' +
+            COVER_SAYS,
         input: {
             tool: z.enum(['raise', 'lower', 'smooth', 'flatten', 'paint', 'dig', 'chasm']),
             points: z.array(point).min(1).max(LIMITS.points),
@@ -942,6 +960,7 @@ export const TOOLS = {
             mirror,
             softness: z.number().min(0).max(1).optional(),
             fill: z.boolean().optional(),
+            ...coverInput,
             over_cliffs: z
                 .boolean()
                 .optional()
@@ -963,7 +982,10 @@ export const TOOLS = {
             const n = args.points.length * (args.repeat ?? 1);
             if (n > LIMITS.points) return answer({ error: `${n} points: at most ${LIMITS.points} in one stroke` });
             onArea(a, args.points, args.radius + (a.band?.offset ?? 0));
-            if ((args.tool === 'paint' || args.tool === 'dig') && !args.texture) return answer({ error: `${args.tool} needs a texture` });
+            const cover = args.tool === 'paint' ? coverOf(args) : null;
+            if (args.tool !== 'paint' && args.cover) return answer({ error: `cover is for paint, not ${args.tool}` });
+            if ((args.tool === 'paint' || args.tool === 'dig') && !args.texture && !cover?.only)
+                return answer({ error: `${args.tool} needs a texture` });
             if (args.tool !== 'paint' && (args.turn !== undefined || args.mirror !== undefined))
                 return answer({ error: `turn and mirror are for paint, not ${args.tool}` });
             if ((args.tool === 'flatten' || args.tool === 'dig') && args.flatten_to === undefined)
@@ -974,6 +996,7 @@ export const TOOLS = {
             if (args.flatten_to !== undefined) cmd.flattenTo = args.flatten_to;
             if (args.texture) cmd.texture = args.tool === 'paint' ? laid(args.texture, args.turn, args.mirror) : args.texture;
             if (args.tool === 'paint') cmd.softness = args.softness ?? SOFTNESS;
+            if (cover) cmd.cover = cover;
             if (args.tool === 'chasm') cmd.fill = !!args.fill;
             const v = edited(a, await ctx.p.edit(cmd));
             // (rock cut no lower than its top's void is still rock)
@@ -988,18 +1011,22 @@ export const TOOLS = {
             'Paints the ground inside the outline `points` (at least 3 corners, closed back to the first), as the Paint tool’s ' +
             'Fill a shape does: `texture` (laid turned by `turn` and `mirror`), fading in over `fade` metres inside the outline (default 3; 0 is a hard edge, for ' +
             'built ground: floors, yards). ' +
-            'Past the area’s edge it paints the scenery band too.',
+            'Past the area’s edge it paints the scenery band too. ' +
+            COVER_SAYS,
         input: {
             points: z.array(point).min(3).max(LIMITS.points),
-            texture,
+            texture: texture.optional(),
             turn,
             mirror,
+            ...coverInput,
             fade: z.number().min(0).max(50).optional().describe('Metres the paint fades in from the outline (default 3)'),
         },
-        async run(ctx, { points, texture: t, turn: d, mirror: m, fade = SHAPE_FADE }) {
-            const a = areaOf(ctx);
+        async run(ctx, { points, texture: t, turn: d, mirror: m, fade = SHAPE_FADE, ...rest }) {
+            const a = areaOf(ctx),
+                cover = coverOf(rest);
             onArea(a, points, a.band?.offset ?? 0);
-            return editing(ctx, { type: 'shapePaint', points, texture: laid(t, d, m), fade });
+            if (!t && !cover?.only) return answer({ error: 'fill_shape needs a texture (or cover with cover_only)' });
+            return editing(ctx, { type: 'shapePaint', points, ...(t && { texture: laid(t, d, m) }), fade, ...(cover && { cover }) });
         },
     },
     draw_road: {

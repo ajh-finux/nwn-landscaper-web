@@ -80,8 +80,10 @@ test('turned sockets are the turned ground read again', () => {
 });
 
 test('stamped turned and mirrored, then stamped back the other way, gives the same ground', () => {
-    const a = dugCave(),
-        gm = g.cutGeomorph(a, 0, 0, 4);
+    const a = dugCave();
+    a.cover = new Uint8Array(a.nx * a.ny);
+    for (let i = 10; i < 20; i++) a.cover[24 * a.nx + i] = (1 << 5) | 9;
+    const gm = g.cutGeomorph(a, 0, 0, 4);
     const b = Area.create('geo2', 8, 'cave');
     applyCommand(b, { type: 'geomorphStamp', geomorph: gm, tx: 4, ty: 4, turn: 1, mirror: true });
     const back = g.cutGeomorph(b, 4, 4, 4);
@@ -89,6 +91,7 @@ test('stamped turned and mirrored, then stamped back the other way, gives the sa
     const c = Area.create('geo3', 4, 'cave');
     applyCommand(c, { type: 'geomorphStamp', geomorph: back, tx: 0, ty: 0, turn: 1, mirror: true });
     same(c.heights, g.readGround(gm.ground).heights);
+    same(c.cover, g.readGround(gm.ground).cover);
 });
 
 test('a stamp maps paint by texture name, and gives fresh ids, tags and entrance ids', () => {

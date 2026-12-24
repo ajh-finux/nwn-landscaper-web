@@ -207,6 +207,25 @@ test('fill_shape paints the inside of its outline for everyone', async () => {
     assert.notEqual(human.share.area.textureAt(14, 5), 'sand');
 });
 
+test('stroke and fill_shape grow cover for everyone, alone or with a texture', async () => {
+    const points = [
+        { x: 12, y: 12 },
+        { x: 28, y: 12 },
+        { x: 28, y: 28 },
+        { x: 12, y: 28 },
+    ];
+    let r = await call('fill_shape', { points, fade: 0, cover: 'grass', cover_amount: 20, cover_only: true });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    const inside = { x0: 14, y0: 14, x1: 26, y1: 26 };
+    assert.equal((await call('inspect_region', { region: inside })).cover.grass, 1);
+    r = await call('stroke', { tool: 'paint', radius: 16, points: [{ x: 20, y: 20 }], cover: 'none', cover_only: true, softness: 0 });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    assert.equal((await call('inspect_region', { region: inside })).cover, undefined);
+    await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.match((await call('stroke', { tool: 'paint', radius: 2, points: [{ x: 28, y: 5 }] })).error, /texture/);
+});
+
 test('edit_by_rule replace repaints one texture with another for everyone, and nothing else', async () => {
     // (the sand fill_shape laid at 2..10, 2..8)
     assert.equal(ctx.p.area.textureAt(6, 5), 'sand');

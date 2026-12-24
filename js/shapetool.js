@@ -10,6 +10,7 @@ import { $, say } from './dom.js';
 import { edit } from './edits.js';
 import { saveSoon } from './save.js';
 import { SHAPE_MIN, shapeArea } from './shapefill.js';
+import { coverSource } from './coverpanel.js';
 
 /** Pixels from the first corner within which a click closes the outline. */
 const CLOSE_PX = 12;
@@ -168,7 +169,8 @@ function fill(points) {
         return;
     }
     const a = ctx.area(),
-        src = source();
+        cover = coverSource(a),
+        src = cover?.only ? { softness: +ctx.softnessIn.value } : source();
     if (src.error) {
         say(src.error);
         return;
@@ -180,6 +182,7 @@ function fill(points) {
     const cmd = src.mix
         ? { type: 'shapePaint', points, mix: src.mix, fade: src.mix.soft ? metres(radius * 0.4) : 0, strength: +ctx.strengthIn.value }
         : { type: 'shapePaint', points, texture: src.texture, fade: metres(radius * src.softness) };
+    if (cover) cmd.cover = cover;
     const size = shapeArea(points);
     const run = () => {
         if (ctx.area() !== a) return;

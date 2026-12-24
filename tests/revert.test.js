@@ -41,6 +41,7 @@ test('a change undone with nothing else in between gives the area back exactly, 
     const cmds = [
         stroke('raise', line(5, 30, 20)),
         stroke('paint', line(5, 30, 10), { texture: 'dirt', softness: 0.5 }),
+        stroke('paint', line(5, 30, 10), { softness: 0.5, cover: { kind: 'grass', amount: 20, only: true } }),
         stroke('chasm', line(10, 20, 30), { fill: false }),
         { type: 'waterAdd', i: 32, j: 32, level: 6 },
         { type: 'entranceAdd', entrance: { x: 20, y: 39, dir: 1, width: 4, depth: 4, floor: 5, id: 1, rock: 'rock' } },
@@ -60,6 +61,20 @@ test('a change undone with nothing else in between gives the area back exactly, 
         redo(a, c);
         assert.equal(content(a), after, `${cmd.type} ${cmd.tool ?? ''} redone`);
     }
+});
+
+test('cover someone painted over since stays theirs when the first is undone', () => {
+    const a = flat(),
+        cover = kind => ({ softness: 0, cover: { kind, amount: 20, only: true } }),
+        at = (x, y) => {
+            const { i, j } = a.sampleAt(x, y);
+            return a.cover[j * a.nx + i];
+        };
+    const c = change(a, stroke('paint', line(5, 15, 10), cover('grass')));
+    applyCommand(a, stroke('paint', line(15, 16, 10), cover('flowers')));
+    undo(a, c);
+    assert.equal(at(8, 10), 0);
+    assert.equal(at(15, 10) >> 5, 4);
 });
 
 test("paint is put back by texture id: someone else's new texture moves no index, and the palette loses only unused ones", () => {

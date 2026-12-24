@@ -24,6 +24,7 @@ import { initShapeTool, shapeOn, drawingShape, shapeDown, shapeMove, shapeUp } f
 import { initReplaceTool, replaceDown, replacing } from './replacetool.js';
 import { initDrawTool, drawCursor, drawDown, drawMove, drawUp, roadWidth, drawsWidth, drawHandles, drawFrame } from './drawtool.js';
 import { turnedId } from './turn.js';
+import { coverSource } from './coverpanel.js';
 
 /** How long a brush that moves the ground waits for the models standing on it (ms). */
 const MODELS_WAIT_MS = 4000;
@@ -507,7 +508,8 @@ export function initStrokes(c) {
             return;
         }
         // A mix's textures, or the texture, must fit in the area's palette before the stroke starts.
-        const src = ctx.tool() === 'paint' ? paintSource() : null;
+        const cover = ctx.tool() === 'paint' ? coverSource(ctx.area()) : undefined;
+        const src = ctx.tool() === 'paint' && !cover?.only ? paintSource() : null;
         if (src?.error) {
             say(src.error);
             return;
@@ -541,7 +543,9 @@ export function initStrokes(c) {
             const cmd = { type: 'stroke', tool, radius: +ctx.sizeIn.value, strength: +ctx.strengthIn.value, points: [] };
             if (tool === 'flatten') cmd.flattenTo = a.heightAt(p.x, p.y);
             if (tool === 'paint') {
-                if (mix) cmd.mix = mix;
+                if (cover) cmd.cover = cover;
+                if (cover?.only) cmd.softness = +ctx.softnessIn.value;
+                else if (mix) cmd.mix = mix;
                 else Object.assign(cmd, { texture, softness: src.softness });
             }
             if (tool === 'dig') {

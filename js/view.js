@@ -37,6 +37,7 @@ import { SOFT_GLSL, SoftGrid, edgeOf, seed } from './softpaint.js';
 import { reliefBand, reliefTiles } from './ground.js';
 import { settingsOf, unwalkedDepth } from './exportsettings.js';
 import { normalOf } from './textures.js';
+import { CoverView } from './coverview.js';
 import { Coarse, QUARTER, windowAt, wholeWindow } from './canvasview.js';
 import { pictureToArea, underlayHeight } from './underlay.js';
 import { scoped } from './guest.js';
@@ -469,6 +470,7 @@ export class View {
         this.ambienceKinds = new Map();
         this.night = false;
         this.ambienceMarking = false;
+        this.cover = new CoverView(this);
         // The underlay's pictures by id (setPictures).
         this.pictures = new Map();
         new ResizeObserver(() => this.resize()).observe(container);
@@ -496,6 +498,7 @@ export class View {
             this.controls.update();
             this.updateFog();
             if (this.objectBatches.update(this.objectGroup)) this.redraw = true;
+            if (this.cover.frame()) this.redraw = true;
             const now = performance.now();
             const px = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
             this.ambience.frame(now / 1000, px);
@@ -881,6 +884,7 @@ export class View {
      *  the area and its objects, about 6 cm a texel up to 4096 a side. None underground, at strength 0, or with no baked
      *  object (the engine bakes none then either). */
     updateObjectShadows() {
+        this.cover.markObjects();
         const area = this.area,
             light = this.shadowSun,
             group = this.objectGroup;
@@ -1294,6 +1298,7 @@ export class View {
         const r = moved
             ? { i0: Math.min(d.i0, moved.i0), i1: Math.max(d.i1, moved.i1), j0: Math.min(d.j0, moved.j0), j1: Math.max(d.j1, moved.j1) }
             : d;
+        this.cover.mark(r);
         // Heights of the changed rows and a margin (walkability uses neighbours).
         // (on a canvas, out to the quarter vertices round them: the window's edge is drawn between those, see Coarse.seal)
         const q = this.coarse ? QUARTER : 1,
@@ -1774,6 +1779,7 @@ export class View {
 
     /** The area's dry-stone walls as the engine lays them (its wall.rs, `GET /api/wall`), on the ground as it is now. */
     updateWalls() {
+        this.cover.markObjects();
         this.updateSoil();
         return this.updateBuilt('wall', this.area?.walls, wallQuery);
     }
@@ -2992,6 +2998,10 @@ export class View {
             this.water.material.dispose();
         }
         this.water = null;
+        // (nothing grows under water: its bodies changed, all of the area's cover again)
+        const bodies = JSON.stringify(this.area.water);
+        if (bodies !== this.coverWater) this.cover.mark(this.everything());
+        this.coverWater = bodies;
         const { pos, depth } = waterMesh(this.area, this.drawn ?? this.area.heights);
         if (!pos.length) {
             this.updateFalls();
