@@ -113,9 +113,12 @@ export function kindsOf(pack) {
                 name: k.name || k.id,
                 where: k.where ?? '',
                 shows: ['day', 'night'].includes(k.shows) ? k.shows : 'always',
-                live: { day: +k.live?.day || 0, night: +k.live?.night || 0 },
+                // (mist sheets keep no particles alive, as the engine counts)
+                live: { day: k.sheets ? 0 : +k.live?.day || 0, night: k.sheets ? 0 : +k.live?.night || 0 },
                 day: hex(look.day?.colorStart),
                 night: hex(look.night?.colorStart),
+                // (mist sheets the export draws it as, in place of its particles: mistview.js)
+                sheets: k.sheets ?? null,
             };
         });
 }
