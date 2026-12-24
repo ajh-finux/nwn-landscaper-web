@@ -421,7 +421,10 @@ test("a coast's or a stream's bed paint runs on past the edge as its bed does; r
             cut = [];
         for (let q = 0; q < b.materials.length; q++) if (b.heights[q] < 4.5 && !b.inArea(q % b.nx, Math.floor(q / b.nx), a)) cut.push(q);
         assert.ok(cut.length > 50, `${cut.length}`);
-        assert.ok(cut.filter(q => b.materials[q] === sand).length > cut.length * 0.9, `${JSON.stringify(more)}: ${cut.filter(q => b.materials[q] === sand).length} of ${cut.length}`);
+        assert.ok(
+            cut.filter(q => b.materials[q] === sand).length > cut.length * 0.9,
+            `${JSON.stringify(more)}: ${cut.filter(q => b.materials[q] === sand).length} of ${cut.length}`,
+        );
         assert.ok(c.bandRuns && validCurves(JSON.parse(json(a)).curves, a.nx * a.ny, b.nx * b.ny, a.nx));
         applyCommand(a, { type: 'curveRemove', id: c.id });
         assert.deepEqual(a.band.materials, before);

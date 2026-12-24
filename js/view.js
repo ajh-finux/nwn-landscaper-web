@@ -2755,7 +2755,7 @@ export class View {
 
     /** The band round the area (band.js): its ground beyond the edge at full detail, the area's own cells left out (the area's
      *  mesh draws them, and both share the samples on the edge, so they meet), painted from its own paint grid by the area's
-     *  shader. A little darker, as it can't be walked. */
+     *  shader. A little darker, as it can't be walked, but for a sea bed: its water shows where that is. */
     buildBand() {
         const area = this.area,
             band = area.band;
@@ -2807,7 +2807,10 @@ export class View {
         const { n, nx, ny, heights: h } = band,
             sy = area.sizeY,
             pos = this.band.geometry.attributes.position,
-            gap = this.band.geometry.attributes.aGap;
+            gap = this.band.geometry.attributes.aGap,
+            shade = this.band.geometry.attributes.color,
+            level = band.surfaceLevel,
+            wet = k => level[k] > h[k];
         // A cave's band as the export cuts it: rock down to its ceiling, and void (black) from VOID_BELOW under it up.
         const cave = area.enclosed() && Number.isFinite(area.roof),
             fit = cave && area.clearance > 0 ? fitCeiling(h, nx, area.roof, area.clearance) : null;
@@ -2817,9 +2820,12 @@ export class View {
                     shown = Math.min(h[k], top);
                 pos.setXYZ(k, (i - n) * SPACING, shown, sy - (j - n) * SPACING);
                 gap.setX(k, cave ? top - shown : 1e9);
+                const s = wet(k) ? 1 : 0.8;
+                shade.setXYZ(k, s, s, s);
             }
         pos.needsUpdate = true;
         gap.needsUpdate = true;
+        shade.needsUpdate = true;
         if (cave) this.ceilingDirty = true;
         const geo = this.band.geometry;
         geo.computeVertexNormals();
@@ -2827,6 +2833,13 @@ export class View {
             up = geo.attributes.aUp;
         for (let v = 0; v < up.count; v++) up.setX(v, nor.getY(v));
         up.needsUpdate = true;
+        // (at its outer edge a sea bed comes up to the water, lit as the bed it is: the water's last metres showed the sky past its
+        // end instead, a pale strip as wide as the sea is deep)
+        for (let k = 0; k < level.length; k++) {
+            const i = k % nx,
+                j = (k - i) / nx;
+            if ((!i || !j || i === nx - 1 || j === ny - 1) && wet(k)) pos.setY(k, level[k]);
+        }
         geo.computeBoundingSphere();
         geo.computeBoundingBox();
         this.bandUniforms.uMat.value.needsUpdate = true;
@@ -3002,7 +3015,11 @@ export class View {
         this.water = null;
         // (nothing grows under water: its bodies changed, all of the area's cover again)
         const bodies = JSON.stringify(this.area.water);
-        if (bodies !== this.coverWater) this.cover.mark(this.everything());
+        if (bodies !== this.coverWater) {
+            this.cover.mark(this.everything());
+            // (the sea bed past the edge is drawn by its water)
+            if (this.area.band) this.markBand();
+        }
         this.coverWater = bodies;
         const { pos, depth } = waterMesh(this.area, this.drawn ?? this.area.heights);
         if (!pos.length) {

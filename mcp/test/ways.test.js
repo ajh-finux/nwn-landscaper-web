@@ -49,19 +49,6 @@ test('a player shut in by cliffs is told', () => {
     assert.match(shutIn(a, { x: 20, y: 40 }, 12), /degrees steep/);
 });
 
-test('a way one sample wide out of a pit is found only when asked for thin ones', () => {
-    const a = cliff(),
-        at = { x: 20, y: 40 };
-    for (let j = 0; j < a.ny; j++)
-        for (let i = 0; i < a.nx; i++) {
-            const [x, y] = [i * 0.625, j * 0.625];
-            // (the pit's wall, with a gap three samples wide: its middle one is walkable)
-            if (Math.abs(Math.hypot(x - 20, y - 40) - 6) < 0.9 && !(x > 20 && Math.abs(y - 40) < 0.7)) a.heights[j * a.nx + i] = 30;
-        }
-    assert.ok(shutIn(a, at, 12));
-    assert.equal(shutIn(a, at, 12, true), null);
-});
-
 test('a narrow ramp between drops is doubted where the engine shut it, and only there', () => {
     const doubted = (y0, y1, width, area = cliff()) => {
         const [from, to] = [

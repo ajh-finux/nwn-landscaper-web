@@ -342,7 +342,8 @@ function wallShots(a) {
                     const c = Math.cos(t + (n * Math.PI) / 2) * near * 0.8,
                         d = Math.sin(t + (n * Math.PI) / 2) * near * 0.8,
                         from = { x: mid.x - c, y: mid.y - d };
-                    if (stands(a, from)) return [{ why: `inside wall ${w.id} (${w.style ?? 'stone'})`, from, to: { x: mid.x + c, y: mid.y + d } }];
+                    if (stands(a, from))
+                        return [{ why: `inside wall ${w.id} (${w.style ?? 'stone'})`, from, to: { x: mid.x + c, y: mid.y + d } }];
                 }
         }
         for (const turn of w.closed ? [0, 1, 2, 3].map(n => t + (n * Math.PI) / 2) : [t, t + Math.PI]) {

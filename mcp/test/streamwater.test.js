@@ -165,7 +165,8 @@ test('where nothing would hold a pond back it is refused, with where a sill does
     // (the line runs nearly east there)
     for (let j = 0; j < a.ny; j++)
         for (let i = 0; i < a.nx; i++)
-            if (Math.abs(i * 0.625 - x) <= 2.5 && Math.abs(j * 0.625 - y) <= 6.5) a.heights[j * a.nx + i] = Math.max(a.heights[j * a.nx + i], top);
+            if (Math.abs(i * 0.625 - x) <= 2.5 && Math.abs(j * 0.625 - y) <= 6.5)
+                a.heights[j * a.nx + i] = Math.max(a.heights[j * a.nx + i], top);
     a.floodWater();
     const r = cut(a, { ...wetFields(a, DOWN, size), width: 5 });
     assert.ok(!r.dry && !r.spills, JSON.stringify(r));

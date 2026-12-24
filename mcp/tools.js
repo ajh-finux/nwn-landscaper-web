@@ -1070,7 +1070,13 @@ export const TOOLS = {
             points: z.array(point).min(1).max(LIMITS.points),
             radius,
             strength: z.number().min(0.05).max(1).optional().describe('0.05 to 1 (default 0.5)'),
-            repeat: z.number().int().min(1).max(100).optional().describe(`Go over the points this many times (default 1); points times this: ${LIMITS.points} at most`),
+            repeat: z
+                .number()
+                .int()
+                .min(1)
+                .max(100)
+                .optional()
+                .describe(`Go over the points this many times (default 1); points times this: ${LIMITS.points} at most`),
             flatten_to: z.number().finite().min(-100).max(200).optional(),
             texture: texture.optional(),
             turn,
@@ -1328,7 +1334,10 @@ export const TOOLS = {
                 ...(id !== undefined && { id }),
             });
             const cut = r.changed && a.curves.find(c => c.id === (id ?? Math.max(...a.curves.map(x => x.id))));
-            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut), ...floodReport(a, ponds, cut.bed ?? []), ...stopsReport(a, before) }) });
+            return answer({
+                ...edited(a, r),
+                ...(cut && { id: cut.id, ...waterReport(a, cut), ...floodReport(a, ponds, cut.bed ?? []), ...stopsReport(a, before) }),
+            });
         },
     },
     draw_lake: {
@@ -1711,9 +1720,7 @@ export const TOOLS = {
                 const [x, y] = mouthAt(made, -MOUTH_OUT, 0);
                 // (a sinkhole's own path is cut to be walked, but too narrow for this check)
                 const shut = f.approach === 'spiral' ? null : shutIn(a, { x, y }, MOUTH_WAY);
-                if (shut && !shutIn(a, { x, y }, MOUTH_WAY, true))
-                    notes.push('the way to its mouth is narrow: check_paths says whether a player gets there');
-                else if (shut)
+                if (shut)
                     notes.push(
                         `a player can\u2019t get to its mouth: ${shut} within ${MOUTH_WAY} m of it. Make a way to it (raise a dry shelf or a ` +
                             'causeway through water, ramp a steep bank), or put it elsewhere, and check_paths',
@@ -3010,7 +3017,9 @@ export const TOOLS = {
             // (the group most of them share: one transition cut off mustn't make every waypoint look apart)
             const count = {};
             for (const p of must) if (p.group) count[p.group] = (count[p.group] ?? 0) + 1;
-            const main = Object.keys(count).sort((x, y) => count[y] - count[x])[0] ?? null;
+            const main = Object.keys(count).sort((x, y) => count[y] - count[x])[0] ?? null,
+                // (two groups as large: neither is the rest)
+                tied = Object.values(count).filter(c => c === count[main]).length > 1;
             const failed = (rep.warnings ?? []).filter(w => w.kind === 'failed_route' || w.type === 'failed_route');
             const gates = (rep.warnings ?? []).filter(w => w.kind === 'gate_not_reached');
             const others = (rep.warnings ?? []).filter(w => !failed.includes(w) && !gates.includes(w));
@@ -3020,7 +3029,7 @@ export const TOOLS = {
                 all_joined: must.every(p => p.on_walkmesh && p.group) && groups.size <= 1,
                 routes: rep.routes,
                 transitions_and_doors: must,
-                apart_from_most: must.filter(p => String(p.group) !== main).map(p => p.name),
+                apart_from_most: must.filter(p => tied || String(p.group) !== main).map(p => p.name),
                 waypoints_apart: places
                     .filter(p => p.kind === 'waypoint' && String(p.group) !== main)
                     .map(p => ({ name: p.name, at: p.at, on_walkmesh: p.on_walkmesh })),

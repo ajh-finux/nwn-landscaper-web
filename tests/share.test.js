@@ -444,13 +444,31 @@ test('a cliff, the ground on it smoothed, and the cliff redrawn: each undone in 
     const { engine, eds } = await session('Ann', 'Bob');
     const [ann, bob] = eds,
         s0 = ann.area.heights.slice(),
-        cliff = more => ({ type: 'curve', featureKind: 'cliff', anchors: [{ x: 4, y: 20 }, { x: 34, y: 20 }], height: 12, width: 8, ...more });
+        cliff = more => ({
+            type: 'curve',
+            featureKind: 'cliff',
+            anchors: [
+                { x: 4, y: 20 },
+                { x: 34, y: 20 },
+            ],
+            height: 12,
+            width: 8,
+            ...more,
+        });
     for (const cmd of [cliff(), stroke('smooth', 16, 19), stroke('smooth', 24, 21), cliff({ id: 1, height: 11 })]) {
         edit(ann, cmd);
         await converge(engine, eds);
     }
     // (someone else's curve since: the curves are no longer the list her undo carries)
-    edit(bob, { type: 'curve', featureKind: 'waterfall', anchors: [{ x: 6, y: 6 }, { x: 9, y: 6 }], height: 3 });
+    edit(bob, {
+        type: 'curve',
+        featureKind: 'waterfall',
+        anchors: [
+            { x: 6, y: 6 },
+            { x: 9, y: 6 },
+        ],
+        height: 3,
+    });
     await converge(engine, eds);
     for (let n = 0; n < 4; n++) {
         assert.equal(undo(ann).done, true);

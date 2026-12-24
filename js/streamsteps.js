@@ -149,7 +149,9 @@ function split(low, step, least, most, source = null) {
         // (one that leaves other water steps as late as the ground holds that water: every level after it is lower, a deeper cut,
         // and a step close to the shore cuts through it)
         least1 = source ? Math.min(shortest, lip) : shortest,
-        last = source ? lastWhere(least1, held, b => b === N || (b <= N - shortest && low[b] < Infinity && beyond(b) >= source.level + HOLDS)) : -1,
+        last = source
+            ? lastWhere(least1, held, b => b === N || (b <= N - shortest && low[b] < Infinity && beyond(b) >= source.level + HOLDS))
+            : -1,
         first = b => (!source ? under(b) : b === last ? source.ground : null),
         fallsFrom = a => (a === last ? source.ground : under(a)),
         // (past FACE over it, the ground is a face the stream runs down, no deeper a cut however high: the longer that dry run, the
