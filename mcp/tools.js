@@ -200,6 +200,15 @@ async function ambienceNow(ctx, a) {
 const region = z
     .object({ x0: metres, y0: metres, x1: metres, y1: metres })
     .describe('A rectangle in metres: x east, y north, from the area’s south-west corner');
+/** A region's corners given bare, without `region` round them: what an AI tries first. */
+const corners = { x0: metres.optional(), y0: metres.optional(), x1: metres.optional(), y1: metres.optional() };
+/** The rectangle of `args`: its `region`, or its bare `corners`; undefined for none. */
+function regionOf({ region: r, x0, y0, x1, y1 }) {
+    const bare = [x0, y0, x1, y1];
+    if (r || bare.every(v => v === undefined)) return r;
+    if (bare.includes(undefined)) throw new Error('a rectangle needs all four of x0, y0, x1 and y1 (metres)');
+    return { x0, y0, x1, y1 };
+}
 const texture = z.string().min(1).max(64).describe('A texture id from list_textures');
 /** Paint's Turn and Mirror (js/turn.js): how a texture is laid. Each turn or mirror of a texture is one of the area's 255. */
 const turn = z
@@ -845,6 +854,7 @@ export const TOOLS = {
             'numbers. North is up, east right. Paste its revision as expected_revision to request the same settled map.',
         input: {
             region: region.optional(),
+            ...corners,
             size: z.number().int().min(64).max(VIEW_MAX).optional().describe(`Longest side in pixels (default ${VIEW_SIZE})`),
             objects: z.boolean().optional().describe('Objects, walls and bridges (default true)'),
             things: z.boolean().optional(),
@@ -872,7 +882,7 @@ export const TOOLS = {
             const colour = await ctx.lib.coloursOf(a.palette);
             const originals = args.things === false ? [] : await originalsOf(ctx, a);
             if (stale()) throw new Error('map revision changed while preparing the view: request a new view');
-            const m = drawMap(a, colour, { ...args, originals });
+            const m = drawMap(a, colour, { ...args, region: regionOf(args), originals });
             const step = 1 / m.scale;
             return answer(
                 {
@@ -899,12 +909,14 @@ export const TOOLS = {
     inspect_region: {
         title: 'Inspect a region',
         description:
-            'Numbers for a rectangle: ground height min, max and mean, textures and ground cover by share, water, and the objects, things and an ' +
+            'Numbers for a rectangle (`x0`, `y0`, `x1`, `y1`, or the same in `region`): ground height min, max and mean, textures and ground cover by share, water, and the objects, things and an ' +
             'import’s own objects (originals) in it. An import’s baked pieces say their `kind` (tile: a tile’s fixed part, along ' +
             'its cliffs; tree, plant, rock, structure, other), `size_m` (east, north, up) and textures.',
-        input: { region },
-        async run(ctx, { region: r }) {
-            const a = areaOf(ctx);
+        input: { region: region.optional(), ...corners },
+        async run(ctx, args) {
+            const a = areaOf(ctx),
+                r = regionOf(args);
+            if (!r) throw new Error('give the rectangle: x0, y0, x1 and y1 in metres');
             const objects = a.objects.filter(
                 o =>
                     o.x >= Math.min(r.x0, r.x1) &&

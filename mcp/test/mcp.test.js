@@ -175,6 +175,16 @@ test("the AI's edits and the person's, made at once, end with the same area ever
     assert.equal(near.textures[0].id, 'grassMedium');
 });
 
+test('inspect_region and view_map take a rectangle’s corners bare or as a region, and say what is missing', async () => {
+    const box = { x0: 12, y0: 12, x1: 18, y1: 18 };
+    const bare = await call('inspect_region', box);
+    assert.equal(bare.error, undefined);
+    assert.deepEqual(bare, await call('inspect_region', { region: box }));
+    assert.deepEqual((await call('view_map', box)).region, box);
+    assert.match((await call('inspect_region', { x0: 1, y0: 1, x1: 5 })).error, /all four of x0, y0, x1 and y1/);
+    assert.match((await call('inspect_region')).error, /give the rectangle: x0, y0, x1 and y1/);
+});
+
 test('undo takes back only the AI’s own last change', async () => {
     const before = fingerprint(ctx.p.area);
     const r = await call('stroke', { tool: 'raise', points: [{ x: 25, y: 5 }], radius: 2, strength: 1 });

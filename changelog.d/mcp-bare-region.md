@@ -1,0 +1,1 @@
+- An AI may give `inspect_region` and `view_map` a rectangle's corners as they are, `{ x0, y0, x1, y1 }`, not only inside `region`.
