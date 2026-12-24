@@ -75,7 +75,7 @@ function windows(area, sources) {
 /**
  * The objects that carry `area`'s edge scenery out over its band: new baked objects (no ids yet), each a copy of one of the
  * area's objects within REACH of the edge, on dry ground no steeper than walkable, its base within the band. `flats`: each
- * model's shape (Map, model name to the engine's `/api/model`); models without one are left out. `random`: numbers in [0, 1).
+ * model's shape (Map, model name to the engine's `/api/model`); models without one are left out, as are buildings. `random`: numbers in [0, 1).
  * Objects already on the band count for the spacing, so pressing it again adds little.
  */
 export function carryOutward(area, flats, random = Math.random) {
@@ -84,7 +84,7 @@ export function carryOutward(area, flats, random = Math.random) {
     const { sizeX, sizeY } = area,
         r = band.offset;
     const inside = o => o.x >= 0 && o.y >= 0 && o.x <= sizeX && o.y <= sizeY;
-    const sources = area.objects.filter(o => inside(o) && !o.model.startsWith('@import:') && flats.has(o.model));
+    const sources = area.objects.filter(o => inside(o) && !/^@(import|building):/.test(o.model) && flats.has(o.model));
     if (!sources.length) return [];
     const at = windows(area, sources),
         grid = new Grid(),

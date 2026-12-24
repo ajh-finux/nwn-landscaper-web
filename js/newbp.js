@@ -647,7 +647,7 @@ let placeableRows = null;
 /** A placeable's Appearance: the game's placeables.2da rows (the game's own and the haks'), found by name as you type. The
  *  box keeps the row number the blueprint stores; the line above it says what that row is. */
 ThingsTool.prototype.bpAppearance = async function (input, row) {
-    placeableRows ??= (await json(await api('/api/placeables'))).placeables ?? [];
+    placeableRows ??= ((await json(await api('/api/placeables'))).placeables ?? []).filter(p => p.row != null);
     const byRow = new Map(placeableRows.map(p => [p.row, p]));
     const shown = el('div', { className: 'note' });
     const label = () => {

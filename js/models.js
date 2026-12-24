@@ -19,6 +19,12 @@ export const PAGE = 48;
 
 /** The plant groups the engine measures (plants.rs), by the chip that shows each. */
 export const GROUPS = { 'small plants': 'small', 'large plants': 'large' };
+/** The engine's source for the buildings it cuts from the game's tiles: models with no placeables.2da row, so baked only. */
+export const BUILDINGS = 'buildings';
+/** What such a model's name starts with. */
+const BUILDING = '@building:';
+export const isBuilding = model => String(model).startsWith(BUILDING);
+
 /** The quick buttons' searches match whole words, and these forms of them: `rock` finds rocks and rocky ground but not a
  *  rocking chair. Anything typed matches anywhere in a word, as before. */
 export const WHOLE = {
@@ -31,6 +37,7 @@ export const WHOLE = {
     pillar: ['pillar', 'pillars'],
     statue: ['statue', 'statues'],
     fence: ['fence', 'fences', 'fencing'],
+    building: ['building', 'buildings', 'house', 'houses', 'cottage', 'cottages', 'barn', 'barns', 'hut', 'huts', 'windmill', 'windmills'],
 };
 /** Things that show something else: a placeable named for one of these is that thing, not what it shows, so a quick button
  *  passes over "Painting, burning tree" and "Statue, man carrying a boulder" (#254). */
@@ -126,7 +133,7 @@ function standIn(model) {
  *  and a thumbnail, each loaded once and kept. */
 export class ModelLibrary {
     constructor() {
-        this.list = null; // [{ row, label, name, model, source }]: source is a hak, `game`, or null for a model nowhere
+        this.list = null; // [{ row, label, name, model, source }]: source is a hak, `game`, `buildings` (row null), or null: nowhere
         this.lamps = new Map(); // row -> the light the game hangs on it, `{ color, at }`
         this.index = []; // one entry a model there is, in the list's order: { p, text (lower case), source }
         this.plants = null; // model -> { kind, height, width, large }, once asked for (loadGroups)
@@ -151,7 +158,7 @@ export class ModelLibrary {
     /** Takes the engine's list, and indexes it once for search: a module's haks give 21,201 rows, searched on every key. */
     setList(list) {
         this.list = list;
-        this.lamps = new Map(list.filter(p => p.lamp).map(p => [p.row, p.lamp]));
+        this.lamps = new Map(list.filter(p => p.lamp && p.row != null).map(p => [p.row, p.lamp]));
         this.index = [];
         this.trees = null;
         const seen = new Set();
@@ -243,7 +250,8 @@ export class ModelLibrary {
 
     /** Placeables (one a model) whose name, label or model has every word of `query`, from `source` alone when one is
      *  given: `{ results, total }`, `limit` of them from the `offset`th, and how many match in all. A group's chip name
-     *  (`small plants`) gives that group's models ([`GROUPS`]; loadGroups first). The models in `first` (a Set) come first. */
+     *  (`small plants`) gives that group's models ([`GROUPS`]; loadGroups first). The models in `first` (a Set) come first; whole
+     *  buildings lead the building chip's. */
     search(query, { offset = 0, limit = PAGE, source = '', first = null } = {}) {
         const group = GROUPS[query.trim().toLowerCase()];
         const whole = WHOLE[query.trim().toLowerCase()];
@@ -257,9 +265,9 @@ export class ModelLibrary {
                   .filter(Boolean);
         const results = [];
         let total = 0;
-        const order = first?.size
-            ? [...this.index.filter(e => first.has(e.p.model)), ...this.index.filter(e => !first.has(e.p.model))]
-            : this.index;
+        const leads = e => first?.has(e.p.model) || (whole === WHOLE.building && e.source === BUILDINGS);
+        const order =
+            first?.size || whole === WHOLE.building ? [...this.index.filter(leads), ...this.index.filter(e => !leads(e))] : this.index;
         for (const e of order) {
             if (source && e.source !== source) continue;
             if (group ? this.groupOf(e.p.model) !== group : !matches(e)) continue;

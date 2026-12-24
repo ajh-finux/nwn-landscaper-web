@@ -4,7 +4,7 @@
 // The Place tool: placeables found by a search and put down one at a time (baked into the tiles or as game objects), and the
 // selected one moved, turned, sized or removed (G / R / S, the handles, the numbers in its panel).
 
-import { ModelLibrary, PAGE, GROUPS } from './models.js';
+import { ModelLibrary, PAGE, GROUPS, BUILDINGS, isBuilding } from './models.js';
 import { Transformer } from './transform.js';
 import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
@@ -24,10 +24,10 @@ export let models = null;
 export let transformer = null;
 let placeModel = null;
 /** Searches offered as buttons over the Place and Scatter panels' results. */
-export const QUICK = ['rock', 'boulder', 'tree', 'bush', 'cactus', ...Object.keys(GROUPS), 'ruin', 'pillar', 'statue', 'fence'];
+export const QUICK = ['rock', 'boulder', 'tree', 'bush', 'cactus', ...Object.keys(GROUPS), 'ruin', 'pillar', 'statue', 'fence', 'building'];
 
-/** A source as the panels name it: the game's own files, or the hak's name. */
-export const sourceName = source => (source === 'game' ? 'Game' : source);
+/** A source as the panels name it: the game's own files, the buildings cut from its tiles, or the hak's name. */
+export const sourceName = source => (source === 'game' ? 'Game' : source === BUILDINGS ? 'Buildings' : source);
 
 /** Search results as big swatches in `box`, a page at a time ("Show more" adds the next), each calling `pick(model)`; from
  *  `source` alone when one is given, the models in `first` first. `count` (an element) says how many match; `shown()` runs
@@ -92,10 +92,10 @@ export function fillSources(select) {
 }
 
 let placeShown = null;
-/** Fills the Place panel with the placeables matching its search box (rocks when empty), unless they already show. */
+/** Fills the Place panel with the placeables matching its search box (when empty: rocks, or every building), unless they already show. */
 export async function showPlaceables() {
-    const query = $('placeSearch').value.trim() || 'rock';
     const source = $('placeFrom').value;
+    const query = $('placeSearch').value.trim() || (source === BUILDINGS ? 'building' : 'rock');
     if (placeShown?.query === query && placeShown.source === source) return;
     placeShown = { query, source };
     await modelResults($('placeResults'), query, selectPlaceable, {
@@ -183,8 +183,11 @@ function showWalkTop(on, surface, baked) {
     $('placeWalkSurface').hidden = !on || !baked;
 }
 
-/** placeables.2da's row of a model (placeable mode's appearance). */
-export const appearanceOf = model => models.list?.find(p => p.model === model)?.row;
+/** What the editor says when a building is asked for as a placeable. */
+export const BUILDING_IS_BAKED = 'A building is always baked into the terrain: the game has no placeable of it.';
+
+/** placeables.2da's row of a model (placeable mode's appearance); undefined when it has none. */
+export const appearanceOf = model => models.list?.find(p => p.model === model)?.row ?? undefined;
 
 /** Selects placed object `o` (null: none): its handles, its panel and the keys it takes on the status line. */
 export function selectObject(o) {
@@ -198,7 +201,7 @@ export function selectObject(o) {
         $('placeSolid').checked = o.solid !== false;
         showWalkTop(!!o.walkTop, o.walkSurface, o.baked !== false);
         say(
-            `${o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn · ${keymap.label('selected.scale')} size · ${keymap.label('selected.lift')} height (or the handles) · ${keymap.label('selected.left')}/${keymap.label('selected.right')} turn 15° · ${keymap.label('selected.delete')} removes · Esc deselects`,
+            `${isBuilding(o.model) ? models.nameOf(o.model) : o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn · ${keymap.label('selected.scale')} size · ${keymap.label('selected.lift')} height (or the handles) · ${keymap.label('selected.left')}/${keymap.label('selected.right')} turn 15° · ${keymap.label('selected.delete')} removes · Esc deselects`,
         );
     } else {
         say('');
@@ -237,7 +240,8 @@ export async function placeDown(e, p) {
         say('Pick a placeable in the panel first.');
         return null;
     }
-    if (!placeBaked() && ctx.area().beyond(p.x, p.y)) {
+    const baked = placeBaked() || isBuilding(placeModel);
+    if (!baked && ctx.area().beyond(p.x, p.y)) {
         say(NO_PLACEABLE_PAST_EDGE);
         return null;
     }
@@ -258,7 +262,7 @@ export async function placeDown(e, p) {
         bearing: $('placeRandom').checked ? Math.random() * Math.PI * 2 : 0,
         scale: +$('placeScale').value,
         solid: $('placeSolid').checked,
-        baked: placeBaked(),
+        baked,
     };
     if (o.baked) setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value);
     o.z = groundUnder(o, flat);
@@ -269,6 +273,7 @@ export async function placeDown(e, p) {
     // made changing them change this one instead). Click it to edit it.
     selectObject(null);
     ctx.view.addObject(object);
+    if (!placeBaked() && baked) say(BUILDING_IS_BAKED);
     saveSoon();
     return { object, flat, from: p, live };
 }
@@ -401,6 +406,10 @@ export function initPlace(c) {
     for (const b of $('placeMode').children) {
         b.onclick = () => {
             const sel = ctx.view.selected;
+            if (sel && b.dataset.baked !== '1' && isBuilding(sel.model)) {
+                say(BUILDING_IS_BAKED);
+                return;
+            }
             if (sel && b.dataset.baked !== '1' && ctx.area().beyond(sel.x, sel.y)) {
                 say(NO_PLACEABLE_PAST_EDGE);
                 return;
