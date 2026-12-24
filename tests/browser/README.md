@@ -119,6 +119,14 @@ node tests/browser/lost-view.js               # lost-view-*.png in tests/browser
 camera where it was; then that a view hidden with its context alive fails, and an undo after the reloads fails saying why.
 
 ```sh
+node tests/browser/tilt.js [OUT] [--export]   # tilt-*.png
+```
+
+`tilt.js` tips and leans a headstone from the Selected box, checks the view turns it as the game's visual transform does and
+Ctrl+Z puts it back, then scatters headstones with **Lean up to**. With `--export` it leaves pairs of a baked and a real
+placeable at the same tilt in `OUT/tilt-export`, to compare.
+
+```sh
 node tests/browser/draw-waterfalls.js         # waterfalls-*.png in tests/browser/out/
 ```
 

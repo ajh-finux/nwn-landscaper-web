@@ -88,6 +88,29 @@ export function outlineOf(flat) {
     return out;
 }
 
+/** The most an object leans (radians) and still blocks where its base lies, and how far up (m) one tilted past it is in the way:
+ *  the engine's LEANS and IN_THE_WAY (objects.rs). */
+const LEANS = 0.25,
+    IN_THE_WAY = 2;
+
+/** The outline (outlineOf's shape) of the ground object `o` of model `flat` takes as it is tilted: its base's while it stands,
+ *  that of its part within a person's height when it leans or lies past LEANS. */
+export function lyingOutline(o, flat) {
+    const [p, r] = [o.pitch ?? 0, o.roll ?? 0];
+    const base = outlineOf(flat);
+    if (!base || dm.cos(p) * dm.cos(r) >= dm.cos(LEANS)) return base;
+    const [cp, sp, cr, sr] = [dm.cos(p), dm.sin(p), dm.cos(r), dm.sin(r)],
+        high = IN_THE_WAY / (o.scale ?? 1);
+    const pts = [];
+    for (let k = 0; k + 2 < flat.positions.length; k += 3) {
+        const [x, y, z] = flat.positions.slice(k, k + 3);
+        const [lx, lz] = [cr * x + sr * z, cr * z - sr * x];
+        const up = sp * y + cp * lz;
+        if (up >= 0 && up <= high) pts.push([Math.round(lx * 100) / 100, Math.round((cp * y - sp * lz) * 100) / 100]);
+    }
+    return pts.length ? convexHull(pts) : base;
+}
+
 /** The convex hull of `pts` (anticlockwise, no point twice; one or two points when they lie on a point or a line). */
 function convexHull(pts) {
     const p = [...new Map(pts.map(q => [`${q[0]},${q[1]}`, q])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -138,7 +161,19 @@ export function firmUnder(area, o, base) {
 
 /** The height object `o` stands at: the lowest ground (`heightAt(x, y)`) under its base, so no corner of it floats. */
 export function groundUnder(o, flat, heightAt) {
-    return Math.min(...basePoints(o, flat).map(([x, y]) => heightAt(x, y)));
+    return standsAt(o, baseOf(flat), heightAt);
+}
+
+/** groundUnder with the model's base (baseOf) already worked out. A leaning one stands as deep as lifts no edge of its base out of
+ *  the ground; one lying down (past 60 degrees; less and less from 45) isn't sunk. */
+export function standsAt(o, base, heightAt) {
+    const ground = Math.min(...pointsOnBase(o, base).map(([x, y]) => heightAt(x, y)));
+    if (!base || (!o.pitch && !o.roll)) return ground;
+    const [cp, sp, cr, sr] = [dm.cos(o.pitch ?? 0), dm.sin(o.pitch ?? 0), dm.cos(o.roll ?? 0), dm.sin(o.roll ?? 0)];
+    const [[x0, y0], [x1, y1]] = [base.min, base.max];
+    const up = Math.max(...[x0, x1].flatMap(x => [y0, y1].map(y => sp * y - cp * sr * x)));
+    const [least, most] = [0.5, Math.SQRT1_2];
+    return ground - Math.max(0, up) * o.scale * Math.min(1, Math.max(0, (cp * cr - least) / (most - least)));
 }
 
 /** (x, y) kept where placed object `o` may stand on `area`: a baked one anywhere on the area or its band (the engine draws it in

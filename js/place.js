@@ -10,7 +10,7 @@ import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 import { saveSoon } from './save.js';
 import { groundUnder as groundUnderBase, keepPlaced, widesOf, outlineOf } from './footing.js';
-import { setWalkTop } from './area.js';
+import { setTilt, setWalkTop } from './area.js';
 import { edit, editLive, widesFrom } from './edits.js';
 import { recordChanges } from './commands.js';
 import { keymap } from './keys.js';
@@ -344,6 +344,15 @@ function showObjectPanel(o) {
     $('objAngle').value = (((((o.bearing * 180) / Math.PI) % 360) + 360) % 360).toFixed(1);
     $('objScale').value = o.scale.toFixed(2);
     $('objLift').value = (o.lift ?? 0).toFixed(2);
+    // (an import's tile part has no foot to tilt about)
+    const fixed = !!models.loadedFlat(o.model)?.fixed;
+    for (const [id, k] of [
+        ['objPitch', 'pitch'],
+        ['objRoll', 'roll'],
+    ]) {
+        $(id).value = String(Math.round((((o[k] ?? 0) * 180) / Math.PI) * 10) / 10);
+        $(id).disabled = fixed;
+    }
 }
 
 /** Sets up the Place panel. */
@@ -451,6 +460,12 @@ export function initPlace(c) {
             o.bearing = (+$('objAngle').value * Math.PI) / 180;
         }).then(() => showObjectPanel(ctx.view.selected));
     $('objLift').onchange = () => changeSelected(o => setLift(o, +$('objLift').value)).then(() => showObjectPanel(ctx.view.selected));
+    const tilt = () => {
+        const [pitch, roll] = ['objPitch', 'objRoll'].map(id => (Math.min(180, Math.max(-180, +$(id).value || 0)) * Math.PI) / 180);
+        changeSelected(o => setTilt(o, pitch, roll)).then(() => showObjectPanel(ctx.view.selected));
+    };
+    $('objPitch').onchange = tilt;
+    $('objRoll').onchange = tilt;
     $('objScale').onchange = () =>
         changeSelected(o => {
             o.scale = Math.min(5, Math.max(0.1, +$('objScale').value || 1));

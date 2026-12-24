@@ -15,6 +15,7 @@ import { scriptPicker } from './scripts.js';
 import { conversationPicker } from './dialogs.js';
 import { api, json } from './api.js';
 import { edit } from './edits.js';
+import { setTilt } from './area.js';
 import { recordChanges } from './commands.js';
 import { goToButtons, linkedAreas } from './arealinks.js';
 import { el } from './dom.js';
@@ -418,6 +419,23 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 { step: 15 },
             ),
         );
+    if (t.kind === 'placeable' && !original)
+        for (const [label, k] of [
+            ['Tip forwards (°)', 'pitch'],
+            ['Lean sideways (°)', 'roll'],
+        ])
+            row(
+                label,
+                field(
+                    'number',
+                    Math.round((((t[k] ?? 0) * 180) / Math.PI) * 10) / 10,
+                    v => {
+                        const to = { pitch: t.pitch, roll: t.roll, [k]: (+v * Math.PI) / 180 };
+                        setTilt(t, to.pitch, to.roll);
+                    },
+                    { step: 5 },
+                ),
+            );
     if (k.shape && !original) {
         const p = document.createElement('p');
         p.className = 'note';

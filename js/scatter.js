@@ -98,6 +98,7 @@ export function scatterCommand(erase, flats, radius) {
         density: +$('scatterDensity').value,
         min: +$('scatterMin').value,
         max: +$('scatterMax').value,
+        ...(+$('scatterLean').value && { lean: (+$('scatterLean').value * Math.PI) / 180 }),
         steep: $('scatterSteep').checked,
         solid: $('scatterSolid').checked,
         models: flats.map(([model, flat]) => ({
@@ -194,7 +195,8 @@ export function initScatter(c) {
         $('scatterDensityOut').textContent = `${$('scatterDensity').value} per 100 m²`;
         $('scatterMinOut').textContent = `${Math.round($('scatterMin').value * 100)}%`;
         $('scatterMaxOut').textContent = `${Math.round($('scatterMax').value * 100)}%`;
+        $('scatterLeanOut').textContent = `${$('scatterLean').value}°`;
     };
-    for (const id of ['scatterDensity', 'scatterMin', 'scatterMax']) $(id).oninput = showScatterSliders;
+    for (const id of ['scatterDensity', 'scatterMin', 'scatterMax', 'scatterLean']) $(id).oninput = showScatterSliders;
     showScatterSliders();
 }

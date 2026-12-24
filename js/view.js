@@ -98,7 +98,16 @@ const FLAME_MS = 32;
 /** The least time between two makings of a cave's ceiling while the ground changes (ms). */
 const CEILING_MS = 250;
 // What places an object in the view (place), as syncObjects compares it.
-const PLACED = ['x', 'y', 'z', 'bearing', 'scale'];
+const PLACED = ['x', 'y', 'z', 'bearing', 'scale', 'pitch', 'roll'];
+/** Turns `inst` to bearing `turn` with `o`'s tilt (area.js setTilt): leaned about the model's Y, then tipped about its X, then
+ *  turned, as the game does. */
+const stand = (inst, turn, o) => inst.rotation.set(o.pitch ?? 0, turn, -(o.roll ?? 0), 'YXZ');
+/** The same turn, of thing `t`, as a quaternion. */
+const turned = t => {
+    const o = new THREE.Object3D();
+    stand(o, t.bearing ?? 0, t.kind === 'placeable' ? t : {});
+    return o.quaternion;
+};
 // Splat shading, as landscaper bakes it into the NWN tiles: each sample has
 // a texture (an index into the area palette, stored in uMat). Walkable
 // ground draws the paint smoothed (softpaint.js, uSoft), its edges crisp,
@@ -1009,7 +1018,7 @@ export class View {
     place(inst, o) {
         inst.visible = this.objectVisible(o);
         inst.position.set(o.x, o.z, this.area.sizeY - o.y);
-        inst.rotation.y = o.bearing;
+        stand(inst, o.bearing, o);
         inst.scale.setScalar(o.scale);
         inst.userData.at = PLACED.map(k => o[k]);
         const casts = o.baked !== false,
@@ -2594,7 +2603,7 @@ export class View {
             const state = this.thingState?.(t) ?? 'default',
                 effects = model.userData?.flat?.effects?.filter(e => runsIn(e, state));
             const lamp = this.thingLamp?.(t);
-            if (effects?.length || lamp) this.thingEffects.push({ effects: effects ?? [], lamp, p, bearing: t.bearing ?? 0 });
+            if (effects?.length || lamp) this.thingEffects.push({ effects: effects ?? [], lamp, p, turn: turned(t) });
             if (!model.children.length) return false;
             const key = `${ghost ? 'o' : 't'}:${id}`;
             let copy = copies.get(key);
@@ -2613,7 +2622,7 @@ export class View {
             for (const m of copy.children) m.userData.thing = id;
             copy.position.copy(p);
             // (a creature is baked facing north; the others' bearing 0 is the model as made)
-            copy.rotation.y = (t.bearing ?? 0) - (name.startsWith('creature:') ? Math.PI / 2 : 0);
+            stand(copy, (t.bearing ?? 0) - (name.startsWith('creature:') ? Math.PI / 2 : 0), t.kind === 'placeable' ? t : {});
             used.add(key);
             if (sel) selected = copy;
             return true;
@@ -2643,14 +2652,9 @@ export class View {
         if (!this.effectsStale) return;
         this.effectsStale = false;
         const standing = [];
-        const up = new THREE.Vector3(0, 1, 0),
-            one = new THREE.Vector3(1, 1, 1);
-        for (const { effects, lamp, p, bearing } of this.thingEffects ?? [])
-            standing.push({
-                effects,
-                lamp,
-                matrix: new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, bearing), one),
-            });
+        const one = new THREE.Vector3(1, 1, 1);
+        for (const { effects, lamp, p, turn } of this.thingEffects ?? [])
+            standing.push({ effects, lamp, matrix: new THREE.Matrix4().compose(p, turn, one) });
         if (this.objectGroup?.visible)
             for (const c of this.objectGroup.children) {
                 if (c.userData.object?.baked !== false || !c.visible) continue;
@@ -2804,7 +2808,7 @@ export class View {
                 const inst = model.clone();
                 const z = o.dz === undefined ? o.z : this.area.heightAt(o.x, o.y) + o.dz;
                 inst.position.set(o.x, z, this.area.sizeY - o.y);
-                inst.rotation.y = o.bearing;
+                stand(inst, o.bearing, o);
                 inst.scale.setScalar(o.scale);
                 group.add(inst);
             },

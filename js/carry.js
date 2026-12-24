@@ -120,6 +120,8 @@ export function carryOutward(area, flats, random = Math.random) {
                     scale: Math.min(5, Math.max(0.1, like.scale * (1 + (random() * 2 - 1) * SIZE_JITTER))),
                     solid: like.solid !== false,
                     baked: true,
+                    ...(like.pitch && { pitch: like.pitch }),
+                    ...(like.roll && { roll: like.roll }),
                 };
                 const base = basePoints(o, flat);
                 if (!base.every(([bx, by]) => area.onGround(bx, by, 0.5) && area.firmAt(bx, by))) continue;

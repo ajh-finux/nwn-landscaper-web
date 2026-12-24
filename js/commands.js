@@ -10,7 +10,7 @@
 // as it grows, through the same code a whole command takes (startCommand, extendStroke, updateCommand, endCommand), so the
 // command that ends up logged makes what the drag made.
 
-import { UNDO_FIELDS, SPACING, fromBase64, same } from './area.js';
+import { UNDO_FIELDS, SPACING, fromBase64, same, setTilt } from './area.js';
 import { stamp, chasmStamp, chasmEdge, roomRect, roomFloor, cutRoom, rampPlan, cutRamp, descentPlan, cutDescent } from './tools.js';
 import { mixPlan, mixStamp } from './mix.js';
 import { StrokePaint } from './blend.js';
@@ -47,7 +47,7 @@ import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
 import { checkWall, joinedTo, wallRecord, WALLS_MAX } from './walls.js';
 import { lightStamp, lightFill } from './lights.js';
 import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
-import { pointsOnBase, firmUnder, spansTile, standing, followFrom, addBases, cleanBases } from './footing.js';
+import { standsAt, firmUnder, spansTile, standing, followFrom, addBases, cleanBases } from './footing.js';
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
@@ -302,7 +302,7 @@ export function takesStep(cmd) {
  * weight }], patch, soft, seed }), and `cover` ({ kind, amount, only }, cover.js: the ground cover it paints too, 'none' taking it
  * off, `only` leaving the texture as it is); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
  * (`keep`: the ids of the hidden objects it passes by), `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model,
- * appearance, base }]); ambience `kind`, `erase`, `density`, `wind` and `seed`.
+ * appearance, base }]); `lean`, radians, leans each any way by up to it; ambience `kind`, `erase`, `density`, `wind` and `seed`.
  */
 function strokeState(area, cmd, state) {
     if (cmd.tool === 'paint') {
@@ -490,7 +490,13 @@ function scatterAt(area, cmd, p, radius, rand, out) {
             solid: cmd.solid,
             baked: true,
         };
-        o.z = Math.min(...pointsOnBase(o, m.base).map(([u, v]) => area.groundAt(u, v)));
+        // (Leaned any way, up to `lean` radians: only then, so a stroke without it scatters as it did.)
+        if (cmd.lean) {
+            const way = rand() * Math.PI * 2,
+                by = rand() * cmd.lean;
+            setTilt(o, dm.sin(way) * by, dm.cos(way) * by);
+        }
+        o.z = standsAt(o, m.base, (u, v) => area.groundAt(u, v));
         area.objects.push(o);
         out.added.push(o);
     }
@@ -948,7 +954,7 @@ const HANDLERS = {
                 pick: pickWeighted,
                 base: {
                     firm: (a, o, b) => firmUnder(a, o, b),
-                    z: (a, o, b) => Math.min(...pointsOnBase(o, b).map(([u, v]) => a.groundAt(u, v))),
+                    z: (a, o, b) => standsAt(o, b, (u, v) => a.groundAt(u, v)),
                 },
             });
             return {
