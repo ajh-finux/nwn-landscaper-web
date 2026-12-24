@@ -239,7 +239,8 @@ async function editing(ctx, cmd) {
 function warningsByKind(list) {
     const out = {};
     for (const w of list) {
-        const k = (out[w.kind] ??= { count: 0, first: [] });
+        out[w.kind] ??= { count: 0, first: [] };
+        const k = out[w.kind];
         k.count++;
         const at = w.at?.map(c => round(c, 1)) ?? (w.tile && `tile ${w.tile.join(', ')}`);
         if (k.first.length < 3) k.first.push({ ...(at && { at }), ...(w.why && { why: w.why.split(' (The worst')[0] }) });
@@ -247,7 +248,7 @@ function warningsByKind(list) {
     return out;
 }
 
-/** Every area's name on the engine; without its list, just this one's. */
+/** Every area's name on the engine; without its list, only this one's. */
 async function areaNames(ctx) {
     const r = await ctx.engine.get('/api/areas');
     return (r.status === 200 && r.body.areas?.map(x => x.name)) || [areaOf(ctx).name];
@@ -2899,8 +2900,7 @@ export const TOOLS = {
                 }
                 const { query, body } = checkRequest(a);
                 job = await ctx.engine.startExport(query, body);
-                if (job.status >= 200 && job.status < 300)
-                    x.running = { area: a.name, module: a.module || a.name };
+                if (job.status >= 200 && job.status < 300) x.running = { area: a.name, module: a.module || a.name };
             }
             while (job.status < 300 && job.body.running && Date.now() < end) {
                 await new Promise(res => setTimeout(res, Math.min(1000, Math.max(0, end - Date.now()))));
