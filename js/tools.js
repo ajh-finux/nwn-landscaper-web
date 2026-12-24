@@ -5,7 +5,8 @@
 // with a smooth falloff, scaled by `strength` (0..1) and the frame time,
 // so holding the mouse keeps working at a steady rate.
 
-import { SPACING, TILE, MAX_RISE, CAVE_ROCK } from './area.js';
+import { SPACING, TILE, MAX_RISE } from './area.js';
+import { digFloor } from './roof.js';
 import { StrokePaint } from './blend.js';
 import * as dm from './dmath.js';
 
@@ -399,7 +400,7 @@ export function roomFloor(area, p) {
                 );
         }
     }
-    return area.enclosed() && start >= area.roof - 0.5 ? area.roof - CAVE_ROCK : start;
+    return area.enclosed() && start >= area.roof - 0.5 ? digFloor(area) : start;
 }
 
 /** Cuts room `r` out down to `floor`, its floor painted `paintIndex`. */
@@ -539,7 +540,7 @@ export function descentPlan(area, from, to, { floors = 6, drop = 5, flip = false
     const centre = k => v0 + Math.round((pitch * (k + 0.5)) / 5) * 5;
     const first = pt((u0 + u1) / 2, centre(flip ? floors - 1 : 0));
     const start = area.heightAt(first.x, first.y);
-    const top = start >= area.roof - 0.5 ? area.roof - CAVE_ROCK : start;
+    const top = start >= area.roof - 0.5 ? digFloor(area) : start;
     const room = (ua, va, ub, vb) => roomRect(pt(ua, va), pt(ub, vb), area.sizeX, area.sizeY);
     for (let n = 0; n < floors; n++) {
         const k = flip ? floors - 1 - n : n,

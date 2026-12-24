@@ -322,7 +322,7 @@ async function generateAll(seed, again = false) {
     const layout = await gapi.generate(set, st).catch(err => {
         throw unmet(err);
     });
-    const kept = keepLayout(a, layout, s.roof, locked);
+    const kept = keepLayout(a, layout, s, locked);
     const geomorphs = await gapi.geomorphsOf(kept);
     const which = kept.slots.map((x, k) => (x.locked ? -1 : k)).filter(k => k >= 0);
     ctx.apply({ type: 'geomorphLayout', layout: kept, geomorphs, slots: which });

@@ -111,6 +111,16 @@ test('a cave starts with its floor at the height asked for, and a dig that opens
     const dig = to => call('stroke', { tool: 'dig', points: [{ x: 40, y: 40 }], radius: 5, texture: 'dirt', flatten_to: to });
     assert.match((await dig(26)).warning, /nothing opened/);
     assert.equal((await dig(20)).warning, undefined);
+    // The roof, chosen at the start and raised later over what is dug.
+    const tall = await call('new_area', { name: 'cave', start: 'cave', height: 20, roof_height: 10, replace: true });
+    assert.deepEqual([tall.floor_m, tall.roof_m], [20, 30]);
+    assert.equal((await dig(20)).warning, undefined);
+    assert.equal((await call('set_roof', { height: 14 })).isError, false);
+    assert.deepEqual([ctx.p.area.roof, Math.round(ctx.p.area.heightAt(40, 40))], [34, 20]);
+    // (a live session's undo of it: the rock back down with the roof)
+    await call('undo');
+    assert.deepEqual([ctx.p.area.roof, ctx.p.area.rock, ctx.p.area.heights[0], Math.round(ctx.p.area.heightAt(40, 40))], [30, 10, 30, 20]);
+    assert.match((await call('set_roof', {})).error, /give a/);
     const own = await call('new_area', { name: 'cave', start: 'descending-cave', height: 20, replace: true });
     assert.match(own.height_note, /changed nothing/);
 });

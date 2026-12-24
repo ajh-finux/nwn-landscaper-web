@@ -40,7 +40,7 @@ export function dryShallows(surface, heights, out) {
     for (let k = 0; k < surface.length; k++) out[k] = surface[k] - heights[k] < WET_DEPTH ? NaN : surface[k];
     return out;
 }
-// A cave starts as rock this high over its floor; its tops (from VOID_BELOW
+// A cave starts as rock this high over its floor unless told (roof.js); its tops (from VOID_BELOW
 // under the roof up) are void, drawn black (landscaper's VOID_BELOW).
 export const CAVE_ROCK = 6;
 export const VOID_BELOW = 0.3;
@@ -95,6 +95,8 @@ export const UNDO_FIELDS = [
     'settings',
     'originals',
     'clearance',
+    'roof',
+    'rock',
     'atmosphere',
     'export',
     'shadow',
@@ -201,6 +203,8 @@ export class Area {
         // 'interior' (rooms cut out of a solid mass, the same way).
         this.kind = 'surface';
         this.roof = null;
+        // Metres of rock from the floor it is dug down to up to `roof` (roof.js).
+        this.rock = CAVE_ROCK;
         // Metres of headroom the roof keeps over the floor everywhere (null: one flat roof, so a floor that drops gets more).
         this.clearance = null;
         // The NWN module it is exported into (another area's, to link them).
@@ -245,15 +249,17 @@ export class Area {
     }
 
     /** A new area; its ground (or a cave's floor) at `base` metres: start
-     *  high to dig valleys and canyons down into it. */
-    static create(name, tiles, start, base = 5, tilesY = tiles) {
+     *  high to dig valleys and canyons down into it. `rock`: how high a cave's
+     *  or interior's roof is over its floor. */
+    static create(name, tiles, start, base = 5, tilesY = tiles, rock = CAVE_ROCK) {
         const area = new Area(name, tiles, undefined, undefined, undefined, tilesY);
         area.created = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
         const { nx, ny } = area;
         if (start === 'interior') {
             // A solid mass with walls of stone; rooms are cut out of it.
             area.kind = 'interior';
-            area.roof = base + CAVE_ROCK;
+            area.rock = rock;
+            area.roof = base + rock;
             area.heights.fill(area.roof);
             area.palette = ['wallFieldstone'];
             area.atmosphere = copyPreset(PRESETS.find(p => p.id === 'indoors'));
@@ -261,7 +267,8 @@ export class Area {
         } else if (start === 'cave') {
             // Solid rock to dig out: its floor at the base, its roof above.
             area.kind = 'underground';
-            area.roof = base + CAVE_ROCK;
+            area.rock = rock;
+            area.roof = base + rock;
             area.heights.fill(area.roof);
             area.palette = ['rock'];
             area.atmosphere = copyPreset(PRESETS.find(p => p.id === 'cave'));
@@ -494,7 +501,7 @@ export class Area {
     }
 
     /** With a `clearance`, the roof follows the floor: each sample's ceiling is the nearest open ground's height plus the
-     *  clearance, and the rock is cut down to it (as landscaper's fit_ceiling does). `ceiling` is each sample's roof and
+     *  clearance, the roof at most, and the rock is cut down to it (as landscaper's fit_ceiling does). `ceiling` is each sample's roof and
      *  `shown` the heights with the rock cut down; null for one flat roof. */
     ceilingFit() {
         if (!this.enclosed() || !(this.clearance > 0)) return null;
@@ -538,7 +545,7 @@ export class Area {
         const ceiling = new Float32Array(n),
             shown = new Float32Array(h);
         for (let k = 0; k < n; k++) {
-            ceiling[k] = from[k] < 0 ? roof : h[from[k]] + this.clearance;
+            ceiling[k] = from[k] < 0 ? roof : Math.min(roof, h[from[k]] + this.clearance);
             if (h[k] >= roof - VOID_BELOW) shown[k] = Math.min(ceiling[k], h[k]);
         }
         return { ceiling, shown };
@@ -909,7 +916,7 @@ export class Area {
     /**
      * Goes back to the state step `s` holds, and returns the way back to now (a step of the same rectangle and fields). Notes
      * what changed in `lastChange`, for the view to redraw only that: `rect`, the samples whose height, paint or chasm differ
-     * (i0..i1, j0..j1; null when none do, the whole area when the ceiling height differs); `heights`, those whose height or
+     * (i0..i1, j0..j1; null when none do, the whole area when the ceiling or roof height differs); `heights`, those whose height or
      * chasm differ (the shadows follow the drawn heights, not the paint); `entrances`, the ones added, taken out or changed
      * (their dark mouths are in the shadows); and `shadow`, whether the shadows' strength differs.
      */
@@ -980,7 +987,7 @@ export class Area {
         let entrances = [],
             shadow = false;
         for (const f in s.meta) {
-            if (f === 'clearance' && s.meta.clearance !== this.clearance) rect = { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
+            if ((f === 'clearance' || f === 'roof') && s.meta[f] !== this[f]) rect = { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
             if (f === 'shadow') shadow = s.meta.shadow !== this.shadow;
             if (f === 'entrances') {
                 const key = e => JSON.stringify(e),
@@ -1026,6 +1033,8 @@ export class Area {
             ambience: this.ambience,
             kind: this.kind,
             roof: this.roof,
+            // (no key at the usual height, so its file is as before)
+            ...(this.enclosed() && this.rock !== CAVE_ROCK && { rock: this.rock }),
             clearance: this.clearance,
             module: this.module,
             things: this.things,
@@ -1086,6 +1095,7 @@ export class Area {
         if (o.kind) {
             area.kind = o.kind;
             area.roof = o.roof;
+            if (Number.isFinite(o.rock) && o.rock > 0) area.rock = o.rock;
             area.clearance = o.clearance ?? null;
         }
         if (o.module) area.module = o.module;

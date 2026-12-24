@@ -244,7 +244,7 @@ function ceilingFitAsWritten(area) {
     const ceiling = new Float32Array(n),
         shown = new Float32Array(h);
     for (let k = 0; k < n; k++) {
-        ceiling[k] = from[k] < 0 ? roof : h[from[k]] + area.clearance;
+        ceiling[k] = from[k] < 0 ? roof : Math.min(roof, h[from[k]] + area.clearance);
         if (h[k] >= roof - 0.3) shown[k] = Math.min(ceiling[k], h[k]);
     }
     return { ceiling, shown };

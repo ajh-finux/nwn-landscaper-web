@@ -5,6 +5,7 @@
 // one, and generating a layout. Each answer is the engine's JSON; a refusal throws with the engine's reason.
 
 import { api, failure } from './api.js';
+import { fitToSet } from './geomorph.js';
 
 const q = o => new URLSearchParams(o).toString();
 
@@ -35,12 +36,14 @@ export const getSet = set => call(`/api/geomorph-set?${q({ set })}`);
  *  stamp (geomorph.js). */
 export async function getGeomorph(set, id, setInfo = null) {
     const [got, info] = await Promise.all([call(`/api/geomorph?${q({ set, id })}`), setInfo ?? getSet(set)]);
-    return { ...got.geomorph, ground: got.ground, kind: info.kind, roof: info.roof, clearance: info.clearance ?? null };
+    return { ...got.geomorph, ground: got.ground, kind: info.kind, roof: info.roof, rock: info.rock, clearance: info.clearance ?? null };
 }
 
-/** Saves geomorph `gm` (geomorph.js cutGeomorph's, with `name` and any `override`) as `id` of set `set`; the set is made on its
+/** Saves geomorph `gm` (geomorph.js cutGeomorph's, with `name` and any `override`, `cut`) as `id` of set `set`; the set is made on its
  *  first save. Returns the engine's record of it, with the sockets it read. */
-export async function saveGeomorph(set, id, gm) {
+export async function saveGeomorph(set, id, cut) {
+    // (a set not made yet has nothing to fit)
+    const gm = fitToSet(cut, await getSet(set).catch(() => cut));
     const body = {
         name: gm.name,
         size: (gm.ground.width - 1) / 16,
@@ -49,6 +52,7 @@ export async function saveGeomorph(set, id, gm) {
         palette: gm.palette,
         kind: gm.kind,
         roof: gm.roof,
+        ...(gm.rock != null && { rock: gm.rock }),
         ...(gm.clearance != null && { clearance: gm.clearance }),
         ...(gm.override && { override: gm.override }),
         ...(gm.weight != null && { weight: gm.weight }),

@@ -172,7 +172,11 @@ test('in a cave the brush looks through the rock in front to the hall behind it,
     }
     geo.setAttribute('aGap', new THREE.BufferAttribute(gap, 1));
     geo.computeBoundingBox();
-    const view = Object.assign(Object.create(View.prototype), { area: { nx, ny, sizeX, sizeY }, mesh: { geometry: geo } });
+    const view = Object.assign(Object.create(View.prototype), {
+        area: { nx, ny, sizeX, sizeY },
+        mesh: { geometry: geo },
+        uniforms: { uCapped: { value: false } },
+    });
     // The pointer over the lower hall, the camera over the upper one: the ray meets the rock's top first.
     const o = new THREE.Vector3(-10, 30, 5),
         d = new THREE.Vector3(26, -35, 0).normalize();
@@ -190,4 +194,10 @@ test('in a cave the brush looks through the rock in front to the hall behind it,
     // Over the halls, both find the floor.
     assert.equal(view.groundHit(new THREE.Vector3(16, 30, 5), down, true).y, -5);
     assert.equal(view.groundHit(new THREE.Vector3(3, 30, 5), down, true).y, 0);
+    // Under a tall roof, its rock tops drawn 3 m lower: hit there, and a wall's back, which isn't drawn, not at all.
+    geo.setAttribute('aCap', new THREE.BufferAttribute(new Float32Array(nx * ny).fill(3), 1));
+    view.uniforms.uCapped.value = true;
+    assert.equal(view.groundHit(new THREE.Vector3(9, 30, 5), down).y, 2);
+    const past = view.groundHit(new THREE.Vector3(10.5, 5, 5), new THREE.Vector3(1, -1.4, 0).normalize());
+    assert.ok(past.x > 12.6 && Math.abs(past.y + 5) < 1e-6, `the floor past the near wall: ${past.x}, ${past.y}`);
 });

@@ -7,7 +7,8 @@
 // the area (/api/underlay?picture=<id>), so they are there on another computer too. The panel works on the chosen one.
 
 import { api, failure } from './api.js';
-import { CAVE_ROCK, VOID_BELOW } from './area.js';
+import { VOID_BELOW } from './area.js';
+import { digFloor } from './roof.js';
 import { ask } from './ask.js';
 import { $, say } from './dom.js';
 import { edit, editLive } from './edits.js';
@@ -79,7 +80,7 @@ export function underlayHeight(a) {
         n++;
     }
     if (n) return sum / n;
-    return a.enclosed() ? a.roof - CAVE_ROCK : 0;
+    return a.enclosed() ? digFloor(a) : 0;
 }
 
 /** The URL of picture `id` of area `name` on the engine (picture main: the one file an area had before there could be several). */

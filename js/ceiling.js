@@ -180,7 +180,7 @@ export function fitCeiling(h, nx, roof, clearance) {
                 queue[tail++] = m;
             }
     }
-    return Float32Array.from(from, f => (f < 0 ? roof : h[f] + clearance));
+    return Float32Array.from(from, f => (f < 0 ? roof : Math.min(roof, h[f] + clearance)));
 }
 
 /**
