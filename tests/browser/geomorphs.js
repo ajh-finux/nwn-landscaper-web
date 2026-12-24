@@ -63,7 +63,7 @@ try {
             });
     }
     await ed.frameAll({ top: true });
-    await ed.screenshot(join(out, 'geo-1-dug.png'), { view: true });
+    await ed.screenshot(join(out, 'geo-1-dug.png'), { view: true, most: 0.85 });
     await ed.clickElement('#btnGeomorphs');
     await ed.waitFor(() => !document.getElementById('geoPanel').hidden, { what: 'the Geomorphs panel' });
     for (const [k, id] of Object.keys(SHAPES).entries()) {
@@ -75,7 +75,7 @@ try {
         await ed.clickGround(50 * k + 20, 20);
         await ed.clickElement('#geoSave');
         await said(ed, new RegExp(`Saved dug/${id}`), `dug/${id} to save`);
-        if (id === 'tee') await ed.screenshot(join(out, 'geo-2-saved-sockets.png'), { view: true });
+        if (id === 'tee') await ed.screenshot(join(out, 'geo-2-saved-sockets.png'), { view: true, most: 0.85 });
     }
     const set = await ed.eval(
         // biome-ignore lint/plugin: the check's own question to the engine (or the mock), from the page
@@ -110,7 +110,7 @@ try {
     await place('straight', 0, false, 100, 20);
     await place('cross', 0, false, 60, 60);
     await ed.frameAll({ top: true });
-    await ed.screenshot(join(out, 'geo-3-stamped.png'), { view: true });
+    await ed.screenshot(join(out, 'geo-3-stamped.png'), { view: true, most: 0.85 });
     const stamped = await ed.eval(() => {
         const a = window.landscaper.area();
         return { things: a.things.map(t => t.tag), roof: a.roof, nan: a.heights.some(h => !Number.isFinite(h)) };
@@ -139,7 +139,7 @@ try {
     await ed.newArea('geogen', { tiles: 12, tilesY: 12, start: 'geomorphs' });
     await ed.waitFor(() => window.landscaper.area().layout?.slots.length === 9, { what: 'the layout', timeout: 60000 });
     await ed.frameAll({ top: true });
-    await ed.screenshot(join(out, 'geo-4-generated.png'), { view: true });
+    await ed.screenshot(join(out, 'geo-4-generated.png'), { view: true, most: 0.85 });
     const before = await ed.eval(() => structuredClone(window.landscaper.area().layout.slots));
     console.log('generated:', before.map(s => `${s.x},${s.y} ${s.id} t${s.turn}${s.mirror ? 'm' : ''}`).join(' | '));
     let rerolled = null;
@@ -157,7 +157,7 @@ try {
     console.log('slot 1,1 rerolled:', rerolled ? `${rerolled.id} t${rerolled.turn}${rerolled.mirror ? 'm' : ''}` : 'the same each time');
     // (the engine's set has two geomorphs of each shape: another one fits; the mock's set has one)
     if (!mocked) assert.ok(rerolled, 'a reroll of slot 1,1 changes it');
-    await ed.screenshot(join(out, 'geo-5-rerolled.png'), { view: true });
+    await ed.screenshot(join(out, 'geo-5-rerolled.png'), { view: true, most: 0.85 });
     const after = await ed.eval(() => window.landscaper.area().layout.slots.map(s => s.id));
     assert.deepEqual(
         after.filter((_, k) => k !== 4),
@@ -174,7 +174,7 @@ try {
     await ed.clickElement('#geoRerollAll');
     await ed.waitFor(s => window.landscaper.area().layout.seed !== s, { arg: seedWas, what: 'the reroll of all', timeout: 60000 });
     await ed.settle();
-    await ed.screenshot(join(out, 'geo-5b-rerolled-all.png'), { view: true });
+    await ed.screenshot(join(out, 'geo-5b-rerolled-all.png'), { view: true, most: 0.85 });
     const lockedNow = await ed.eval(() => window.landscaper.area().layout.slots[0]);
     assert.deepEqual(
         [lockedNow.id, lockedNow.turn, lockedNow.mirror, lockedNow.locked],
@@ -193,7 +193,7 @@ try {
     await ed.clickElement('#geoClose');
     await ed.page.mouse.move(5, 300);
     await ed.settle();
-    await ed.screenshot(join(out, 'geo-7-cave.png'), { view: true });
+    await ed.screenshot(join(out, 'geo-7-cave.png'), { view: true, most: 0.85 });
     console.log(`screenshots in ${out}`);
 } catch (err) {
     await ed.screenshot(join(out, 'failed.png')).catch(() => {});

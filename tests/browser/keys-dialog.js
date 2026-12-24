@@ -60,7 +60,7 @@ try {
     await ed.clickElement('#keysSave');
     assert.match(await status(), /Saved/);
     await close();
-    assert.equal(await ed.eval(() => document.querySelector('#toolButtons .tool[data-tool="raise"] .key').textContent), 'F2');
+    assert.equal(await ed.eval(() => document.querySelector('#toolButtons .tool[data-tool="raise"] :is(.key, kbd)').textContent), 'F2');
     await ed.press('2');
     assert.equal(await tool(), 'lower');
     await ed.press('1');
@@ -82,7 +82,7 @@ try {
     // Kept over a reload, for this person.
     await ed.saved();
     await ed.reload();
-    assert.equal(await ed.eval(() => document.querySelector('#toolButtons .tool[data-tool="raise"] .key').textContent), 'F2');
+    assert.equal(await ed.eval(() => document.querySelector('#toolButtons .tool[data-tool="raise"] :is(.key, kbd)').textContent), 'F2');
     await ed.press('3');
     await ed.press('F2');
     assert.equal(await tool(), 'raise');
