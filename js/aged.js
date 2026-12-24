@@ -128,8 +128,9 @@ const STATES = [
 
 /** Fills `box` with the controls that age an object. `change(set, sliding)` gets what was changed, for {@link patchAge} (`{ wear: 0.5 }`,
  *  `{ state: 'ruined' }`, `{ shuffle: true }`), `sliding` while a slider is still held. Its `show(age)` shows an object's age, its
- *  `value()` is what it shows and `enable(on, why)` greys it. */
-export function agePanel(box, name, change) {
+ *  `value()` is what it shows and `enable(on, why)` greys it. `titles`: what its sliders say, by their name; `states`: those it
+ *  offers (a bridge has none). */
+export function agePanel(box, name, change, { titles = {}, states: stands = STATES } = {}) {
     const inputs = {},
         controls = [];
     box.append(el('h4', { textContent: 'Age and growth' }));
@@ -137,7 +138,7 @@ export function agePanel(box, name, change) {
         const id = `${name}Age${label}`,
             out = el('output', { id: `${id}Out` }),
             input = el('input', { type: 'range', id, min: 0, max: 100, step: 5, value: 0 });
-        const row = el('div', { className: 'slider', title });
+        const row = el('div', { className: 'slider', title: titles[k] ?? title });
         const text = el('label', { textContent: label });
         text.htmlFor = id;
         row.append(text, out, input);
@@ -170,7 +171,7 @@ export function agePanel(box, name, change) {
             b.setAttribute('aria-pressed', String(b.dataset.state === s));
         }
     };
-    for (const [s, label, title] of STATES) {
+    for (const [s, label, title] of stands) {
         const b = el('button', { type: 'button', textContent: label, title });
         b.dataset.state = s;
         b.onclick = () => {
@@ -190,7 +191,8 @@ export function agePanel(box, name, change) {
     shuffle.onclick = () => change({ shuffle: true }, false);
     const acts = el('div', { className: 'chips' });
     acts.append(shuffle);
-    box.append(states, acts);
+    if (stands.length) box.append(states);
+    box.append(acts);
     pick('');
     return {
         show(age) {

@@ -365,6 +365,23 @@ test("a bridge's turned deck and footsteps are kept and saved; only the turn cha
         assert.throws(() => checkBridge({ ...plank, ...b }), why);
 });
 
+test('an old bridge keeps its age, with a seed of its own, and asks for its model so', () => {
+    const a = gully(),
+        lay = b => applyCommand(a, { type: 'bridge', bridge: { ...plank, ...b } }).bridge;
+    const one = lay({ age: { wear: 0.5, moss: 1.4, ivy: 0, state: 'ruined' } });
+    assert.deepEqual([one.age.wear, one.age.moss, 'ivy' in one.age, 'state' in one.age], [0.5, 1, false, false]);
+    const two = lay({ from: [5, 20], to: [25, 20], age: { wear: 0.5 } });
+    assert.notEqual(one.age.seed, two.age.seed, 'two alike age differently');
+    const asked = b => JSON.parse(decodeURIComponent(bridgeQuery(a, b).split('?b=')[1]));
+    assert.deepEqual(asked(one).age, one.age);
+    // Changed again it keeps its seed; as new it has no age at all, as a bridge from before there was any.
+    assert.equal(lay({ ...one, width: 5 }).age.seed, one.age.seed);
+    assert.equal('age' in lay({ ...one, age: { ...one.age, wear: 0, moss: 0 } }), false);
+    a.undo();
+    assert.deepEqual(a.bridges[0].age, one.age);
+    for (const age of [null, 3, [1]]) assert.throws(() => checkBridge({ ...plank, age }), /wear, moss, ivy/);
+});
+
 test('a bridge laid or moved takes away the plants in its way and what reaches into its deck, as one undo step', async () => {
     const { clearedBy } = await import('../js/bridges.js');
     const a = gully();

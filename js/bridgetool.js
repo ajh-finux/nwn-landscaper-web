@@ -38,6 +38,8 @@ import {
     TEXTURE_NAME,
     clearedBy,
 } from './bridges.js';
+import { patchAge } from './area.js';
+import { agePanel } from './aged.js';
 import { closePicker, openPicker, swatch } from './texturepicker.js';
 import { models } from './place.js';
 import { standInSize } from './models.js';
@@ -70,6 +72,9 @@ let kits = [];
 let surfaces = { styles: {}, rows: [] };
 /** The kit of style `s`, if it is one this server has. */
 const kitOf = s => kits.find(k => k.id === s);
+/** The panel's Age and growth (aged.js agePanel), and the open bridge's seed (null: its own, by its id). */
+let age = null;
+let seed = null;
 
 /** The bridge the panel and `open` make: its deck the panel's height, else level with the higher bank (a kit's: none). */
 function made(a) {
@@ -97,6 +102,7 @@ function made(a) {
         ...(Object.keys(textures).length && { textures }),
         ...($('drawBridgeTurn')?.value === 'true' && !isKit(style()) && { turn: true }),
         ...($('drawBridgeSurface')?.value && { surface: Number($('drawBridgeSurface').value) }),
+        ...(age && { age: { ...age.value(), ...(open.id != null && seed !== null && { seed }) } }),
     };
 }
 
@@ -329,6 +335,31 @@ export function initBridgeTool(c) {
         kitWidth();
         changed();
     };
+    const box = $('drawBridgeAge');
+    if (box)
+        age = agePanel(
+            box,
+            'drawBridge',
+            (set, sliding) => {
+                if (sliding) return;
+                if (set.shuffle) {
+                    const b = open?.id != null && ctx.area().bridges.find(x => x.id === open.id);
+                    if (!b?.age) return;
+                    const o = { id: b.id, age: b.age };
+                    patchAge(o, set);
+                    seed = o.age.seed;
+                }
+                changed();
+            },
+            {
+                titles: {
+                    wear: 'Stains, boards or slats gone, rails off; a stone bridge’s parapets broken down. It is walked as before',
+                    moss: 'Moss in patches, least where the deck is trodden',
+                    ivy: 'Ivy climbing it from its banks',
+                },
+                states: [],
+            },
+        );
     textureFields();
 }
 
@@ -509,6 +540,8 @@ function showFields(b) {
     }
     setTurn($('drawBridgeTurn'), b.turn === true);
     surfaceField(b.surface ?? null);
+    seed = b.age?.seed ?? null;
+    age?.show(b.age);
 }
 
 /** Opens bridge `id` as a click on it does. False when the area has none. */

@@ -1579,7 +1579,8 @@ export const TOOLS = {
             'curve (up to 16; a bend tighter than the bridge is wide is refused). `textures` gives it textures of the game’s or a ' +
             'hak’s in place of its style’s: `deck` (the planks, a rope bridge’s slats or an arch’s paving), `wood` (beams, posts and ' +
             'rails), `stone` (an arch’s masonry) and `rope` (a rope bridge’s ropes), each a texture’s name; with `id` and no ' +
-            '`textures`, the bridge keeps its own. The ground stays as it is: the export bakes the bridge into the tiles ' +
+            '`textures`, the bridge keeps its own. `age` makes it old, as age_objects does a building: worn (boards or slats gone, rails ' +
+            'off, parapets broken down; it is walked as before), mossy and grown over with ivy from its banks. The ground stays as it is: the export bakes the bridge into the tiles ' +
             'it crosses and creatures walk over its deck, and under it where there is walkable ground below (NWNX WalkLayers). ' +
             'Run check_paths after: its `bridges` say whether each one is crossed. With `id` (session_info’s bridges), that ' +
             'bridge is changed or moved. remove_bridge takes it away.',
@@ -1621,12 +1622,23 @@ export const TOOLS = {
                 .describe(
                     'Its own textures by part (deck, wood, stone, rope): a game’s or hak’s texture name each (find_game_textures); left out, its style’s',
                 ),
+            age: z
+                .object({
+                    wear: share.describe('Boards or slats gone, rails off, parapets broken down, stains'),
+                    moss: share.describe('Least where the deck is trodden'),
+                    ivy: share.describe('Climbing it from its banks'),
+                    seed: z.number().int().min(0).optional().describe('Another number, other damage and growth'),
+                })
+                .strict()
+                .optional()
+                .describe('Each 0 to 1 (default as new; with `id`, what is left out stays)'),
             id: z.number().int().min(1).optional().describe('A bridge to change or move'),
         },
-        async run(ctx, { from, to, width = BRIDGE_WIDTH_DEFAULT, deck, style = 'planks', rails = true, arches, via, textures, id }) {
+        async run(ctx, { from, to, width = BRIDGE_WIDTH_DEFAULT, deck, style = 'planks', rails = true, arches, via, textures, age, id }) {
             const a = areaOf(ctx);
             onArea(a, [from, to, ...(via ?? [])]);
-            if (id !== undefined && !a.bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
+            const own = id === undefined ? {} : a.bridges.find(b => b.id === id);
+            if (!own) throw new Error(`no bridge ${id}`);
             const ends = [
                 [from.x, from.y],
                 [to.x, to.y],
@@ -1635,13 +1647,17 @@ export const TOOLS = {
                 ...(id !== undefined && { id }),
                 from: ends[0],
                 to: ends[1],
-                via: via ? via.map(p => [p.x, p.y]) : id !== undefined ? a.bridges.find(b => b.id === id).via : undefined,
+                via: via ? via.map(p => [p.x, p.y]) : own.via,
                 width,
                 deck: deck ?? (isKit(style) ? null : defaultDeck(a, ...ends)),
                 style,
                 rails,
-                arches: arches ?? (id !== undefined ? a.bridges.find(b => b.id === id).arches : undefined),
-                textures: textures ?? (id !== undefined ? a.bridges.find(b => b.id === id).textures : undefined),
+                arches: arches ?? own.arches,
+                textures: textures ?? own.textures,
+                // (how its deck's texture lies and its footsteps, which this tool doesn't set)
+                turn: own.turn,
+                surface: own.surface,
+                ...((age || own.age) && { age: { ...own.age, ...age } }),
             });
             return editing(ctx, { type: 'bridge', bridge });
         },

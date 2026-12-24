@@ -434,6 +434,18 @@ test('draw_bridge builds a bridge for everyone, changes it by id, and remove_bri
         human.share.area.bridges.map(x => [x.id, x.from[1], x.deck, x.rails, x.style]),
         [[b.id, 10, 9, false, 'planks']],
     );
+    // Aged, a part at a time: what is left out stays, and so do the footsteps it was given in the editor.
+    human.edit({ type: 'bridge', bridge: { ...human.share.area.bridges[0], surface: 4 } });
+    await until(() => ctx.p.area.bridges[0].surface === 4);
+    const over = { id: b.id, from: { x: 5, y: 10 }, to: { x: 25, y: 10 }, deck: 9 };
+    assert.equal((await call('draw_bridge', { ...over, age: { wear: 0.6, seed: 7 } })).changed, true);
+    assert.equal((await call('draw_bridge', { ...over, age: { moss: 0.4 } })).changed, true);
+    await until(() => human.share.area.bridges[0].age?.moss);
+    assert.deepEqual(human.share.area.bridges[0].age, { wear: 0.6, moss: 0.4, seed: 7 });
+    assert.equal(human.share.area.bridges[0].surface, 4);
+    assert.ok((await call('draw_bridge', { ...over, age: { wear: 2 } })).isError, 'more than worn out');
+    assert.equal((await call('draw_bridge', { ...over, age: { wear: 0, moss: 0 } })).changed, true);
+    await until(() => !human.share.area.bridges[0].age);
     // A kit with no deck height: none saved, so the engine slopes it from bank to bank; everyone gets the same.
     assert.equal((await call('draw_bridge', { id: b.id, from: { x: 5, y: 10 }, to: { x: 25, y: 10 }, style: 'kit:oak' })).changed, true);
     await until(() => human.share.seq === engine.e.log.length && !human.share.pending.length);
