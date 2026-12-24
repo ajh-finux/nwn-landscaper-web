@@ -395,6 +395,22 @@ test('entrances are carved with their ids and taken out; water is added, levelle
     assert.equal(a.entrances[0].id, 1);
     assert.equal(a.entranceNextId, 2, 'the counter never goes back');
 
+    const b = flat();
+    for (let k = 0; k < b.heights.length; k++) b.heights[k] = 5 + (k % b.nx) * 0.1;
+    b.asSaved();
+    const [h0, m0] = [[...b.heights], [...b.materials].map(m => b.palette[m])];
+    const ground = () => [[...b.heights], [...b.materials].map(m => b.palette[m])];
+    for (let round = 0; round < 2; round++) {
+        applyCommand(b, round ? { type: 'redo' } : { type: 'entranceAdd', entrance: e });
+        assert.notDeepEqual(ground()[0], h0);
+        applyCommand(b, { type: 'entranceRemove', id: 1, restore: true });
+        assert.deepEqual(ground(), [h0, m0], 'restore puts back the ground, after an undo too');
+        applyCommand(b, { type: 'undo' });
+        assert.equal(b.entrances.length, 1);
+        assert.notDeepEqual(ground()[0], h0);
+        applyCommand(b, { type: 'undo' });
+    }
+
     const w = flat();
     applyCommand(w, { type: 'waterAdd', i: 32, j: 32, level: 5.5 });
     assert.ok(w.depth(32, 32) > 0.4);

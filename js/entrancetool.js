@@ -6,6 +6,8 @@
 
 import {
     rockFor,
+    facing,
+    reshaped,
     groundBehind,
     nearest as nearestEntrance,
     plan,
@@ -94,43 +96,15 @@ export async function showEntrances() {
 // Entrances: a click on a slope carves one facing into it (where it
 // rises); on flat ground, facing away from the camera. Shift removes the
 // one clicked (its carving stays: Undo takes it back).
-/** In a cave, the direction from p to the nearest wall (ground a metre
- *  or more above the floor there) within 5 m, or null. */
-function nearestWall(p) {
-    const floor = ctx.area().heightAt(p.x, p.y);
-    let best = null,
-        bestD = Infinity;
-    for (let k = 0; k < 32; k++) {
-        const a = (k * Math.PI) / 16;
-        for (let d = 0.3; d <= 5; d += 0.3) {
-            if (ctx.area().heightAt(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d) > floor + 1) {
-                if (d < bestD) {
-                    bestD = d;
-                    best = a;
-                }
-                break;
-            }
-        }
-    }
-    return best;
-}
-
 /** The entrance a press at `p` would carve, from the panel's fields `f`: entrance.js plan's answer with them, or null in a cave's
  *  rock (the void), where none starts. */
 function planAt(p) {
     const a = ctx.area(),
         s = a.sampleAt(p.x, p.y);
     if (a.void(s.i, s.j)) return null;
-    const gx = a.heightAt(p.x + 1, p.y) - a.heightAt(p.x - 1, p.y);
-    const gy = a.heightAt(p.x, p.y + 1) - a.heightAt(p.x, p.y - 1);
-    let dir;
-    const wall = a.enclosed() ? nearestWall(p) : null;
     const f = fields();
-    if (wall !== null) {
-        dir = wall;
-    } else if (Math.hypot(gx, gy) > 0.1 && f.approach !== 'spiral' && f.approach !== 'down') {
-        dir = Math.atan2(gy, gx);
-    } else {
+    let dir = facing(a, p, f.approach);
+    if (dir === null) {
         // (on flat ground, and a sinkhole or a stair down anywhere: facing away from the camera)
         const c = ctx.view.camera.position;
         dir = Math.atan2(a.sizeY - c.z - p.y, c.x - p.x) + Math.PI;
@@ -360,30 +334,7 @@ function changed() {
         closeEntrance();
         return;
     }
-    const f = fields();
-    // (its place, link, rock and door kept; a change of approach finds its rise again where it stands)
-    const was = entranceOptions(e);
-    const next = {
-        ...e,
-        kind: f.kind,
-        width: f.width,
-        height: f.height,
-        depth: f.depth,
-        closure: f.closure,
-        approach: f.approach,
-        dressing: f.dressing,
-    };
-    if (f.textures) next.textures = f.textures;
-    else delete next.textures;
-    if (Number.isInteger(f.surface)) next.surface = f.surface;
-    else delete next.surface;
-    if (f.approach !== was.approach || f.height !== was.height) {
-        const { entrance: p } = plan(a, { x: e.x, y: e.y }, e.dir, { ...f, fixed: true });
-        next.floor = f.approach === 'level' ? Math.max(e.floor, p.floor) : p.floor;
-        if (p.rise !== undefined) next.rise = p.rise;
-        else delete next.rise;
-    }
-    delete next.was;
+    const next = reshaped(a, e, fields());
     const r = edit(a, { type: 'entranceSet', id: openId, entrance: next });
     shown(r);
     saveSoon();

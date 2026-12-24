@@ -68,7 +68,7 @@ const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chas
 const SETTABLE = new Set(UNDO_FIELDS);
 /** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
-const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'entranceSet', 'heights', 'rule']);
+const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'entranceSet', 'entranceRemove', 'heights', 'rule']);
 /** Whether `cmd` may move the ground under objects (grounded, stacked): what carries the wide objects' bases (footing.js
  *  widesOf) as `bases`. */
 export const movesGround = cmd =>
@@ -696,12 +696,14 @@ const HANDLERS = {
             return { entrance: e, was: old, painted: rock !== undefined, rect: join(back, rect), wet: reflood(area) };
         },
     },
-    /** `{ id }`: takes entrance `id` out; its carving stays. */
+    /** `{ id, restore? }`: takes entrance `id` out; its carving stays, or with `restore` the ground it changed is put back. */
     entranceRemove: {
         apply(area, cmd) {
             const e = area.entrances.find(x => x.id === cmd.id);
             area.entrances = area.entrances.filter(x => x !== e);
-            return { entrance: e ?? null };
+            // (from a copy: uncarve takes `was` off, which undo needs)
+            const rect = e && cmd.restore ? uncarve(area, { ...e }) : null;
+            return { entrance: e ?? null, ...(rect && { rect, wet: reflood(area) }) };
         },
     },
     /** `{ bridge: { id?, from, to, width, deck, style, rails }, clear? }` (bridges.js): a new bridge (no id), or bridge `id`

@@ -125,8 +125,10 @@ export function drawMap(a, colour, { region = null, size = VIEW_SIZE, objects = 
         for (const o of a.objects) if (inside(o.x, o.y)) dot(o.x, o.y, o.baked === false ? PLACEABLE : SCENERY, rad);
     }
     if (things) {
+        // (an entrance is a way to another area: marked as a door that leads there, whether it is linked yet or not)
+        const ways = a.entrances.map(e => ({ kind: 'door', x: e.x, y: e.y, leads_to: true }));
         // (an import's own objects first, under the things the editors added; a transition yellow and drawn thick)
-        for (const t of [...originals, ...a.things]) {
+        for (const t of [...originals, ...a.things, ...ways]) {
             const col = t.leads_to ? TRANSITION : (MARKS[t.kind] ?? [255, 255, 255]);
             if (Array.isArray(t.outline) && t.outline.length > 2) {
                 const pts = t.outline.map(([x, y]) => at(x, y));

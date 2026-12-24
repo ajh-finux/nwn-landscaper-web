@@ -90,7 +90,28 @@ const lookNames = material => WALL_SETS[material].map(([n]) => n.toLowerCase()).
 const REVIEW_LOOKS = 4;
 const HELD_MARGIN = 4;
 import { importOf, planPurge, purgeRefusal } from '../js/legacy-purge.js';
-import { toBase64 } from '../js/area.js';
+import {
+    APPROACHES,
+    at as mouthAt,
+    CAVE_SIZES,
+    CLOSURES,
+    DRESSING,
+    facing,
+    groundBehind,
+    KINDS,
+    nearest as nearestEntrance,
+    nearestWall,
+    options as entranceOptions,
+    partsOf,
+    PARTS,
+    plan as planEntrance,
+    RANGES,
+    reshaped,
+    rockFor,
+    uncarve,
+} from '../js/entrance.js';
+import { shutIn } from './ways.js';
+import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
@@ -282,6 +303,46 @@ const setName = z
 const tileAt = z.number().int().min(0).max(31);
 const side = z.object({ side: z.enum(['n', 'e', 's', 'w']), index: z.number().int().min(0).max(31) });
 
+/** The doors and waypoints of the builder's areas, as the engine's saved copies have them: [{ tag, area, kind, module }]. */
+const allLinks = async ctx => (await ctx.engine.get('/api/links?all=1')).body.links ?? [];
+
+/** Entrance `e` of area `a` as the tools say it; `links` (allLinks') say which areas have the door it leads to. */
+function entranceSaid(a, e, links) {
+    const o = entranceOptions(e);
+    const to = e.link ? links.filter(l => l.tag === e.link && l.kind === 'door' && l.area !== a.name) : [];
+    return {
+        id: e.id,
+        kind: o.kind,
+        x: round(e.x),
+        y: round(e.y),
+        into_deg: Math.round(((((e.dir * 180) / Math.PI) % 360) + 360) % 360),
+        floor_m: round(e.floor),
+        width: round(e.width),
+        height: round(o.height),
+        depth: round(e.depth),
+        closure: o.closure,
+        approach: o.approach,
+        dressing: o.dressing,
+        ...(e.textures && { textures: e.textures }),
+        door_tag: a.doorTag(e),
+        leads_to: e.link ? { tag: e.link, areas: [...new Set(to.map(l => l.area))] } : null,
+    };
+}
+
+/** How far (m) before an entrance's mouth a player stands to go in, and how far from there it must be possible to walk. */
+const MOUTH_OUT = 1.5,
+    MOUTH_WAY = 10;
+
+/** What is wrong with a link from area `a` to door `tag`, for the agent to put right, or null. */
+function linkNote(a, tag, links) {
+    const to = links.filter(l => l.tag === tag && l.kind === 'door');
+    if (!to.length) return `no saved area has a door tagged ${tag} yet: the link works once one does`;
+    const module = a.module || a.name;
+    if (!to.some(l => l.module === module))
+        return `${to[0].area} is exported into module ${to[0].module}, this area into ${module}: a link works within one module only`;
+    return null;
+}
+
 /** Each tool: `title`, `description`, `input` (a zod shape) and `run(ctx, args)`. */
 export const TOOLS = {
     join_area: {
@@ -311,6 +372,7 @@ export const TOOLS = {
                 a = p.area;
             if (!a) return answer({ error: 'not in a live session: join_area first', status: s.status });
             const originals = await originalsOf(ctx, a);
+            const links = a.entrances.length ? await allLinks(ctx) : [];
             const pieces = isImport(a) ? countKinds(await piecesOf(ctx.lib, a.objects)) : undefined;
             return answer({
                 area: a.name,
@@ -372,6 +434,7 @@ export const TOOLS = {
                     })),
                 bridges: a.bridges.map(b => ({ ...b })),
                 walls: a.walls.map(w => ({ ...w })),
+                entrances: a.entrances.map(e => entranceSaid(a, e, links)),
                 streams: a.curves
                     .filter(c => c.featureKind === 'stream' && !c.shape)
                     .map(c => ({
@@ -422,7 +485,7 @@ export const TOOLS = {
         description:
             'A top-down picture of the area (or a region) drawn from your copy: ground colours from the textures, shaded by slope ' +
             '(lit from the north-west), water blue by depth, chasms black, objects as dark green dots (orange: real placeables), ' +
-            'things as coloured marks (an import’s own objects too; transitions outlined in yellow), and a grid in metres with its ' +
+            'things as coloured marks (an import’s own objects too; transitions and entrances in yellow), and a grid in metres with its ' +
             'numbers. North is up, east right. Paste its revision as expected_revision to request the same settled map.',
         input: {
             region: region.optional(),
@@ -1055,6 +1118,167 @@ export const TOOLS = {
         async run(ctx, { id }) {
             if (!areaOf(ctx).bridges.some(b => b.id === id)) throw new Error(`no bridge ${id}`);
             return editing(ctx, { type: 'bridgeRemove', id });
+        },
+    },
+    draw_entrance: {
+        title: 'Cut an entrance',
+        description:
+            'Cuts an entrance into the ground at `at`, as the editor\u2019s Entrance tool does: the way into another area, with a door the ' +
+            'export makes. `kind`: `cave` (default), `choked` (half fallen in), `gate` (a great carved gate with pillars, statues and ' +
+            'steps), `adit` (a timbered mine), `barrow`, `stairwell` (a stair down), `sinkhole` (a path down a pit), `seacave` (its floor ' +
+            'just over the water: put it at a cliff\u2019s foot on the shore) or `waterfall` (behind falling water). Best at the foot of a ' +
+            'cliff or steep slope: it faces into the rise by itself, and is moved up to a metre along the wall, or made shallower, to ' +
+            'stay in one 10 m tile; where it can\u2019t, it is refused and `fits_at` says where near by it does (give its `into_deg` too). On flat ground, and for ' +
+            'stairwell and sinkhole, give `into_deg`; there a cave gets a rocky mound of its own. In a cave area, put it on the floor beside a ' +
+            'wall. `size` is a cave\u2019s (crawl, person, wagon, maw), or give `width`, `height` and `depth`. The rest is the kind\u2019s ' +
+            'unless given. `leads_to` is the tag of the door it leads to, in another area of the same module: link both ways, each ' +
+            'to the other\u2019s `door_tag` (`<area>_ent<id>`, known before that area is exported), joining the other area to set its side. With ' +
+            '`id` (session_info\u2019s entrances) that entrance is changed, or moved with `at`: what you leave out stays, and the ' +
+            'ground it was cut from is put back first. Lead a road to it, look_around at it, and check_paths.',
+        input: {
+            at: point
+                .optional()
+                .describe('The mouth\u2019s middle, at the foot of the slope (a sinkhole: the pit\u2019s middle); needed for a new one'),
+            into_deg: bearing.optional().describe('The way it goes in: 0 east, 90 north (default: into the rise, or the nearest wall)'),
+            kind: z.enum(Object.keys(KINDS)).optional(),
+            size: z.enum(Object.keys(CAVE_SIZES)).optional().describe('A natural cave\u2019s size: person is 2.5 m wide, wagon 5, maw 15'),
+            width: z.number().min(RANGES.width[0]).max(RANGES.width[1]).optional().describe('Metres'),
+            height: z.number().min(RANGES.height[0]).max(RANGES.height[1]).optional().describe('Metres'),
+            depth: z.number().min(RANGES.depth[0]).max(RANGES.depth[1]).optional().describe('Metres to its dark back'),
+            closure: z.enum(CLOSURES).optional().describe('What closes the mouth'),
+            approach: z.enum(APPROACHES).optional().describe('level, steps up to it, a stair down, or a spiral path down a pit'),
+            dressing: z.array(z.enum(DRESSING)).optional().describe('What stands about it; [] for none'),
+            textures: z
+                .object(Object.fromEntries(PARTS.map(([p]) => [p, z.string().regex(TEXTURE_NAME, 'a texture\u2019s name').optional()])))
+                .strict()
+                .optional()
+                .describe('The game\u2019s textures for its parts (find_game_textures), those its kind has; {} for the kind\u2019s own'),
+            leads_to: z
+                .string()
+                .regex(/^[A-Za-z0-9_]{0,32}$/)
+                .optional()
+                .describe('The tag of the door it leads to; empty for none'),
+            id: z.number().int().min(1).optional().describe('An entrance to change or move'),
+        },
+        async run(ctx, { at, into_deg, size, leads_to, id, ...args }) {
+            const a = areaOf(ctx);
+            const old = id === undefined ? null : a.entrances.find(e => e.id === id);
+            if (id !== undefined && !old) throw new Error(`no entrance ${id}`);
+            if (!old && !at) throw new Error('give `at`, where the mouth is');
+            const kind = args.kind ?? (old ? entranceOptions(old).kind : 'cave');
+            const d = KINDS[kind];
+            // (a new kind brings its own options, as the panel's list does; the same kind keeps the entrance's)
+            const base = old && !args.kind ? { ...old, ...entranceOptions(old) } : { ...d, width: d.width ?? old?.width ?? 4 };
+            if (size && d.width) throw new Error(`\`size\` is a natural cave's: a ${kind} takes width, height and depth`);
+            const [w, h, dp] = size ? CAVE_SIZES[size] : [base.width, base.height, base.depth];
+            const f = {
+                kind,
+                width: args.width ?? w,
+                height: args.height ?? h,
+                depth: args.depth ?? dp,
+                closure: args.closure ?? base.closure,
+                approach: args.approach ?? base.approach,
+                dressing: args.dressing ?? base.dressing,
+                surface: base.surface,
+                textures: args.textures ?? base.textures,
+            };
+            if (f.textures && !Object.keys(f.textures).length) delete f.textures;
+            const has = partsOf({ ...f, x: 0, y: 0 }).map(([p]) => p);
+            const odd = Object.keys(args.textures ?? {}).filter(p => !has.includes(p));
+            if (odd.length)
+                throw new Error(
+                    `this ${kind} has no ${odd.join(' or ')} to texture: ${has.length ? `it has ${has.join(', ')}` : 'its rock is the hill\u2019s'}`,
+                );
+            const notes = [];
+            let entrance;
+            if (old && !at && into_deg === undefined) entrance = reshaped(a, old, f);
+            else {
+                const p = at ?? { x: old.x, y: old.y };
+                onArea(a, [p]);
+                // (moved: planned on the ground as it was before it was cut)
+                let ground = a;
+                if (old) {
+                    ground = Area.fromJSON(a.toJSON());
+                    // (from a copy: the record is the area's own, and uncarve takes its `was` off)
+                    uncarve(ground, { ...old });
+                }
+                const near = nearestEntrance(
+                    a.entrances.filter(e => e !== old),
+                    p.x,
+                    p.y,
+                    4,
+                );
+                if (near) throw new Error(`entrance ${near.id} is there already: give its \`id\` to change it`);
+                const c = a.sampleAt(p.x, p.y);
+                if (a.void(c.i, c.j)) throw new Error('that is solid rock: in a cave, put it on the floor right beside a wall');
+                // (flat where it is put, and a wall near by: an agent's place is a metre or two off the foot, where a person clicks on it)
+                const down = f.approach === 'spiral' || f.approach === 'down';
+                const dir =
+                    into_deg === undefined ? (facing(ground, p, f.approach) ?? (down ? null : nearestWall(ground, p))) : rad(into_deg);
+                if (dir === null)
+                    throw new Error(
+                        'nothing there says which way it goes in (flat ground, or a way down): give `into_deg`, or put it at the foot of a slope',
+                    );
+                const planned = planEntrance(ground, p, dir, f);
+                if (planned.refused)
+                    return answer({
+                        changed: false,
+                        error: 'it would cross a tile\u2019s edge there, even 2 m deep, and the game\u2019s pathfinding fails across one',
+                        fits_at: planned.refused.fits.map(q => ({
+                            x: round(q.x),
+                            y: round(q.y),
+                            into_deg: round((dir * 180) / Math.PI, 1),
+                        })),
+                    });
+                entrance = planned.entrance;
+                if (f.textures) entrance.textures = f.textures;
+                if (Number.isInteger(f.surface)) entrance.surface = f.surface;
+                if (planned.moved > 0.05) notes.push(`moved ${round(planned.moved, 1)} m to sit inside one tile`);
+                if (planned.asked) notes.push(`${round(entrance.depth)} m deep, not ${planned.asked}, to sit inside one tile`);
+                const catalog = new Map((await ctx.lib.textures()).map(t => [t.id, t.category]));
+                const behind = groundBehind(ground, entrance);
+                entrance.rock = rockFor(catalog.get(behind), behind, t => catalog.has(t));
+            }
+            if (leads_to) entrance.link = leads_to;
+            else if (leads_to === undefined && old?.link) entrance.link = old.link;
+            // (`entranceSet` keeps a link it isn't given: one taken away goes first, on its own)
+            if (leads_to === '' && old?.link) {
+                const cut = await ctx.p.edit({ type: 'set', changes: [{ path: ['entrances', { id }, 'link'] }] });
+                if (!cut.changed) return answer(edited(a, cut));
+                delete entrance.link;
+            }
+            if (!old) entrance.id = a.entranceNextId;
+            const r = await ctx.p.edit(old ? { type: 'entranceSet', id, entrance } : { type: 'entranceAdd', entrance });
+            const v = edited(a, r);
+            const made = r.result?.entrance;
+            if (r.changed && made) {
+                const links = await allLinks(ctx);
+                v.entrance = entranceSaid(a, made, links);
+                if (made.link) notes.push(linkNote(a, made.link, links));
+                const [x, y] = mouthAt(made, -MOUTH_OUT, 0);
+                // (a sinkhole's own path is cut to be walked, but too narrow for this check)
+                const shut = f.approach === 'spiral' ? null : shutIn(a, { x, y }, MOUTH_WAY);
+                if (shut)
+                    notes.push(
+                        `a player can\u2019t get to its mouth: ${shut} within ${MOUTH_WAY} m of it. Make a way to it (raise a dry shelf or a ` +
+                            'causeway through water, ramp a steep bank), or put it elsewhere, and check_paths',
+                    );
+                if (made.rock && !r.result.painted) notes.push('its rock isn\u2019t painted: this area has 255 textures, the most it can');
+            }
+            if (notes.some(Boolean)) v.notes = notes.filter(Boolean);
+            return answer(v);
+        },
+    },
+    remove_entrance: {
+        title: 'Remove an entrance',
+        description:
+            'Takes entrance `id` (session_info\u2019s entrances) and its door away, and puts back the ground it was cut from. An entrance ' +
+            'another area leads to leaves that area\u2019s link leading nowhere.',
+        input: { id: z.number().int().min(1) },
+        async run(ctx, { id }) {
+            const a = areaOf(ctx);
+            if (!a.entrances.some(e => e.id === id)) throw new Error(`no entrance ${id}`);
+            return editing(ctx, { type: 'entranceRemove', id, restore: true });
         },
     },
     draw_wall: {
