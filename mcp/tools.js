@@ -16,7 +16,7 @@ import { TERRAIN_STARTERS } from '../js/starters.js';
 import { makeArea, START_GROUPS, startOf, startPaints, startSize } from '../js/makearea.js';
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { exportProgressOf } from '../js/exportjob.js';
-import { Consent } from './consent.js';
+import { Consent, REPLACE } from './consent.js';
 import { inShots, leftOutEffects } from './effects.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
@@ -443,6 +443,41 @@ async function areaNames(ctx) {
     return (r.status === 200 && r.body.areas?.map(x => x.name)) || [areaOf(ctx).name];
 }
 
+/** Saves `area`, a new one, as `name` (with `replace`, over the area of that name): null, or why the engine refused it. */
+async function saveNew(ctx, name, area, replace) {
+    const saved = await request(ctx.engine.base, `/api/save?name=${name}&new=1${replace ? '&replace=1' : ''}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(area.toJSON()),
+    });
+    if (saved.ok) return null;
+    const why = await json(saved);
+    if (!why.live) return why.error ?? `the engine answered ${saved.status}`;
+    return replace
+        ? `someone is in ${name}: join_area it and call this again, which asks them in the chat, or give another name`
+        : `someone is in ${name}: give another name`;
+}
+
+/** Whether a new area may take the place of `name`, which this participant is in with others: null once a person there has said
+ *  yes in the chat, else the answer to give (asking there first). */
+async function mayReplace(ctx, name) {
+    ctx.replaces ??= new Consent(REPLACE);
+    const c = ctx.replaces;
+    c.hear(ctx.p.said, [name]);
+    if (c.allows(name)) return null;
+    if (c.no) return { replaced: false, error: `${c.no.by} said: ${c.no.text}` };
+    if (!ctx.p.share.people.some(x => x.pid !== ctx.p.share.pid && x.kind !== 'agent'))
+        return { replaced: false, error: `only other AIs are in ${name}, and it takes a person to say yes: give another name` };
+    if (c.asked?.areas.includes(name)) return { replaced: false, note: 'asked in the chat, no answer yet: wait_for_chat' };
+    const text = `May I start ${name} over? A new area takes its place for everyone here, and undo doesn’t bring this one back. Yes or no?`;
+    const sent = await ctx.p.say(text);
+    if (sent?.error) return { replaced: false, error: sent.error };
+    c.asked = { at: Date.now(), areas: [name] };
+    // (a plain yes answers the last question)
+    if (ctx.exports) ctx.exports.consent.asked = null;
+    return { replaced: false, asked: text, note: 'wait_for_chat for the answer, then call this again' };
+}
+
 /** The images of area `a`'s pictures `list` (references.js picturesOf), in its order, from the engine: `{ images, missing }`, those
  *  too large to show or not on the engine named in `missing`. */
 async function pictureImages(ctx, a, list) {
@@ -655,7 +690,9 @@ export const TOOLS = {
             'as (list_starters says what each makes): a blank ground, or a landscape already shaped, painted and lit. An area ' +
             'is `tiles` across by `tiles_up` (10 m each); a landscape has a size of its own, used when you give none. The ' +
             'people open it in their editors with Open, then Share live to join you: tell them its name. An area of that name is ' +
-            'never replaced unless `replace` is true, and never while someone is in it: ask first. `cave` and `interior` are solid rock ' +
+            'never replaced unless `replace` is true. With people in it, join it first: this asks them in the chat, and once a person ' +
+            'there says yes (this reads the chat itself; wait_for_chat, then call it again) everyone gets the new one, which undo ' +
+            'doesn\u2019t take back (the engine keeps a copy of the old). `cave` and `interior` are solid rock ' +
             'to cut rooms out of, down from its top. Where a player starts isn\u2019t set: the export takes the walkable ground ' +
             'nearest the middle.',
         input: {
@@ -711,23 +748,23 @@ export const TOOLS = {
                 skies: skies.body.skies ?? [],
             });
             // (the engine refuses to replace an area someone is in, and that may be this participant alone)
-            const s = ctx.p.share;
-            if (replace && ctx.p.area?.name === name && s.people.every(x => x.pid === s.pid)) await ctx.p.leave();
-            const saved = await request(ctx.engine.base, `/api/save?name=${name}&new=1${replace ? '&replace=1' : ''}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(area.toJSON()),
-            });
-            if (!saved.ok) {
-                const why = await json(saved);
-                return answer({
-                    error: why.live
-                        ? `someone else is in ${name}, so it can\u2019t be replaced: ask them to leave it first, take your own changes back with undo, or give another name`
-                        : (why.error ?? `the engine answered ${saved.status}`),
-                });
+            const s = ctx.p.share,
+                here = !!replace && ctx.p.area?.name === name,
+                live = here && s.people.some(x => x.pid !== s.pid);
+            if (live) {
+                const wait = await mayReplace(ctx, name);
+                if (wait) return answer(wait);
+                const put = await ctx.p.replaceWith(area);
+                if (put.error) return answer({ error: `${name} was not replaced: ${put.error}` });
+                // (one yes, one replacement)
+                ctx.replaces.until.clear();
+            } else {
+                if (here) await ctx.p.leave();
+                const refused = await saveNew(ctx, name, area, replace);
+                if (refused) return answer({ error: refused });
+                const joined = await ctx.p.join(name);
+                if (joined.error) return answer({ error: `made ${name}, but couldn't join it: ${joined.error}` });
             }
-            const joined = await ctx.p.join(name);
-            if (joined.error) return answer({ error: `made ${name}, but couldn't join it: ${joined.error}` });
             const a = areaOf(ctx);
             const solid = SOLID.has(start);
             return answer({
@@ -755,7 +792,9 @@ export const TOOLS = {
                         `${round(digFloor(a))} m), draw_descent, or stroke\u2019s dig with \`flatten_to\` 2 m or more under the top.`,
                 }),
                 ...(start === 'geomorphs' && { next: 'It is solid rock: join a set of geomorphs in it with generate_geomorphs.' }),
-                note: `You are in it. For the people to see it: Open ${name} in the editor, then Share live.`,
+                note: live
+                    ? 'It took the old one’s place for everyone here.'
+                    : `You are in it. For the people to see it: Open ${name} in the editor, then Share live.`,
             });
         },
     },
@@ -4075,6 +4114,7 @@ export const TOOLS = {
                     const sent = await ctx.p.say(text);
                     if (sent?.error) return answer({ exported: false, error: sent.error });
                     c.asked = { at: Date.now(), areas: ask };
+                    if (ctx.replaces) ctx.replaces.asked = null;
                     return answer({ exported: false, asked: text, note: 'wait_for_chat for the answer, then call this again' });
                 }
                 const { query, body } = checkRequest(a);

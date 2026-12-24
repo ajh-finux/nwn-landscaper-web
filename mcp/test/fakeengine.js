@@ -265,6 +265,20 @@ export async function fakeEngine(area) {
             all('chat', m);
             return send(200, { no: m.no });
         }
+        if (p('POST /api/session/replace')) {
+            if (e.log.length > e.savedSeq) return send(409, { error: 'changes not saved yet', unsaved: true });
+            e.replacing?.(e.text);
+            const why = `${e.people.get(pid).by} put a new area in the place of this one`;
+            Object.assign(e, { text: body, session: `s${++e.n}`, savedSeq: 0, version: 'v0', log: [] });
+            const streams = [...e.streams.values()];
+            e.people.clear();
+            e.streams.clear();
+            for (const res of streams) {
+                event(res, 'reload', { why, replaced: true });
+                res.end();
+            }
+            return send(200, { replaced: e.name, version: e.version });
+        }
         if (p('POST /api/session/look')) {
             if (e.noGame) return send(503, { error: 'no game install was found', no_game: true });
             const key = `${u.searchParams.get('view')}:${body.length}:${body.slice(0, 64)}`;

@@ -14,7 +14,7 @@ const { requestOf } = await import('../../js/arearequest.js');
 const { engineAt } = await import('../engine.js');
 const { makeServer } = await import('../serve.js');
 const { callTool } = await import('../tools.js');
-const { Consent, YES_MS } = await import('../consent.js');
+const { Consent, REPLACE, YES_MS } = await import('../consent.js');
 const { fakeEngine } = await import('./fakeengine.js');
 
 let engine, ctx;
@@ -105,6 +105,19 @@ test('what counts as a yes, and for which areas', () => {
     assert.equal(allowed([m("don't export yet"), m('ok, now')]), 'cove');
     assert.equal(allowed([m('export it', { heard: now - YES_MS - 1 })]), '', 'too long ago');
     assert.equal(allowed([m('export it', { kind: 'agent' })]), '');
+});
+
+test('a word about exporting allows no new area in this one’s place, and the other way round', () => {
+    const says = text => [{ by: 'Ann', kind: 'human', text, heard: 1000, area: 'cove' }];
+    const allowed = (about, text) => {
+        const c = new Consent(about);
+        c.hear(says(text), ['cove']);
+        return c.allows('cove', 2000);
+    };
+    assert.equal(allowed(REPLACE, 'yes, export it'), false);
+    assert.equal(allowed(REPLACE, 'ok, start over'), true);
+    assert.equal(allowed(REPLACE, "don't start over"), false);
+    assert.equal(allowed(undefined, 'replace the area'), false);
 });
 
 test('the request holds the walls and bridges', () => {
