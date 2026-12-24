@@ -130,7 +130,7 @@ test('a near flame in the picture moves; a far one, one behind the camera and no
     assert.equal(layer.moving(camera), false);
     show(-10);
     assert.equal(layer.moving(camera), true);
-    assert.deepEqual(layer.size, { draws: 1, particles: 9, emitters: 1 });
+    assert.deepEqual(layer.size, { draws: 1, particles: 9, emitters: 1, lamps: 0 });
     show(10);
     assert.equal(layer.moving(camera), false);
     show(-MOVES_WITHIN - 10);
@@ -160,4 +160,24 @@ test('a flame burns in the states its model says: a static placeable’s is stil
     assert.equal(of({ state: 'off', fields: { Static: 0 } }), false);
     assert.equal(of({ kind: 'door' }, { state: 'default', static: true }), true);
     assert.equal(runsIn({}, 'still'), true, 'an older engine doesn’t say');
+});
+
+test('a lamp shines at its place in the model, all of them in one draw, and moves nothing', () => {
+    const layer = new EffectsLayer(new THREE.Scene());
+    const lamp = { color: [1.9, 1.9, 1], at: [1, 2, 3] };
+    layer.set(
+        [
+            { effects: [], lamp, matrix: at(10, 5, -20) },
+            { effects: [], lamp, matrix: at(12, 5, -20) },
+        ],
+        () => null,
+    );
+    assert.deepEqual(layer.size, { draws: 1, particles: 0, emitters: 0, lamps: 2 });
+    // (a model's x east, y north, z up; last, the height of the ground it stands on)
+    const { aLamp, aLight } = layer.group.children[0].geometry.attributes;
+    assert.deepEqual([...aLamp.array.slice(0, 4)], [11, 8, -22, 5]);
+    assert.equal(aLight.getY(1), Math.fround(1.9));
+    assert.equal(layer.moving(new THREE.PerspectiveCamera()), false);
+    layer.set([], () => null);
+    assert.deepEqual(layer.size, { draws: 0, particles: 0, emitters: 0, lamps: 0 });
 });

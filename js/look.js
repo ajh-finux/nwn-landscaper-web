@@ -47,6 +47,7 @@ view.thingModel = t => {
     return t.model || named.get(`${t.kind}:${blueprintOf(t)}`) || null;
 };
 view.thingState = t => stateOf(t, blueprintState(t.kind, blueprintOf(t)), t.edited);
+view.thingLamp = t => t.lamp ?? blueprintState(t.kind, blueprintOf(t))?.lamp;
 
 let shown = null; // { key, area, things, baking }: `baking` until its creatures are in
 let originals = { name: null, list: [] };

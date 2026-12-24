@@ -2593,7 +2593,8 @@ export class View {
             if (!model) return false;
             const state = this.thingState?.(t) ?? 'default',
                 effects = model.userData?.flat?.effects?.filter(e => runsIn(e, state));
-            if (effects?.length) this.thingEffects.push({ effects, p, bearing: t.bearing ?? 0 });
+            const lamp = this.thingLamp?.(t);
+            if (effects?.length || lamp) this.thingEffects.push({ effects: effects ?? [], lamp, p, bearing: t.bearing ?? 0 });
             if (!model.children.length) return false;
             const key = `${ghost ? 'o' : 't'}:${id}`;
             let copy = copies.get(key);
@@ -2635,7 +2636,7 @@ export class View {
         return { put, end };
     }
 
-    /** Draws the flames, smoke and glows of what stands in the area again when any of it came, went or moved (`effectsStale`): the
+    /** Draws the flames, smoke, glows and lamps' stars of what stands in the area again when any of it came, went or moved (`effectsStale`): the
      *  things' models and the objects placed as placeables. An object baked into the ground has none: the export leaves its
      *  particles out. */
     updateEffects() {
@@ -2644,18 +2645,33 @@ export class View {
         const standing = [];
         const up = new THREE.Vector3(0, 1, 0),
             one = new THREE.Vector3(1, 1, 1);
-        for (const { effects, p, bearing } of this.thingEffects ?? [])
-            standing.push({ effects, matrix: new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, bearing), one) });
+        for (const { effects, lamp, p, bearing } of this.thingEffects ?? [])
+            standing.push({
+                effects,
+                lamp,
+                matrix: new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, bearing), one),
+            });
         if (this.objectGroup?.visible)
             for (const c of this.objectGroup.children) {
                 if (c.userData.object?.baked !== false || !c.visible) continue;
+                // (the lamps come with the placeables' list, which the editor asks for only when it needs it)
+                if (!this.models.list)
+                    this.lampsAsked ??= this.models.load().then(
+                        () => {
+                            this.effectsStale = true;
+                        },
+                        () => {
+                            this.lampsAsked = null;
+                        },
+                    );
                 // (the export places it not static)
-                const effects = c.userData.flat?.effects?.filter(e => runsIn(e, 'default'));
-                if (!effects?.length) continue;
+                const effects = c.userData.flat?.effects?.filter(e => runsIn(e, 'default')) ?? [],
+                    lamp = this.models.lampOf(c.userData.object.appearance);
+                if (!effects.length && !lamp) continue;
                 c.updateMatrix();
-                standing.push({ effects, matrix: c.matrix });
+                standing.push({ effects, lamp, matrix: c.matrix });
             }
-        if (!standing.length && !this.effects.near.length) return;
+        if (!standing.length && !this.effects.group.children.length) return;
         this.effects.set(standing, name => this.models.particleTexture(name));
         this.redraw = true;
     }

@@ -100,6 +100,7 @@ export class ThingsTool {
         this.modelNames = new Map();
         ctx.view.thingModel = t => this.modelOf(t);
         ctx.view.thingState = t => stateOf(t, blueprintState(t.kind, t.blueprint || t.resref), this.area().originals?.edited?.[t.key]);
+        ctx.view.thingLamp = t => t.lamp ?? blueprintState(t.kind, t.blueprint || t.resref)?.lamp;
         ctx.view.doorSill = t => this.sill(t);
         this.transformer = new Transformer({
             view: ctx.view,

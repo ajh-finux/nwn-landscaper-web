@@ -131,6 +131,37 @@ const FRAGMENT = `
         #endif
     }`;
 
+// The star the client draws at a placeable's light (its Scene::RenderLensFlares, and the base game's fx_placeable01 model): the same
+// size on the screen wherever it is, smaller and fainter to nothing at 30 m, brightest in the middle of the picture. The client
+// hides one with something before it; here its square is tested against the depth a little before its lamp, and where the ground
+// before the lamp would cut it, as deep as that ground.
+const FLARE = { texture: 'fxpa_flare', radius: 30, size: 0.3 };
+const STAR_VERTEX = `
+    attribute vec4 aLamp;    // where it is; the height of the ground its placeable stands on
+    attribute vec3 aLight;
+    varying vec2 vUv;
+    varying vec3 vLight;
+    void main() {
+        vec3 seen = (viewMatrix * vec4(aLamp.xyz, 1.0)).xyz;
+        float far = length(seen), near = 1.0 - far / ${FLARE.radius.toFixed(1)};
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        if (near <= 0.0 || seen.z > -0.1) return;
+        float ahead = seen.z / far;
+        vLight = min(vec3(1.0), aLight * ahead * ahead * near);
+        vUv = position.xy * 0.5 + 0.5;
+        // (the way to this corner, a metre deep)
+        vec3 way = vec3(seen.xy / -seen.z + position.xy * ${(FLARE.size / 2).toFixed(3)} * near, -1.0);
+        float down = dot(way, vec3(viewMatrix[1])), deep = -seen.z - 0.6;
+        if (down < 0.0) deep = min(deep, max(0.0, (aLamp.w + 0.1 - cameraPosition.y) / down));
+        vec4 p = projectionMatrix * vec4(way * max(deep, 0.1), 1.0);
+        gl_Position = vec4(p.xy / p.w, max(p.z / p.w, -0.999), 1.0);
+    }`;
+const STAR_FRAGMENT = `
+    uniform sampler2D map;
+    varying vec2 vUv;
+    varying vec3 vLight;
+    void main() { gl_FragColor = vec4(vLight * texture2D(map, vUv).rgb, 1.0); }`;
+
 /** The numbers a particle takes on the card, in the shader's order: each a vector of 4. */
 const ATTRIBUTES = ['aAt', 'aX', 'aZ', 'aMove', 'aTime', 'aSize', 'aBirth', 'aDeath', 'aFrames', 'aHow'];
 
@@ -212,6 +243,7 @@ export class EffectsLayer {
         this.group.name = 'effects';
         scene.add(this.group);
         this.near = [];
+        this.lamps = 0;
         this.time = STILL_AT;
         this.last = null;
         this.uTime = { value: this.time };
@@ -219,7 +251,8 @@ export class EffectsLayer {
         this.square = new THREE.PlaneGeometry(2, 2);
     }
 
-    /** Draws the effects of `standing` ([`particlesOf`]), each texture as `texture(name)` gives it. */
+    /** Draws the effects of `standing` ([`particlesOf`]), and the star at each one's `lamp` (the engine's `{ color, at }`), each texture
+     *  as `texture(name)` gives it. */
     set(standing, texture) {
         this.clear();
         const { batches, near } = particlesOf(standing);
@@ -255,6 +288,40 @@ export class EffectsLayer {
             mesh.renderOrder = 2 + k / 100;
             this.group.add(mesh);
         }
+        this.stars(
+            standing.filter(s => s.lamp),
+            texture,
+        );
+    }
+
+    /** Draws the star of each of `lit`, in one draw. */
+    stars(lit, texture) {
+        this.lamps = lit.length;
+        if (!lit.length) return;
+        const g = new THREE.InstancedBufferGeometry();
+        g.index = this.square.index;
+        g.setAttribute('position', this.square.attributes.position);
+        const at = lit.flatMap(({ lamp, matrix }) => {
+            const p = new THREE.Vector3(lamp.at[0], lamp.at[2], -lamp.at[1]).applyMatrix4(matrix);
+            return [p.x, p.y, p.z, matrix.elements[13]];
+        });
+        g.setAttribute('aLamp', new THREE.InstancedBufferAttribute(new Float32Array(at), 4));
+        g.setAttribute('aLight', new THREE.InstancedBufferAttribute(new Float32Array(lit.flatMap(s => s.lamp.color)), 3));
+        g.instanceCount = lit.length;
+        const material = new THREE.ShaderMaterial({
+            uniforms: { map: { value: texture(FLARE.texture) } },
+            vertexShader: STAR_VERTEX,
+            fragmentShader: STAR_FRAGMENT,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+        });
+        const mesh = new THREE.Mesh(g, material);
+        mesh.name = 'stars';
+        mesh.frustumCulled = false;
+        mesh.matrixAutoUpdate = false;
+        mesh.renderOrder = 3;
+        this.group.add(mesh);
     }
 
     clear() {
@@ -267,12 +334,18 @@ export class EffectsLayer {
         }
         this.group.clear();
         this.near = [];
+        this.lamps = 0;
     }
 
-    /** How much it draws: `{ draws, particles, emitters }`. */
+    /** How much it draws: `{ draws, particles, emitters, lamps }`. */
     get size() {
         const each = this.group.children.map(m => m.geometry.instanceCount);
-        return { draws: each.length, particles: each.reduce((a, b) => a + b, 0), emitters: this.near.length };
+        return {
+            draws: each.length,
+            particles: each.reduce((a, b) => a + b, 0) - this.lamps,
+            emitters: this.near.length,
+            lamps: this.lamps,
+        };
     }
 
     /** Whether an effect near `camera` is in its picture, so it should move. */

@@ -67,7 +67,14 @@ try {
     console.log('100 torches', s);
     // (a flame and its smoke each; the first is static, so the game leaves it dark)
     assert.equal(s.emitters, 198);
+    assert.equal(s.lamps, 0, 'the game hangs no light on a wall torch');
     assert.ok(s.draws <= 3 && s.particles < 5000, 'a hundred torches in a few draws');
+    const lamps = torches
+        .slice(0, 5)
+        .map((t, k) => ({ ...t, id: 1200 + k, blueprint: 'plc_freetorch', resref: 'plc_freetorch', fields: {}, y: 1 }));
+    await ed.apply({ type: 'add', list: 'things', values: lamps });
+    await ed.waitFor(() => window.landscaper.view.effects.size.lamps === 5, { what: "the free torches' stars" });
+    assert.equal((await size()).draws, s.draws + 1, 'their stars are one draw');
     await ed.frameOn(30, 30, 30);
     await ed.settle(20);
     const near = await idle();
