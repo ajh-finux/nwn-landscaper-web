@@ -468,16 +468,24 @@ test('a gate is put in the open wall, slid, changed, turned and taken out, each 
     assert.equal(a.walls.length, 0);
 });
 
-test('a gate put on a slope says how far it hangs off it', () => {
+test('a gate put on a slope too steep for it says how far it is off the ground', () => {
     const a = flat(),
         t = tool(a),
         said = () => document.getElementById('statusMsg').textContent;
-    for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + 0.2 * i * 0.625;
+    const slope = by => {
+        for (let j = 0; j < a.ny; j++) for (let i = 0; i < a.nx; i++) a.heights[j * a.nx + i] = 5 + by * i * 0.625;
+    };
+    slope(0.2);
     applyCommand(a, { type: 'wall', wall: straight() });
     t.click(15, 5);
     document.getElementById('drawGateField').onclick();
     t.click(15, 5);
-    assert.match(said(), /Gate 1 hangs level, 4\d cm off this slope/);
+    assert.doesNotMatch(said(), /off the ground/, 'it follows a gentle one');
+    t.key('Delete');
+    slope(0.6);
+    document.getElementById('drawGateField').onclick();
+    t.click(15, 5);
+    assert.match(said(), /Gate 1 is 5\d cm off the ground at one end/);
 });
 
 /** A garden 10 m by 8, square at its four corners. */

@@ -449,15 +449,18 @@ function removeGate() {
     apply();
 }
 
-/** What to say when the chosen gate of `w` hangs off the ground at one end, or null: a leaf is level whatever the slope. */
+/** The steepest slope a gate follows, as metres up a metre along (20 degrees: the engine's TILT_MOST). */
+const GATE_SLOPE = 0.364;
+/** What to say when the chosen gate of `w` hangs off the ground at one end, or null: on a slope steeper than a gate follows. */
 function hangs(a, w) {
     const spot = gateSpots(w).find(s => s.id === open.gate);
     if (!spot || spot.kind === 'gap') return null;
     const [l, r] = spot.ends.map(([x, y]) => a.groundAt(x, y)),
-        off = Math.abs(l - r) / 2;
+        [p, q] = spot.ends,
+        off = (Math.abs(l - r) - GATE_SLOPE * Math.hypot(q[0] - p[0], q[1] - p[1])) / 2;
     return off < 0.15
         ? null
-        : `Gate ${spot.id} hangs level, ${Math.round(off * 100)} cm off this slope at one end: flatten the ground under it (Flatten, 4).`;
+        : `Gate ${spot.id} is ${Math.round(off * 100)} cm off the ground at one end: this slope is too steep for it. Flatten the ground under it (Flatten, 4).`;
 }
 
 /** The panel's gate buttons as the open wall and its chosen gate have them. */

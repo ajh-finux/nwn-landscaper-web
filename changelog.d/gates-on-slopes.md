@@ -1,0 +1,1 @@
+- **Draw > Wall:** a gate follows the slope it stands on. The status line asks for flatter ground only where it is steeper than 20 degrees.
