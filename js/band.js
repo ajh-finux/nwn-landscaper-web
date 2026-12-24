@@ -22,14 +22,173 @@ const CM = 100;
 const toCm = (h, base) => Math.round((h - base) * CM);
 const fromCm = (base, cm) => (base * CM + cm) / CM;
 
-/** How far a grown band's paint wanders along the edge as it is mirrored, per sample out (Band.grown). */
+/** How far a grown band's paint wanders along the edge as it is mirrored, per sample out (Band.grown), and at most. */
 const WARP = 0.6;
-/** Samples a grown band's wandering noise varies over (7.5 m). */
-const CELL = 12;
+const WANDER_MAX = 12;
+/** Samples a grown band's wandering noise varies over (25 m): over so much more than it wanders, its paint is bent, never
+ *  folded over itself (at 12 samples, wandering up to 48, every strip of paint came out as loops). */
+const CELL = 40;
 /** Samples over which a grown band's mirrored slope levels off. */
 const FALL = 24;
 /** How far above the highest water a grown band keeps ground whose edge is dry (m): no new lagoons past a beach. */
 const DRY = 0.3;
+
+/** The slope (rise over run) from which ground is a face as its paint goes: about 35 degrees, where rock is painted. */
+const STEEP = 0.7;
+/** The rise (m) within two samples of it from which steep ground is a face: a lower step is a bank or a shore, painted as the
+ *  ground beside it. */
+const FACE_RISE = 1.5;
+/** Samples round a face whose paint may still be the face's: its rock's soft edge, the scree at its foot (5 m). */
+const FACE_EDGE = 8;
+/** Samples either side of the waterline whose paint is the shore's. */
+const SHORE_EDGE = 2;
+/** How far (samples) in from where a kind of ground begins its paint is taken, at least: at its border it is mixed. */
+const INSET = 4;
+/** The widest (samples) a road or a stream meets the edge to be carried straight on past it: wider, it runs along the edge. */
+const LINE_WIDTH = 24;
+/** What ground a sample is, as its paint goes (kindsOf): dry and level enough, a face, or under water; and paint no other
+ *  ground takes (a road's or a stream's, a shore's, the edge of a face's). */
+const PLAIN = 0,
+    FACE = 1,
+    WET = 2,
+    OWN = 3;
+
+/** Whether sample k = (i, j) of `nx` by `ny` heights `h` is on a face: STEEP to a neighbour, and FACE_RISE high. */
+function faceAt(h, nx, ny, i, j, k) {
+    const most = STEEP * SPACING,
+        v = h[k];
+    if (
+        !(i > 0 && Math.abs(v - h[k - 1]) > most) &&
+        !(i + 1 < nx && Math.abs(v - h[k + 1]) > most) &&
+        !(j > 0 && Math.abs(v - h[k - nx]) > most) &&
+        !(j + 1 < ny && Math.abs(v - h[k + nx]) > most)
+    )
+        return false;
+    let low = v,
+        high = v;
+    for (let b = Math.max(0, j - 2); b <= Math.min(ny - 1, j + 2); b++)
+        for (let a = Math.max(0, i - 2); a <= Math.min(nx - 1, i + 2); a++) {
+            const w = h[b * nx + a];
+            if (w < low) low = w;
+            if (w > high) high = w;
+        }
+    return high - low >= FACE_RISE;
+}
+
+/** Each of `area`'s samples' kind of ground (PLAIN, FACE, WET, OWN), and `line`, 1 where a road's or a stream's paint is. */
+function kindsOf(area) {
+    const { nx, ny, heights: h } = area,
+        kinds = new Uint8Array(nx * ny),
+        line = new Uint8Array(nx * ny);
+    const shore = new Uint8Array(nx * ny);
+    for (const c of area.curves ?? []) {
+        const own = c.featureKind === 'road' || (c.featureKind === 'stream' && !c.shape) ? line : c.shape === 'lake' ? shore : null;
+        if (!own) continue;
+        for (const [first, count] of c.runs ?? []) own.fill(1, first, first + count);
+        // (its bed too, painted by hand since or not)
+        for (const e of c.bed ?? []) own[e[0]] = 1;
+    }
+    const faces = [];
+    for (let j = 0, k = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++, k++) {
+            if (faceAt(h, nx, ny, i, j, k)) faces.push(k);
+            const dry = Number.isNaN(area.surfaceLevel[k]);
+            kinds[k] = line[k] || (dry && shore[k]) ? OWN : dry ? PLAIN : WET;
+        }
+    // Calls `fn` for each sample within `r` of sample k.
+    const round = (k, r, fn) => {
+        const i = k % nx,
+            j = (k - i) / nx;
+        for (let b = Math.max(0, j - r); b <= Math.min(ny - 1, j + r); b++)
+            for (let a = Math.max(0, i - r); a <= Math.min(nx - 1, i + r); a++) fn(b * nx + a);
+    };
+    // (the waterline's own paint, a sample or two of it, is neither the bed's nor the land's)
+    const water = area.surfaceLevel,
+        isDry = k => Number.isNaN(water[k]);
+    for (let k = 0; k < kinds.length; k++)
+        if ((k % nx < nx - 1 && isDry(k) !== isDry(k + 1)) || (k + nx < kinds.length && isDry(k) !== isDry(k + nx)))
+            round(k, SHORE_EDGE, q => (kinds[q] = OWN));
+    for (const k of faces)
+        round(k, FACE_EDGE, q => {
+            if (kinds[q] === PLAIN) kinds[q] = OWN;
+        });
+    for (const k of faces) if (!line[k] && isDry(k)) kinds[k] = FACE;
+    return { kinds, line };
+}
+
+/** For each sample of an `nx` by `ny` grid, the one nearest it of kind `kind` (`kinds`), -1 when there is none: carried from
+ *  neighbour to neighbour, down and up the grid, in whole numbers, so every editor finds the same. */
+function nearestOf(kinds, nx, ny, kind) {
+    const from = Int32Array.from(kinds, (v, k) => (v === kind ? k : -1));
+    const far = (i, j, q) => {
+        const x = i - (q % nx),
+            y = j - ((q / nx) | 0);
+        return x * x + y * y;
+    };
+    const sweep = (j0, j1, dj) => {
+        for (let j = j0; j !== j1; j += dj)
+            for (const di of [1, -1])
+                for (let i = di > 0 ? 0 : nx - 1; i >= 0 && i < nx; i += di) {
+                    const k = j * nx + i;
+                    let best = from[k],
+                        d = best < 0 ? Infinity : far(i, j, best);
+                    if (!d) continue;
+                    const look = (a, b) => {
+                        if (a < 0 || a >= nx || b < 0 || b >= ny) return;
+                        const q = from[b * nx + a],
+                            e = q < 0 ? Infinity : far(i, j, q);
+                        if (e < d) {
+                            best = q;
+                            d = e;
+                        }
+                    };
+                    look(i - di, j);
+                    look(i - 1, j - dj);
+                    look(i, j - dj);
+                    look(i + 1, j - dj);
+                    from[k] = best;
+                }
+    };
+    sweep(0, ny, 1);
+    sweep(ny - 1, -1, -1);
+    return from;
+}
+
+/** The sample as far beyond `q` as `m` is before it, where it is `q`'s kind of ground, else half as far, and so on down to
+ *  INSET, else `q`; `m` when `q` is -1. The nearest alone would carry the border of its ground out as streaks. */
+function mirrored(kinds, nx, ny, m, q) {
+    if (q < 0) return m;
+    const i = q % nx,
+        j = (q - i) / nx,
+        di = i - (m % nx),
+        dj = j - Math.floor(m / nx),
+        d = Math.sqrt(di * di + dj * dj);
+    for (let far = Math.max(d, INSET); far >= INSET; far /= 2) {
+        const a = Math.round(i + (di * far) / d),
+            b = Math.round(j + (dj * far) / d);
+        if (a >= 0 && b >= 0 && a < nx && b < ny && kinds[b * nx + a] === kinds[q]) return b * nx + a;
+    }
+    return q;
+}
+
+/** `area`'s edge samples whose road or stream (`line`) the band carries straight on: those of a stretch of it along the edge
+ *  no longer than LINE_WIDTH. */
+function carriedOut(area, line) {
+    const { nx, ny } = area,
+        out = new Set();
+    for (const [first, step, count] of [
+        [0, 1, nx],
+        [(ny - 1) * nx, 1, nx],
+        [0, nx, ny],
+        [nx - 1, nx, ny],
+    ])
+        for (let q = 0; q < count; q++) {
+            const from = q;
+            while (q < count && line[first + q * step]) q++;
+            if (q > from && q - from <= LINE_WIDTH) for (let p = from; p < q; p++) out.add(first + p * step);
+        }
+    return out;
+}
 
 /** A number from 0 to 1 for whole (x, y) and stream `s`, the same everywhere: a live session's editors grow the same band. */
 function hash(x, y, s) {
@@ -84,10 +243,12 @@ export class Band {
     }
 
     /** The band grown on from the ground near the area's edge, rather than the edge carried straight out (fill), whose every
-     *  detail runs on 50 m as a streak: each band sample takes the paint the area has as far in as it is out, mirrored and
-     *  wandering along the edge so its patches go on as patches; its height goes on with the slope at the edge (the ground
-     *  mirrored through the edge's height), levelling off farther out, then eased as the fill is. Dry ground at the edge
-     *  stays above the water. Not a fill: an import's export builds it. */
+     *  detail runs on 50 m as a streak. Its height goes on with the slope at the edge (the ground mirrored through the edge's
+     *  height), levelling off farther out, then eased as the fill is; dry ground at the edge stays above the water. Its paint is
+     *  the area's as far in as it is out, mirrored and wandering a little, so its patches go on as patches, where that paint is
+     *  of the same kind of ground (kindsOf), else the nearest that is: the band's ground is gentler than what it mirrors, so a
+     *  cliff's rock isn't laid over level grass, nor a lake's bed on a hill. A road or stream across the edge runs straight on.
+     *  Not a fill: an import's export builds it. */
     static grown(area) {
         const b = new Band(area),
             { n, nx, ny } = b,
@@ -96,36 +257,51 @@ export class Band {
         const wet = Band.seed(area).wet,
             top = area.water.length ? Math.max(...area.water.map(w => w.level)) + DRY : -Infinity;
         const clamp = (v, hi) => Math.min(hi, Math.max(0, v));
-        for (let j = 0, k = 0; j < ny; j++)
-            for (let i = 0; i < nx; i++, k++) {
-                const ai = i - n,
-                    aj = j - n,
-                    ei = clamp(ai, ax - 1),
-                    ej = clamp(aj, ay - 1),
-                    e = ej * ax + ei;
-                const dx = ai - ei,
-                    dy = aj - ej,
-                    t = Math.max(Math.abs(dx), Math.abs(dy));
-                if (!t) {
-                    b.heights[k] = area.heights[e];
-                    b.materials[k] = area.materials[e];
-                    b.blend[k] = area.blend[e];
-                    continue;
+        // Calls `fn(k, i, j, e, dx, dy)` for each of the band's own samples: the area's sample `e` nearest it, and from there to it.
+        const each = fn => {
+            for (let j = 0, k = 0; j < ny; j++)
+                for (let i = 0; i < nx; i++, k++) {
+                    const ei = clamp(i - n, ax - 1),
+                        ej = clamp(j - n, ay - 1),
+                        dx = i - n - ei,
+                        dy = j - n - ej;
+                    if (dx || dy) fn(k, i, j, ej * ax + ei, dx, dy);
                 }
-                const w = t * WARP,
+        };
+        b.sync(area);
+        each((k, _i, _j, e, dx, dy) => {
+            // (the slope mirrored through the edge: inside it rises, so out here it goes on falling, and the other way)
+            const he = area.heights[e],
+                ei = e % ax,
+                ej = (e - ei) / ax,
+                hm = area.heights[clamp(ej - dy, ay - 1) * ax + clamp(ei - dx, ax - 1)];
+            let h = he + (he - hm) * dm.exp(-Math.max(Math.abs(dx), Math.abs(dy)) / FALL);
+            if (!wet[k] && he >= top && h < top) h = top;
+            b.heights[k] = h;
+        });
+        b.ease(area);
+        const { kinds, line } = kindsOf(area),
+            carried = carriedOut(area, line),
+            nearest = [];
+        each((k, i, j, e, dx, dy) => {
+            let m = e;
+            if (!carried.has(e)) {
+                const ei = e % ax,
+                    ej = (e - ei) / ax,
+                    w = Math.min(WANDER_MAX, Math.max(Math.abs(dx), Math.abs(dy)) * WARP),
                     mi = clamp(Math.round(ei - dx + wander(i / CELL, j / CELL, 1) * w), ax - 1),
                     mj = clamp(Math.round(ej - dy + wander(i / CELL, j / CELL, 2) * w), ay - 1),
-                    m = mj * ax + mi;
-                b.materials[k] = area.materials[m];
-                b.blend[k] = area.blend[m];
-                // (the slope mirrored through the edge: inside it rises, so out here it goes on falling, and the other way)
-                const he = area.heights[e],
-                    hm = area.heights[clamp(ej - dy, ay - 1) * ax + clamp(ei - dx, ax - 1)];
-                let h = he + (he - hm) * dm.exp(-t / FALL);
-                if (!wet[k] && he >= top && h < top) h = top;
-                b.heights[k] = h;
+                    kind = !Number.isNaN(b.surfaceLevel[k]) ? WET : faceAt(b.heights, nx, ny, i, j, k) ? FACE : PLAIN;
+                m = mj * ax + mi;
+                if (kinds[m] !== kind) {
+                    nearest[kind] ??= nearestOf(kinds, ax, ay, kind);
+                    m = mirrored(kinds, ax, ay, m, nearest[kind][m]);
+                }
             }
-        return b.ease(area).asSaved(area);
+            b.materials[k] = area.materials[m];
+            b.blend[k] = area.blend[m];
+        });
+        return b.asSaved(area);
     }
 
     /** What the fill of `area` is made from, all of it the band's own samples: the area's edge carried out (extruded), and
