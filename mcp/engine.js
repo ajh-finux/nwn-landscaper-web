@@ -98,7 +98,12 @@ export function engineAt(base = ENGINE_URL) {
         transport: {
             status: async area => (await get(`/api/session?${q(area)}`)).body,
             join: (area, name, kind) => post(`/api/session/join?${q(area)}`, kind ? { name, kind } : { name }),
-            leave: (area, pid) => post(`/api/session/leave?${q(area, pid)}`, {}),
+            // (sent on a connection the engine was closing, it is lost, and this participant would stay in the list: once more)
+            async leave(area, pid) {
+                const go = () => post(`/api/session/leave?${q(area, pid)}`, {});
+                const r = await go();
+                return r.status === 503 ? go() : r;
+            },
             here: (area, pid) => post(`/api/session/here?${q(area, pid)}`, {}),
             command: (area, pid, body) => post(`/api/session/command?${q(area, pid)}`, body),
             report: (area, pid, body) => post(`/api/session/report?${q(area, pid)}`, body),
