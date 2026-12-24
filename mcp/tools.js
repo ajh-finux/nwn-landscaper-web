@@ -235,6 +235,18 @@ async function editing(ctx, cmd) {
     return answer(edited(a, await ctx.p.edit(cmd)));
 }
 
+/** How many of the check's warnings `list` there are of each kind, with the first few's place and reason. */
+function warningsByKind(list) {
+    const out = {};
+    for (const w of list) {
+        const k = (out[w.kind] ??= { count: 0, first: [] });
+        k.count++;
+        const at = w.at?.map(c => round(c, 1)) ?? (w.tile && `tile ${w.tile.join(', ')}`);
+        if (k.first.length < 3) k.first.push({ ...(at && { at }), ...(w.why && { why: w.why }) });
+    }
+    return out;
+}
+
 /** Every area's name on the engine; without its list, just this one's. */
 async function areaNames(ctx) {
     const r = await ctx.engine.get('/api/areas');
@@ -2024,8 +2036,9 @@ export const TOOLS = {
             'it, and whether every transition and door can be walked to from the others: `all_joined`, and for each its group ' +
             '(one group: all joined; a door counts as reached from ground within 4 m of it), the Landscaper’s own waypoints, ' +
             'transition triggers and entrances among them. `apart_from_most` names those cut off from the rest. `waypoints_apart` ' +
-            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `failed_routes` says where routes stopped; `bridges`, whether each bridge is crossed end to end. Takes a few ' +
-            'seconds; saves nothing.',
+            'lists waypoints the transitions don’t reach (a bird’s perch may be meant so). `failed_routes` says where routes stopped; `bridges`, whether each bridge is crossed end to end; `gates`, each wall\u2019s ' +
+            'gate that can\u2019t be used, where and why; `cut_off_ground`, walkable ground no way leads to (a cliff\u2019s top may be ' +
+            'meant so; a yard isn\u2019t); `other_warnings`, the rest, by kind. Takes a few seconds; saves nothing.',
         input: {},
         async run(ctx) {
             const a = areaOf(ctx);
@@ -2084,6 +2097,9 @@ export const TOOLS = {
             for (const p of must) if (p.group) count[p.group] = (count[p.group] ?? 0) + 1;
             const main = Object.keys(count).sort((x, y) => count[y] - count[x])[0] ?? null;
             const failed = (rep.warnings ?? []).filter(w => w.kind === 'failed_route' || w.type === 'failed_route');
+            const gates = (rep.warnings ?? []).filter(w => w.kind === 'gate_not_reached');
+            const others = (rep.warnings ?? []).filter(w => !failed.includes(w) && !gates.includes(w));
+            const near = list => list.map(c => round(c, 1));
             return answer({
                 all_joined: must.every(p => p.on_walkmesh && p.group) && groups.size <= 1,
                 routes: rep.routes,
@@ -2095,7 +2111,9 @@ export const TOOLS = {
                 failed_routes: failed.slice(0, 8),
                 // (each bridge walked end to end, 3 m past each end: crossed or not)
                 ...(rep.bridges?.length && { bridges: rep.bridges.map((b, k) => ({ id: a.bridges[k]?.id, crossed: b.crossed })) }),
-                other_warnings: (rep.warnings ?? []).length - failed.length,
+                ...(gates.length && { gates: gates.map(g => ({ wall: g.wall, gate: g.gate, at: near(g.at), why: g.why })) }),
+                ...(rep.apart?.length && { cut_off_ground: rep.apart.map(p => ({ m2: p.m2, at: near(p.at), box: near(p.box) })) }),
+                ...(others.length && { other_warnings: warningsByKind(others) }),
                 took_s: round((Date.now() - t0) / 1000, 1),
             });
         },
