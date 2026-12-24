@@ -9,7 +9,7 @@ import '../modules.js';
 
 const { Area } = await import('../../js/area.js');
 const { applyCommand } = await import('../../js/commands.js');
-const { rampStops, shutIn, tilesMayShut } = await import('../ways.js');
+const { rampStops, roadStops, shutIn, stopsOf, stopsReport, tilesMayShut } = await import('../ways.js');
 
 /** A plain at 5 m, and from x = 40 m a cliff up to `top`, over `run` m. */
 function cliff(top = 13, run = 2) {
@@ -67,4 +67,49 @@ test('a narrow ramp between drops is doubted where the engine shut it, and only 
     }
     assert.equal(doubted(37, 43, 8), false);
     assert.equal(doubted(37, 43, 5, cliff(5.5, 10)), false, 'open ground beside it');
+});
+
+test('a road a stream cuts is told, with where; one it fords, or crosses by a bridge, is not', () => {
+    const road = {
+            type: 'curve',
+            featureKind: 'road',
+            anchors: [
+                { x: 10, y: 40 },
+                { x: 70, y: 40 },
+            ],
+            width: 4,
+            texture: 'dirt',
+        },
+        stream = {
+            type: 'curve',
+            featureKind: 'stream',
+            anchors: [
+                { x: 40, y: 10 },
+                { x: 40, y: 70 },
+            ],
+            width: 6,
+            depth: 2,
+            level: 4.8,
+        },
+        plain = () => Area.create('vale', 8, 'flat', 5),
+        after = more => {
+            const a = plain();
+            applyCommand(a, { ...road, ...more });
+            const before = stopsOf(a);
+            applyCommand(a, stream);
+            return [a, stopsReport(a, before)];
+        };
+    const [a, cut] = after({});
+    assert.equal(cut.stops_players?.length, 1, JSON.stringify(cut));
+    const [stop] = cut.stops_players;
+    assert.ok(Math.abs(stop.at.x - 38) < 2 && Math.abs(stop.at.y - 40) < 1 && stop.why === 'deep water', JSON.stringify(stop));
+    assert.deepEqual(stopsReport(a, stopsOf(a)), {}, 'one there before the edit is not its doing');
+    a.bridges.push({ id: 1, from: [35, 40], to: [45, 40], width: 4 });
+    assert.deepEqual(roadStops(a, a.curves[0]), []);
+    assert.deepEqual(after({ level: true, ford: true })[1], {});
+    // (its far end in the water)
+    const b = plain();
+    applyCommand(b, stream);
+    applyCommand(b, { ...road, anchors: [road.anchors[0], { x: 40, y: 40 }] });
+    assert.equal(roadStops(b, b.curves.at(-1)).length, 1);
 });

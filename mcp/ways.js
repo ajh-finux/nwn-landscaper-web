@@ -5,6 +5,8 @@
 // enough for every edit, and blind to objects, walls and the game's tile routes: check_paths has the last word on those.
 
 import { SPACING, SHALLOW, MAX_RISE, TILE } from '../js/area.js';
+import { bridgeLine } from '../js/bridgeline.js';
+import { curvePath, curveProfile, curveReach } from '../js/roads.js';
 
 /** Whether sample (i, j) and those beside it are walkable: a way one sample wide is too narrow for a creature. */
 function open(a, i, j) {
@@ -167,4 +169,103 @@ export function shutIn(a, at, far) {
         if (d > most) [last, most] = [p, d];
     }
     return why(a, last.x, last.y);
+}
+
+/** How far past a road's edge (m) a player steps aside to pass. */
+const ASIDE = 1.5;
+/** A stop this near (m) one there was before is the same. */
+const NEAR = 3;
+/** The most places told for one road. */
+const STOPS_MAX = 4;
+
+/**
+ * Where a player walking road `road` from end to end is stopped, on it or up to ASIDE beside it: each `{ at: { x, y }, why }`, in order; []
+ * when nowhere. Its bridges are walked over.
+ */
+export function roadStops(a, road) {
+    const path = curvePath(road.anchors),
+        along = new Map(),
+        places = [];
+    let s = 0;
+    path.forEach((p, n) => {
+        if (n) s += Math.hypot(p.x - path[n - 1].x, p.y - path[n - 1].y);
+        if (p.x < 0 || p.y < 0 || p.x > a.sizeX || p.y > a.sizeY) return;
+        places.push({ ...p, s });
+    });
+    const f = curveReach(a, path, road, curveProfile(road), ASIDE);
+    for (const [n, k] of f.keys.entries()) along.set(k, f.s[n]);
+    const bridges = (a.bridges ?? []).map(b => [bridgeLine(b), b.width / 2]),
+        bridged = (x, y) =>
+            bridges.some(([line, r]) => {
+                const f = line.frame(x, y);
+                return f.along > -1 && f.along < line.length + 1 && Math.abs(f.across) <= r;
+            });
+    const walks = k => {
+        const i = k % a.nx,
+            j = (k - i) / a.nx;
+        return bridged(i * SPACING, j * SPACING) || open(a, i, j);
+    };
+    const near = p => {
+        const { i, j } = a.sampleAt(p.x, p.y);
+        for (const [di, dj] of [
+            [0, 0],
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+        ]) {
+            const [q, r] = [i + di, j + dj],
+                k = r * a.nx + q;
+            if (q >= 0 && r >= 0 && q < a.nx && r < a.ny && along.has(k) && walks(k)) return k;
+        }
+        return -1;
+    };
+    const out = [],
+        end = places.at(-1)?.s ?? 0,
+        // (a sliver of shore between two is no place of its own)
+        stop = p => {
+            const last = out.at(-1)?.at;
+            if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= NEAR) out.push({ at: { x: p.x, y: p.y }, why: why(a, p.x, p.y) });
+        };
+    // (from the first place that can be stood on, as far as it goes; then from the next one past where it stopped)
+    let reached = null;
+    for (const p of places) {
+        if (reached !== null && p.s <= reached + SPACING) continue;
+        const first = near(p);
+        if (first < 0) continue;
+        if (reached !== null) {
+            stop(places.find(q => q.s > reached) ?? p);
+            if (out.length >= STOPS_MAX) return out;
+        }
+        const seen = new Set([first]),
+            todo = [first];
+        reached = p.s;
+        while (todo.length) {
+            const k = todo.pop(),
+                i = k % a.nx;
+            reached = Math.max(reached, along.get(k));
+            for (const n of [i + 1 < a.nx ? k + 1 : -1, i > 0 ? k - 1 : -1, k + a.nx, k - a.nx])
+                if (along.has(n) && !seen.has(n) && walks(n)) {
+                    seen.add(n);
+                    todo.push(n);
+                }
+        }
+    }
+    // (nothing past there can be stood on)
+    if (reached !== null && reached < end - ASIDE - SPACING) stop(places.find(q => q.s > reached));
+    return out;
+}
+
+/** The stops of `a`'s roads (roadStops) by the road's id: read before an edit, for stopsReport after it. */
+export const stopsOf = a => new Map(a.curves.filter(c => c.featureKind === 'road').map(c => [c.id, roadStops(a, c)]));
+
+/** What an edit's answer says of `a`'s roads that `before` it (stopsOf's) could be walked: `stops_players`; {} when they still can. */
+export function stopsReport(a, before) {
+    const r = v => Math.round(v * 10) / 10,
+        stops = [...stopsOf(a)].flatMap(([road, list]) =>
+            list
+                .filter(s => !before.get(road)?.some(o => Math.hypot(o.at.x - s.at.x, o.at.y - s.at.y) < NEAR))
+                .map(s => ({ road, at: { x: r(s.at.x), y: r(s.at.y) }, why: s.why })),
+        );
+    return stops.length ? { stops_players: stops } : {};
 }

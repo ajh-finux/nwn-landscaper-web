@@ -136,6 +136,7 @@ import { shutIn } from './ways.js';
 import { Area, toBase64 } from '../js/area.js';
 import { cutGeomorph, keepLayout, rerollAllBody, rerollBody, slotEdited, kindOf } from '../js/geomorph.js';
 import { facesFor, waterReport, wetFields } from './streamwater.js';
+import { stopsOf, stopsReport } from './ways.js';
 
 /** Bounds: points in one stroke (after `repeat`), records in one edit, results in a list, a chat message's characters. */
 export const LIMITS = { points: 2000, records: 500, list: 200, chat: 2000 };
@@ -1152,7 +1153,8 @@ export const TOOLS = {
             'the water running on over it; a stream drawn later goes under it, so it fords that too. Past the ' +
             'area’s edge it paints the scenery band too. A `section` on an anchor inside it gives the road from there to the next ' +
             'anchor with one its own `width` (a square, a narrowing), eased in over `ease` metres centred on the anchor; ' +
-            '`section: {}` goes back to the road’s own width.',
+            '`section: {}` goes back to the road’s own width. `stops_players` in the answer: where the edit left a road a player can’t ' +
+            'walk along, and why (by its ground alone: check_paths has the last word).',
         input: {
             anchors: z
                 .array(
@@ -1192,7 +1194,8 @@ export const TOOLS = {
         ) {
             const a = areaOf(ctx);
             onArea(a, anchors, a.band?.offset ?? 0);
-            return editing(ctx, {
+            const before = stopsOf(a);
+            const r = await ctx.p.edit({
                 type: 'curve',
                 featureKind: 'road',
                 anchors,
@@ -1203,6 +1206,7 @@ export const TOOLS = {
                 ...(ford && { ford: true }),
                 ...(id !== undefined && { id }),
             });
+            return answer({ ...edited(a, r), ...(r.changed && stopsReport(a, before)) });
         },
     },
     remove_road: {
@@ -1222,7 +1226,8 @@ export const TOOLS = {
             'pouring over each step; the answer’s `water` has them. Or set them yourself with `level`: it is cut `depth` below the ' +
             'level, like a canal, and holds water to it, only in its bed, its banks above the water sloping up to the ground at 45 ' +
             'degrees. From a lake or a pond, `water_depth` starts at that water’s level. The answer’s `dry` lists the stretches left ' +
-            'without water, and `spills` where it falls out over its bank. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
+            'without water, `spills` where it falls out over its bank, and `stops_players` where it left a road a player can’t walk ' +
+            'along. The ground only goes down. Water that reaches the area’s edge runs on past it into the scenery band, straight on the way ' +
             'the line ends. Where it meets other water it joins: at one level one surface; higher, it steps down at its mouth (a ' +
             'sill 2 cm over its water, rapids under 1 m, a fall from 1 m); lower, a lake, sea, pond or the main stream it ends in ' +
             'backs up its bed. Refused, nothing changed, when the water would spill sideways out of its bed (in the area or the ' +
@@ -1299,6 +1304,7 @@ export const TOOLS = {
             onArea(a, anchors, a.band?.offset ?? 0);
             if (level !== undefined && water !== undefined) throw new Error('give `level` or `water_depth`, not both');
             const own = (id !== undefined && a.curves.find(c => c.id === id)) || null;
+            const before = stopsOf(a);
             const r = await ctx.p.edit({
                 type: 'curve',
                 featureKind: 'stream',
@@ -1312,7 +1318,7 @@ export const TOOLS = {
                 ...(id !== undefined && { id }),
             });
             const cut = r.changed && a.curves.find(c => c.id === (id ?? Math.max(...a.curves.map(x => x.id))));
-            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut) }) });
+            return answer({ ...edited(a, r), ...(cut && { id: cut.id, ...waterReport(a, cut), ...stopsReport(a, before) }) });
         },
     },
     draw_lake: {
