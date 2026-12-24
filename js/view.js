@@ -48,6 +48,7 @@ import { bridgeQuery } from './bridges.js';
 import { MOSS_TEXTURE, mossy } from './mossy.js';
 import { SOIL_DARK, soilMap } from './soil.js';
 import { wallMaterial, wallQuery } from './walls.js';
+import { runsIn } from './emitters.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
 import { caveCeiling, fitCeiling, texturesOf } from './ceiling.js';
@@ -2590,7 +2591,8 @@ export class View {
             const name = this.thingModel?.(t);
             const model = name ? this.thingModelAt(name) : null;
             if (!model) return false;
-            const effects = model.userData?.flat?.effects;
+            const state = this.thingState?.(t) ?? 'default',
+                effects = model.userData?.flat?.effects?.filter(e => runsIn(e, state));
             if (effects?.length) this.thingEffects.push({ effects, p, bearing: t.bearing ?? 0 });
             if (!model.children.length) return false;
             const key = `${ghost ? 'o' : 't'}:${id}`;
@@ -2646,7 +2648,9 @@ export class View {
             standing.push({ effects, matrix: new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, bearing), one) });
         if (this.objectGroup?.visible)
             for (const c of this.objectGroup.children) {
-                const effects = c.userData.object?.baked === false && c.visible && c.userData.flat?.effects;
+                if (c.userData.object?.baked !== false || !c.visible) continue;
+                // (the export places it not static)
+                const effects = c.userData.flat?.effects?.filter(e => runsIn(e, 'default'));
                 if (!effects?.length) continue;
                 c.updateMatrix();
                 standing.push({ effects, matrix: c.matrix });

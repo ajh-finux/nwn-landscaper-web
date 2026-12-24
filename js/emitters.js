@@ -92,3 +92,14 @@ export function aliveOf(e, share = 1) {
     const n = Math.max(1, Math.ceil(e.life * rate - 1e-6));
     return { n, period: n / rate };
 }
+
+/** The state the game shows placeable or door `t` in (the engine's names, an effect's `states`): `still` for a static placeable, as the
+ *  game plays none of its animations. `blueprint`: what the engine says of its blueprint (`{ state, static }`), `edited` an original's
+ *  changes. */
+export function stateOf(t, blueprint, edited) {
+    const fixed = edited?.fields?.Static ?? t.fields?.Static ?? blueprint?.static;
+    return t.kind === 'placeable' && Number(fixed) ? 'still' : (t.state ?? blueprint?.state ?? 'default');
+}
+
+/** Whether `effect` runs in `state` in the game (an engine from before `states` doesn't say). */
+export const runsIn = (effect, state) => !effect.states || effect.states.includes(state);

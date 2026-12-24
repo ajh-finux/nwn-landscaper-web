@@ -51,8 +51,9 @@ try {
     const torches = Array.from({ length: 100 }, (_, k) => ({
         id: 1000 + k,
         kind: 'placeable',
-        blueprint: 'plc_freetorch',
-        resref: 'plc_freetorch',
+        blueprint: 'x3_plc_torch001',
+        resref: 'x3_plc_torch001',
+        fields: { Static: k ? 0 : 1 },
         tag: 'torch',
         name: 'Torch',
         x: 3 + (k % 10) * 6,
@@ -61,9 +62,11 @@ try {
     }));
     await ed.apply({ type: 'add', list: 'things', values: torches });
     await ed.tool('things');
-    await ed.waitFor(() => window.landscaper.view.effects.size.emitters >= 100, { what: 'the torches burning' });
+    await ed.waitFor(() => window.landscaper.view.effects.size.emitters >= 198, { what: 'the torches burning' });
     const s = await size();
     console.log('100 torches', s);
+    // (a flame and its smoke each; the first is static, so the game leaves it dark)
+    assert.equal(s.emitters, 198);
     assert.ok(s.draws <= 3 && s.particles < 5000, 'a hundred torches in a few draws');
     await ed.frameOn(30, 30, 30);
     await ed.settle(20);

@@ -139,6 +139,8 @@ export function creaturePreview(resref) {
 
 // Each placeable's or door's blueprint's model, asked for once: kind:resref -> Promise<name or null>.
 const blueprintModels = new Map();
+// What it says of that blueprint: `{ state, static }` (emitters.js's stateOf), by the same key.
+const blueprintStates = new Map();
 
 /** The model a placeable's or door's blueprint `resref` names (its appearance's): a name, null when it names none or the engine
  *  has no such blueprint, undefined when the engine couldn't be asked (asked again next time). Asked once a blueprint: the
@@ -149,7 +151,16 @@ export function blueprintModel(kind, resref) {
         blueprintModels.set(
             key,
             api(`/api/blueprint-model?kind=${kind}&resref=${encodeURIComponent(resref)}`)
-                .then(r => (r.ok ? r.json().then(j => j.model || null) : r.status < 500 ? null : Promise.reject(new Error())))
+                .then(r =>
+                    r.ok
+                        ? r.json().then(j => {
+                              blueprintStates.set(key, j);
+                              return j.model || null;
+                          })
+                        : r.status < 500
+                          ? null
+                          : Promise.reject(new Error()),
+                )
                 .catch(() => {
                     blueprintModels.delete(key);
                     return undefined;
@@ -157,6 +168,10 @@ export function blueprintModel(kind, resref) {
         );
     return blueprintModels.get(key);
 }
+
+/** What the engine said of a placeable's or door's blueprint when its model was asked for (blueprintModel): `{ state, static }`, or
+ *  undefined. */
+export const blueprintState = (kind, resref) => blueprintStates.get(`${kind}:${resref}`);
 
 /** What a placeable's or door's blueprint looks like: the model its appearance names, drawn by the model cache (the
  *  same small picture the Place tool's list has). `models` is the view's ModelCache. Null if it names none. */

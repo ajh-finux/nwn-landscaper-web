@@ -82,6 +82,31 @@ test('the editor’s view draws a torch’s flame, so only what it can’t draw 
     assert.match(game.effects_note, /look_around shows them/);
 });
 
+test('a torch the game leaves dark is named as such: static, or placed unlit', async () => {
+    const flame = states => ({ ...thrown('fxpa_flame00'), states });
+    const models = { wall: { effects: [flame(['default', 'on'])] }, post: { effects: [flame(['on'])] } };
+    const lib = {
+        model: async m => models[m] ?? null,
+        blueprintModel: async (_, resref) => resref,
+        blueprintState: async (_, resref) => ({ state: 'default', static: resref === 'wall' }),
+    };
+    const a = {
+        objects: [],
+        things: [thing('wall', 1, 1), { ...thing('wall', 2, 2), fields: { Static: 0 } }, thing('post', 3, 3)],
+    };
+    const r = await leftOutEffects(lib, a, [{ kind: 'placeable', model: 'post', resref: 'post', state: 'on', x: 9, y: 9 }], {
+        drawn: true,
+    });
+    assert.deepEqual(
+        r.effects_not_drawn.map(e => [e.of, e.at, !!e.static, !!e.unlit]),
+        [
+            ['placeable wall', [[1, 1]], true, false],
+            ['placeable post', [[3, 3]], false, true],
+        ],
+    );
+    assert.match(r.effects_note, /`Static` to 0.*Pick another/);
+});
+
 test('nothing burning: nothing said', async () => {
     assert.deepEqual(await leftOutEffects(lib, { objects: [], things: [thing('plc_stool', 1, 1)] }, []), {});
 });

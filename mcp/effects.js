@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // The flames, smoke and glows a picture lacks of what stands in an area. The editor's view (look_around, review_area) draws the
-// particles of the models it can (js/emitters.js); the engine's own picture (look_in_game) draws none. An object baked into the
-// ground has none in the game either.
+// particles of the models it can (js/emitters.js); the engine's own picture (look_in_game) draws none. Some the game doesn't show
+// either: an object's baked into the ground, and a flame that burns only in another state than its placeable's.
 
-import { emitterOf, lookOf } from '../js/emitters.js';
+import { emitterOf, lookOf, runsIn, stateOf } from '../js/emitters.js';
 
 /** How far a shot shows a flame worth naming (m), and the places named of each kind of thing. */
 const SEEN = 60;
@@ -39,25 +39,38 @@ export async function leftOutEffects(lib, a, own, { seen = () => true, drawn = f
     for (const s of standing) {
         const model = s.model || (s.kind && (await lib.blueprintModel(s.kind, s.blueprint || s.resref || '')));
         const all = (model && (await lib.model(model).catch(() => null))?.effects) || [];
-        const effects = drawn && !s.baked ? all.filter(e => !emitterOf(e)) : all;
-        if (!effects.length) continue;
-        const key = `${s.of}:${!!s.baked}`;
-        if (!by.has(key))
-            by.set(key, {
-                of: s.of,
-                what: [...new Set(effects.map(e => lookOf(e.texture)))].join(', '),
-                count: 0,
-                at: [],
-                ...(s.baked && { baked: true }),
-            });
-        const e = by.get(key);
-        e.count++;
-        if (e.at.length < PLACES) e.at.push([round(s.x), round(s.y)]);
+        const state =
+            s.kind && all.length
+                ? stateOf(s, await lib.blueprintState?.(s.kind, s.blueprint || s.resref || ''), a.originals?.edited?.[s.key])
+                : 'default';
+        const runs = all.filter(e => runsIn(e, state));
+        const name = (effects, why) => {
+            if (!effects.length) return;
+            const key = `${s.of}:${why}`;
+            if (!by.has(key))
+                by.set(key, {
+                    of: s.of,
+                    what: [...new Set(effects.map(e => lookOf(e.texture)))].join(', '),
+                    count: 0,
+                    at: [],
+                    ...(why && { [why]: true }),
+                });
+            const e = by.get(key);
+            e.count++;
+            if (e.at.length < PLACES) e.at.push([round(s.x), round(s.y)]);
+        };
+        if (s.baked) name(all, 'baked');
+        else {
+            name(drawn ? runs.filter(e => !emitterOf(e)) : runs, '');
+            // (one that runs in no way it could be placed here is no news)
+            const lit = all.filter(e => !runs.includes(e) && (e.states.includes('default') || e.states.includes('on')));
+            name(lit, state === 'still' && lit.some(e => e.states.includes('default')) ? 'static' : 'unlit');
+        }
     }
     const list = [...by.values()];
     if (!list.length) return {};
     const notes = [];
-    if (list.some(e => !e.baked))
+    if (list.some(e => !e.baked && !e.static && !e.unlit))
         notes.push(
             drawn
                 ? 'The game shows particles of these that no picture here can.'
@@ -67,5 +80,9 @@ export async function leftOutEffects(lib, a, own, { seen = () => true, drawn = f
         notes.push(
             '`baked`: the game shows none for these: baking an object leaves its particles out. Place it again with `baked: false`, or as a placeable.',
         );
+    if (list.some(e => e.static))
+        notes.push('`static`: the game shows none for these: it animates no static placeable. Set its field `Static` to 0 and it burns.');
+    if (list.some(e => e.unlit))
+        notes.push('`unlit`: the game shows none for these: their blueprint starts them unlit. Pick another that burns.');
     return { effects_not_drawn: list, effects_note: notes.join(' ') };
 }

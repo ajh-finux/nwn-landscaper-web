@@ -3618,7 +3618,7 @@ export const TOOLS = {
             'and less of what it is like to be there. It is the editor’s drawing, not the game’s: look_in_game for that. ' +
             'The flames, smoke and glows of placeables, doors and objects placed with `baked: false` are drawn, held at one moment, so a lit ' +
             'torch looks lit; look_in_game draws none. `effects_not_drawn` names those left out: an object baked into the ground loses its ' +
-            'flame in the game too. No weather is drawn.',
+            'flame in the game too, and some torches burn only when their field `Static` is 0. No weather is drawn.',
         input: {
             shots: z
                 .array(

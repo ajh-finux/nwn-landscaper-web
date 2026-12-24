@@ -7,7 +7,8 @@
 // area's GIT on export. Blueprints (what a creature, door or sound is) are searched on the server.
 
 import { THING_COLOURS, css } from './thingcolours.js';
-import { blueprintModel, creatureName, creaturePreview, itemPreview, modelPreview } from './preview.js';
+import { stateOf } from './emitters.js';
+import { blueprintModel, blueprintState, creatureName, creaturePreview, itemPreview, modelPreview } from './preview.js';
 import { api, failure, json } from './api.js';
 import { store } from './dom.js';
 import { Transformer } from './transform.js';
@@ -98,6 +99,7 @@ export class ThingsTool {
         this.handleFor = null;
         this.modelNames = new Map();
         ctx.view.thingModel = t => this.modelOf(t);
+        ctx.view.thingState = t => stateOf(t, blueprintState(t.kind, t.blueprint || t.resref), this.area().originals?.edited?.[t.key]);
         ctx.view.doorSill = t => this.sill(t);
         this.transformer = new Transformer({
             view: ctx.view,

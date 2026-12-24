@@ -7,7 +7,8 @@
 
 import * as THREE from 'three';
 import { Area, SHALLOW } from './area.js';
-import { blueprintModel, creatureModel, creatureName } from './preview.js';
+import { stateOf } from './emitters.js';
+import { blueprintModel, blueprintState, creatureModel, creatureName } from './preview.js';
 import { View } from './view.js';
 import { STILL_AT } from './effectsview.js';
 import { TextureLibrary } from './textures.js';
@@ -45,6 +46,7 @@ view.thingModel = t => {
     if (t.kind === 'creature') return creatureName(t);
     return t.model || named.get(`${t.kind}:${blueprintOf(t)}`) || null;
 };
+view.thingState = t => stateOf(t, blueprintState(t.kind, blueprintOf(t)), t.edited);
 
 let shown = null; // { key, area, things, baking }: `baking` until its creatures are in
 let originals = { name: null, list: [] };
@@ -54,7 +56,7 @@ function ownObjects(a) {
     const o = a.originals ?? { removed: [], moved: {} };
     return originals.list
         .filter(g => (g.kind === 'door' || g.kind === 'placeable') && g.model && !o.removed?.includes(g.key))
-        .map(g => ({ ...g, id: g.key, ...(o.moved?.[g.key] ?? {}) }));
+        .map(g => ({ ...g, id: g.key, ...(o.moved?.[g.key] ?? {}), edited: o.edited?.[g.key] }));
 }
 
 /** Shows area `text` (as a save holds it), unless it is the one shown: `key` names it (its session and edit number). */

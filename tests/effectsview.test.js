@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const THREE = await import('three');
-const { aliveOf, emitterOf, madeEachSecond } = await import('../js/emitters.js');
+const { aliveOf, emitterOf, madeEachSecond, runsIn, stateOf } = await import('../js/emitters.js');
 const { EffectsLayer, MOST, MOVES_WITHIN, particlesOf, STILL_AT } = await import('../js/effectsview.js');
 
 /** The base game's free torch (plc_j03), as the engine sends it. */
@@ -148,4 +148,16 @@ test('the flames go on from where they were held, and start in mid-burn', () => 
     assert.ok(Math.abs(layer.uTime.value - STILL_AT - 0.05) < 1e-6);
     layer.frame(900, true);
     assert.ok(layer.uTime.value - STILL_AT < 0.2, 'no jump after a pause');
+});
+
+test('a flame burns in the states its model says: a static placeable’s is still, and an original’s edit counts', () => {
+    const torch = { states: ['default', 'on'] };
+    const of = (t, blueprint, edited) => runsIn(torch, stateOf({ kind: 'placeable', ...t }, blueprint, edited));
+    assert.equal(of({}, { state: 'default', static: true }), false);
+    assert.equal(of({ fields: { Static: 0 } }, { state: 'default', static: true }), true);
+    assert.equal(of({ fields: { Static: 1 }, state: 'on' }), false);
+    assert.equal(of({ fields: { Static: 1 }, state: 'on' }, undefined, { fields: { Static: 0 } }), true);
+    assert.equal(of({ state: 'off', fields: { Static: 0 } }), false);
+    assert.equal(of({ kind: 'door' }, { state: 'default', static: true }), true);
+    assert.equal(runsIn({}, 'still'), true, 'an older engine doesn’t say');
 });
