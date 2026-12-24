@@ -8,7 +8,7 @@
 //
 // Its sky too: `sky`, the id of an installed Landscaper sky (a sky pack's, which the export turns into its skyboxes.2da row),
 // or else `skyRow`, a row of the module's own skyboxes.2da. Each preset outdoors names its sky (`sky`, from the Preset skies
-// pack) and the game's row nearest to it (`skyRow`) for when that pack isn't installed.
+// pack) and the game's row nearest to it (`skyRow`) for when no sky made for it is installed.
 
 const sky = (ambient, diffuse, fog, fogAmount, shadows = true) => ({ ambient, diffuse, fog, fogAmount, shadows });
 
@@ -79,13 +79,14 @@ export const PRESETS = [
         moon: sky('#08080f', '#3a4260', '#141821', 12),
     },
     {
+        // A low warm sun, cool shade, and a thin haze as pale as the evening skies' horizon.
         id: 'dusk',
         name: 'Dusk',
         time: 'cycle',
-        fogClip: 150,
+        fogClip: 200,
         sky: 'dusk',
         skyRow: 1,
-        sun: sky('#5a3c46', '#ffa060', '#a0605a', 10),
+        sun: sky('#565264', '#ffc48c', '#b4a696', 0),
         moon: sky('#101020', '#404870', '#101828', 8),
     },
     {
@@ -171,7 +172,9 @@ export function setInstalledSkies(list) {
 /** The sky preset `p` gives an area: `{ sky }` when its own sky (or another installed one made for it) is installed, else
  *  `{ skyRow }`, the game's nearest row; `{}` for a preset with neither (underground). */
 export function presetSky(p) {
-    const own = installedSkies.find(s => s.id === p.sky) ?? installedSkies.find(s => s.preset === p.id);
+    const suits = installedSkies.filter(s => s.preset === p.id);
+    // (a pack's before the engine's own, which are always there)
+    const own = installedSkies.find(s => s.id === p.sky) ?? suits.find(s => s.pack !== 'landscaper') ?? suits[0];
     if (own) return { sky: own.id };
     return p.skyRow != null ? { skyRow: p.skyRow } : {};
 }

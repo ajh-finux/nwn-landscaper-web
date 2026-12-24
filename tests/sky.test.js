@@ -40,6 +40,11 @@ test('a preset gives its own sky when installed, another made for it next, else 
     setInstalledSkies([{ id: 'red-evening', name: 'Red evening', preset: 'dusk' }, null, { name: 'no id' }]);
     assert.equal(installedSkies.length, 1, 'entries without an id are left out');
     assert.deepEqual(presetSky(dusk), { sky: 'red-evening' });
+    const evening = { id: 'ls-evening', name: 'Evening', preset: 'dusk', pack: 'landscaper' };
+    setInstalledSkies([evening]);
+    assert.deepEqual(presetSky(dusk), { sky: 'ls-evening' }, "the engine's own, with no pack");
+    setInstalledSkies([evening, { id: 'red-evening', name: 'Red evening', preset: 'dusk', pack: 'red' }]);
+    assert.deepEqual(presetSky(dusk), { sky: 'red-evening' }, "a pack's first");
     setInstalledSkies(PRESET_SKIES);
     const a = copyPreset(dusk);
     assert.equal(a.sky, 'dusk');

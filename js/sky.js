@@ -114,8 +114,13 @@ function showSkyRow() {
     let note = '';
     if (c.sky && !installedSkies.some(s => s.id === c.sky))
         note = "This sky isn't installed here, so the area won't export: install its sky pack, or pick another.";
-    else if (p?.sky && c.row === p.skyRow && !installedSkies.some(s => s.id === p.sky))
-        note = `${p.name}'s own sky comes with the Preset skies pack (landscaper skies get preset-skies): until it is installed, the game's ${gameSkyName(c.row)}.`;
+    else if (p?.sky && !installedSkies.some(s => s.id === p.sky)) {
+        // (what the look picked without it: the engine's own sky or the game's row; another was picked by hand)
+        const own = installedSkies.find(s => s.id === c.sky && s.pack === 'landscaper' && s.preset === p.id);
+        const got = own?.name ?? (c.row === p.skyRow ? `the game's ${gameSkyName(c.row)}` : null);
+        if (got)
+            note = `${p.name}'s own sky comes with the Preset skies pack (landscaper skies get preset-skies): until it is installed, ${got}.`;
+    }
     $('skyNote').textContent = note;
     $('skyNote').hidden = !note;
     ctx.view.setSky?.($('skyPreview').checked ? skyPicture(c, skyNight, 'panorama', ctx.area().name) : null);

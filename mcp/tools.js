@@ -426,10 +426,35 @@ async function skiesOf(ctx) {
     return { ours: installedSkies, game: Array.isArray(body.game) ? body.game : [] };
 }
 
+/** The looks lit by a low sun, whose skies show it by day too, and what to call such a sky. */
+const LOW_SUN = { dusk: 'an evening sky', dawn: 'an early-morning sky', golden: 'a low-sun sky' };
+
+/** What atmosphere `at`'s sky will be in the game, hour by hour: an area that is always day shows only its sky's day. */
+function skyInGame(at, skies) {
+    if (at.time === 'night') return 'its night at every hour';
+    const low = at.sky && LOW_SUN[skies.ours.find(s => s.id === at.sky)?.preset];
+    if (at.time === 'day') return low ? `${low} at every hour` : 'its day at every hour, never its dawn or dusk';
+    return low ? `${low} by day, its night by night` : 'its dawn, day, dusk and night by the game\u2019s clock';
+}
+
+/** Why area `a`'s sky doesn't go with its light, when a low sun's light is under a sky that shows plain day; else null. */
+function skyOff(a, skies) {
+    const at = a.atmosphere,
+        from = startedFrom(at)?.id;
+    if (a.enclosed() || at.time === 'night' || !LOW_SUN[from]) return null;
+    if (LOW_SUN[skies.ours.find(s => s.id === at.sky)?.preset]) return null;
+    const suits = skies.ours.find(s => s.preset === from);
+    return (
+        `the light is ${from}\u2019s, but this sky is not ${LOW_SUN[from]}: ` +
+        (suits ? `sky "${suits.id}" goes with it` : 'none that goes with it is installed here')
+    );
+}
+
 /** Atmosphere `at` as set_look says it. */
 function lookSaid(a, skies) {
     const at = a.atmosphere,
-        from = at.preset === 'custom' && startedFrom(at)?.id;
+        from = at.preset === 'custom' && startedFrom(at)?.id,
+        off = skyOff(a, skies);
     const sky = at.sky
         ? (skies.ours.find(s => s.id === at.sky)?.name ?? `${at.sky} (not installed)`)
         : (skies.game.find(r => r.row === at.skyRow)?.name ?? null);
@@ -438,6 +463,8 @@ function lookSaid(a, skies) {
         ...(from && { started_from: from }),
         time: at.time,
         sky: a.enclosed() ? 'none: under a roof' : sky,
+        ...(sky && !a.enclosed() && { sky_in_game: skyInGame(at, skies) }),
+        ...(off && { sky_note: off }),
         view_distance_m: at.fogClip,
         sun: at.sun,
         moon: at.moon,
@@ -3070,7 +3097,13 @@ export const TOOLS = {
                 .union([z.string().min(1).max(64), z.number().int().min(0)])
                 .optional()
                 .describe('A sky\u2019s id, row or name (list_looks)'),
-            time: z.enum(['cycle', 'day', 'night']).optional(),
+            time: z
+                .enum(['cycle', 'day', 'night'])
+                .optional()
+                .describe(
+                    'cycle: the sun\u2019s light and the sky\u2019s day, then the moon\u2019s and its night, by the game\u2019s clock. day or night: ' +
+                        'that light and that sky at every hour. An evening that stays: look dusk, time day',
+                ),
             view_distance: z.number().min(20).max(200).optional().describe('Metres the fog lets a player see'),
             sun: skyLight.optional().describe('The light by day'),
             moon: skyLight.optional().describe('The light by night'),

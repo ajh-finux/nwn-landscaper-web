@@ -24,7 +24,10 @@ const routes = (_method, u) =>
     ({
         '/api/skies': {
             body: {
-                skies: [{ id: 'dawn-haze', name: 'Dawn haze', preset: 'dawn' }],
+                skies: [
+                    { id: 'dawn-haze', name: 'Dawn haze', preset: 'dawn' },
+                    { id: 'ls-evening', name: 'Evening', preset: 'dusk' },
+                ],
                 game: [
                     { row: 1, name: 'Grass Clear' },
                     { row: 2, name: 'Grass Storm' },
@@ -60,10 +63,10 @@ after(stop);
 test('list_looks says the sky each look gets here, and finds music by a word', async () => {
     const r = await call('list_looks');
     const sky = id => r.looks.find(l => l.look === id).sky;
-    assert.deepEqual([sky('dawn'), sky('dusk'), sky('cave')], ['dawn-haze', 'Grass Clear', null]);
+    assert.deepEqual([sky('dawn'), sky('dusk'), sky('cave')], ['dawn-haze', 'ls-evening', null]);
     assert.deepEqual(
         r.skies.map(s => s.sky),
-        ['dawn-haze', 1, 2],
+        ['dawn-haze', 'ls-evening', 1, 2],
     );
     assert.equal(r.now.look, 'clear');
     const m = await call('list_looks', { music: 'forest' });
@@ -98,6 +101,24 @@ test('a sky by name or row, water, and light by hand', async () => {
     assert.equal((await call('set_look', { sky: 'dawn haze' })).now.sky, 'Dawn haze');
     assert.equal(ctx.p.area.atmosphere.skyRow, undefined);
     assert.equal((await call('set_look', { water: 'murky' })).changed, false, 'no edit when it is so already');
+});
+
+test('an evening that stays has an evening sky, and the answer says so', async () => {
+    await call('set_look', { music: { day: 'city docks' }, sound: { day: 'sea', day_volume: 60 } });
+    const sounds = structuredClone(ctx.p.area.settings);
+    const { now } = await call('set_look', { look: 'dusk', time: 'day' });
+    assert.deepEqual([now.look, now.started_from, now.sky], ['custom', 'dusk', 'Evening']);
+    assert.equal(now.sky_in_game, 'an evening sky at every hour');
+    assert.equal(now.sky_note, undefined);
+    assert.deepEqual(ctx.p.area.settings, sounds, 'a look leaves the music and sound');
+    // Changed again, it still says where it started.
+    assert.equal((await call('set_look', { sun: { fog_amount: 5 } })).now.started_from, 'dusk');
+    // A plain day over evening light is said, with the sky that goes with it.
+    const off = (await call('set_look', { sky: 'Grass Clear' })).now;
+    assert.match(off.sky_in_game, /^its day at every hour, never its dawn or dusk/);
+    assert.match(off.sky_note, /dusk.*sky "ls-evening" goes with it/);
+    const clear = (await call('set_look', { look: 'clear' })).now;
+    assert.deepEqual([clear.started_from, clear.sky_note], [undefined, undefined]);
 });
 
 test('a look changed by hand says which it started from', async () => {
