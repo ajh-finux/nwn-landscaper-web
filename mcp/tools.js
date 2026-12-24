@@ -180,11 +180,27 @@ function waterBody(a, { x, y, id }) {
     return b ? a.water.indexOf(b) : `no water at (${x}, ${y})`;
 }
 
+/** Takes away the records `ids` of the area's `list`, and names those it doesn't have. */
+async function removing(ctx, list, ids) {
+    const a = areaOf(ctx);
+    const have = new Set(a[list].map(r => r.id));
+    const known = ids.filter(id => have.has(id)),
+        not_there = ids.filter(id => !have.has(id));
+    if (!known.length) throw new Error(`no ${list} ${not_there.join(', ')}`);
+    const v = edited(a, await ctx.p.edit({ type: 'remove', list, ids: known }));
+    return answer({ ...v, ...(v.changed && { removed: known.length }), ...(not_there.length && { not_there }) });
+}
+
+/** How far (metres) past the area's edge a drawn line may start or end, and a picture may look, so neither has to stop on it. */
+const PAST_EDGE = 100;
+
 /** Throws unless every point is on the area (or within `band` metres of it: the scenery past its edge). */
 function onArea(a, pts, band = 0) {
     for (const p of pts)
         if (p.x < -band || p.y < -band || p.x > a.sizeX + band || p.y > a.sizeY + band)
-            throw new Error(`(${p.x}, ${p.y}) is off the area: it is ${a.sizeX} m east by ${a.sizeY} m north`);
+            throw new Error(
+                `(${p.x}, ${p.y}) is off the area: it is ${a.sizeX} m east by ${a.sizeY} m north${band ? `, and this may reach ${band} m past it` : ''}`,
+            );
 }
 
 const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
@@ -927,7 +943,7 @@ export const TOOLS = {
             },
         ) {
             const a = areaOf(ctx);
-            onArea(a, anchors);
+            onArea(a, anchors, a.band?.offset ?? 0);
             if (below !== undefined) {
                 if (level === undefined) return answer({ error: 'floor_below_level needs level' });
                 // (a coast cuts under the ground at its line: the line's mean height less the floor wanted)
@@ -2117,7 +2133,7 @@ export const TOOLS = {
         description: 'Takes the objects of these ids (inspect_region lists them) away.',
         input: { ids },
         async run(ctx, { ids: list }) {
-            return editing(ctx, { type: 'remove', list: 'objects', ids: list });
+            return removing(ctx, 'objects', list);
         },
     },
     add_things: {
@@ -2206,7 +2222,7 @@ export const TOOLS = {
         description: 'Takes the things of these ids away.',
         input: { ids },
         async run(ctx, { ids: list }) {
-            return editing(ctx, { type: 'remove', list: 'things', ids: list });
+            return removing(ctx, 'things', list);
         },
     },
     set_area: {
@@ -2466,7 +2482,10 @@ export const TOOLS = {
         },
         async run(ctx, args) {
             const a = areaOf(ctx);
-            for (const s of args.shots) onArea(a, [s.from, s.to], 0);
+            for (const s of args.shots) {
+                onArea(a, [s.from]);
+                onArea(a, [s.to], PAST_EDGE);
+            }
             ctx.looker ??= new Looker(ctx.engine.base);
             const t = Date.now();
             const shots = args.shots.map(s => ({
