@@ -86,7 +86,7 @@ export const PRESETS = [
         fogClip: 200,
         sky: 'dusk',
         skyRow: 1,
-        sun: sky('#565264', '#ffc48c', '#b4a696', 0),
+        sun: sky('#6a5f60', '#ffbe7a', '#ceae88', 0),
         moon: sky('#101020', '#404870', '#101828', 8),
     },
     {
