@@ -125,7 +125,10 @@ test('a pit goes down on flat ground the way it is told', async () => {
 test('it says when nobody can get to the mouth', async () => {
     const ledge = await call('draw_entrance', { at: { x: 44, y: 5 } });
     assert.equal(ledge.isError, false, ledge.error);
-    assert.ok(ledge.notes?.some(n => /can’t get to its mouth: ground \d+ degrees steep/.test(n)), JSON.stringify(ledge));
+    assert.ok(
+        ledge.notes?.some(n => /can’t get to its mouth: ground \d+ degrees steep/.test(n)),
+        JSON.stringify(ledge),
+    );
     const plain = await call('draw_entrance', { at: { x: 44, y: 45 } });
     assert.ok(!plain.notes?.some(n => /get to its mouth/.test(n)), JSON.stringify(plain));
 });

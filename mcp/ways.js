@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Whether a player could walk the ground an edit just made, by the editor's own rule for steep ground and deep water. Quick
+// Whether a player could walk the ground an edit made, by the editor's own rule for steep ground and deep water. Quick
 // enough for every edit, and blind to objects, walls and the game's tile routes: check_paths has the last word on those.
 
 import { SPACING, SHALLOW, MAX_RISE, TILE } from '../js/area.js';
