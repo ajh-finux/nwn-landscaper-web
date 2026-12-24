@@ -38,6 +38,9 @@
         "enabled": true,
         "rules": {
             "preset": "recommended",
+            "correctness": {
+                "noUndeclaredVariables": "error"
+            },
             "style": {
                 "noDescendingSpecificity": "off"
             }

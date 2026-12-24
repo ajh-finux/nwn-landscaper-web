@@ -274,6 +274,12 @@ node tests/browser/brush-ring.js              # ring-*.png in tests/browser/out/
 a stroke go over the tool panel, once with a right-click in the middle of it, and checks the stroke ended there.
 
 ```sh
+node tests/browser/brush-stamps.js
+```
+
+`brush-stamps.js` drags each brush over the ground and checks it changed the area, with no error in the page.
+
+```sh
 node tests/browser/keys-dialog.js             # keys-*.png in tests/browser/out/
 ```
 
