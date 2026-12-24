@@ -16,6 +16,7 @@ import { makeArea, START_GROUPS, startOf, startPaints, startSize } from '../js/m
 import { drawMap, VIEW_MAX, VIEW_SIZE } from './mapview.js';
 import { exportProgressOf } from '../js/exportjob.js';
 import { Consent } from './consent.js';
+import { inShots, leftOutEffects } from './effects.js';
 import { inspect } from './inspect.js';
 import { TURN, turnOf, turnedId } from '../js/turn.js';
 import { COVER_FULL, KINDS as COVERS } from '../js/cover.js';
@@ -3539,7 +3540,8 @@ export const TOOLS = {
             'the first has loaded the area’s models): look after every change. Each shot stands at `from`, `height` m above the ' +
             'ground there, and looks at `to`. A height of 1.7 is a person’s eye: judge a path, a shore or a meadow from there, ' +
             'as someone walking it sees it. 8 to 15 m is about where the game’s camera sits behind a player. Higher shows more ' +
-            'and less of what it is like to be there. It is the editor’s drawing, not the game’s: look_in_game for that.',
+            'and less of what it is like to be there. It is the editor’s drawing, not the game’s: look_in_game for that. ' +
+            'Neither draws particles or weather: `effects_not_drawn` names the flames, smoke and glows left out.',
         input: {
             shots: z
                 .array(
@@ -3577,12 +3579,15 @@ export const TOOLS = {
             } catch (err) {
                 return answer({ error: err.message });
             }
+            const aspect = (args.width ?? 1024) / (args.height ?? 640);
+            const effects = await leftOutEffects(ctx.lib, a, await placedOriginals(ctx, a), p => inShots(p, shots, aspect));
             return answer(
                 {
                     seq: ctx.p.share.seq,
                     took_s: round((Date.now() - t) / 1000, 1),
                     ...(r.complete ? {} : { note: 'some textures or models had not arrived: those may be missing from the pictures' }),
                     ...leftOut(r.undrawn),
+                    ...effects,
                     ...(ctx.looker.gl?.kind === 'software' ? { note_gl: 'no GPU: drawn in software, a few seconds a picture' } : {}),
                     shots: args.shots.map(s => ({ from: s.from, to: s.to, height: s.height ?? 1.7 })),
                 },
@@ -3852,7 +3857,7 @@ export const TOOLS = {
             'the game itself will make of the area, which no picture here shows: its sky as the module’s tables give it (a ' +
             'row with no model is no sky, only the fog’s colour), where each door and transition leads, and models the ' +
             'engine can’t load (`game`). The area’s looks to match (references) come after its pictures, to judge them ' +
-            'against (`compare_with`). `problems` lists ' +
+            'against (`compare_with`). `effects_not_drawn` names the flames and smoke its pictures lack. `problems` lists ' +
             'what it found. Look at every picture as someone standing there and say what they would object to; fix it and ' +
             'review again. Takes several seconds; saves nothing.',
         input: {},
@@ -3941,6 +3946,7 @@ export const TOOLS = {
                           }
                         : {}),
                     ...leftOut(undrawn),
+                    ...(await leftOutEffects(ctx.lib, a, raw)),
                     band_streaks: streaks,
                     off_ground: off,
                     ...(stuck.length && { in_the_wall: stuck.slice(0, 20) }),
@@ -4027,7 +4033,7 @@ export const TOOLS = {
             'The area as the game draws it (nwn-bake): `top` straight down, or from a corner at 30° (`sw` from the south-west ' +
             'looking north-east, `se`, `ne`, `nw`). Slow: the engine exports your copy first (minutes for a large area), so the ' +
             'answer says how long; call again with the same view to get the picture once it is ready. The same area and view ' +
-            'answer at once from the engine’s cache.',
+            'answer at once from the engine’s cache. It draws no particles or weather either (`effects_not_drawn`).',
         input: {
             view: z.enum(['top', 'sw', 'se', 'ne', 'nw']),
             wait_s: z.number().int().min(0).max(300).optional().describe('How long to wait for it here (default 60)'),
@@ -4055,7 +4061,14 @@ export const TOOLS = {
                 });
             if (r.status !== 200) return answer({ error: r.body.error ?? `the engine answered ${r.status}`, no_game: r.body.no_game });
             return answer(
-                { ready: true, view: r.body.view, cached: r.body.cached, took_s: round(r.body.took_s ?? 0, 1), manifest: r.body.manifest },
+                {
+                    ready: true,
+                    view: r.body.view,
+                    cached: r.body.cached,
+                    took_s: round(r.body.took_s ?? 0, 1),
+                    manifest: r.body.manifest,
+                    ...(await leftOutEffects(ctx.lib, a, await placedOriginals(ctx, a))),
+                },
                 [r.body.png],
             );
         },
