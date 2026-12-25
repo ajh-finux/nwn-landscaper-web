@@ -21,9 +21,9 @@ const NO_ANSWER = IN_APP
 /**
  * Whether the engine is there: `up` is false once a request got no answer, or /api/me (asked at start) found the page served by
  * something else (a plain file server answers 404), and true again after an engine request succeeds. Tools that need the engine
- * read it to say so instead of failing.
+ * read it to say so instead of failing. `onBack()`, when set, is called once it answers again.
  */
-export const engine = { up: true };
+export const engine = { up: true, onBack: null };
 
 /**
  * Whose workspace the page shows: `user` is the builder an admin is looking at (read-only), null for one's own. The engine
@@ -106,7 +106,9 @@ export async function api(url, opts = {}) {
         // (status and path only, for Report a problem: a body or a query can hold what a builder typed)
         if (!res.ok && engineRoute) remember(`${method} ${where.pathname}: ${res.status}`);
         if (res.ok && engineRoute && (res.headers.get('Content-Type') ?? '').includes('json')) {
-            engine.up = true; // (started again since)
+            // (started again since: what was asked for meanwhile is asked for again)
+            if (!engine.up) setTimeout(() => engine.onBack?.());
+            engine.up = true;
             if (where.pathname !== '/api/me') answered = true;
         }
         return res;

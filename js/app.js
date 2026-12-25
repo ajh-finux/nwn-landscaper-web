@@ -1148,6 +1148,8 @@ function showEngine() {
     if (engine.up) loadLibrary();
     else buildPalette();
 }
+// (an aged building asked for while the engine was away is drawn as new until then)
+engine.onBack = () => view.syncObjects();
 $('noEngineClose').onclick = () => {
     $('noEngine').hidden = true;
 };

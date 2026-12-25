@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { engine } from './browser.js';
 
 const { ModelLibrary, STAND_IN_FLAT, standInSize } = await import('../js/models.js');
+const { api, engine: page } = await import('../js/api.js');
 const { missingText, missingIn } = await import('../js/missingmodels.js');
 const { liveState } = await import('../js/routes.js');
 const { Stock, objectsOf, served } = await import('../try/stock.js');
@@ -43,6 +44,42 @@ test('a model the engine fails on for another reason is no stand-in', async () =
     await assert.rejects(m.group('plc_broken'));
     await assert.rejects(m.shape('plc_broken'));
     assert.equal(m.missing.size, 0);
+});
+
+test('an aged model asked for while the engine was away is asked for again once it is back, not kept as failed', async () => {
+    engine.reset();
+    const flat = { positions: [], uvs: [], groups: [], min: [0, 0, 0], max: [1, 1, 1] };
+    engine.routes.set('GET /api/model/tnoi_a08', () => [flat]);
+    const m = new ModelLibrary();
+    const aged = 'tnoi_a08?age=%7B%22wear%22%3A0.15%7D';
+    // Stopped: the page refuses (api()'s 503) without asking, again and again while it stays away.
+    page.up = false;
+    await assert.rejects(m.group(aged));
+    await assert.rejects(m.group(aged));
+    assert.equal(m.missing.size, 0);
+    page.up = true;
+    assert.equal((await m.group(aged)).userData.flat.max[0], 1);
+    // Restarting behind a proxy: a 502 too.
+    let down = 2;
+    engine.routes.set('GET /api/model/plc_a01', () => (down-- > 0 ? [{ error: 'bad gateway' }, 502] : [flat]));
+    await assert.rejects(m.group('plc_a01'));
+    await assert.rejects(m.group('plc_a01'));
+    assert.ok(await m.group('plc_a01'));
+});
+
+test('the engine answering again after it was away is told, once', async () => {
+    engine.reset();
+    engine.routes.set('GET /api/me', () => [{ user: 'local' }]);
+    let back = 0;
+    page.onBack = () => back++;
+    await api('/api/me');
+    page.up = false;
+    await api('/api/me');
+    await api('/api/me');
+    await new Promise(r => setTimeout(r));
+    page.onBack = null;
+    assert.equal(back, 1);
+    assert.equal(page.up, true);
 });
 
 test("the notice counts the open area's placeables and names a few models, worded for the page or the desktop", () => {
