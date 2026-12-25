@@ -59,6 +59,7 @@ import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId, cu
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
 import { stampGeomorph, stampLayout, checkStamp, slotEdited, slotSum } from './geomorph.js';
 import { roofProblem, setRoof } from './roof.js';
+import { pastePlan, pasteGround } from './groundcopy.js';
 import { applyTileSwap, checkTileSwap } from './tilefits.js';
 import * as dm from './dmath.js';
 
@@ -70,7 +71,18 @@ const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chas
 const SETTABLE = new Set(UNDO_FIELDS.filter(f => f !== 'roof' && f !== 'rock'));
 /** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
-const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'entranceSet', 'entranceRemove', 'heights', 'rule']);
+const MOVES_GROUND = new Set([
+    'chasmEdge',
+    'room',
+    'ramp',
+    'descent',
+    'entranceAdd',
+    'entranceSet',
+    'entranceRemove',
+    'heights',
+    'rule',
+    'groundPaste',
+]);
 /** Whether `cmd` may move the ground under objects (grounded, stacked): what carries the wide objects' bases (footing.js
  *  widesOf) as `bases`. */
 export const movesGround = cmd =>
@@ -102,6 +114,10 @@ export function editBox(cmd) {
     if (cmd.type === 'tileSwap' && cmd.rect) {
         const { i0, i1, j0, j1 } = cmd.rect;
         return { x0: (i0 - 1) * SPACING, y0: (j0 - 1) * SPACING, x1: (i1 + 1) * SPACING, y1: (j1 + 1) * SPACING };
+    }
+    if (cmd.type === 'groundPaste' && Number.isInteger(cmd.i) && Number.isInteger(cmd.j) && cmd.patch) {
+        const side = Math.max(cmd.patch.w, cmd.patch.h) - 1;
+        return { x0: cmd.i * SPACING, y0: cmd.j * SPACING, x1: (cmd.i + side) * SPACING, y1: (cmd.j + side) * SPACING };
     }
     if (cmd.type === 'rule' && cmd.region) {
         const r = cmd.region;
@@ -940,6 +956,22 @@ const HANDLERS = {
             if (h.length !== area.heights.length) throw new Error('heights of another size');
             area.heights.set(h);
             return { rect: { i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 }, wet: reflood(area, true) };
+        },
+    },
+    /** `{ patch, i, j, turn?, mirror?, mode?, fade? }`: a copied patch of heights (groundcopy.js patchJSON) put down with its
+     *  south-west sample at (i, j), mirrored and then turned `turn` × 90° anticlockwise; `mode` 'shape' (its rise over its own
+     *  edge, added to the ground there) or 'exact' (its heights), eased in over `fade` metres from its edge. Only the patch's
+     *  samples change. */
+    groundPaste: {
+        check(area, cmd, state) {
+            if (!Number.isInteger(cmd.i) || !Number.isInteger(cmd.j)) throw new Error('a ground paste starts at a sample');
+            state.plan = pastePlan(cmd);
+            const { w, h } = state.plan;
+            if (cmd.i + w <= 0 || cmd.j + h <= 0 || cmd.i >= area.nx || cmd.j >= area.ny) throw new Error('the patch lies off the area');
+        },
+        apply(area, cmd, state) {
+            const rect = pasteGround(area, state.plan, cmd.i, cmd.j);
+            return { rect, wet: reflood(area, true) };
         },
     },
     /** `{ action, where?, noise?, region?, shape?, ... }`: an edit by rule (rules.js): `paint` (`texture`, `strength?`), `replace`
