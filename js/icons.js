@@ -128,6 +128,9 @@ export const ICONS = {
     flowers: svg(
         '<path d="M4 38 H44 M24 38 V22 M24 32 C28 32 31 30 32 27"/><circle cx="24" cy="14" r="3"/><path d="M24 11 V5 M27 14 H33 M24 17 V22 M21 14 H15 M26.5 11.5 L30 8 M21.5 11.5 L18 8 M21.5 16.5 L18 20 M26.5 16.5 L30 20"/>',
     ),
+    dandelions: svg(
+        '<path d="M4 38 H44 M24 38 V17 M24 38 L12 34 L15 32 L9 29 M24 38 L36 34 L33 32 L39 29"/><circle cx="24" cy="11" r="5"/><path d="M24 2 V5 M31 4 L29 6.5 M33 11 H30 M17 4 L19 6.5 M15 11 H18"/>',
+    ),
     mixedCover: svg(
         '<path d="M4 38 H44 M14 38 C14 30 12 24 7 19 M14 38 C14 30 17 25 21 23 M33 38 V24"/><circle cx="33" cy="17" r="6"/><path d="M20 38 C21 32 28 32 29 38"/>',
     ),

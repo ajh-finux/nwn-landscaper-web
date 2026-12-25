@@ -9,7 +9,7 @@ import { SPACING } from './area.js';
 import * as dm from './dmath.js';
 
 /** What can be painted, in the order of its number in a sample (from 1). */
-export const KINDS = ['pebbles', 'grass', 'weeds', 'flowers', 'mixed'];
+export const KINDS = ['pebbles', 'grass', 'weeds', 'flowers', 'mixed', 'dandelions'];
 /** The most a sample holds. */
 export const COVER_FULL = 31;
 

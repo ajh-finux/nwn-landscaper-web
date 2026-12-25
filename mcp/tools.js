@@ -688,7 +688,7 @@ function linkNote(a, tag, links) {
 /** Each tool: `title`, `description`, `input` (a zod shape) and `run(ctx, args)`. */
 /** Paint's ground cover (js/cover.js), for the tools that paint. */
 const COVER_SAYS =
-    '`cover` grows small plants or stones out of the ground there, part of the ground, not objects: pebbles, grass, weeds, flowers or ' +
+    '`cover` grows small plants or stones out of the ground there, part of the ground, not objects: pebbles, grass, weeds, flowers, dandelions or ' +
     'mixed, a few here and there in loose patches (`cover_amount`, default 12 of 31); none takes them off. `cover_only` leaves the ' +
     'texture as it is.';
 const coverInput = {

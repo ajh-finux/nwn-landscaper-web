@@ -9,7 +9,7 @@
 import { COVER_FULL } from './cover.js';
 
 /** The kinds by their number in a sample (cover.js KINDS). */
-const [PEBBLES, GRASS, WEEDS, FLOWERS, MIXED] = [1, 2, 3, 4, 5];
+const [PEBBLES, GRASS, WEEDS, FLOWERS, MIXED, DANDELIONS] = [1, 2, 3, 4, 5, 6];
 
 /** How far apart (m) plants stand at the thickest, and how wide the patches are they gather in. */
 export const EVERY = 0.5;
@@ -148,19 +148,59 @@ const COLUMNS = [
         [126, 124, 120],
     ],
 ];
+/** Columns added after the first sixteen, numbered on from 16 (see uOf). */
+const ADDED = [
+    // a dandelion's leaves: fresh, dark; its stem
+    [
+        [60, 82, 34],
+        [88, 128, 50],
+        [112, 152, 64],
+    ],
+    [
+        [50, 68, 30],
+        [72, 108, 42],
+        [94, 130, 54],
+    ],
+    [
+        [96, 110, 58],
+        [122, 142, 72],
+        [138, 156, 80],
+    ],
+    // its head, middle to edge, and the green under it (a bud's tip turning yellow)
+    [
+        [222, 150, 18],
+        [246, 198, 28],
+        [252, 222, 64],
+    ],
+    [
+        [52, 74, 30],
+        [84, 112, 44],
+        [150, 160, 58],
+    ],
+];
 /** The first column of each. */
 const [C_GRASS, C_LEAF, C_SEED, C_STEM, C_PETAL, C_STONE] = [0, 4, 6, 7, 8, 13];
+const [C_DLEAF, C_DSTEM, C_DHEAD, C_BRACT] = [16, 18, 19, 20];
 /** A column's width and the sheet's height, in texels. */
 const COLUMN = 16;
 const HIGH = 64;
+/** Places for columns across the sheet. The first sixteen keep the middles they had on a sheet of sixteen, so tiles exported
+ *  before more were added still find their colours: theirs are the odd places, the added ones the even places between. */
+const SLOTS = 32;
 
-/** The colours as a picture, bottom row first (the engine's `ls_cover`): { width, height, data (RGBA) }. */
+/** Column `column`'s place across the sheet, as a texture's u: its middle. */
+const uOf = column => (column < 16 ? 2 * column + 1 : 2 * (column - 16) + 2) / SLOTS;
+
+/** The colours as a picture, bottom row first (the engine's `ls_cover`): { width, height, data (RGBA) }. Place `s` reaches half
+ *  a column each side of its middle; one with no column of its own repeats its left neighbour's. */
 export function sheet() {
-    const width = COLUMN * COLUMNS.length,
+    const width = COLUMN * SLOTS,
         data = new Uint8Array(width * HIGH * 4);
     for (let y = 0, k = 0; y < HIGH; y++)
         for (let x = 0; x < width; x++, k += 4) {
-            const [a, b, c] = COLUMNS[Math.floor(x / COLUMN)],
+            const s = Math.floor((x + COLUMN / 2) / COLUMN) % SLOTS,
+                own = s % 2 === 0 && s >= 2 ? ADDED[(s - 2) / 2] : undefined,
+                [a, b, c] = own ?? COLUMNS[Math.floor((s + 31) / 2) % 16],
                 t = (2 * (y + 0.5)) / HIGH,
                 [from, to, u] = t < 1 ? [a, b, t] : [b, c, t - 1];
             for (let n = 0; n < 3; n++) data[k + n] = Math.round(from[n] + (to[n] - from[n]) * u);
@@ -177,7 +217,7 @@ function add(mesh, t, column) {
     for (const [p, v, n] of t) {
         const len = Math.max(Math.hypot(...n), 1e-9);
         mesh.positions.push(...p);
-        mesh.uvs.push((column + 0.5) / COLUMNS.length, 0.02 + 0.96 * v);
+        mesh.uvs.push(uOf(column), 0.02 + 0.96 * v);
         mesh.normals.push(n[0] / len, n[1] / len, n[2] / len);
     }
 }
@@ -234,6 +274,7 @@ export function grow(s, i, j, up, ground, mesh) {
         }
     };
     if (s.kind === PEBBLES) return pebbles(s, i, j, ground, mesh);
+    if (s.kind === DANDELIONS) return dandelion(s, up, round, r, mesh);
     if (s.kind === GRASS) return tuft(0, 5 + Math.floor(hash(i, j, 9) * 5), 0.1 + 0.14 * s.size);
     if (s.kind === WEEDS && hash(i, j, 10) < 0.6) {
         // Low broad leaves round a middle.
@@ -270,6 +311,80 @@ export function grow(s, i, j, up, ground, mesh) {
         flower(mesh, top, 0.02 + 0.012 * r(k, 4), at.turn, 0.25 + 0.4 * r(k, 5), C_PETAL + sort, up);
     }
     tuft(n, 3, 0.09);
+}
+
+/** A dandelion (cover.rs `dandelion`): a low rosette of long toothed leaves and one to five bare stems of differing height, each
+ *  with a yellow head (green under it), now and then a closed bud. `round` and `r` are grow's. */
+function dandelion(s, up, round, r, mesh) {
+    const h = n => r(15, n),
+        n = 4 + Math.floor(h(0) * 3),
+        column = C_DLEAF + Math.floor(h(1) * 2);
+    for (let k = 0; k < n; k++) {
+        const { foot, turn } = round(k, n, 0.012),
+            long = (0.09 + 0.08 * s.size) * (0.7 + 0.3 * r(k, 2));
+        leaf(mesh, foot, turn, long, 0.12 + 0.5 * r(k, 3), long * (0.16 + 0.06 * r(k, 4)), column, up);
+    }
+    const stems = 1 + Math.floor(h(2) ** 2 * 5);
+    for (let k = 8; k < 8 + stems; k++) {
+        const { foot, turn } = round(k, stems, 0.008 + 0.012 * r(k, 1)),
+            bud = r(k, 6) < 0.14,
+            high = (0.14 + 0.16 * s.size) * (0.55 + 0.45 * r(k, 2)) * (bud ? 0.6 : 1),
+            tip = blade(mesh, up, { foot, turn, high, out: high * (0.08 + 0.3 * r(k, 3)), wide: 0.006, plain: true, column: C_DSTEM });
+        if (bud)
+            for (const t of [turn, turn + Math.PI / 2])
+                blade(mesh, up, {
+                    foot: [tip[0], tip[1], tip[2] - 0.005],
+                    turn: t,
+                    high: 0.028,
+                    out: 0.006,
+                    wide: 0.016,
+                    plain: true,
+                    column: C_BRACT,
+                });
+        else head(mesh, tip, 0.02 + 0.01 * r(k, 4), turn, 0.1 + 0.35 * r(k, 5), q => r(16 + k, q), up);
+    }
+}
+
+/** A runcinate leaf from `foot`, `long` along `turn` and rising `lift` of that: three lobes `wide` at the most, each a triangle
+ *  whose back corners stand out as teeth pointing back to the foot, the last and largest the leaf's tip. */
+function leaf(mesh, foot, turn, long, lift, wide, column, up) {
+    const c = Math.cos(turn),
+        s = Math.sin(turn),
+        n = [up[0] + 0.35 * c, up[1] + 0.35 * s, up[2]],
+        reach = long * (1 - 0.4 * lift);
+    const at = (t, side) => {
+        const o = reach * t,
+            z = long * lift * (1 - (1 - t) * (1 - t));
+        return [[foot[0] + c * o - s * side, foot[1] + s * o + c * side, foot[2] + z], t, n];
+    };
+    for (const [back, tip, w] of [
+        [0.06, 0.5, 0.55],
+        [0.36, 0.76, 0.8],
+        [0.62, 1, 1],
+    ])
+        both(mesh, [at(tip, 0), at(back, w * wide), at(back + 0.03, -w * wide)], column);
+}
+
+/** A dandelion's head at `at` (cover.rs `head`): a ragged disc of rays `wide` across from its middle (`ray(q)`, 0 to 1, for each
+ *  of its seven points), domed, facing up and `tilt` towards `turn`, and under it a green cup seen from below. */
+function head(mesh, at, wide, turn, tilt, ray, up) {
+    const RAYS = 7,
+        TAU = 2 * Math.PI,
+        c = Math.cos(turn),
+        s = Math.sin(turn),
+        n = [up[0] + 0.5 * tilt * c, up[1] + 0.5 * tilt * s, up[2]];
+    const rim = (a, far, down) => {
+        const u = Math.cos(a) * far,
+            v = Math.sin(a) * far;
+        return [at[0] + c * u - s * v, at[1] + s * u + c * v, at[2] - tilt * u - down];
+    };
+    const middle = [at[0], at[1], at[2] + 0.2 * wide],
+        point = q => [rim((q * TAU) / RAYS, wide * (0.8 + 0.2 * ray(q % RAYS)), 0.1 * wide), 1, n];
+    for (let q = 0; q < RAYS; q++) add(mesh, [[middle, 0, n], point(q), point(q + 1)], C_DHEAD);
+    const below = n.map(v => -v),
+        under = [at[0], at[1], at[2] - 0.35 * wide],
+        cup = q => [rim((q * TAU) / 3 + 0.5, 0.7 * wide, 0.12 * wide), 0.5, below];
+    for (let q = 0; q < 3; q++) add(mesh, [[under, 0, below], cup(q + 1), cup(q)], C_BRACT);
 }
 
 /** A flower at `at`: five petals `wide` long round its middle, facing up and `tilt` towards `turn`. */
