@@ -5,6 +5,27 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.31.0
+
+- Draw > Stream: **Flows from its first point**, under **Step down slopes**, makes the water start where you began drawing and only
+  run down from there; where the ground rises again it runs on level, cut through the rise as a canal. Off by default: the water
+  still flows whichever way cuts less ground. The stream keeps the setting. When that canal cuts deeper
+  than 6 m, the status line says how deep.
+- A cave mouth's rock (its arch, its cut walls and the rock round it) can be picked in the Entrance panel: a **Rock** row under
+  **Textures** for every natural kind. The arch is a model the brush can't paint, so this is how to change it.
+- Things: **Size** in the properties of a creature, door or placeable draws it smaller or larger, from 0.1 to 5 times, in the view
+  and in the game. It changes only the look: it still blocks and walks at its own size.
+- Things: an imported area's own creatures, doors and placeables have **Size**, and its placeables **Tip forwards** and **Lean
+  sideways**, in their properties. The view draws them so, and the export writes only what differs from the area's own.
+- Paint's Ground cover has **Dandelions**: toothed leaves low on the ground and one to five yellow heads on bare stems.
+- A library texture that carries its own ground cover sets the Ground cover row when you choose it; choosing another gives back
+  what the row had, unless you changed it in between.
+- `add_things` and `edit_thing` take `scale`.
+- Select: the outline of a selected tree hugs it. It was a box twice as wide, and with the camera close a long sliver across the view;
+  a click beside a tree no longer picks it.
+- An aged building no longer vanishes when it was aged while the engine was away (stopped or restarting): it shows as new
+  until the engine answers again, then aged, with no reload.
+
 ## 0.30.1
 
 - Weeds along a wall look right in the view with the engine's new small modelled plants.
