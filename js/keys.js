@@ -106,6 +106,7 @@ export const FIXED_KEYS = [
     ['Backspace, Delete', 'Take back the last point', 'Draw, Paint (Fill a shape)'],
     ['X, Y, a number, Backspace', 'Keep to one axis; type the amount', 'While moving, turning, sizing or raising'],
     ['Alt+click', 'Pick up a ground texture', 'Paint'],
+    ['Alt+drag a cut', "Move only one piece's stretch of it, and the pieces across", 'Pieces'],
     ['Shift+drag', 'Erase or take back what the tool adds', 'Water, Chasm, Entrance, Light, Scatter, Ambience'],
     ['Right drag, middle drag, wheel', 'Turn, move and zoom the view', 'Over the map'],
     ['Alt+wheel', 'Larger or smaller brush', 'Over the map'],

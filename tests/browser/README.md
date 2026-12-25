@@ -398,3 +398,11 @@ node tests/browser/cover.js                   # cover-*.png in the folder given
 
 `cover.js` paints each kind of ground cover with the brush and checks its plants are drawn, undone, redone, taken off with None and
 there again after a reload.
+
+```sh
+node tests/browser/cut-stretch.js             # cut-stretch-*.png in tests/browser/out/
+```
+
+`cut-stretch.js` drags one piece's stretch of a cut with Alt held on a canvas whose cut between two rows chains along five
+pieces: a move that would overlap is refused, the other way moves only that piece and the pieces across from it, in one undo
+step, and it is there after the canvas is opened again.

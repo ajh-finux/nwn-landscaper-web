@@ -131,14 +131,21 @@ export function cut(state, rect, tiles, tilesY) {
 /**
  * The cut through tile corner line `at` (an edge of some piece: `{ axis: 'x' | 'y', k, from, to }`, tiles), as a set: every
  * piece with an edge on that line which meets the ones already in it along the line, so moving it keeps them all rectangles.
- * `side`: for each piece, -1 when the line is its west (or south) edge, +1 its east (or north).
+ * `side`: for each piece, -1 when the line is its west (or south) edge, +1 its east (or north). With `alone` (a piece with an
+ * edge on the line) only that piece and the pieces directly across the line from it, with no chaining along it: one stretch.
  */
-export function cutAt(pieces, axis, k, along) {
+export function cutAt(pieces, axis, k, along, alone = null) {
     const lo = p => (axis === 'x' ? p.y : p.x),
         hi = p => (axis === 'x' ? top(p) : right(p)),
         start = p => (axis === 'x' ? p.x : p.y),
         end = p => (axis === 'x' ? right(p) : top(p));
     const on = pieces.filter(p => start(p) === k || end(p) === k);
+    if (alone && on.includes(alone)) {
+        const across = on.filter(p => (start(p) === k) !== (start(alone) === k) && lo(p) < hi(alone) && hi(p) > lo(alone));
+        const members = [alone, ...across];
+        const span = [Math.min(...members.map(lo)), Math.max(...members.map(hi))];
+        return { axis, k, span, alone, members: members.map(p => ({ p, side: start(p) === k ? -1 : 1 })) };
+    }
     let span = [along, along];
     const members = new Set();
     for (let grew = true; grew; ) {
@@ -156,8 +163,11 @@ export function cutAt(pieces, axis, k, along) {
     return { axis, k, span, members: [...members].map(p => ({ p, side: start(p) === k ? -1 : 1 })) };
 }
 
-/** The nearest piece edge to tile point (tx, ty) within `reach` tiles, as cutAt gives it; null when none is near. */
-export function cutNear(pieces, tx, ty, reach = 0.6) {
+/** The nearest piece edge to tile point (tx, ty) within `reach` tiles, as cutAt gives it; null when none is near. With
+ *  `alone`, only that edge's piece and the pieces directly across from it (cutAt's `alone`). */
+export function cutNear(pieces, tx, ty, reach = 0.6, alone = false) {
+    // On a line two pieces share, the edge of the one the pointer is in: the piece clicked.
+    const inside = p => tx >= p.x && tx <= right(p) && ty >= p.y && ty <= top(p);
     let best = null;
     for (const p of pieces)
         for (const [axis, k, d, along, lo, hi] of [
@@ -166,8 +176,9 @@ export function cutNear(pieces, tx, ty, reach = 0.6) {
             ['y', p.y, Math.abs(ty - p.y), tx, p.x, right(p)],
             ['y', top(p), Math.abs(ty - top(p)), tx, p.x, right(p)],
         ])
-            if (d <= reach && along >= lo && along <= hi && (!best || d < best.d)) best = { axis, k, along, d };
-    return best && cutAt(pieces, best.axis, best.k, best.along);
+            if (d <= reach && along >= lo && along <= hi && (!best || d < best.d || (d === best.d && inside(p))))
+                best = { axis, k, along, d, p };
+    return best && cutAt(pieces, best.axis, best.k, best.along, alone ? best.p : null);
 }
 
 /**
