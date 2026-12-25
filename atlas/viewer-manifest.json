@@ -1,0 +1,110 @@
+{
+  "format": "finux-atlas-layers/v1",
+  "frames": [
+    {
+      "id": "demo",
+      "title": "Synthetic review area",
+      "units": "metres",
+      "regionId": "demo",
+      "bounds": [
+        0,
+        0,
+        40,
+        20
+      ]
+    }
+  ],
+  "layers": [
+    {
+      "id": "demo-layout",
+      "frame": "demo",
+      "title": "Synthetic area grid and route",
+      "role": "draft",
+      "type": "vector",
+      "features": [
+        {
+          "kind": "area",
+          "type": "Polygon",
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              20,
+              0
+            ],
+            [
+              20,
+              20
+            ],
+            [
+              0,
+              20
+            ]
+          ],
+          "id": "demo-west",
+          "width": 1
+        },
+        {
+          "kind": "area",
+          "type": "Polygon",
+          "points": [
+            [
+              20,
+              0
+            ],
+            [
+              40,
+              0
+            ],
+            [
+              40,
+              20
+            ],
+            [
+              20,
+              20
+            ]
+          ],
+          "id": "demo-east",
+          "width": 1
+        },
+        {
+          "kind": "road",
+          "type": "LineString",
+          "points": [
+            [
+              0,
+              3
+            ],
+            [
+              10,
+              12
+            ],
+            [
+              24,
+              10
+            ],
+            [
+              40,
+              14
+            ]
+          ],
+          "id": "demo-road",
+          "width": 2
+        }
+      ],
+      "bounds": [
+        0,
+        0,
+        40,
+        20
+      ],
+      "sha256": "b8a3937e65cd468633733289ea3f31640aa5fad4758a034daa72342ac975ddae",
+      "opacity": 1,
+      "visible": true,
+      "status": "Illustrative only; not native survey"
+    }
+  ]
+}

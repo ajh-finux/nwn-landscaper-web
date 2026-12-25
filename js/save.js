@@ -40,6 +40,19 @@ const engineSaved = new Map();
 // from another tab or computer since: two tabs on one area no longer save over each other. A copy kept in this browser keeps
 // the version it was based on too (`landscaper.version.<name>`).
 const engineVersion = new Map();
+// A name's save base can belong to a different instance. Bind observations to the exact object read or sent.
+const observed = new WeakMap();
+function workspace() {
+    const me = ctx?.me?.();
+    return me?.team === false ? null : me?.user || undefined;
+}
+
+function observe(a, name, created, version, owner, head) {
+    if (a.name === name && a.created === created && typeof version === 'string' && version.trim() && version !== 'none')
+        observed.set(a, { name, created, version, head, owner });
+    else observed.delete(a);
+}
+
 // The area (the object) each copy kept in this browser holds a state of, by name: kept by its failed save, or opened from the
 // copy. Only a later save of that area replaces the copy; another area of the same name (the engine's, opened since) never
 // drops it.
@@ -95,11 +108,14 @@ export async function saveNew(a, replace) {
 export async function loadArea(name, settle = true) {
     await flushSave();
     if (settle && browserCopy(name) && !ctx.readOnly()) await settleCopy(name, { saved: engineSaved.get(name) ?? 0 });
+    const owner = workspace();
     const res = await inTurn(() => api(`/api/area?name=${encodeURIComponent(name)}`));
     if (!res.ok) throw new Error(await failure(res));
     const version = res.headers.get('X-Landscaper-Version');
     if (version) engineVersion.set(name, version);
-    return Area.fromJSON(await res.json());
+    const a = Area.fromJSON(await res.json());
+    observe(a, name, a.created, version, owner);
+    return a;
 }
 
 /**
@@ -147,6 +163,40 @@ export const lastOpen = () => store.get(currentKey());
 
 /** Whether area `a` has a change not yet answered by the engine: its save waiting for its moment, its turn, or the answer. */
 export const unsaved = a => pending === a || sending === a || queued.has(a);
+
+// Metadata only. A version is the last engine observation, never a promise of remote freshness.
+// Recheck the exact issued object after async work. No Area, synthetic lookup, write or export capability.
+const issued = new WeakMap();
+export function openAreaSnapshot() {
+    const a = ctx?.area();
+    if (!a || a.canvas || typeof a.name !== 'string' || (a.created != null && typeof a.created !== 'string')) return null;
+    const record = observed.get(a);
+    const bound = record && record.name === a.name && record.created === a.created;
+    const revision = bound ? record.version : null;
+    const stale = !!bound && (record.owner !== workspace() || revision !== engineVersion.get(a.name));
+    const live = !!ctx.live?.(a);
+    const session = live ? ctx.session?.() ?? null : null;
+    const draft = ctx.draft?.() ?? null;
+    const dirty =
+        unsaved(a) || (held === a.name && heldChanged) || refused.has(a) || keptFrom.get(a.name) === a ||
+        (session && (session.pending > 0 || session.seq > session.saved)) ||
+        (!live && bound && ctx.editHead?.(a) !== record.head);
+    const uncertain =
+        !bound || record.owner === undefined || stale || live || ctx.readOnly() || held === a.name || !ctx.editHead ||
+        !!browserCopy(a.name) || !!$('statusMsg').dataset.saveFailed;
+    const snapshot = Object.freeze({
+        name: a.name, created: a.created, revision, stale, draft, live, session,
+        dirty: dirty ? true : uncertain ? null : false,
+        locallyVerified: !!a.created?.trim() && !!a.name.trim() && !uncertain && !dirty && draft === false,
+    });
+    if (snapshot.locallyVerified) issued.set(snapshot, record);
+    return snapshot;
+}
+
+export function isCurrentAreaSnapshot(snapshot) {
+    const record = issued.get(snapshot);
+    return !!record && observed.get(ctx.area()) === record && openAreaSnapshot()?.locallyVerified === true;
+}
 
 // The area whose autosaves wait while an import runs (its name; null when none do), and whether one was asked for meanwhile.
 let held = null;
@@ -261,7 +311,7 @@ async function writeArea(a, also = '') {
     const copy = browserCopy(a.name);
     try {
         if (refused.has(a)) throw Object.assign(new Error('another area of that name was made since'), { status: 409 });
-        await putArea(a.name, json, also);
+        await putArea(a.name, json, also, undefined, a);
         store.set(currentKey(), a.name);
         // The copy kept here goes when this save holds it: it was kept from this area (unless the page kept a newer copy here
         // while this one was on its way), or it is the same. A copy of another area of that name stays (see settleCopy).
@@ -345,7 +395,7 @@ async function replaced(a, json, moved) {
     );
     if (answer === true) {
         try {
-            await putArea(a.name, JSON.stringify(a.toJSON()), '&replace=1');
+            await putArea(a.name, JSON.stringify(a.toJSON()), '&replace=1', undefined, a);
             if (keptFrom.get(a.name) === a) dropCopy(a.name);
             say(`Saved ${a.name} over the other one (the engine keeps that as ${a.name}.json.replaced-<time>).`);
             return;
@@ -371,7 +421,10 @@ async function replaced(a, json, moved) {
  * the version the area started from (engineVersion's, by default); not sent with a new area's first save, which the engine
  * checks by name.
  */
-async function putArea(name, text, also = '', base = engineVersion.get(name)) {
+async function putArea(name, text, also = '', base = engineVersion.get(name), source = null) {
+    const created = source?.created;
+    const head = source && ctx.editHead?.(source);
+    const owner = workspace();
     const since = base && !also.includes('new=1') ? `&base=${encodeURIComponent(base)}` : '';
     const res = await api(`/api/save?name=${encodeURIComponent(name)}${also}${since}`, {
         method: 'PUT',
@@ -389,6 +442,7 @@ async function putArea(name, text, also = '', base = engineVersion.get(name)) {
     const answer = await json(res);
     if (answer.saved) engineSaved.set(name, answer.saved);
     if (answer.version) engineVersion.set(name, answer.version);
+    if (source) observe(source, name, created, answer.version, owner, head);
 }
 
 /** The engine saved area `name` as `version` some other way (a live session's save, share.js): the next save starts from it. */
@@ -660,7 +714,7 @@ export function initSave(c) {
             clearTimeout(saveTimer);
             pending = null;
             const a = ctx.area();
-            await inTurn(() => putArea(a.name, JSON.stringify(a.toJSON())));
+            await inTurn(() => putArea(a.name, JSON.stringify(a.toJSON()), '', undefined, a));
             const res = await api(`/api/version?name=${encodeURIComponent(ctx.area().name)}&note=${encodeURIComponent(note)}`, {
                 method: 'POST',
             });

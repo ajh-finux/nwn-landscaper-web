@@ -68,6 +68,56 @@ body {
     border-bottom: 1px solid #000;
 }
 
+#headerCycle {
+    flex: none;
+    margin-left: auto;
+    width: 44px;
+    height: 32px;
+    padding: 0;
+}
+#headerCycle::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-top: 2px solid currentColor;
+    border-left: 2px solid currentColor;
+    transform: rotate(45deg);
+}
+#headerCycle:hover,
+#headerCycle:focus-visible {
+    color: var(--accent);
+    border-color: currentColor;
+}
+#topbar[data-suite-header-mode="compact"] {
+    min-height: 0;
+    padding: 4px 10px;
+    flex-wrap: nowrap;
+}
+#topbar[data-suite-header-mode="compact"] > :not(.brand, #areaInfo, #headerCycle),
+#topbar[data-suite-header-mode="compact"] .brand > :not(span, b),
+#topbar[data-suite-header-mode="line"] > :not(#headerCycle) {
+    display: none;
+}
+#topbar[data-suite-header-mode="compact"] #areaInfo {
+    display: block;
+    min-width: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+#topbar[data-suite-header-mode="line"] {
+    min-height: 0;
+    padding: 0;
+    justify-content: center;
+}
+#topbar[data-suite-header-mode="line"] #headerCycle {
+    margin: 0;
+    height: 24px;
+}
+#topbar[data-suite-header-mode="line"] #headerCycle::before {
+    transform: translateY(-3px) rotate(225deg);
+}
+
 /* (It keeps its width: squeezed by a full bar, its badge broke onto a second line and pushed the title out of the bar.) */
 .brand {
     flex: none;

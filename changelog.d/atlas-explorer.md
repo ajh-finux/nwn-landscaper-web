@@ -1,0 +1,1 @@
+- Open Atlas Explorer from NWN World Builder to inspect two synthetic maps. Return to Landscaper or press Escape to resume editing.

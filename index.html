@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="css/editors.css">
     <link rel="stylesheet" href="css/pieces.css">
     <link rel="stylesheet" href="css/notice.css">
+    <link rel="stylesheet" href="atlas/atlas-layer-viewer.css">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M4 40 L18 18 L26 28 L32 20 L44 40 Z' fill='%23d8a24a'/%3E%3C/svg%3E">
     <script type="importmap">
     {
@@ -34,6 +35,10 @@
 </head>
 <body>
     <header id="topbar">
+        <div class="menu" id="menuSuite">
+            <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">NWN World Builder</button>
+            <div class="menu-list" hidden></div>
+        </div>
         <div class="brand">
             <span>NWN</span> <b>Landscaper</b>
             <div class="menu" id="menuAbout" hidden>
@@ -155,8 +160,10 @@
                 <button type="button" class="menu-item" id="helpLog" hidden title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
             </div>
         </div>
+        <button type="button" id="headerCycle" aria-controls="topbar" aria-label="Use compact header" hidden></button>
     </header>
 
+    <dialog id="suiteDialog" aria-label="NWN World Builder"></dialog>
     <nav id="tools" aria-label="Editor tools">
         <div id="toolButtons"></div>
     </nav>

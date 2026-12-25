@@ -30,9 +30,9 @@ import {
     ofKind,
 } from './palette.js';
 import { stillThere } from './packs.js';
-import { cancelShape, shapeKey, shapeOn } from './shapetool.js';
+import { cancelShape, drawingShape, shapeKey, shapeOn } from './shapetool.js';
 import { replacing, setReplacing } from './replacetool.js';
-import { cancelDraw, drawKey, refreshDraw, openCurve, openCurveId } from './drawtool.js';
+import { cancelDraw, drawingCurve, drawKey, refreshDraw, openCurve, openCurveId } from './drawtool.js';
 import { initSelectTool } from './selecttool.js';
 import { initTileSwap } from './tileswap.js';
 import { importName } from './tilefits.js';
@@ -57,6 +57,11 @@ import { initRoundTrip, showRoundTrip } from './roundtrip.js';
 import { initSky, showAreaSky, refreshSky, skyShowsNight } from './sky.js';
 import { initLightTool, showLightTool, lightPair } from './lighttool.js';
 import { initMenus } from './menus.js';
+import { initSuite, suiteRegistry } from './suite.js';
+import { atlasAdapter } from './atlas-companion.js';
+import { gisAdapter } from './gis-companion.js';
+import { architectAdapter } from './architect-companion.js';
+import { foundryAdapter } from './foundry-companion.js';
 import { initDesktop } from './help.js';
 import { initWebDemo, linkedArea } from './webdemo.js';
 import { initAreaFile } from './areafile.js';
@@ -123,7 +128,7 @@ import { goRefusal, isTarget } from './arealinks.js';
 import { initHandover, showHandoverButton } from './handover.js';
 import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
 import { canvasShown, initCanvas } from './canvasui.js';
-import { toolbarWindowshade } from './editor-pane.js';
+import { headerModes, toolbarWindowshade } from './editor-pane.js';
 import { initAppearance } from './appearance.js';
 import { initPieces, piecesShown } from './piecesui.js';
 import { initLive, showLive, checkSoon } from './live.js';
@@ -132,7 +137,9 @@ import { initExport } from './export.js';
 import { setProjectShortSurface, setProjectSurface, settingsOf } from './exportsettings.js';
 import { initMissingModels, showMissingModels } from './missingmodels.js';
 import { initGraphics } from './gpu.js';
-import { edit, editsFor } from './edits.js';
+import { bridgeOpen } from './bridgetool.js';
+import { wallTool } from './walltool.js';
+import { edit, editing, editLog, editsFor } from './edits.js';
 import { initShare, joinIfLive, share } from './shareui.js';
 import { redrawOf } from './share.js';
 import { initGeomorphs, toggleGeomorphs, geomorphsOpen, refresh as refreshGeomorphs } from './geomorphui.js';
@@ -206,6 +213,7 @@ for (const id of toolOrder) {
     $('toolButtons').appendChild(b);
 }
 toolbarWindowshade(document.body, $('toolButtonsCollapse'));
+headerModes($('topbar'), $('headerCycle'));
 
 // Whether the next click on the ground in the Paint tool picks its texture up ('one') or the mix under the brush ('mix'), or
 // neither (false; see setPicking).
@@ -904,6 +912,8 @@ initLayers({
     prunePictures,
     madeBy: 'NWN Landscaper',
 });
+const suite = suiteRegistry([atlasAdapter, gisAdapter, architectAdapter, foundryAdapter]);
+initSuite($('menuSuite'), $('suiteDialog'), suite, () => currentStroke() || moving());
 initMenus();
 
 // Show's sound: on or off and the volume, kept in this browser (sounds.js).
@@ -1227,6 +1237,14 @@ initSave({
     open: name => openArea({ name }, false),
     blank: showBlank,
     live: a => !!share?.has(a),
+    session: () => Object.freeze({
+        status: share.status, version: share.version, seq: share.seq, saved: share.saved,
+        pending: share.pending.length, waiting: share.waiting.length,
+    }),
+    editHead: a => (a === area ? editLog().at(-1) : undefined),
+    draft: () =>
+        !!(currentStroke() || moving() || editing() || drawingShape() || drawingCurve() || bridgeOpen() || wallTool.isOpen() ||
+            thingsTool.draft || thingsTool.workOrig || thingsTool.workThing),
 });
 initInvites({ area: () => area, me: () => me });
 initHandover({ area: () => area, me: () => me, flushSave, gone });

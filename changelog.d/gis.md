@@ -1,0 +1,1 @@
+- Choose GIS from NWN World Builder to inspect synthetic area footprints and local elevation ranges in read-only mode.
