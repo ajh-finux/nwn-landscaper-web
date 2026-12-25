@@ -50,7 +50,7 @@ import {
     COAST_WIDTH_MAX,
     COAST_SHELF_MIN,
 } from './lakes.js';
-import { stepsOf, facesFor, firstGround, withoutSteps } from './streamsteps.js';
+import { stepsOf, facesFor, firstGround, withoutSteps, deepestCut, DEEP_CANAL } from './streamsteps.js';
 import { SECTION_LIMITS, EASE_MAX, widest } from './sections.js';
 import { linePath, curveLine, lineHandles, sideReach } from './sides.js';
 import { CLIFF_WIDTH_MAX, CLIFF_HEIGHT_MAX, CLIFF_FALLOFF_MAX, OUTLINE_MIN } from './cliffs.js';
@@ -1279,6 +1279,8 @@ function applyStream() {
     };
     let r;
     const Noun = noun()[0].toUpperCase() + noun().slice(1);
+    // (a stream flowing from its first point runs level through any rise: say when that cut goes deep)
+    const before = cmd.fromFirst && plan ? a.heights.slice() : null;
     try {
         r = edit(a, cmd);
     } catch (err) {
@@ -1296,8 +1298,11 @@ function applyStream() {
     if (r.objects) ctx.view.syncObjects();
     saveSoon();
     refreshDraw();
+    const deep = before ? deepestCut(before, a.heights) : 0;
     say(
-        `${was != null ? `${Noun} ${was} cut anew` : `${Noun} ${r.curve} cut`}${plan ? ', its water stepping down the slope' : ''}. Click it to change it again; Ctrl+Z takes it back.`,
+        `${was != null ? `${Noun} ${was} cut anew` : `${Noun} ${r.curve} cut`}${plan ? ', its water stepping down the slope' : ''}. ${
+            deep > DEEP_CANAL ? `It cuts up to ${deep.toFixed(1)} m into the ground, running level through a rise. ` : ''
+        }Click it to change it again; Ctrl+Z takes it back.`,
     );
 }
 

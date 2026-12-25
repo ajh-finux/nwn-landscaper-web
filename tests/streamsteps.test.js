@@ -10,7 +10,7 @@ import './browser.js';
 
 const { Area } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
-const { stepsOf, withoutSteps, firstGround, STEP_MIN } = await import('../js/streamsteps.js');
+const { stepsOf, withoutSteps, firstGround, STEP_MIN, deepestCut, DEEP_CANAL } = await import('../js/streamsteps.js');
 const { curvePath } = await import('../js/roads.js');
 const { validStream } = await import('../js/streams.js');
 const { fallColumns } = await import('../js/falls.js');
@@ -221,4 +221,10 @@ test('fromFirst saves with the stream, a cut that says nothing of it keeps it, a
     a.redo();
     assert.equal(a.curves[0].fromFirst, undefined);
     assert.throws(() => cut(a, p, { id, fromFirst: 'yes' }), /fromFirst is true or false/);
+});
+
+test('deepestCut: the most any sample went down, raised ground not counted', () => {
+    assert.equal(deepestCut(new Float32Array([5, 5, 5]), new Float32Array([5, 5, 5])), 0);
+    assert.equal(deepestCut(new Float32Array([5, 12, 5]), new Float32Array([7, 4.5, 5])), 7.5);
+    assert.ok(DEEP_CANAL > 0);
 });

@@ -409,3 +409,13 @@ export function firstGround(area, anchors, width, own = null) {
     for (let s = 0; s < at.length; s++) if (climbs || at[s] <= end + LIP + 1e-6) l = Math.min(l, low[s]);
     return Number.isFinite(l) ? tenth(l) : null;
 }
+
+/** How deep (m) a canal cut past which applying a stream says so. */
+export const DEEP_CANAL = 6;
+
+/** The most any sample went down from `before` to `after` (heights in the same order), in metres. */
+export function deepestCut(before, after) {
+    let most = 0;
+    for (let k = 0; k < before.length; k++) most = Math.max(most, before[k] - after[k]);
+    return most;
+}
