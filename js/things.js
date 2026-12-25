@@ -235,6 +235,7 @@ export class ThingsTool {
         return this.originals
             .filter(g => !o.removed.includes(g.key))
             .map(g => {
+                g = withLook(g, o.edited?.[g.key]);
                 const m = o.moved[g.key];
                 if (!m) return g;
                 const dx = m.x - g.x,
@@ -997,6 +998,7 @@ export class ThingsTool {
             inventory: structuredClone(e?.inventory),
             creatures: structuredClone(e?.creatures),
             equipment: structuredClone(e?.equipment),
+            ...lookOf(withLook(g, e)),
         };
         for (const [label, v] of Object.entries(e?.fields ?? {})) {
             if (v === null) delete t.fields[label];
@@ -1018,6 +1020,8 @@ export class ThingsTool {
         }
         if (Object.keys(f).length) e.fields = f;
         if (JSON.stringify(g.vars ?? []) !== JSON.stringify(t.vars ?? [])) e.vars = t.vars ?? [];
+        // Its size and tilt, where they differ from its own (at 1 or upright too, when its own isn't).
+        for (const [k, own] of Object.entries(LOOK)) if ((t[k] ?? own) !== (g[k] ?? own)) e[k] = t[k] ?? own;
         // What it holds: the list as edited, when it differs from the original's (item, whether it never runs out).
         const same = (x, y) =>
             JSON.stringify((x ?? []).map(i => [i.resref, !!i.infinite])) === JSON.stringify((y ?? []).map(i => [i.resref, !!i.infinite]));
@@ -1067,6 +1071,30 @@ export class ThingsTool {
 }
 
 const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
+
+/** An original's look as the editor keeps it, each at what it is when the file names none. */
+const LOOK = { scale: 1, pitch: 0, roll: 0 };
+
+/** Original `g` with the size and tilt edit `e` gives it (each left out at its own default, as setScale and setTilt keep them). */
+function withLook(g, e) {
+    if (!e || !Object.keys(LOOK).some(k => k in e)) return g;
+    const out = { ...g };
+    for (const [k, own] of Object.entries(LOOK))
+        if (k in e) {
+            if (e[k] === own) delete out[k];
+            else out[k] = e[k];
+        }
+    return out;
+}
+
+/** The size and tilt `g` has. */
+function lookOf(g) {
+    return Object.fromEntries(
+        Object.keys(LOOK)
+            .filter(k => g[k] !== undefined)
+            .map(k => [k, g[k]]),
+    );
+}
 
 /** The keys that turn `t`, for the status line: a door or placeable has the Place tool's handles too. */
 function turnKeys(t) {

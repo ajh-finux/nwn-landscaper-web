@@ -100,3 +100,21 @@ test('a door deleted in the toolset is listed to bring back, not counted as chan
     assert.equal(keepMine(a, 0), true);
     assert.deepEqual(a.entrances, [{ id: 1 }], 'its door is made again');
 });
+
+test('keep mine puts an original’s size back as the editor had it, or its edit away when it had none', () => {
+    const k = 'Creature List:0:gob';
+    const a = {
+        originals: { removed: [], moved: {}, edited: { [k]: { scale: 2, tag: 'big' }, other: { scale: 1 } } },
+        roundTrip: {
+            clashes: [
+                { what: 'original creature gob was resized in the toolset', kind: 'original', key: k, editor: { scale: 0.3, tag: 'big' } },
+                { what: 'original creature x was resized in the toolset', kind: 'original', key: 'other', editor: null },
+            ],
+        },
+    };
+    assert.equal(keepMine(a, 0), true);
+    assert.deepEqual(a.originals.edited[k], { scale: 0.3, tag: 'big' });
+    assert.equal(keepMine(a, 1), true);
+    assert.equal(a.originals.edited.other, undefined);
+    assert.equal(keepMine(a, 0), false, 'undone already');
+});

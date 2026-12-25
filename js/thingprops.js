@@ -419,7 +419,8 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 { step: 15 },
             ),
         );
-    if (SIZED_THINGS.has(t.kind) && !original)
+    // (An original's too: what differs from its own is kept, things.js originalCommand.)
+    if (SIZED_THINGS.has(t.kind))
         row(
             'Size (×)',
             field(
@@ -437,7 +438,7 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 },
             ),
         );
-    if (t.kind === 'placeable' && !original)
+    if (t.kind === 'placeable')
         for (const [label, k] of [
             ['Tip forwards (°)', 'pitch'],
             ['Lean sideways (°)', 'roll'],

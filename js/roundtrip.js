@@ -14,7 +14,8 @@ let ctx = null;
 export const noteToShow = a => !!a?.roundTrip && typeof a.roundTrip === 'object' && !a.roundTrip.seen;
 
 /**
- * Puts clash `i` of area `a`'s note back as the editor had it (a setting's value, light and fog's, the thing, the placeable or the entrance), and marks it
+ * Puts clash `i` of area `a`'s note back as the editor had it (a setting's value, light and fog's, the thing, the placeable, the entrance or
+ * an original's edit), and marks it
  * undone. False when there is no such clash, or it is undone already. (The engine's `roundtrip::undo` does the same.)
  */
 export function keepMine(a, i) {
@@ -29,6 +30,13 @@ export function keepMine(a, i) {
     } else if (c.kind === 'object' || c.kind === 'entrance') {
         const list = c.kind === 'object' ? 'objects' : 'entrances';
         a[list] = [...(a[list] ?? []).filter(o => o.id !== c.id), c.editor];
+    } else if (c.kind === 'original' && typeof c.key === 'string') {
+        // (an imported area's own object: the editor's edit of it, or none)
+        const o = a.originals ?? { removed: [], moved: {}, edited: {} };
+        const edited = { ...(o.edited ?? {}) };
+        if (c.editor) edited[c.key] = c.editor;
+        else delete edited[c.key];
+        a.originals = { ...o, edited };
     } else return false;
     c.undone = true;
     return true;
