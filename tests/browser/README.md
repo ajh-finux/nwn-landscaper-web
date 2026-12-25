@@ -171,6 +171,14 @@ on, checking the stepped one's water only steps down and its trench is shallower
 unchanged, then changes one step's level by hand, checking the others stay and undo takes it back.
 
 ```sh
+node tests/browser/stream-from-first.js       # from-first-*.png in tests/browser/out/
+```
+
+`stream-from-first.js` draws a stream with water over ground that dips from its first point and rises far, with Flows from its
+first point off and then on, checking that off its water flows back from its far end and on it steps down from its start only.
+It opens it again, checking the tick comes back, unticks it, and checks undo and redo take the tick back and forth.
+
+```sh
 node tests/browser/draw-road-water.js         # roadwater-*.png in tests/browser/out/
 ```
 

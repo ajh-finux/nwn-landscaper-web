@@ -176,3 +176,49 @@ test("faces is refused when it isn't a height", () => {
     for (const faces of [0, -1, 'x', 50]) assert.throws(() => cut(a, { ...p, faces }), /faces is how far/);
     assert.equal(a.curves.length, 0);
 });
+
+// Down into a dip from its first point, up over a long rise and down a little at its far end: the least cut flows back from there.
+const dipThenRise = x => (x < 15 ? 9 - 0.3 * (x - 5) : x < 45 ? 6 + 0.2 * (x - 15) : 12 - 0.2 * (x - 45));
+
+test('with fromFirst its water starts at its first point and runs on level through a rise, never flowing back', () => {
+    const a = ground(dipThenRise),
+        either = stepsOf(a, LINE, SIZE),
+        first = stepsOf(a, LINE, { ...SIZE, fromFirst: true });
+    assert.ok(either.levels[0] < either.levels.at(-1), `on its own it flows back: ${either.levels}`);
+    assert.ok(first.levels.length >= 2, `${first.levels}`);
+    for (let k = 1; k < first.levels.length; k++) assert.ok(first.levels[k] < first.levels[k - 1], `${first.levels}`);
+    assert.ok(first.levels[0] < 9 && first.levels.at(-1) < 6, `from its start down to the dip: ${first.levels}`);
+    assert.equal(first.level, first.levels[0], "the stream's own level is its first section's");
+    const line = cut(a, first, { fromFirst: true });
+    assert.equal(a.curves[0].fromFirst, true);
+    assert.equal(line.at(-1).water, Math.fround(first.levels.at(-1)), 'its water reaches its far end, cut through the rise');
+    assert.ok(wetShare(line) > 0.9, `wet ${wetShare(line)}`);
+    assert.ok(Math.max(...line.map(q => q.cut)) > 5, 'a deep canal through the rise');
+});
+
+test('with fromFirst, drawn downhill it steps as it does on its own; drawn uphill it runs level', () => {
+    const a = ground(slope);
+    assert.deepEqual(stepsOf(a, LINE, { ...SIZE, fromFirst: true }).levels, stepsOf(a, LINE, SIZE).levels);
+    assert.equal(stepsOf(a, [...LINE].reverse(), { ...SIZE, fromFirst: true }), null);
+});
+
+test('fromFirst saves with the stream, a cut that says nothing of it keeps it, and undo takes it back', () => {
+    const a = ground(slope),
+        p = stepsOf(a, LINE, SIZE);
+    cut(a, p);
+    const id = a.curves[0].id;
+    assert.equal(a.curves[0].fromFirst, undefined);
+    cut(a, p, { id, fromFirst: true });
+    assert.equal(a.curves[0].fromFirst, true);
+    assert.ok(validStream(a.curves[0], a.nx * a.ny, a.nx));
+    assert.equal(Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON()))).curves[0].fromFirst, true);
+    cut(a, p, { id });
+    assert.equal(a.curves[0].fromFirst, true, 'kept');
+    cut(a, p, { id, fromFirst: false });
+    assert.equal(a.curves[0].fromFirst, undefined);
+    a.undo();
+    assert.equal(a.curves[0].fromFirst, true);
+    a.redo();
+    assert.equal(a.curves[0].fromFirst, undefined);
+    assert.throws(() => cut(a, p, { id, fromFirst: 'yes' }), /fromFirst is true or false/);
+});

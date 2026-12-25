@@ -138,6 +138,9 @@ const closed = () => kind === 'lake' || (sided() && $('drawClosed').checked);
 /** Whether a new stream steps down slopes: what the panel's tick was set to. A saved one opens with it off, so it stays as it is
  *  until it is asked to. */
 let newSteps = true;
+/** Whether a new stream's water flows from its first point (streamsteps.js stepsOf `fromFirst`): the panel's tick. A saved one
+ *  opens with its own. */
+let newFromFirst = false;
 /** What a press holds: `{ kind: 'anchor' | 'in' | 'out' | 'pull', k }`, or null. */
 let drag = null;
 let hover = null;
@@ -207,7 +210,10 @@ export function refreshDraw() {
     if (draft && draft.area !== a) draft = null;
     // (undo may take away the road being reshaped)
     if (draft?.id != null && (!a.curves.some(c => c.id === draft.id) || !itemFree(a, `curve:${draft.id}`))) draft = null;
-    if (!draft) $('drawSteps').checked = newSteps;
+    if (!draft) {
+        $('drawSteps').checked = newSteps;
+        $('drawFromFirst').checked = newFromFirst;
+    }
     if (ctx.tool() !== 'draw' || !a) {
         ctx.view.setDrawOverlay(null);
         $('palette').classList.remove('draw-stream');
@@ -257,7 +263,7 @@ export function refreshDraw() {
 let steps = null;
 function plannedSteps(a) {
     if (kind !== 'stream' || !$('drawWet').checked || !$('drawSteps').checked || !(draft?.anchors.length > 1)) return null;
-    const fields = { width: width(), depth: depth(), water: waterDepth() },
+    const fields = { width: width(), depth: depth(), water: waterDepth(), fromFirst: $('drawFromFirst').checked },
         key = JSON.stringify([draft.id, a.nextCurveId, a.undoStack.length, a.redoStack.length, fields, draft.anchors]);
     if (steps?.area !== a || steps.key !== key) steps = { area: a, key, plan: stepsOf(a, sent(draft.anchors), fields, ownStream(a)) };
     return steps.plan;
@@ -570,6 +576,7 @@ function showButtons() {
     if (forest) showTrees();
     $('drawWaterLevel').disabled = !$('drawWet').checked;
     $('drawWaterDepth').disabled = $('drawSteps').disabled = !$('drawWet').checked;
+    $('drawFromFirst').disabled = !$('drawWet').checked || !$('drawSteps').checked;
     $('drawWaterDepth').max = String(depth());
     $('palette').classList.toggle('draw-stream', !paints() && ctx?.tool() === 'draw');
     showKinds();
@@ -605,6 +612,7 @@ const FIELDS = {
         'drawFadeRow',
         'drawWetRow',
         'drawStepsRow',
+        'drawFromFirstRow',
         'drawBedRow',
         'drawStreamNote',
         'drawStreamFit',
@@ -781,6 +789,10 @@ export function initDrawTool(c, paintSource) {
         if (draft?.id == null) newSteps = $('drawSteps').checked;
         refreshDraw();
     };
+    $('drawFromFirst').onchange = () => {
+        if (draft?.id == null) newFromFirst = $('drawFromFirst').checked;
+        refreshDraw();
+    };
     $('drawOwn').onchange = showButtons;
     $('drawWet').onchange = () => {
         // (a first level from the ground under the line, once there is one)
@@ -947,6 +959,7 @@ export function drawDown(e, p) {
             }
             $('drawOwn').checked = true;
             $('drawSteps').checked = false;
+            $('drawFromFirst').checked = !!c.fromFirst;
             if (bedKind()) {
                 $('drawDepth').value = c.depth;
                 $('drawWet').checked = c.level !== undefined;
@@ -1259,6 +1272,7 @@ function applyStream() {
         ...(kind === 'stream' ? { width: roadWidth(), depth: held?.depth ?? depth() } : shapeFields()),
         ...(held && { level: held.level }),
         ...(faces != null && { faces }),
+        ...(kind === 'stream' && { fromFirst: $('drawFromFirst').checked }),
         ...(src && (src.mix ? { mix: src.mix } : { texture: src.texture })),
         ...(src && fade() > 0 && { fade: fade() }),
         ...(draft.id != null && { id: draft.id }),

@@ -23,8 +23,10 @@ const round = v => Math.round(v * 100) / 100;
 /** What a stream's command takes for `anchors` with water `water` deep, its levels from the ground along it (`own`: its record
  *  when it is cut again): stepping down where the ground falls, or one level. */
 export function wetFields(area, anchors, { width, depth, water }, own = null) {
-    const plan = stepsOf(area, anchors, { width, depth, water }, own);
-    const leak = plan && outletLeak(area, anchors, { width, depth, water }, own);
+    // (one Draw set to flow from its first point steps that way again)
+    const fromFirst = !!own?.fromFirst,
+        plan = stepsOf(area, anchors, { width, depth, water, fromFirst }, own);
+    const leak = plan && outletLeak(area, anchors, { width, depth, water, fromFirst }, own);
     if (leak)
         throw new Error(
             `the ${leak.level.toFixed(2)} m water it leaves would all run out down it: no ground along it holds that water back. The highest ` +
