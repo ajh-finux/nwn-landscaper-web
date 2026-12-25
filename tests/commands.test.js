@@ -743,6 +743,8 @@ test('every command type is covered here', () => {
             'waterJoin',
             'bandFill',
             'heights',
+            // (groundcopy.test.js)
+            'groundPaste',
             'rule',
             'lightFill',
             'ambienceFill',

@@ -486,6 +486,21 @@
                 <button type="button" data-shape="circle" title="Drag out from the circle's middle">Circle</button>
                 <button type="button" data-shape="lasso" title="Draw round objects freehand">Lasso</button>
             </div>
+            <label id="selectWhatRow">Picks <select id="selectWhat" title="What a box, circle or lasso takes"><option value="objects">Objects and things</option><option value="ground">Ground heights</option></select></label>
+            <div id="selectGround" hidden>
+                <p class="note">Drag on the ground to pick a patch of it, then Copy. Paste carries the copy under the pointer, drawn at the heights it would give; a click puts it down. Only heights: no paint, water or objects.</p>
+                <p id="selectGroundInfo" class="note" role="status">No ground picked.</p>
+                <div class="chips">
+                    <button type="button" id="selectGroundCopy" disabled title="Keep the picked ground's heights, to paste here or in another area">Copy</button>
+                    <button type="button" id="selectGroundPaste" disabled title="Put the copied heights down where you click">Paste</button>
+                    <button type="button" id="selectGroundStop" disabled>Stop pasting</button>
+                </div>
+                <p id="selectGroundCopied" class="note" role="status">Nothing copied.</p>
+                <label>Turn <select id="selectGroundTurn" title="Q and E turn it while pasting"><option value="0">0°</option><option value="90">90° left</option><option value="180">180°</option><option value="270">90° right</option></select></label>
+                <label class="check"><input type="checkbox" id="selectGroundMirror"> Mirror east to west</label>
+                <label>Heights <select id="selectGroundMode" title="Keep the shape: its rise over its own edge, added to the ground where it goes down. Exactly: the heights it was copied with"><option value="shape">Keep the shape</option><option value="exact">Exactly</option></select></label>
+                <label title="How far in from the patch's edge it fades into the ground round it">Soft edge <small>m</small><input type="number" id="selectGroundFade" min="0" max="10" step="0.5" value="3"></label>
+            </div>
             <div id="selectLines">
                 <p class="note">Click a Draw curve or a body of water.</p>
                 <p id="selectLineInfo" class="note" role="status">Nothing chosen.</p>

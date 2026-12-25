@@ -3838,6 +3838,29 @@ export class View {
         this.scene.add(this.rampLine);
     }
 
+    /** Lines on the ground of kind `name` (the Select tool's Ground: 'picked', 'paste'): `segments`, pairs of `[x, y, z]` in
+     *  area metres, drawn over everything in `color`; null or empty hides them. */
+    setGroundLines(name, segments, color = 0xffffff) {
+        this.groundLines ??= new Map();
+        const old = this.groundLines.get(name);
+        if (old) {
+            this.scene.remove(old);
+            old.geometry.dispose();
+            old.material.dispose();
+            this.groundLines.delete(name);
+        }
+        if (!segments?.length) return;
+        const s = this.area.sizeY,
+            pts = segments.map(([x, y, z]) => new THREE.Vector3(x, z + 0.12, s - y));
+        const lines = new THREE.LineSegments(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.85 }),
+        );
+        lines.renderOrder = 2;
+        this.scene.add(lines);
+        this.groundLines.set(name, lines);
+    }
+
     /** Brush ring at area point p (or hide it). */
     setCursor(p, radius) {
         if (!p) {
