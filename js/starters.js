@@ -351,7 +351,7 @@ function lakeValley(area, base, rand, library) {
         if (h[k] < h[deepest]) deepest = k;
     }
     const level = rim - 0.3;
-    area.water = [{ i: deepest % nx, j: Math.floor(deepest / nx), level }];
+    area.water = [{ i: deepest % nx, j: Math.floor(deepest / nx), level, id: 1 }];
     area.floodWater();
     paint(
         area,

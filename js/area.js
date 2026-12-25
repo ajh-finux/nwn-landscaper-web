@@ -6,10 +6,21 @@
 // Rows run from the south edge (NWN y = 0) north; each row west to east,
 // the order `landscaper export` reads.
 
-import { Band } from './band.js';
+import { createAuthoringLayers } from './authoring-layers.js';
+import { buildingPlacementKey, readBuildingPlacements } from './landscaper-building-placement.js';
+import { Band, BAND } from './band.js';
 import { blendForSave, blendFromSave } from './blend.js';
 import { generateHeightMap } from './noise.js';
+import { readGroups as readFinuxGroups } from './persistent-groups.js';
+import { readGroups, tidy as tidyGroups } from './groups.js';
 import { defaultAtmosphere, copyPreset, PRESETS } from './atmosphere.js';
+import { validCurves, CURVES_MAX } from './roads.js';
+import { curvesForSave, curvesFromSave } from './streams.js';
+import { checkBridge, BRIDGES_MAX } from './bridges.js';
+import { readLayers, tidy as tidyLayers } from './layers.js';
+import { readPictures, picturesForSave } from './pictures.js';
+import { readLayout, slotEdited } from './geomorph.js';
+import * as dm from './dmath.js';
 
 export const TILE = 10;
 export const DEFAULT_TEXTURE = 'grassMedium';
@@ -76,7 +87,8 @@ export const UNDO_STEPS = 40;
 /** Rough hills' patches of too steep ground smaller than this many samples (about 16 m²) are smoothed away (Area.easeSpecks). */
 const SPECK = 40;
 // What undo brings back besides the ground's grids (heights, paint, chasm). Not `entranceNextId` (see the constructor).
-const UNDO_FIELDS = [
+export const UNDO_FIELDS = [
+    buildingPlacementKey,
     'palette',
     'water',
     'entrances',
@@ -86,15 +98,27 @@ const UNDO_FIELDS = [
     'originals',
     'clearance',
     'atmosphere',
+    'export',
     'shadow',
     'ambience',
     'lights',
+    'bridges',
+    'groups',
+    'groupPolicy',
+    'paintCurves',
+    'authoringLayers',
+    'roof',
+    'module',
+    'curves',
+    'layers',
+    'underlays',
+    'layout',
 ];
 
 /** How bright a chasm wall is `t` of the way down (0 at the rim, 1 at the floor), in the game's colours: the fade landscaper
  *  bakes into its walls (shared.rs, chasm_fade). */
 export function chasmFade(t) {
-    return Math.max(0, 1 - t / CHASM_DARK) ** 1.6;
+    return dm.pow(Math.max(0, 1 - t / CHASM_DARK), 1.6);
 }
 
 /** An area being edited: its ground (heights and textures on a 0.625 m grid), and the objects, water, entrances, things and
@@ -114,6 +138,10 @@ export class Area {
         // The painted texture of each sample: an index into `palette`
         // (texture ids from the library catalog).
         this.materials = materials ?? new Uint8Array(this.nx * this.ny);
+        this.paintCurves = [];
+        this.extraJSON = {};
+        this[buildingPlacementKey] = [];
+        this.authoringLayers = null;
         this.palette = palette ?? [DEFAULT_TEXTURE];
         // Each sample's second texture and its weight (blend.js): the second's palette index in the low byte, its weight (0 to
         // 255, 0: none) in the high one, so the bytes are the file's and the engine's interleaved [second, weight].
@@ -152,12 +180,29 @@ export class Area {
         // vars, fields }. And the area's own settings (scripts, weather, music...): null until set.
         this.things = [];
         this.nextThingId = 1;
+        // The Draw tool's curves: roads (roads.js) { id, featureKind, anchors, width, texture | mix, runs } and streams
+        // (streams.js) { id, featureKind, anchors, width, depth, level?, bed, water }. Ids as things' are given.
+        this.curves = [];
+        this.nextCurveId = 1;
+        // Bridges (Draw > Bridge, bridges.js): { id, from, to, width, deck, style, rails }. Ids as curves' are given.
+        this.bridges = [];
+        this.nextBridgeId = 1;
+        // What opening it left out, to say once it shows (app.js setArea); never saved.
+        this.openNotes = [];
         this.settings = null;
-        // A picture laid under the ground to trace over (underlay.js): where it lies { x, y, w, h, angle, opacity, shown };
-        // the engine keeps the picture itself. null: none.
-        this.underlay = null;
+        // Pictures laid flat over the ground to trace over (underlay.js, pictures.js): where each lies { id, order, x, y, w, h,
+        // angle, opacity, shown, name? }; the engine keeps the pictures themselves.
+        this.underlays = [];
+        // Design layers (layers.js): [{ id, name, order, items: ['curve:3', 'picture:main'], hidden?, locked? }], top first.
+        this.layers = [];
+        // The geomorph layout it was generated from (geomorph.js validLayout), kept for rerolls: null when none.
+        this.layout = null;
         // An imported area's own objects, as the editor changed them: { removed: ["Creature List:3"], moved: { "Placeable List:7": { x, y, bearing } } }.
         this.originals = { removed: [], moved: {}, edited: {} };
+        // Saved groups (groups.js): [{ id, name, members: ['object:3', 'thing:7', 'original:Door List:2'] }], the first member what
+        // the group turns round.
+        this.groups = [];
+        this.groupPolicy = null;
         // 'surface', 'underground' (a cave dug out of rock up to `roof`) or
         // 'interior' (rooms cut out of a solid mass, the same way).
         this.kind = 'surface';
@@ -174,13 +219,16 @@ export class Area {
         // its saved copy's, which is another area of the same name made since (from another tab or computer). null for an
         // area made before ids, or by the engine (an import).
         this.created = null;
+        // How the area was made, for Open's list (openlist.js originText): { kind: 'new' | 'showcase' | 'file', from }, set when it is
+        // made and never changed. null: not recorded (an older area, or an import, whose engine note says where it came from).
+        this.origin = null;
         // Undo and redo: steps of the old values of what each changed (beginStroke), and the grids and fields as they were
         // when the last one began, to find what the next one changes (settle). null until the first step.
         this.undoStack = [];
         this.redoStack = [];
         this.undoBase = null;
-        // The band of ground round it (band.js), shown past its edge in the game; null in a cave or an interior, which have no
-        // edge scenery. And its undo base, as undoBase is the area's.
+        // The band of ground round it (band.js), shown past its edge in the game (a cave's past its open edges). And its undo
+        // base, as undoBase is the area's.
         this.band = null;
         this.bandBase = null;
     }
@@ -249,7 +297,7 @@ export class Area {
                 for (let k = 0; k < h.length; k++) h[k] = base + ((h[k] - low) / (high - low)) * amplitude;
             }
         }
-        if (!area.enclosed()) area.band = Band.fill(area);
+        area.band = Band.fill(area);
         return area;
     }
 
@@ -381,12 +429,12 @@ export class Area {
 
     /** Each body's samples: joined to its own (4-connected) through samples
      *  lower than its level, within its bounds if it has them ([i0, j0, i1,
-     *  j1]: an imported area's water stays where its tiles drew it). */
-    flood(body) {
+     *  j1]: an imported area's water stays where its tiles drew it). `wet`: a cleared grid to fill instead of a new one, and
+     *  `each(k)` called for each sample it floods. */
+    flood(body, wet = new Uint8Array(this.nx * this.ny), each = null) {
         const n = this.nx,
             rows = this.ny,
-            h = this.heights,
-            wet = new Uint8Array(n * rows);
+            h = this.heights;
         if (body.i < 0 || body.j < 0 || body.i >= n || body.j >= rows) return wet;
         const [i0, j0, i1, j1] = body.bounds ?? [0, 0, n - 1, rows - 1];
         const stack = [body.j * n + body.i];
@@ -397,6 +445,7 @@ export class Area {
             // (water never runs into a chasm)
             if (wet[k] || h[k] >= body.level || x < i0 || x > i1 || y < j0 || y > j1 || this.chasm?.[k]) continue;
             wet[k] = 1;
+            each?.(k);
             if (x > 0) stack.push(k - 1);
             if (x + 1 < n) stack.push(k + 1);
             if (y > 0) stack.push(k - n);
@@ -410,11 +459,17 @@ export class Area {
     floodWater() {
         const surface = this.surfaceLevel.fill(NaN),
             h = this.heights;
+        // (one grid for every body, and only the samples each floods visited and cleared after it: a stream's many small bodies
+        // cost what they flood, not the area's samples each)
+        const wet = new Uint8Array(this.nx * this.ny),
+            seen = [];
         for (const b of this.water) {
-            const wet = this.flood(b);
-            for (let k = 0; k < wet.length; k++) {
-                if (wet[k] && !(surface[k] >= b.level)) surface[k] = b.level;
-            }
+            this.flood(b, wet, k => {
+                seen.push(k);
+                if (!(surface[k] >= b.level)) surface[k] = b.level;
+            });
+            for (const k of seen) wet[k] = 0;
+            seen.length = 0;
         }
         dryShallows(surface, h, this.waterLevel);
         if (this.band) {
@@ -621,6 +676,57 @@ export class Area {
         return { meta: structuredClone(pick(this, UNDO_FIELDS)) };
     }
 
+    /** A transient full before-image for a shared command's patch or rollback, not an undo step. */
+    sharedSnapshot() {
+        return {
+            ...this.snapshot(),
+            h: this.heights.slice(),
+            m: this.materials.slice(),
+            b: this.blend.slice(),
+            ch: this.chasm?.slice() ?? new Uint8Array(this.heights.length),
+            chNull: this.chasm === null,
+            curves: this.paintCurves,
+            band: this.band ? { h: this.band.heights.slice(), m: this.band.materials.slice(), b: this.band.blend.slice() } : null,
+        };
+    }
+
+    /** Restores a rejected shared command. The caller also restores the undo boundary. */
+    restoreShared(s) {
+        this.heights.set(s.h);
+        this.materials.set(s.m);
+        this.blend.set(s.b);
+        this.chasm = s.chNull ? null : s.ch.slice();
+        Object.assign(this, structuredClone(s.meta));
+        if (this.band && s.band) {
+            this.band.heights.set(s.band.h);
+            this.band.materials.set(s.band.m);
+            this.band.blend.set(s.band.b);
+        }
+        this.floodWater();
+        this.band?.sync(this);
+    }
+
+    /** Records the rectangle and metadata changed since a shared command's transient before-image. */
+    noteChange(s) {
+        let rect = this.changedSince(s),
+            heights = null;
+        if (rect) {
+            const h = bits(this.heights),
+                old = bits(s.h);
+            for (let j = rect.j0; j <= rect.j1; j++)
+                for (let i = rect.i0; i <= rect.i1; i++) {
+                    const k = j * this.nx + i;
+                    if (h[k] !== old[k] || (this.chasm?.[k] ?? 0) !== s.ch[k]) heights = grow(heights, i, j);
+                }
+        }
+        if (s.meta.clearance !== this.clearance || s.meta.roof !== this.roof) rect = { i0: 0, i1: this.nx - 1, j0: 0, j1: this.ny - 1 };
+        const key = e => JSON.stringify(e),
+            was = new Set(s.meta.entrances.map(key)),
+            now = new Set(this.entrances.map(key));
+        const entrances = [...s.meta.entrances.filter(e => !now.has(key(e))), ...this.entrances.filter(e => !was.has(key(e)))];
+        this.lastChange = { rect, heights, entrances, shadow: s.meta.shadow !== this.shadow };
+    }
+
     /**
      * Gives the entrances their ids when they have none (an area saved before ids): each its place in the list plus one, the
      * number its door's tag already had, so no tag changes. `next`: the counter saved with the area; it is raised past
@@ -637,6 +743,17 @@ export class Area {
             top = Math.max(top, e.id);
         });
         this.entranceNextId = Math.max(Number.isInteger(next) ? next : 1, top + 1);
+    }
+
+    /** Gives the bodies of water without an id one (an area saved before ids): the next after the highest, in the list's
+     *  order. A live session's undo (revert.js) finds a body by its id, not its place in the list. */
+    giveWaterIds() {
+        for (const w of this.water) if (!Number.isInteger(w.id)) w.id = this.newWaterId();
+    }
+
+    /** A new body of water's id: one past the highest there is. */
+    newWaterId() {
+        return Math.max(0, ...this.water.map(w => (Number.isInteger(w.id) ? w.id : 0))) + 1;
     }
 
     /** A new entrance's id: the counter's, which then moves on. */
@@ -694,7 +811,11 @@ export class Area {
     step(from, to) {
         if (!from.length) return false;
         this.settle(from.at(-1));
-        to.push(this.apply(from.pop()));
+        const s = from.pop();
+        const back = this.apply(s);
+        // (a tile swap's undo and redo ask the engine for the tile first: tileswap.js)
+        if (s.tileSwap) back.tileSwap = s.tileSwap;
+        to.push(back);
         return true;
     }
 
@@ -890,7 +1011,7 @@ export class Area {
         let entrances = [],
             shadow = false;
         for (const f in s.meta) {
-            if (f === 'clearance' && s.meta.clearance !== this.clearance) rect = { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
+            if ((f === 'clearance' || f === 'roof') && s.meta[f] !== this[f]) rect = { i0: 0, i1: nx - 1, j0: 0, j1: ny - 1 };
             if (f === 'shadow') shadow = s.meta.shadow !== this.shadow;
             if (f === 'entrances') {
                 const key = e => JSON.stringify(e),
@@ -909,19 +1030,23 @@ export class Area {
     }
 
     // Saved in the browser between sessions.
-    toJSON() {
+    toJSON({ exactObjects = false } = {}) {
         this.band?.sync(this);
         const blend = blendForSave(this.blend);
         return {
+            ...this.extraJSON,
+            ...(this[buildingPlacementKey].length ? { [buildingPlacementKey]: this[buildingPlacementKey] } : {}),
             name: this.name,
             tiles: this.tiles,
             tilesY: this.tilesY,
-            heights: toBase64(new Uint8Array(this.heights.buffer.slice(0))),
+            heights: toBase64(new Uint8Array(this.heights.buffer, this.heights.byteOffset, this.heights.byteLength)),
             materials: toBase64(this.materials),
             // (no key at all for an area that never had weights)
             ...(blend && { blend }),
             chasm: this.hasChasm() ? toBase64(this.chasm) : null,
             palette: this.palette,
+            ...(this.paintCurves.length ? { paintCurves: this.paintCurves } : {}),
+            ...(this.authoringLayers ? { authoringLayers: this.authoringLayers } : {}),
             atmosphere: this.atmosphere,
             ...(this.export && { export: this.export }),
             ...(this.lastExport && { lastExport: this.lastExport }),
@@ -929,7 +1054,7 @@ export class Area {
             shadow: this.shadow,
             lights: this.lightsForExport(),
             entrances: this.entrances,
-            objects: this.objects.map(savedObject),
+            objects: this.objects.map(o => (exactObjects || exactObject(o) ? { ...o } : savedObject(o))),
             nextObjectId: this.nextObjectId,
             ambience: this.ambience,
             kind: this.kind,
@@ -942,8 +1067,28 @@ export class Area {
             settings: this.settings,
             originals: this.originals,
             created: this.created,
-            underlay: this.underlay,
+            // (no key for an area made before origins were recorded)
+            ...(this.origin && { origin: this.origin }),
+            // (no key for an area that never came back from the toolset: roundtrip.js)
+            ...(this.roundTrip && { roundTrip: this.roundTrip }),
+            // (one picture as before: `underlay`; several: `underlays`)
+            ...picturesForSave(this.underlays),
             band: this.band?.toJSON(this) ?? null,
+            // (no keys at all for an area that never had a curve, so its file is as before)
+            ...(this.curves.length && { curves: curvesForSave(this.curves) }),
+            ...(this.nextCurveId > 1 && { nextCurveId: this.nextCurveId }),
+            // (no keys for an area that never had a bridge, so its file is as before)
+            ...(this.bridges.length && { bridges: this.bridges }),
+            ...(this.nextBridgeId > 1 && { nextBridgeId: this.nextBridgeId }),
+            // (no key for an area without groups, so its file is as before)
+            ...(this.groups.length && { groups: this.groups }),
+            ...(this.groupPolicy && { groupPolicy: this.groupPolicy }),
+            // (no key for an area without layers, so its file is as before)
+            ...(this.layers.length && { layers: this.layers }),
+            // (no key for an area not generated from geomorphs; `edited`, the slots changed since they were stamped, for the engine)
+            ...(this.layout && {
+                geomorphs: { layout: this.layout, edited: this.layout.slots.filter(s => slotEdited(this, s)).map(s => [s.x, s.y]) },
+            }),
         };
     }
 
@@ -951,6 +1096,52 @@ export class Area {
         const heights = new Float32Array(fromBase64(o.heights).buffer);
         const materials = o.materials ? fromBase64(o.materials) : undefined;
         const area = new Area(o.name, o.tiles, heights, materials, o.palette, o.tilesY ?? o.tiles);
+        // Keep extension metadata without allowing it to override fields owned by this editor.
+        const known = new Set([
+            buildingPlacementKey,
+            'name',
+            'tiles',
+            'tilesY',
+            'heights',
+            'materials',
+            'blend',
+            'chasm',
+            'palette',
+            'paintCurves',
+            'groupPolicy',
+            'authoringLayers',
+            'atmosphere',
+            'export',
+            'lastExport',
+            'water',
+            'shadow',
+            'lights',
+            'entrances',
+            'objects',
+            'nextObjectId',
+            'ambience',
+            'kind',
+            'roof',
+            'clearance',
+            'module',
+            'things',
+            'nextThingId',
+            'entranceNextId',
+            'settings',
+            'originals',
+            'groups',
+            'created',
+            'underlay',
+            'underlays',
+            'layers',
+            'band',
+            'curves',
+            'nextCurveId',
+        ]);
+        area.extraJSON = Object.fromEntries(Object.entries(o).filter(([key]) => !known.has(key)));
+        area[buildingPlacementKey] = readBuildingPlacements(o, { width: area.sizeX, height: area.sizeY });
+        if (Array.isArray(o.paintCurves)) area.paintCurves = o.paintCurves;
+        if (o.authoringLayers != null) area.authoringLayers = createAuthoringLayers(o.authoringLayers);
         const blend = blendFromSave(o.blend, area.nx * area.ny, area.palette.length);
         if (blend) area.blend = blend;
         if (typeof o.chasm === 'string' && o.chasm) {
@@ -967,7 +1158,7 @@ export class Area {
         if (validLights(o.lights, area.tiles * area.tilesY)) area.lights = o.lights;
         if (o.entrances) area.entrances = o.entrances;
         area.giveEntranceIds(o.entranceNextId);
-        if (Array.isArray(o.objects)) area.objects = o.objects.map(x => ({ ...OBJECT_DEFAULTS, ...x }));
+        if (Array.isArray(o.objects)) area.objects = o.objects.map(x => (exactObject(x) ? { ...x } : { ...OBJECT_DEFAULTS, ...x }));
         if (validAmbience(o.ambience)) area.ambience = o.ambience;
         if (o.kind) {
             area.kind = o.kind;
@@ -976,33 +1167,121 @@ export class Area {
         }
         if (o.module) area.module = o.module;
         if (typeof o.created === 'string' && o.created) area.created = o.created;
+        if (o.origin && typeof o.origin === 'object' && typeof o.origin.kind === 'string') area.origin = o.origin;
+        if (o.roundTrip && typeof o.roundTrip === 'object' && !Array.isArray(o.roundTrip)) area.roundTrip = o.roundTrip;
         if (Array.isArray(o.things)) area.things = o.things;
         area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
+        // (a curve this editor can't keep is left out alone, and said so: never every curve for one; past CURVES_MAX, the first)
+        const fits = c => validCurves([c], area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND), area.nx);
+        if (Array.isArray(o.curves)) {
+            const all = curvesFromSave(o.curves),
+                kept = all.filter(fits),
+                out = all.length - kept.length;
+            area.curves = kept.slice(0, CURVES_MAX);
+            if (out)
+                area.openNotes.push(
+                    `${out} of its Draw curves couldn't be read and were left out: their ground and water stay as they were.`,
+                );
+            if (kept.length > CURVES_MAX)
+                area.openNotes.push(
+                    `It holds ${kept.length} Draw curves, more than the ${CURVES_MAX} an area keeps: the first ${CURVES_MAX} opened, the rest left out, their ground and water as they were.`,
+                );
+        }
+        area.nextCurveId = Math.max(Number.isInteger(o.nextCurveId) ? o.nextCurveId : 1, ...area.curves.map(c => c.id + 1));
+        if (Array.isArray(o.bridges)) {
+            const kept = o.bridges.filter(b => {
+                try {
+                    checkBridge(b);
+                    return Number.isInteger(b.id);
+                } catch {
+                    return false;
+                }
+            });
+            area.bridges = kept.slice(0, BRIDGES_MAX);
+            if (kept.length < o.bridges.length)
+                area.openNotes.push(`${o.bridges.length - kept.length} of its bridges couldn't be read and were left out.`);
+        }
+        area.nextBridgeId = Math.max(Number.isInteger(o.nextBridgeId) ? o.nextBridgeId : 1, ...area.bridges.map(b => b.id + 1));
         if (o.settings) area.settings = o.settings;
-        if (o.underlay && typeof o.underlay === 'object') area.underlay = o.underlay;
+        area.underlays = readPictures(o);
         if (o.originals)
             area.originals = { removed: o.originals.removed ?? [], moved: o.originals.moved ?? {}, edited: o.originals.edited ?? {} };
         area.nextObjectId = o.nextObjectId ?? Math.max(0, ...area.objects.map(x => x.id ?? 0)) + 1;
+        if (o.groupPolicy != null && o.groupPolicy !== 'finux-guarded') throw new Error('Unknown saved group policy');
+        // Before the guard was recorded explicitly, Finux Select assigned
+        // UUIDs. Ordinary upstream groups use its own short IDs instead.
+        area.groupPolicy = o.groupPolicy ?? (Array.isArray(o.groups) && o.groups.some(g =>
+            typeof g?.id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(g.id))
+            ? 'finux-guarded' : null);
+        const finuxGroups = !!area.groupPolicy || !!o.authoringLayers || !!o.paintCurves?.length ||
+            (Array.isArray(o.groups) && o.groups.some(g => !!g?.barrier));
+        area.groups = finuxGroups ? readFinuxGroups(o.groups) : readGroups(o.groups);
+        if (!finuxGroups) tidyGroups(area);
+        area.layers = readLayers(o.layers);
+        tidyLayers(area);
+        area.layout = readLayout(o.geomorphs?.layout);
         // (before the band's fill, which keeps the beds of rivers running out past the edge)
-        if (o.water) area.water = o.water;
+        if (o.water) area.water = structuredClone(o.water);
+        area.giveWaterIds();
         // (an area saved before bands, or whose band was the untouched first fill, gets its first fill)
+        let band = Band.fromJSON(o.band, area);
         if (!area.enclosed()) {
-            let band = Band.fromJSON(o.band, area);
-            // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
-            if (band?.legacy && band.same(Band.extruded(area), area)) band = null;
-            if (band?.legacy) {
-                const fill = Band.fill(area);
-                if (band.same(fill, area)) band = fill;
+            // Whole float bands that CAN be encoded in centimetres predate the
+            // current save format. Migrate ordinary scenery from those saves.
+            // The current whole-float fallback (range too wide) is not legacy
+            // evidence, and identified Finux poses otherwise remain exact.
+            if (band?.legacy && band.cmBase(band.ownKeys(area)) !== null) {
+                const protectedIds = new Set(
+                    area.groups.flatMap(g => g.members.filter(id => id.startsWith('object:')).map(id => Number(id.slice(7)))),
+                );
+                for (const assignment of area.authoringLayers?.assignments ?? [])
+                    if (assignment.collection === 'objects' && assignment.areaId === undefined) protectedIds.add(assignment.id);
+                for (const curve of area.curves)
+                    if (curve.featureKind === 'forest-edge') for (const tree of curve.trees ?? []) protectedIds.add(tree[0]);
+                for (const object of area.objects) if (!protectedIds.has(object.id) && legacyScenery(object)) normalizeScenery(object);
             }
-            area.band = band ?? Band.fill(area);
         }
+        // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
+        if (band?.legacy && band.same(Band.extruded(area), area)) band = null;
+        if (band?.legacy) {
+            band.asSaved(area);
+            const fill = Band.fill(area);
+            if (band.same(fill, area)) band = fill;
+        }
+        area.band = band ?? Band.fill(area);
+        // (an older save's objects, or a band saved whole, as a save now keeps them)
+        area.asSaved();
         area.floodWater();
         return area;
     }
+
+    /** Brings what a save rounds or leaves out to what reading the save back gives (toJSON, fromJSON): the band's heights to
+     *  the centimetre, objects' points to the millimetre with their default fields, and no second texture without a weight.
+     *  Commands do this at their start and end (commands.js), so an editor that opened a save and one that made it hold the
+     *  same area and every command gives both the same. Returns the area. */
+    asSaved() {
+        this.band?.asSaved(this);
+        for (const o of this.objects) {
+            // Stable identified poses and original provenance are exact in Finux saves.
+            if (exactObject(o)) continue;
+            normalizeScenery(o);
+        }
+        const bl = this.blend,
+            n = this.palette.length;
+        for (let k = 0; k < bl.length; k++) if (bl[k] && (bl[k] < 256 || (bl[k] & 255) >= n)) bl[k] = 0;
+        return this;
+    }
 }
 
-/** An object's fields a save leaves out when they hold these: the engine reads a missing one the same (heightmap.rs). */
-const OBJECT_DEFAULTS = { bearing: 0, scale: 1, solid: true, baked: true };
+// An identified object may join or leave a persistent group, or be used in a
+// stale-pose check. Its saved record must not depend on membership. Retained
+// import provenance is also kept exactly; only anonymous scenery is compacted.
+// Older compact records can omit defaults, which the editor interprets at use.
+export const exactObject = o => o.id != null || (typeof o.model === 'string' && /^@(import|original):/.test(o.model));
+
+/** An anonymous object's fields a save leaves out when they hold these: the engine reads a missing one the same (heightmap.rs). */
+export const OBJECT_DEFAULTS = { bearing: 0, scale: 1, solid: true, baked: true };
+
 /** Gives object `o` a walkable top with walk surface `surface` (stone when not given), or takes it away: the engine walks on its
  *  top (heightmap.rs `walkTop`, `walkSurface`). Left out of `o` when off, so a save without one is as before. */
 export function setWalkTop(o, on, surface) {
@@ -1019,9 +1298,23 @@ export function setWalkTop(o, on, surface) {
 /** How finely a save keeps an object's numbers (one over the step): its point to the millimetre; its bearing and scale to a
  *  ten-thousandth, which moves the tip of a 20 m tree 1 mm at most. */
 const OBJECT_STEPS = { x: 1000, y: 1000, z: 1000, bearing: 10000, scale: 10000 };
+const STEPPED = Object.keys(OBJECT_STEPS),
+    DEFAULTED = Object.keys(OBJECT_DEFAULTS);
+
+// A legacy ordinary baked scenery record has only the old placement fields.
+// Unknown fields, imported models and real placeables may carry authoring
+// intent, so never infer that they can be rounded from an object ID alone.
+const SCENERY_FIELDS = new Set(['id', 'model', 'appearance', ...STEPPED, ...DEFAULTED]);
+const legacyScenery = o =>
+    o.baked !== false && typeof o.model === 'string' && !o.model.startsWith('@') && Object.keys(o).every(key => SCENERY_FIELDS.has(key));
+
+function normalizeScenery(o) {
+    for (const f of STEPPED) if (Number.isFinite(o[f])) o[f] = Math.round(o[f] * OBJECT_STEPS[f]) / OBJECT_STEPS[f] || 0;
+    for (const f of DEFAULTED) if (!(f in o)) o[f] = OBJECT_DEFAULTS[f];
+}
 
 /** Object `o` as a save keeps it (OBJECT_STEPS, OBJECT_DEFAULTS): placed by the thousand, objects were most of a save. */
-function savedObject(o) {
+export function savedObject(o) {
     const out = { ...o };
     for (const [f, per] of Object.entries(OBJECT_STEPS)) if (Number.isFinite(out[f])) out[f] = Math.round(out[f] * per) / per || 0;
     for (const [f, v] of Object.entries(OBJECT_DEFAULTS)) if (out[f] === v) delete out[f];
@@ -1041,12 +1334,14 @@ function validLights(v, tiles) {
 }
 
 export function toBase64(bytes) {
+    if (bytes.toBase64) return bytes.toBase64();
     let bin = '';
     for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode(...bytes.subarray(k, k + 0x8000));
     return btoa(bin);
 }
 
 export function fromBase64(text) {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
     const bin = atob(text);
     const bytes = new Uint8Array(bin.length);
     for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
@@ -1059,9 +1354,21 @@ function pick(o, fields) {
 }
 
 /** Whether `a` and `b` hold the same data: the same primitives, or arrays and plain objects with the same keys and values. */
-function same(a, b) {
+export function same(a, b) {
     if (Object.is(a, b)) return true;
     if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+    // (an array by its items, not its keys as strings: a coast's bed holds millions)
+    if (Array.isArray(a)) {
+        if (a.length !== b.length) return false;
+        for (let n = 0; n < a.length; n++) {
+            const x = a[n],
+                y = b[n];
+            // (equal numbers without a call: but 0 and -0, which Object.is tells apart)
+            if ((x === y && x !== 0) || same(x, y)) continue;
+            return false;
+        }
+        return true;
+    }
     const ka = Object.keys(a);
     if (ka.length !== Object.keys(b).length) return false;
     for (const k of ka) if (!Object.hasOwn(b, k) || !same(a[k], b[k])) return false;

@@ -1,0 +1,438 @@
+/* SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors */
+/* SPDX-License-Identifier: MIT */
+/* Keep the renderer out of panel layout. All open panels share one overlay
+   bounded by the actual map cell, including when chat takes another row. */
+#viewport {
+    container-type: inline-size;
+    min-width: 0;
+}
+#editorPanels {
+    position: absolute;
+    inset: 12px;
+    z-index: 1;
+    display: flex;
+    gap: 12px;
+    pointer-events: none;
+}
+#toolPanels,
+#itemPanels {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    min-height: 0;
+}
+#toolPanels {
+    flex: 0 1 268px;
+    margin-right: auto;
+}
+#itemPanels {
+    flex: 0 1 292px;
+    margin-left: auto;
+}
+#toolPanels:not(:has(> :not([hidden]))),
+#itemPanels:not(:has(> :not([hidden]))) {
+    display: none;
+}
+#editorPanels .side-panel {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 0;
+    pointer-events: auto;
+}
+#editorPanels #selectionPanel,
+#editorPanels .tool-options-panel {
+    flex: 0 1 auto;
+}
+#editorPanels #selectionPanel {
+    width: 248px;
+}
+#editorPanels .tool-options-panel {
+    width: 220px;
+}
+#editorPanels #selectionReopen {
+    position: static;
+    align-self: flex-start;
+    pointer-events: auto;
+}
+#editorPanels #paintCurveTools label {
+    display: block;
+}
+#editorPanels #paintCurveTools [hidden] {
+    display: none;
+}
+#editorPanels #paintCurveTools .curve-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.625rem), 1fr));
+    grid-auto-rows: 1fr;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 4px 0;
+    background: var(--panel);
+}
+#editorPanels #paintCurveTools .curve-actions button {
+    min-width: 0;
+    padding-inline: 4px;
+    margin: 0;
+}
+#editorPanels #paintCurveTools input,
+#editorPanels #paintCurveTools select {
+    width: 100%;
+    min-width: 0;
+}
+#editorPanels #paintCurveTools input[type="checkbox"] {
+    width: auto;
+}
+#canvasPanel {
+    flex: 0 1 310px;
+    align-self: flex-start;
+    margin-left: auto;
+    min-width: 0;
+    min-height: 0;
+    max-height: 100%;
+    pointer-events: auto;
+    overflow: auto;
+    background: #1d252fef;
+    color: #eee;
+    border: 1px solid #687b8d;
+    border-radius: 8px;
+    padding: 12px;
+    font-size: calc(13px * var(--editor-text-scale, 1));
+    box-shadow: 0 4px 20px #0008;
+}
+#editorPanels:has(#itemPanels > :not([hidden])) #canvasPanel {
+    margin-left: 0;
+}
+.shared-panel-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    overflow-wrap: anywhere;
+}
+
+/* Three panels don't fit at their normal widths on a small map cell.
+   Give selected-item controls the full height of one lane; put the tool
+   and sharing panels in separate scroll regions in the other lane. */
+@container (360px < width <= 740px) {
+    #editorPanels:has(#toolPanels > :not([hidden])):has(#itemPanels > :not([hidden])):has(#canvasPanel:not([hidden])) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    #editorPanels #toolPanels {
+        grid-area: 1 / 1;
+    }
+    #editorPanels #itemPanels {
+        grid-area: 1 / 2 / 3;
+    }
+    #editorPanels #canvasPanel {
+        grid-area: 2 / 1;
+    }
+    #editorPanels:has(#toolPanels > :not([hidden])):has(#itemPanels > :not([hidden])):has(#canvasPanel:not([hidden])) > * {
+        margin: 0;
+        align-self: stretch;
+    }
+}
+
+/* On a very narrow map, a single scrollable rail is more usable than
+   two clipped forms. Selected-item actions come first; no panel is closed. */
+@container (max-width: 360px) {
+    #editorPanels:has(#toolPanels > :not([hidden])),
+    #editorPanels:has(#itemPanels > :not([hidden])),
+    #editorPanels:has(#canvasPanel:not([hidden])) {
+        display: flex;
+        flex-direction: column;
+        bottom: auto;
+        max-height: calc(100% - 24px);
+        overflow: auto;
+        pointer-events: auto;
+    }
+    #editorPanels #toolPanels,
+    #editorPanels #itemPanels,
+    #editorPanels #canvasPanel,
+    #editorPanels .side-panel {
+        flex: none;
+        width: 100%;
+        max-height: none;
+        margin: 0;
+        align-self: stretch;
+    }
+    #editorPanels #itemPanels {
+        order: -1;
+    }
+    #editorPanels #paintCurveTools .curve-actions {
+        position: static;
+    }
+    #editorPanels .side-panel,
+    #editorPanels #canvasPanel {
+        overflow: visible;
+    }
+}
+#canvasPanel[hidden] {
+    display: none;
+}
+#canvasPanel input,
+#canvasPanel select {
+    width: 100%;
+}
+#canvasPeople {
+    margin: 8px 0;
+    white-space: pre-line;
+}
+#canvasPanel p {
+    margin: 8px 0;
+}
+#canvasPanel button {
+    margin: 4px 0;
+    padding: 5px 8px;
+}
+#canvasPanel label {
+    display: block;
+}
+.canvas-coordinates {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+#canvasStatus[data-failed] {
+    color: #ffab91;
+}
+#canvasJoin {
+    max-width: 500px;
+}
+
+/* Reserve a real grid row: the renderer's existing ResizeObserver keeps the
+   camera centred in the visible map, including after minimising/resizing. */
+/* The shared package normally reserves fixed-dock padding. The editor
+   already reserves a grid row, so use only that row and its ResizeObserver. */
+/* Keep the shared package byte-identical. Editor scaling belongs to its host. */
+body.agent-chat-host .agent-chat-dock {
+    font-size: calc(14px * var(--editor-text-scale, 1));
+}
+body.agent-chat-host .agent-chat-count {
+    font-size: calc(12px * var(--editor-text-scale, 1));
+}
+body.agent-chat-host {
+    padding-bottom: 0;
+}
+body.canvas-chat-open {
+    grid-template-rows: auto minmax(100px, 1fr) var(--canvas-chat-height, 220px) calc(30px * var(--editor-ui-scale));
+    grid-template-areas: "top top" "tools view" "tools chat" "status status";
+}
+#canvasChat {
+    grid-area: chat;
+    position: relative;
+    inset: auto;
+    height: auto;
+    z-index: auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin: 0 10px 4px;
+    color: #eee;
+    background: #151d27;
+    border: 1px solid #687b8d;
+    border-radius: 8px;
+    font-size: calc(13px * var(--editor-text-scale, 1));
+    overflow: hidden;
+}
+#canvasChat[data-collapsed="true"] {
+    margin-bottom: 0;
+}
+#canvasChat[hidden],
+#canvasChatBody[hidden],
+#canvasChatResize[hidden] {
+    display: none;
+}
+#canvasChatResize {
+    height: 8px;
+    flex: none;
+    cursor: ns-resize;
+    touch-action: none;
+    background: #687b8d55;
+}
+#canvasChatResize:hover,
+#canvasChatResize:focus-visible {
+    background: #d8a24a;
+}
+#canvasChat .agent-chat-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    padding: 5px 10px;
+    border-bottom: 1px solid #687b8d55;
+}
+#canvasChatHint {
+    color: #9facbd;
+    font-size: calc(11px * var(--editor-text-scale, 1));
+    min-width: 0;
+}
+#canvasChatToggle {
+    margin-left: auto;
+    padding: 3px 8px;
+}
+#canvasChatBody {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    gap: 0;
+}
+#canvasChatLog {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overflow-anchor: none;
+    padding: 6px 10px;
+    font-family: ui-monospace, monospace;
+    overflow-wrap: anywhere;
+}
+.canvas-chat-message {
+    margin: 3px 0;
+    white-space: pre-wrap;
+}
+.canvas-chat-message time {
+    color: #94a3b8;
+    margin-right: 8px;
+}
+.canvas-chat-message strong {
+    color: #92cfff;
+    margin-right: 8px;
+}
+#canvasChatForm {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    padding: 6px 10px;
+    border-top: 1px solid #687b8d55;
+}
+#canvasChatText {
+    flex: 1;
+    min-width: 0;
+    max-height: 65px;
+    resize: vertical;
+    color: #eee;
+    background: #0f1722;
+    border: 1px solid #687b8d;
+    border-radius: 4px;
+    padding: 7px;
+    font: inherit;
+}
+#canvasChatStatus,
+#canvasChatAgent {
+    flex: none;
+    padding: 0 10px 4px;
+    color: #ffcc91;
+    font-size: calc(12px * var(--editor-text-scale, 1));
+}
+#canvasChatAgent[data-state="ready"] {
+    color: #7ec46a;
+}
+.chat-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+@media (max-width: 700px) {
+    #canvasChatHint {
+        font-size: calc(10px * var(--editor-text-scale, 1));
+    }
+}
+
+.canvas-view-choice {
+    margin-top: 8px;
+}
+#canvasViewStatus {
+    color: #b5c7d9;
+    font-size: calc(12px * var(--editor-text-scale, 1));
+}
+/* Screen-space marquees stay clipped to the rendered map and never take input. */
+.object-selection-overlay {
+    position: fixed;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 0;
+}
+
+#selectionPanel > label,
+#selectionObjects > label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+}
+#selectionPanel label select,
+#selectionPanel label input {
+    width: 100%;
+    min-width: 0;
+}
+
+/* Select and the selected wall share the right pane stack. Collapse a pane
+   without reserving the height of its body; the viewport never reflows. */
+#editorPanels #itemPanels #selectionPanel { width: min(248px, 100%); align-self: flex-end; }
+#editorPanels #itemPanels:has(#paintCurveTools:not([hidden])) #selectionPanel { width: 100%; }
+#editorPanels #itemPanels #selectionReopen { align-self: flex-end; }
+#editorPanels .side-panel.windowshaded { flex: 0 0 auto; }
+#editorPanels #paintCurveTools .range-row > label { display: block; }
+#editorPanels #paintCurveTools .editor-box-body > label { display: grid; grid-template-columns: 1fr 1.15fr; align-items: center; gap: 6px; }
+#editorPanels #paintCurveTools .editor-box-body .range-row { margin: 4px 0; }
+
+/* A short viewport (e.g. an expanded chat) can scroll the pane stack,
+   instead of clipping its controls to a few pixels. */
+@container (min-width: 361px) {
+    #itemPanels:has(#selectionPanel:not([hidden])):has(#paintCurveTools:not([hidden])) {
+        overflow: auto;
+        scrollbar-width: thin;
+        pointer-events: auto;
+    }
+    #itemPanels:has(#paintCurveTools:not([hidden])) #selectionPanel {
+        flex: 0 0 auto;
+        max-height: min(180px, 100%);
+    }
+    #itemPanels:has(#selectionPanel:not([hidden])) #paintCurveTools:not(.windowshaded) {
+        min-height: min(220px, 100%);
+    }
+}
+
+/* Keep the heading and close/shade controls outside the scrolling editor body. */
+@container (min-width: 361px) {
+    #editorPanels #paintCurveTools:not([hidden]):not(.windowshaded) {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+    #paintCurveTools > .pane-heading { flex: 0 0 auto; }
+    #paintCurvePaneBody:not([hidden]) {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        scrollbar-width: thin;
+    }
+}
+
+/* Keep brush controls low in the left viewport column, not in the sidebar. */
+#editorPanels #toolPanels #brushControls {
+    width: min(248px, 100%);
+    align-self: flex-start;
+    margin-block-start: auto;
+    flex: 0 1 auto;
+    overflow: auto;
+}
+@container (max-width: 360px) {
+    #editorPanels #toolPanels #brushControls {
+        width: 100%;
+        align-self: stretch;
+        margin-block-start: 0;
+    }
+}

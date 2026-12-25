@@ -6,11 +6,20 @@
 // (tag, name, scripts, variables). The area keeps them in `area.things`; landscaper writes them into the
 // area's GIT on export. Blueprints (what a creature, door or sound is) are searched on the server.
 
+import { identityEditable, forgetLocalAssignment } from './authoring-tools.js';
+import { bindings } from './keybindings.js';
+import { shared } from './canvas-state.js';
+import { groupFor } from './persistent-groups.js';
+import { angularCedarOwnsThing } from './cedar-rail-fence.js';
+import { isWallAccessoryBlueprint, isWallGateFrame, wallAccessory, wallAccessoryPlacement, wallGateHinge } from './wall-accessories.js';
+import { monolithGroupId } from './monolith-circle.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { blueprintModel, creaturePreview, itemPreview, modelPreview } from './preview.js';
 import { api, failure, json } from './api.js';
 import { store } from './dom.js';
 import { Transformer } from './transform.js';
+import { edit, editLive } from './edits.js';
+import { keymap } from './keys.js';
 
 const KINDS = [
     { id: 'creature', kind: 'creature', label: 'Creature', blueprint: true, bearing: true },
@@ -68,6 +77,9 @@ const MODEL_KINDS = new Set(['door', 'placeable']);
  *   `bpConversationRow`, `bpProperties`, `bpGear`, `bpAppearance` and `bpDoorLook`.
  * Every other method is here.
  */
+/** What tells search results apart: a blueprint's resref, a creature look's row (every look shares its stock base's resref). */
+const bpKey = b => (b.source === 'look' ? `look:${b.look}` : b.resref);
+
 export class ThingsTool {
     /** `ctx`: { $, area(), view, readOnly(), saveSoon(), say(text) }. */
     constructor(ctx) {
@@ -76,9 +88,11 @@ export class ThingsTool {
         this.blueprint = null;
         this.selectedId = null;
         this.draft = null;
+        this.wallPlacement = null;
         this.drag = null;
         this.meta = null;
         this.originals = [];
+        this.toolset = [];
         this.selectedKey = null;
         this.results = [];
         this.seq = 0;
@@ -93,7 +107,11 @@ export class ThingsTool {
             selected: () => this.handle,
             flat: async () => null,
             settle: o => this.area().floorAt(o.x, o.y),
-            moved: o => this.putHandle(o),
+            command: o => this.handleCommand(o),
+            moved: (h, o) => {
+                Object.assign(h, { x: o.x, y: o.y, z: o.z, bearing: o.bearing });
+                this.refreshSoon();
+            },
             say: text => ctx.say(text),
             changed: (_o, final) => final && this.changed(),
             sizes: false,
@@ -121,6 +139,13 @@ export class ThingsTool {
         };
         $('thingDelete').onclick = () => this.remove(this.selected());
         $('thingFinish').onclick = () => this.finishDraft();
+        $('wallAccessoryCancel').onclick = () => this.cancelWallAccessory();
+        $('wallAccessoryFlanks').onchange = () => {
+            if (this.wallPlacement) {
+                this.wallPlacement.flanks = $('wallAccessoryFlanks').checked;
+                this.showWallAccessory();
+            }
+        };
         $('inspectorClose').onclick = () => this.deselect();
         this.arm(KINDS[0], false);
     }
@@ -140,34 +165,47 @@ export class ThingsTool {
 
     async loadMeta() {
         if (this.meta) return this.meta;
-        try {
-            const r = await api('/api/things-meta');
-            if (r.ok) this.meta = await r.json();
-        } catch {
-            /* try again next time */
-        }
+        // (one question at a time: a second caller waits for the answer already coming)
+        this.metaAsk ??= (async () => {
+            try {
+                const r = await api('/api/things-meta');
+                if (r.ok) this.meta = await r.json();
+            } catch {
+                /* try again next time */
+            }
+        })().finally(() => {
+            this.metaAsk = null;
+        });
+        await this.metaAsk;
         return this.meta ?? { kinds: [], template: {} };
     }
 
-    /** The waypoints and doors the other areas of this area's module have. */
+    /** The waypoints and doors of the builder's areas (`allLinks`, for Go to linked area: arealinks.js), and of those in this
+     *  area's module (`moduleLinks`, what its doors and transitions are offered to lead to). */
     async loadLinks() {
         const a = this.area();
         this.moduleLinks = [];
+        this.allLinks = [];
         if (!a) return;
         let list = [];
         try {
-            const r = await api(`/api/links?module=${encodeURIComponent(a.module || a.name)}`);
+            const r = await api('/api/links?all=1');
             if (r.ok) list = (await r.json()).links ?? [];
         } catch {
             /* none */
         }
-        if (this.area() === a) this.moduleLinks = list;
+        if (this.area() !== a) return;
+        this.allLinks = list;
+        this.moduleLinks = list.filter(l => l.module === (a.module || a.name));
+        if (this.active) this.renderProps();
     }
 
     /** An imported area's own objects (the server reads them from the kept original). */
     async loadOriginals() {
+        this.resetWallAccessory();
         const a = this.area();
         this.originals = [];
+        this.toolset = [];
         this.selectedKey = null;
         // (another area: nothing of the last one's is being worked on, so no change can carry it into this one)
         this.workOrig = null;
@@ -175,17 +213,25 @@ export class ThingsTool {
         this.redrawing = null;
         this.drag = null;
         if (!a) return;
+        // (this area's links, not the last one's: what its doors lead to is offered and gone to from them)
+        if (this.active) this.loadLinks();
         const name = a.name;
-        let list = [];
-        try {
-            const r = await api(`/api/originals?name=${encodeURIComponent(name)}`);
-            if (r.ok) list = (await r.json()).originals ?? [];
-        } catch {
-            /* none */
-        }
+        const read = async (path, field) => {
+            try {
+                const r = await api(`${path}?name=${encodeURIComponent(name)}`);
+                if (r.ok) return (await r.json())[field] ?? [];
+            } catch {
+                /* none */
+            }
+            return [];
+        };
+        const [list, toolset] = await Promise.all([read('/api/originals', 'originals'), read('/api/toolset-objects', 'objects')]);
         if (this.area() !== a) return; // another area was opened meanwhile
         this.originals = list;
+        this.toolset = toolset;
         this.refresh();
+        // (the Select tool's list, open meanwhile, takes them in at once)
+        this.ctx.originalsLoaded?.();
     }
 
     /** The originals still in the area, where the editor now has them. */
@@ -196,23 +242,50 @@ export class ThingsTool {
             .filter(g => !o.removed.includes(g.key))
             .map(g => {
                 const m = o.moved[g.key];
-                if (!m) return g;
+                const edited = o.edited[g.key];
+                const vars = edited?.vars ?? g.vars;
+                if (!m) return vars === g.vars ? g : { ...g, vars };
                 const dx = m.x - g.x,
                     dy = m.y - g.y;
                 return {
                     ...g,
                     x: m.x,
                     y: m.y,
+                    // (moved, it stands on the ground there, as the export puts it)
+                    z: m.z,
                     bearing: m.bearing ?? g.bearing,
+                    vars,
                     outline: m.outline ?? g.outline?.map(([x, y]) => [x + dx, y + dy]),
                 };
             });
+    }
+
+    /** What is drawn besides the editor's own things: the originals, and the objects placed in the toolset since the last export
+     * (shown so they aren't missed; the next export keeps them, and only the toolset edits them). */
+    markers() {
+        return this.toolset.length ? this.ghosts().concat(this.toolset) : this.ghosts();
+    }
+
+    /** Says what toolset object `hit` is, if it is one: it can't be picked or moved here. */
+    toolsetHit(hit) {
+        const t = typeof hit === 'string' && hit.startsWith('toolset:') && this.toolset.find(x => x.key === hit);
+        if (!t) return false;
+        this.ctx.say(`${t.name || t.tag || t.resref} (${t.kind} placed in the toolset): edit it in the toolset; the next export keeps it`);
+        return true;
+    }
+
+    /** Whether placeable `t` is a tree the Show menu's Trees hides. */
+    hiddenTree(t) {
+        const view = this.ctx.view;
+        return view.showTrees === false && t.kind === 'placeable' && !!view.models?.isTree(this.modelOf(t));
     }
 
     /** The model thing `t` (a door or placeable) is drawn as: an original's own (the engine reads it from the area's file), else
      *  its blueprint's, asked for once a blueprint. Undefined while it is asked for (the view draws it once it is in), null when
      *  it has none (its marker is drawn). */
     modelOf(t) {
+        // (a creature: its blueprint as the server bakes it, see creatureModel)
+        if (t.kind === 'creature') return t.blueprint || t.resref ? `creature:${t.blueprint || t.resref}` : null;
         if (!MODEL_KINDS.has(t.kind)) return null;
         if (t.model !== undefined) return t.model || null;
         const resref = t.blueprint || t.resref;
@@ -224,7 +297,9 @@ export class ThingsTool {
                 // (the engine not there: asked again on the next redraw)
                 if (m === undefined) this.modelNames.delete(key);
                 else this.modelNames.set(key, m);
-                if (m) this.ctx.view.redrawThings?.();
+                // (a tree is known only now: Show's Trees may hide it)
+                if (m && !this.active && this.ctx.view.showTrees === false) this.refresh();
+                else if (m) this.ctx.view.redrawThings?.();
             });
         }
         return this.modelNames.get(key);
@@ -236,9 +311,14 @@ export class ThingsTool {
         if (this.transformer.active) return;
         const a = this.area();
         const t = a && this.active && !this.draft && !this.ctx.readOnly?.() ? (this.selected() ?? this.selectedGhost()) : null;
-        const on = t && MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3) ? t : null;
+        const on = t && MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3) && !angularCedarOwnsThing(a, t.key ? null : t.id) ? t : null;
         const who = on ? (on.key ?? `#${on.id}`) : null;
-        const where = on && { x: on.x, y: on.y, z: a.floorAt(on.x, on.y), bearing: on.bearing ?? 0 };
+        const where = on && {
+            x: on.x,
+            y: on.y,
+            z: a.floorAt(on.x, on.y) + (on.kind === 'placeable' && !on.key ? (on.zOffset ?? 0) : 0),
+            bearing: on.bearing ?? 0,
+        };
         if (who !== this.handleFor) {
             this.handleFor = who;
             this.handle = on ? { ...where, scale: 1, id: on.key ? null : on.id, key: on.key ?? null } : null;
@@ -256,13 +336,16 @@ export class ThingsTool {
         else this.syncHandle();
     }
 
-    /** Writes where the handles put the selected one back to it: the thing, or the original's move. */
-    putHandle(o) {
-        const a = this.area();
+    /** The edit that writes where the handles put the selected one (`o`, the transform's copy) back to it: the thing, or the
+     *  original's move. */
+    handleCommand(o) {
         const at = { x: round(o.x), y: round(o.y), bearing: round(o.bearing, 3) };
-        if (o.key) a.originals.moved[o.key] = { ...a.originals.moved[o.key], ...at };
-        else Object.assign(a.things.find(x => x.id === o.id) ?? {}, at);
-        this.refreshSoon();
+        if (o.key)
+            return {
+                type: 'set',
+                changes: [{ path: ['originals', 'moved', o.key], value: { ...this.area().originals.moved[o.key], ...at } }],
+            };
+        return { type: 'set', changes: Object.entries(at).map(([f, value]) => ({ path: ['things', { id: o.id }, f], value })) };
     }
 
     selectedGhost() {
@@ -300,6 +383,7 @@ export class ThingsTool {
     }
 
     hide() {
+        this.resetWallAccessory();
         this.transformer.cancel();
         this.active = false;
         this.ctx.onActive?.();
@@ -316,6 +400,7 @@ export class ThingsTool {
     }
 
     arm(k, now = true) {
+        this.resetWallAccessory();
         this.armed = k;
         this.draft = null;
         this.redrawing = null;
@@ -332,6 +417,81 @@ export class ThingsTool {
         if (now) {
             this.search();
             this.refresh();
+        }
+    }
+
+    armPlaceable(ref, name) {
+        this.deselect();
+        this.arm(KINDS.find(k => k.id === 'placeable'), false);
+        this.blueprint = { resref: ref, name };
+        this.ctx.$('thingSearch').value = ref;
+        this.ctx.say(name + '. Click the ground to place it, or drag to turn it.');
+        this.search();
+        this.refresh();
+    }
+
+    resetWallAccessory() {
+        this.wallPlacement = null;
+        this.ctx.$('wallAccessoryPlacement').hidden = true;
+    }
+
+    armWallAccessory(id, flanksAvailable) {
+        const spec = wallAccessory(id);
+        if (!spec) return false;
+        this.deselect();
+        this.arm(KINDS.find(k => k.id === 'placeable'), false);
+        this.wallPlacement = { id, area: this.area(), flanksAvailable, flanks: false, first: null };
+        // Prevent an old blueprint-search response from overriding the tool.
+        this.seq++;
+        this.ctx.$('thingPick').hidden = true;
+        this.showWallAccessory();
+        this.refresh();
+        return true;
+    }
+
+    showWallAccessory() {
+        const p = this.wallPlacement, spec = wallAccessory(p.id), { $ } = this.ctx;
+        $('wallAccessoryPlacement').hidden = false;
+        $('wallAccessoryName').textContent = spec.label + ' · 4-ft level test stock';
+        $('wallAccessoryNote').textContent = spec.note;
+        $('wallAccessoryFlanksRow').hidden = !p.flanksAvailable;
+        $('wallAccessoryFlanks').checked = p.flanks;
+        $('wallAccessoryExtent').textContent = p.flanks ?
+            'Places this gate and two fitted 4.8 m native wall sections as one group.' :
+            'Standalone accessory only. No E04 design wall or adjacent native wall is placed.';
+        $('thingHint').textContent = p.first ?
+            'Click in the direction along the wall, or press Enter for east. Escape cancels.' :
+            'Click the centre on level ground. For a tapered end, click its high end first.';
+    }
+
+    cancelWallAccessory() {
+        if (!this.wallPlacement) return false;
+        this.arm(KINDS.find(k => k.id === 'placeable'), false);
+        this.refresh();
+        this.ctx.say('Wall accessory placement cancelled. Nothing was added.');
+        return true;
+    }
+
+    placeWallAccessory(bearing) {
+        const p = this.wallPlacement;
+        if (!p?.first || p.area !== this.area() || this.ctx.readOnly()) return false;
+        try {
+            const { x, y } = p.first;
+            wallAccessoryPlacement(p.area, p.id, x, y, bearing, p.flanks);
+            const result = this.ctx.submitWallAccessory(p.area, { type: 'create', kind: 'thing',
+                wallAccessory: { id: 'wallqa-' + crypto.randomUUID(), choice: p.id, x, y, bearing, flanks: p.flanks } });
+            const label = wallAccessory(p.id).label;
+            this.arm(KINDS.find(k => k.id === 'placeable'), false);
+            this.select(result.object?.id ?? null);
+            this.ctx.say(label + ' placed. ' + (p.flanks ? 'Gate and matching walls are one saved group.' :
+                'No adjacent wall was added.'));
+            return true;
+        } catch (err) {
+            this.ctx.say(err.message + ' Click a new centre or press Escape.');
+            p.first = null;
+            this.showWallAccessory();
+            this.refresh();
+            return false;
         }
     }
 
@@ -354,10 +514,13 @@ export class ThingsTool {
         for (const b of list) {
             const e = document.createElement('button');
             e.type = 'button';
-            e.className = `bp${this.blueprint?.resref === b.resref ? ' active' : ''}`;
+            e.className = `bp${this.blueprint && bpKey(this.blueprint) === bpKey(b) ? ' active' : ''}`;
             e.innerHTML = `<span class="thumb"></span><span class="txt"><b></b><small></small></span>`;
             e.querySelector('b').textContent = b.name;
-            e.querySelector('small').textContent = `${b.resref}${b.source === 'game' ? ' · stock' : b.source === 'mine' ? ' · mine' : ''}`;
+            e.querySelector('small').textContent =
+                b.source === 'look'
+                    ? `look · on a stock ${b.resref}`
+                    : `${b.resref}${b.source === 'game' ? ' · stock' : b.source === 'mine' ? ' · mine' : ''}`;
             // What a creature looks like, drawn when its entry scrolls into view.
             // The module's creatures and items come from the review service; a placeable's or door's model from the game's data.
             if ((['creature', 'item'].includes(k.kind) && b.source === 'module') || ['placeable', 'door'].includes(k.kind)) {
@@ -417,6 +580,19 @@ export class ThingsTool {
     /** A press on the terrain at `p` ({x, y}); true if it started something that follows the mouse. */
     down(e, p) {
         const area = this.area();
+        if (this.wallPlacement) {
+            const w = this.wallPlacement;
+            if (!w.first) {
+                w.first = { x: p.x, y: p.y };
+                this.showWallAccessory();
+                this.refresh();
+            } else {
+                const dx = p.x - w.first.x, dy = p.y - w.first.y;
+                if (Math.hypot(dx, dy) < .15) this.ctx.say('Click farther away to set the bearing, or press Enter for east.');
+                else this.placeWallAccessory(Math.atan2(dy, dx));
+            }
+            return false;
+        }
         // The corners of the selected outline: drag one, Shift+click takes it out; Alt+click on an edge adds one.
         if (!this.draft) {
             const c = this.outlineOf();
@@ -434,24 +610,35 @@ export class ThingsTool {
             }
         }
         const hit = this.ctx.view.pickThing(e.clientX, e.clientY);
+        if (!this.draft && this.toolsetHit(hit)) return false;
         if (!this.draft && typeof hit === 'string') {
             // One of an imported area's own objects.
             const g = this.ghosts().find(x => x.key === hit);
             if (!g) return false;
             this.selectedId = null;
             this.selectedKey = hit;
+            if (groupFor(area, `original:${hit}`)) {
+                this.refresh();
+                this.ctx.say('Use Select → Saved groups to transform the whole group.');
+                return false;
+            }
             // (with its reshaped outline, if it has one, to move along with it)
             const outline = area.originals.moved[hit]?.outline?.map(q => [...q]);
             this.drag = { orig: hit, from: p, x: g.x, y: g.y, bearing: g.bearing, outline };
             this.refresh();
             this.ctx.say(
-                `${g.name || g.tag || g.resref} (original ${g.kind}): drag to move · ${turnKeys(g)} · Delete takes it out${g.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
+                `${g.name || g.tag || g.resref} (original ${g.kind}): drag to move · ${turnKeys(g)} · ${keymap.label('selected.delete')} takes it out${g.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
             );
             return true;
         }
         if (!this.draft && hit != null) {
             const t = area.things.find(x => x.id === hit);
             this.select(hit);
+            if (angularCedarOwnsThing(area, hit)) return false;
+            if (groupFor(area, `thing:${hit}`)) {
+                this.ctx.say('Use Select → Saved groups to transform the whole group.');
+                return false;
+            }
             this.drag = { t, from: p, x: t.x, y: t.y, outline: t.outline?.map(q => [...q]) };
             return true;
         }
@@ -481,11 +668,11 @@ export class ThingsTool {
             this.ctx.say(`Pick a ${k.label.toLowerCase()} below first.`);
             return false;
         }
-        area.beginStroke();
-        const t = this.make(k, { x: round(p.x), y: round(p.y) });
-        area.things.push(t);
+        // (its drag turns it, in the same edit)
+        const live = editLive(area, { type: 'add', list: 'things', values: [this.make(k, { x: round(p.x), y: round(p.y) })] }),
+            t = live.result.added[0];
         this.select(t.id);
-        this.drag = { t, from: p, turn: true, began: true };
+        this.drag = { t, from: p, turn: true, began: true, live };
         this.changed();
         return true;
     }
@@ -493,50 +680,44 @@ export class ThingsTool {
     move(p) {
         const d = this.drag;
         if (!d) return;
-        // One undo step for a drag, taken when it first moves something (a click that only selects makes none).
-        if (!d.began && Math.hypot(p.x - d.from.x, p.y - d.from.y) > 0.05) {
-            this.area().beginStroke();
-            d.began = true;
-        }
+        // One edit (and undo step) for a drag, taken when it first moves something (a click that only selects makes none).
+        if (!d.began && Math.hypot(p.x - d.from.x, p.y - d.from.y) > 0.05) d.began = true;
         if (!d.began) return;
+        const cmd = this.dragCommand(d, p);
+        if (cmd && d.live?.open) d.live.update(cmd);
+        else if (cmd) d.live = editLive(this.area(), cmd);
+        // (the original's next move reads its new shape)
+        if (d.c?.ghost) d.c.ghost = this.ghosts().find(x => x.key === d.c.ghost.key) ?? d.c.ghost;
+        this.refreshSoon();
+    }
+
+    /** The edit drag `d` makes with the pointer at `p`: a corner moved, an original or a thing moved, or a new thing turned; null
+     *  when it changes nothing yet. Each is the whole drag's, from where it began. */
+    dragCommand(d, p) {
+        const a = this.area(),
+            clamp = (v, hi) => Math.min(hi, Math.max(0, v)),
+            dx = p.x - d.from.x,
+            dy = p.y - d.from.y;
         if (d.corner !== undefined) {
-            const a = this.area(),
-                clamp = (v, hi) => Math.min(hi, Math.max(0, v));
-            this.setCorner(d.c, d.corner, [round(clamp(p.x, a.sizeX)), round(clamp(p.y, a.sizeY))]);
-            this.refreshSoon();
-            return;
+            d.outline ??= (d.c.thing ?? d.c.ghost).outline.map(q => [...q]);
+            const outline = d.outline.map(q => [...q]);
+            outline[d.corner] = [round(clamp(p.x, a.sizeX)), round(clamp(p.y, a.sizeY))];
+            return this.outlineCommand(d.c, outline);
         }
+        const shifted = () => d.outline?.map(([x, y]) => [round(clamp(x + dx, a.sizeX)), round(clamp(y + dy, a.sizeY))]);
         if (d.orig) {
-            const a = this.area(),
-                clamp = (v, hi) => Math.min(hi, Math.max(0, v)),
-                dx = p.x - d.from.x,
-                dy = p.y - d.from.y;
-            a.originals.moved[d.orig] = {
-                x: round(clamp(d.x + dx, a.sizeX)),
-                y: round(clamp(d.y + dy, a.sizeY)),
-                bearing: d.bearing,
-            };
+            const at = { x: round(clamp(d.x + dx, a.sizeX)), y: round(clamp(d.y + dy, a.sizeY)), bearing: d.bearing };
             // A reshaped outline moves with it (without one, ghosts() shifts the imported shape).
-            if (d.outline)
-                a.originals.moved[d.orig].outline = d.outline.map(([x, y]) => [
-                    round(clamp(x + dx, a.sizeX)),
-                    round(clamp(y + dy, a.sizeY)),
-                ]);
-            this.refreshSoon();
-            return;
+            if (d.outline) at.outline = shifted();
+            return { type: 'set', changes: [{ path: ['originals', 'moved', d.orig], value: at }] };
         }
         if (d.turn) {
-            if (Math.hypot(p.x - d.t.x, p.y - d.t.y) > 0.5) d.t.bearing = round(Math.atan2(p.y - d.t.y, p.x - d.t.x), 3);
-        } else {
-            const dx = p.x - d.from.x,
-                dy = p.y - d.from.y,
-                a = this.area();
-            const clamp = (v, hi) => Math.min(hi, Math.max(0, v));
-            d.t.x = round(clamp(d.x + dx, a.sizeX));
-            d.t.y = round(clamp(d.y + dy, a.sizeY));
-            if (d.outline) d.t.outline = d.outline.map(([x, y]) => [round(clamp(x + dx, a.sizeX)), round(clamp(y + dy, a.sizeY))]);
+            if (Math.hypot(p.x - d.t.x, p.y - d.t.y) <= 0.5) return null;
+            return { type: 'add', list: 'things', values: [{ ...d.t, bearing: round(Math.atan2(p.y - d.t.y, p.x - d.t.x), 3) }] };
         }
-        this.refreshSoon();
+        const at = { x: round(clamp(d.x + dx, a.sizeX)), y: round(clamp(d.y + dy, a.sizeY)) };
+        if (d.outline) at.outline = shifted();
+        return { type: 'set', changes: Object.entries(at).map(([f, value]) => ({ path: ['things', { id: d.t.id }, f], value })) };
     }
 
     /** The outline being edited: the selected thing's (`{ id, thing }`), or the selected original's (`{ id: key, ghost }`). */
@@ -547,25 +728,23 @@ export class ThingsTool {
         return g?.outline?.length >= 3 ? { id: g.key, ghost: g } : null;
     }
 
-    /** Writes `outline` back: onto the thing (its first corner is where it stands), or as the original's new shape. */
-    putOutline(c, outline) {
+    /** The edit that writes `outline` back: onto the thing (its first corner is where it stands), or as the original's new shape. */
+    outlineCommand(c, outline) {
         if (c.thing) {
-            c.thing.outline = outline;
-            [c.thing.x, c.thing.y] = outline[0];
-        } else {
-            const o = this.area().originals,
-                g = c.ghost,
-                m = o.moved[g.key];
-            o.moved[g.key] = { x: m?.x ?? g.x, y: m?.y ?? g.y, bearing: m?.bearing ?? g.bearing, outline };
+            const at = { outline, x: outline[0][0], y: outline[0][1] };
+            return { type: 'set', changes: Object.entries(at).map(([f, value]) => ({ path: ['things', { id: c.thing.id }, f], value })) };
         }
-    }
-
-    setCorner(c, index, point) {
-        const outline = (c.thing ?? c.ghost).outline.map(q => [...q]);
-        outline[index] = point;
-        this.putOutline(c, outline);
-        // (the original's next move reads the new shape)
-        if (c.ghost) c.ghost = this.ghosts().find(x => x.key === c.ghost.key) ?? c.ghost;
+        const m = this.area().originals.moved[c.ghost.key],
+            g = c.ghost;
+        return {
+            type: 'set',
+            changes: [
+                {
+                    path: ['originals', 'moved', g.key],
+                    value: { x: m?.x ?? g.x, y: m?.y ?? g.y, bearing: m?.bearing ?? g.bearing, outline },
+                },
+            ],
+        };
     }
 
     removeCorner(c, index) {
@@ -574,10 +753,12 @@ export class ThingsTool {
             this.ctx.say('An outline needs at least three corners.');
             return;
         }
-        this.area().beginStroke();
-        this.putOutline(
-            c,
-            outline.filter((_, i) => i !== index).map(q => [...q]),
+        edit(
+            this.area(),
+            this.outlineCommand(
+                c,
+                outline.filter((_, i) => i !== index).map(q => [...q]),
+            ),
         );
         this.changed();
     }
@@ -596,10 +777,9 @@ export class ThingsTool {
             if (d < 2 && (!best || d < best.d)) best = { i, q, d };
         }
         if (!best) return false;
-        this.area().beginStroke();
         const next = o.map(q => [...q]);
         next.splice(best.i + 1, 0, [round(best.q[0]), round(best.q[1])]);
-        this.putOutline(c, next);
+        edit(this.area(), this.outlineCommand(c, next));
         this.changed();
         return true;
     }
@@ -610,7 +790,7 @@ export class ThingsTool {
         this.pending = requestAnimationFrame(() => {
             this.pending = 0;
             const a = this.area();
-            if (a && this.active) this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.ghosts(), this.selectedKey);
+            if (a && this.active) this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.markers(), this.selectedKey);
         });
     }
 
@@ -618,14 +798,18 @@ export class ThingsTool {
         const d = this.drag;
         if (!d) return;
         this.drag = null;
-        if (d.began) this.changed();
-        else this.refresh();
+        if (d.began) {
+            d.live?.end();
+            this.changed();
+        } else this.refresh();
     }
 
     // --- Things ------------------------------------------------------------------------------------------------------
 
     /** Selects what `hit` names (a thing's id, or an original's key) for editing: its properties open in the panel. */
     pick(hit) {
+        if (hit != null && !identityEditable(this.area(), typeof hit === 'string' ? `original:${hit}` : `thing:${hit}`)) return;
+        if (this.toolsetHit(hit)) return;
         if (typeof hit === 'string') {
             this.selectedId = null;
             this.selectedKey = hit;
@@ -638,12 +822,41 @@ export class ThingsTool {
         }
     }
 
+    /** Preview the actual supported leaf, including when its grouped frame is clicked. */
+    animationMenuFor(hit) {
+        const a=this.area(), {view}=this.ctx;
+        if(!a || hit==null || !view.gatePreviewOpen)return [];
+        const find=id=>typeof id==='string' ? this.ghosts().find(g=>g.key===id) : a.things.find(t=>t.id===id);
+        let id=hit, thing=find(id), model=thing && this.modelOf(thing);
+        if(thing?.kind==='placeable' && isWallGateFrame(model)){
+            const members=groupFor(a,`${typeof id==='string'?'original':'thing'}:${id}`)?.members ?? [];
+            const leaves=members.flatMap(key=>{
+                const member=key.startsWith('thing:') ? Number(key.slice(6)) : key.startsWith('original:') ? key.slice(9) : null;
+                const t=member==null ? null : find(member);
+                return t?.kind==='door' && wallGateHinge(this.modelOf(t)) ? [[member,t]] : [];
+            });
+            if(leaves.length!==1)return [];
+            [id,thing]=leaves[0];model=this.modelOf(thing);
+        }
+        const hinge=thing?.kind==='door' && wallGateHinge(model);
+        if(!hinge)return [];
+        const open=view.gatePreviewOpen(id,model);
+        if(open===null)return [];
+        return [{label:open?'Preview gate opening':'Preview gate closing',previewOnly:true,run:()=>{
+            if(this.area()!==a)return;
+            const now=find(id);
+            if(now?.kind==='door' && this.modelOf(now)===model)view.playGatePreview(id,model,hinge);
+        }}];
+    }
+
     /** What a right-click on `hit` can do: [{ label, run }]. */
     menuFor(hit) {
+        if (this.toolsetHit(hit)) return [];
         if (typeof hit === 'string') {
             const g = this.ghosts().find(x => x.key === hit);
             if (!g) return [];
             return [
+                ...this.animationMenuFor(hit),
                 { label: 'Edit properties', run: () => this.pick(hit) },
                 { label: 'Take it out', run: () => this.takeOut(hit) },
             ];
@@ -651,6 +864,7 @@ export class ThingsTool {
         const t = this.area()?.things.find(x => x.id === hit);
         if (!t) return [];
         return [
+            ...this.animationMenuFor(hit),
             { label: 'Edit properties', run: () => this.pick(hit) },
             { label: 'Delete', run: () => this.remove(t) },
         ];
@@ -658,7 +872,7 @@ export class ThingsTool {
 
     make(k, at) {
         const a = this.area(),
-            id = a.nextThingId++;
+            id = a.nextThingId;
         const t = {
             id,
             kind: k.kind,
@@ -669,6 +883,11 @@ export class ThingsTool {
             ...(at.outline ? { outline: at.outline } : {}),
         };
         if (k.preset) t.fields = { ...k.preset.fields };
+        // A creature look: the stock creature it stands on, wearing it and named after it.
+        if (k.blueprint && this.blueprint?.thing) {
+            t.fields = { ...t.fields, ...this.blueprint.thing.fields };
+            if (this.blueprint.thing.name) t.name = this.blueprint.thing.name;
+        }
         if (!k.blueprint) {
             // A plain one has no blueprint to name it: a tag from the area and its number.
             const prefix = { waypoint: 'WP', trigger: 'TRG', transition: 'TRG' }[k.id] ?? 'T';
@@ -688,13 +907,12 @@ export class ThingsTool {
             this.refresh();
             return;
         }
-        a.beginStroke();
         if (this.redrawing) {
-            Object.assign(this.redrawing, { outline: pts, x: pts[0][0], y: pts[0][1] });
+            edit(a, this.outlineCommand({ thing: this.redrawing }, pts));
             this.redrawing = null;
         } else {
             const t = this.make(this.armed, { x: pts[0][0], y: pts[0][1], outline: pts });
-            a.things.push(t);
+            edit(a, { type: 'add', list: 'things', values: [t] });
             this.select(t.id);
         }
         this.changed();
@@ -710,65 +928,90 @@ export class ThingsTool {
     }
 
     remove(t) {
-        if (!t) return;
-        const a = this.area();
-        a.beginStroke();
-        a.things = a.things.filter(x => x !== t);
+        if (!t || !identityEditable(this.area(), `thing:${t.id}`)) return;
+        if (angularCedarOwnsThing(this.area(), t.id)) {
+            this.ctx.say('Edit or delete the whole Cedar fence in Select → Lines and handles.');
+            return;
+        }
+        if (shared.active) {
+            shared.command({ type: 'remove', identity: `thing:${t.id}` });
+            return;
+        }
+        if (groupFor(this.area(), `thing:${t.id}`)) return;
+        edit(this.area(), { type: 'remove', list: 'things', ids: [t.id] });
         this.selectedId = null;
         this.changed();
     }
 
     select(id) {
+        if (id != null && !identityEditable(this.area(), `thing:${id}`)) return;
         this.selectedId = id;
         this.selectedKey = null;
         this.workOrig = null;
         this.refresh();
         const t = this.selected();
-        if (t)
+        if (angularCedarOwnsThing(this.area(), t?.id))
+            this.ctx.say('This piece belongs to a Cedar fence. Edit the whole fence in Select → Lines and handles.');
+        else if (t)
             this.ctx.say(
-                `${t.name || t.label || t.blueprint || t.tag || t.kind}: drag to move · ${turnKeys(t)} · Delete to remove${t.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
+                `${t.name || t.label || t.blueprint || t.tag || t.kind}: drag to move · ${turnKeys(t)} · ${keymap.label('selected.delete')} to remove${t.outline?.length ? ' · drag a corner, Alt+click an edge to add one, Shift+click a corner to remove it' : ''} · Esc to deselect`,
             );
     }
 
     /** Keys: true when handled. */
     key(e) {
+        if (this.wallPlacement) {
+            if (bindings.is('cancel', e)) return this.cancelWallAccessory();
+            if (bindings.is('confirm', e) && this.wallPlacement.first) {
+                this.placeWallAccessory(0);
+                return true;
+            }
+        }
         // Moving or turning with the handles' keys takes every key until it is kept or cancelled, as in the Place tool.
         if (this.transformer.active) {
             this.transformer.key(e);
             return true;
         }
-        const mode = { g: 'move', r: 'rotate' }[e.key.toLowerCase()];
-        if (mode && this.handle && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const local = bindings.match(e, 'selection', false) || bindings.match(e, 'place', false);
+        const alias = { 'place.rotate': 'selected.rotate', 'place.move': 'selected.move',
+            'selection.left': 'selected.left', 'selection.right': 'selected.right', 'selection.delete': 'selected.delete' };
+        const a = alias[local?.id] ? { id: alias[local.id] } : keymap.match(e, 'selected');
+        const mode = { 'selected.move': 'move', 'selected.rotate': 'rotate' }[a?.id];
+        const turn = { 'selected.left': Math.PI / 12, 'selected.right': -Math.PI / 12 }[a?.id];
+        if (mode && this.handle) {
             this.transformer.begin(mode);
             return true;
         }
         const t = this.selected();
         if (this.selectedKey && !this.draft) {
             const g = this.ghosts().find(x => x.key === this.selectedKey);
-            if (e.key === 'Escape') {
+            if (bindings.is('cancel', e)) {
                 this.selectedKey = null;
                 this.refresh();
                 return true;
             }
-            if (g && (e.key === 'Delete' || e.key === 'Backspace')) {
+            if (g && a?.id === 'selected.delete') {
                 this.takeOut(g.key);
                 return true;
             }
-            const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
-            if (g && turn && !e.ctrlKey && !e.metaKey) {
+            if (g && turn) {
                 const a = this.area();
-                a.beginStroke();
+                if (groupFor(a, `original:${g.key}`)) {
+                    this.ctx.say('Use Select → Saved groups to rotate the whole group.');
+                    return true;
+                }
                 // (keeping a reshaped outline)
-                a.originals.moved[g.key] = { ...a.originals.moved[g.key], x: g.x, y: g.y, bearing: round(g.bearing + turn, 3) };
+                const value = { ...a.originals.moved[g.key], x: g.x, y: g.y, bearing: round(g.bearing + turn, 3) };
+                edit(a, { type: 'set', changes: [{ path: ['originals', 'moved', g.key], value }] });
                 this.changed();
                 return true;
             }
         }
-        if (e.key === 'Enter' && this.draft) {
+        if (bindings.is('confirm', e) && this.draft) {
             this.finishDraft();
             return true;
         }
-        if (e.key === 'Escape') {
+        if (bindings.is('cancel', e)) {
             if (this.cancelDraft()) return true;
             if (t) {
                 this.selectedId = null;
@@ -778,14 +1021,23 @@ export class ThingsTool {
             return false;
         }
         if (!t) return false;
-        if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (a?.id === 'selected.delete') {
             this.remove(t);
             return true;
         }
-        const turn = { q: Math.PI / 12, e: -Math.PI / 12 }[e.key.toLowerCase()];
-        if (turn && !e.ctrlKey && !e.metaKey) {
-            this.area().beginStroke();
-            t.bearing = round((t.bearing ?? 0) + turn, 3);
+        if (turn) {
+            if (angularCedarOwnsThing(this.area(), t.id)) {
+                this.ctx.say('Rotate the whole Cedar fence through its saved group, not one piece.');
+                return true;
+            }
+            if (groupFor(this.area(), `thing:${t.id}`)) {
+                this.ctx.say('Use Select → Saved groups to rotate the whole group.');
+                return true;
+            }
+            edit(this.area(), {
+                type: 'set',
+                changes: [{ path: ['things', { id: t.id }, 'bearing'], value: round((t.bearing ?? 0) + turn, 3) }],
+            });
             this.changed();
             return true;
         }
@@ -793,23 +1045,56 @@ export class ThingsTool {
     }
 
     takeOut(key) {
+        if (!identityEditable(this.area(), `original:${key}`)) return;
+        if (shared.active) {
+            shared.command({ type: 'remove', identity: `original:${key}` });
+            return;
+        }
         const a = this.area();
-        a.beginStroke();
-        if (!a.originals.removed.includes(key)) a.originals.removed.push(key);
-        delete a.originals.moved[key];
+        if (groupFor(a, `original:${key}`)) return;
+        edit(a, {
+            type: 'set',
+            changes: [
+                {
+                    path: ['originals', 'removed'],
+                    value: a.originals.removed.includes(key) ? a.originals.removed : [...a.originals.removed, key],
+                },
+                { path: ['originals', 'moved', key] },
+            ],
+        });
         this.selectedKey = null;
         this.changed();
     }
 
     putBack(key) {
+        if (!identityEditable(this.area(), `original:${key}`)) return;
+        if (shared.active) {
+            shared.command({ type: 'restore', identity: `original:${key}` });
+            return;
+        }
         const a = this.area();
-        a.beginStroke();
-        a.originals.removed = a.originals.removed.filter(k => k !== key);
+        edit(a, { type: 'set', changes: [{ path: ['originals', 'removed'], value: a.originals.removed.filter(k => k !== key) }] });
         this.changed();
     }
 
+    beginEdit() {
+        if (!shared.active) this.area().beginStroke();
+    }
     changed() {
-        if (this.workOrig) this.syncOriginal();
+        if (shared.active) {
+            const work = this.workShared;
+            if (work) {
+                const properties = Object.fromEntries(
+                    Object.entries(work.t).filter(
+                        ([k, v]) => !['id', 'label'].includes(k) && JSON.stringify(v) !== JSON.stringify(work.base[k]),
+                    ),
+                );
+                for (const key of ['inventory', 'equipment', 'creatures']) if (key in work.base && !(key in work.t)) properties[key] = null;
+                if (Object.keys(properties).length) shared.command({ type: 'edit', identity: work.identity, properties });
+                work.base = structuredClone(work.t);
+            }
+            return;
+        }
         this.refresh();
         this.ctx.saveSoon();
     }
@@ -837,11 +1122,9 @@ export class ThingsTool {
         return t;
     }
 
-    /** Keeps, for the original being edited, only what differs from what it had. */
-    syncOriginal() {
-        const { g, t } = this.workOrig,
-            a = this.area();
-        a.originals.edited ??= {};
+    /** The edit that keeps, for the original being edited, only what differs from what it had. */
+    originalCommand() {
+        const { g, t } = this.workOrig;
         const e = {};
         if ((t.tag ?? '') !== (g.tag ?? '')) e.tag = t.tag ?? '';
         if ((t.name ?? '') !== (g.name ?? '')) e.name = t.name ?? '';
@@ -859,8 +1142,8 @@ export class ThingsTool {
         if (t.creatures !== undefined && !same(t.creatures, g.contents?.creatures)) e.creatures = t.creatures;
         const worn = x => JSON.stringify((x ?? []).map(i => [i.slot, i.resref]).sort());
         if (t.equipment !== undefined && worn(t.equipment) !== worn(g.contents?.equipment)) e.equipment = t.equipment;
-        if (Object.keys(e).length) a.originals.edited[g.key] = e;
-        else delete a.originals.edited[g.key];
+        const path = ['originals', 'edited', g.key];
+        return { type: 'set', changes: [Object.keys(e).length ? { path, value: e } : { path }] };
     }
 
     /** After undo, redo or opening an area. */
@@ -872,21 +1155,32 @@ export class ThingsTool {
     refresh() {
         const a = this.area();
         if (!a) return;
+        this.ctx.view.setOriginalPreviews(this.ghosts());
         // Out of the Things tool, the kinds ticked in the Show menu: the editor's own and the original's, as plain markers (doors
         // and placeables as their models), with nothing to grab, no selection, no panel.
         if (!this.active) {
+            // Keep spline-generated placeables visible as soon as Apply returns to Select.
+            const standingStones = new Set((a.groups ?? []).filter(g => monolithGroupId(g.id)).flatMap(g => g.members));
             this.ctx.view.setThings(
-                a.things.filter(t => this.shown.has(t.kind)),
+                a.things.filter(
+                    t =>
+                        (this.shown.has(t.kind) && !this.hiddenTree(t)) ||
+                        (isWallAccessoryBlueprint(t.blueprint) && t.tag?.startsWith('fx_wallqa_')) ||
+                        (t.kind === 'placeable' && standingStones.has('thing:' + t.id)) ||
+                        (['placeable', 'door'].includes(t.kind) &&
+                            a.paintCurves.some(c => c.generation?.kind === 'palisade' && c.generation.members.some(m => m.id === t.id))),
+                ),
                 null,
                 null,
-                this.ghosts().filter(g => this.shown.has(g.kind)),
+                this.markers().filter(g => this.shown.has(g.kind) && !this.hiddenTree(g)),
                 null,
                 true,
             );
             this.syncHandle();
             return;
         }
-        this.ctx.view.setThings(a.things, this.selectedId, this.draft, this.ghosts(), this.selectedKey);
+        const first = this.wallPlacement?.first;
+        this.ctx.view.setThings(a.things, this.selectedId, first ? [[first.x,first.y]] : this.draft, this.markers(), this.selectedKey);
         this.syncHandle();
         this.renderProps();
         this.renderOriginals();
@@ -895,11 +1189,16 @@ export class ThingsTool {
         this.lockReadOnly();
     }
 
-    /** A read-only session (someone else's workspace) can look but not change: the tool's controls are turned off. */
+    /** A read-only session (someone else's workspace) can look but not change: the tool's controls are turned off (not Go to
+     *  linked area, which only opens another area, as Open does). */
     lockReadOnly() {
+        if (shared.active) {
+            for (const el of document.querySelectorAll('#thingMake button')) el.disabled = true;
+            return;
+        }
         if (!this.ctx.readOnly?.()) return;
         for (const el of document.querySelectorAll(
-            '#thingProps input, #thingProps select, #thingProps textarea, #thingProps button, #thingOrigs button, #thingMake button, #thingFinish, #thingDelete',
+            '#thingProps input, #thingProps select, #thingProps textarea, #thingProps button:not(.goto), #thingOrigs button, #thingMake button, #thingFinish, #thingDelete',
         ))
             el.disabled = true;
     }
@@ -908,8 +1207,12 @@ export class ThingsTool {
 const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 
 /** The keys that turn `t`, for the status line: a door or placeable has the Place tool's handles too. */
-const turnKeys = t =>
-    MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3) ? 'G move · R turn (or the handles) · Q/E turn 15°' : 'Q/E to turn';
+function turnKeys(t) {
+    const turn = `${keymap.label('selected.left')}/${keymap.label('selected.right')}`;
+    return MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3)
+        ? `${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn (or the handles) · ${turn} turn 15°`
+        : `${turn} to turn`;
+}
 
 /** What goes to the server: the area's things, without the editor's own `label`. */
 export function thingsForExport(things) {

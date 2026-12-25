@@ -1,0 +1,125 @@
+/* SPDX-License-Identifier: MIT */
+#viewport #editorPanels.dock-layout {
+    display: grid;
+    grid-template-columns: min(46%, 268px) 1fr min(46%, 292px);
+    grid-template-rows: minmax(0, 1fr);
+    inset: 12px;
+    gap: 0;
+    pointer-events: none;
+    overflow: visible;
+}
+#viewport #editorPanels.dock-layout [data-dock-zone] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    align-self: stretch;
+    overflow: auto;
+    scrollbar-width: thin;
+    pointer-events: none;
+}
+#editorPanels .dock-column {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 0;
+    min-width: 0;
+}
+#editorPanels .dock-column:has(#itemPanels) { grid-column: 3; }
+#viewport #editorPanels.dock-layout .dock-column > [data-dock-zone] {
+    flex: 0 1 auto;
+    max-height: 100%;
+    order: 0;
+}
+#viewport #editorPanels.docking .dock-column > [data-dock-zone] {
+    min-height: min(36px, 40%);
+}
+#viewport #editorPanels.dock-layout [data-dock-pane]:not([hidden]) {
+    position: relative;
+    inset: auto;
+    flex: 0 0 auto;
+    margin: 0;
+    max-width: 100%;
+    max-height: 100%;
+    overflow: auto;
+    pointer-events: auto;
+    box-sizing: border-box;
+}
+#editorPanels .dock-grip {
+    display: inline-block;
+    flex: none;
+    margin-right: 6px;
+    padding: 1px 4px;
+    color: #acc0d1;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    font: inherit;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+#viewport #editorPanels.docking [data-dock-zone] {
+    pointer-events: auto;
+    outline: 2px dashed #79b4cf;
+    outline-offset: -2px;
+    background: #22324080;
+}
+#viewport #editorPanels.docking [data-dock-zone]::before {
+    content: attr(data-dock-zone);
+    flex: none;
+    margin: 0;
+    padding: 3px 6px;
+    background: #223240;
+    color: white;
+    font-size: calc(12px * var(--editor-text-scale, 1));
+}
+.dock-line { position: absolute; left: 0; right: 0; height: 3px; z-index: 2; background: #55ddff; pointer-events: none; }
+/* Dock width takes precedence over each pane's standalone width. */
+#viewport #editorPanels.dock-layout .dock-column > [data-dock-zone] > [data-dock-pane] {
+    inline-size: 100% !important;
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    box-sizing: border-box;
+}
+
+#editorPanels .dock-grip-leading { float: inline-start; }
+
+.dock-move-hint:not(:empty) {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    padding: 4px 8px;
+    background: #223240;
+    color: white;
+    pointer-events: none;
+}
+.dock-move-hint:empty { display: none; }
+
+#editorPanels .dock-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+#editorPanels:not(.docking) .dock-move-hint:not(:empty) {
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    padding: 0;
+}
+
+/* Keep the saved dock; temporarily position only Options in the adjacent map lane. */
+#viewport #editorPanels.dock-layout #lowerLeftPanels.brush-shifted { overflow: visible; }
+#viewport #editorPanels.dock-layout #lowerLeftPanels.brush-shifted > #brushControls {
+    position: absolute !important;
+    left: calc(100% + 8px) !important;
+    right: auto !important;
+    top: auto !important;
+    bottom: 0 !important;
+    max-inline-size: none;
+    max-height: var(--brush-lane-height, 100%);
+    z-index: 2;
+}

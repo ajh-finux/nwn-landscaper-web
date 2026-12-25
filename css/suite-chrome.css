@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: MIT */
+/* A folded toolbar opts out of layout rather than converting or clearing draft state. */
+.suite-chrome-toggle { flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:30px;padding:0 8px;background:#303844;color:#e6e9ee;border:1px solid #647184;border-radius:5px;cursor:pointer;font:inherit; }
+.suite-chrome-toggle:focus-visible {outline:2px solid #d8a24a;outline-offset:2px}
+.suite-chrome-collapsed > :not(.suite-chrome-keep):not(.suite-chrome-toggle) {display:none!important}
+.suite-chrome-collapsed:is(header,.atlas-toolbar) {min-height:0!important;padding:4px 10px!important;gap:6px!important}
+.suite-chrome-collapsed > .suite-chrome-toggle {margin-left:auto}
+#topbar.suite-chrome-collapsed .brand {margin:0}
+/* The same single compact row keeps the original brand, summary and toggle.
+   Expanded command placement remains owned by each editor. */
+.suite-compact-topbar.suite-chrome-collapsed {flex-wrap:nowrap}
+.suite-compact-topbar.suite-chrome-collapsed .suite-topbar-summary {display:block;flex:1 1 0;min-width:0;max-width:none;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.finux-view-bar {padding:.35rem .6rem;gap:.5rem}
+.finux-view-bar #finuxToolReturn {min-height:32px}
+#finuxToolContent {padding:.35rem}
+.finux-view-bar.suite-chrome-collapsed #finuxToolReturn {margin-left:auto}
+#topbar.suite-chrome-collapsed .brand #menuAbout {display:none}
+#topbar.suite-chrome-collapsed .brand {display:flex;align-items:center}
+#topbar.suite-chrome-collapsed #areaInfo:empty::before {content:attr(title)}
+.suite-tool-rail {display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem;margin:.35rem 0;align-content:start}
+.suite-tool-rail:not(:where(#toolButtons)) > button:not(.suite-chrome-toggle) {min-width:0;aspect-ratio:1;padding:.3rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#e6e9ee;font-size:.77rem;line-height:1.1;background:#303844;border:1px solid #4a5462;border-radius:6px}
+.suite-tool-rail:not(:where(#toolButtons)) > button[aria-pressed=true] {border-color:#d8a24a;background:#493e2a;color:#f1dfb5}
+.suite-tool-rail .suite-rail-icon {display:inline-block;width:26px;height:26px;flex:none}
+.suite-tool-rail .suite-rail-icon svg {width:100%;height:100%}
+.suite-side-collapsed .suite-tool-rail {grid-template-columns:1fr}
+.suite-side-collapsed .suite-tool-rail .suite-rail-label {display:none}
+.suite-side-collapsed .suite-tool-rail:not(:where(#toolButtons)) > button:not(.suite-chrome-toggle) {aspect-ratio:1;min-height:36px}
+.suite-chrome.suite-side-collapsed > :not(.suite-chrome-keep):not(.suite-chrome-toggle):not(.suite-tool-rail):not(.architect-tool-rail) {display:none!important}
+.suite-side-collapsed .suite-chrome-toggle {width:100%;margin:0}
+.suite-procedural-compact:not(.procedural-docked) {grid-template-columns:58px minmax(0,1fr) 275px}
+.suite-procedural-compact #mapLayers {padding:4px}
+#mapLayers .suite-tool-rail #activeTool {grid-column:1/-1;font-size:.75rem;white-space:normal}
+#mapLayers.suite-side-collapsed #activeTool {display:none}
+.finux-architect.suite-architect-side-collapsed {grid-template-columns:58px minmax(0,1fr)!important;gap:.35rem}
+.finux-architect.suite-architect-side-collapsed > aside {padding:.25rem;min-width:0}
+.finux-architect .architect-tool-rail {display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:.25rem;margin:.5rem 0}
+.finux-architect .architect-tool-rail .tool {width:100%;min-width:0;aspect-ratio:1;min-height:0;margin:0}
+.finux-architect.suite-architect-side-collapsed .architect-tool-rail {grid-template-columns:1fr}
+.finux-architect.suite-architect-side-collapsed .architect-tool-rail .tool > span:not(.icon) {display:none}
+.finux-architect.suite-architect-side-collapsed .architect-tool-rail .tool .icon {width:26px;height:26px}
+.architect-floor > h2 {margin:0 0 .35rem;font-size:1.1rem}
+.architect-floor-tools select[aria-label="Saved Architect floors"] {width:auto;min-width:10rem;max-width:22rem}
+.architect-floor-tools.suite-chrome-collapsed {padding:0;justify-content:flex-end}
+.architect-floor-tools.suite-chrome-collapsed > .suite-chrome-toggle {margin-left:0}
+.architect-floor [data-dock-pane] .suite-chrome-toggle {float:right;height:25px;min-width:27px;padding:0 4px}
+.architect-floor [data-dock-pane].suite-chrome-collapsed {padding:.2rem .35rem;min-height:35px}
+.architect-floor [data-dock-pane]:not(.suite-chrome-collapsed) .suite-layer-shade-title {display:none}
+.architect-floor [data-dock-pane].suite-chrome-collapsed .suite-layer-shade-title {display:inline-block}
+.suite-procedural-notice {margin:.15rem .3rem .35rem; color:var(--muted);font-size:.82rem}
+/* Same colour/compact control language as Landscaper, without changing data or
+   elevation colour scale. Technical controls retain their actual semantics. */
+.suite-procedural-editor {--ink:#e6e9ee;--muted:#aeb8c5;--line:#495563;--paper:#1d2228;--blue:#dfb367;--area-boundary:#b2beca;--area-boundary-missing:#8797a7;color-scheme:dark;background:var(--paper);color:var(--ink)}
+.suite-procedural-editor :is(header,#mapLayers,aside,#mapElevation,#areaActions) {background:#262c34;color:var(--ink)}
+.suite-procedural-editor :is(button:not(:where(.tool)),select,input) {background:#303844;color:var(--ink);border-color:#566471}
+.suite-procedural-editor #map {background:#1d2228}
+.suite-procedural-editor #map :is(.hint,.scale,.north) {background:#222b35e8;color:var(--ink)}
+.suite-procedural-editor .status {background:#242b33}
+.suite-procedural-editor header {gap:5px 9px;padding:5px 9px;align-items:center}
+.suite-procedural-editor header > .toolbar {gap:4px 7px}
+.suite-procedural-editor #workspaceSummary {font-size:.78rem;flex:1 1 220px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* An embedded GIS already has the trusted suite picker title. Keep its own
+   semantic h1 available to accessibility APIs, without a second visual heading. */
+html.gis-in-suite .suite-procedural-editor > header > h1 {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;clip:rect(0,0,0,0)}
+.suite-procedural-editor #viabilityStatus {display:block;font-size:.82rem;margin:3px 0 6px;color:var(--muted)}
+.suite-procedural-editor #focusArea {max-width:230px}
+.suite-procedural-editor #areaSelect {max-width:180px}
+.suite-procedural-editor #technicalOptions {flex-basis:auto;padding:3px 0;border:0;position:relative}
+.suite-procedural-editor #technicalOptions[open] {flex-basis:100%;padding:5px}
+.suite-procedural-editor #mapLayers {padding:6px}
+.suite-procedural-editor .suite-tool-rail {grid-template-columns:repeat(2,58px);justify-content:start}
+.suite-procedural-editor .suite-side-collapsed .suite-tool-rail {grid-template-columns:1fr}
+.suite-procedural-editor .compact-area-reference {font-size:.85rem;margin:.4rem 0}
+.suite-procedural-editor .compact-area-reference label {display:block;margin:.4rem 0}
+.suite-procedural-editor .compact-area-reference input[type=range] {display:block;max-width:100%}
+.suite-procedural-editor header .suite-chrome-toggle {margin-left:auto}
+
+/* Standard non-dockview inspector: independent shades, then whole rail fold. */
+.suite-procedural-editor #mapTools > .suite-chrome-toggle {position:sticky;top:0;z-index:2;margin-bottom:6px;float:none}
+.suite-procedural-editor #mapTools.suite-chrome-collapsed {padding:4px}
+.suite-procedural-editor .suite-procedural-pane > .suite-chrome-toggle {float:right;height:25px;min-width:27px;padding:0 4px}
+.suite-procedural-editor .suite-procedural-pane {min-height:35px;padding:6px;border:1px solid var(--line);border-radius:5px;margin-bottom:6px;display:flow-root}
+.suite-procedural-editor .suite-procedural-pane.suite-chrome-collapsed {min-height:35px;padding:4px 6px}
+.suite-procedural-editor .suite-procedural-pane.suite-chrome-collapsed > h2 {margin:4px 35px 4px 0}
+@media(min-width:851px){
+ .suite-procedural-inspector-compact:not(.procedural-docked){grid-template-columns:235px minmax(0,1fr) 42px}
+ .suite-procedural-inspector-compact.suite-procedural-compact:not(.procedural-docked){grid-template-columns:58px minmax(0,1fr) 42px}
+ .suite-procedural-editor #mapTools.suite-chrome-collapsed > .suite-chrome-toggle{width:100%;padding:0}
+}
+
+/* Match Landscaper's boundary-mounted, horizontal sidebar chevrons. The handle
+   is a grid sibling, so pane scroll/overflow cannot hide its hit target. */
+.suite-edge-handle.suite-chrome-toggle {width:22px;min-width:22px;height:46px;padding:0;border-radius:6px;z-index:21;align-self:center;grid-column:2;grid-row:1;justify-self:start;transform:translateX(-50%);margin:0;position:relative}
+.suite-edge-handle svg {display:block;width:14px;height:14px;margin:auto}
+.suite-edge-start[aria-expanded=false] svg,.suite-edge-end[aria-expanded=true] svg {transform:scaleX(-1)}
+.suite-edge-end.suite-chrome-toggle {justify-self:end;transform:translateX(50%)}
+.atlas-html5 > .suite-edge-handle {grid-row:2}
+.atlas-html5 > .atlas-toolbar {grid-row:1;grid-column:1/-1}
+.atlas-html5 > .atlas-layers {grid-row:2;grid-column:1}
+.atlas-html5 > .atlas-viewport {grid-row:2;grid-column:2}
+.finux-architect > aside {grid-column:1;grid-row:1}
+.finux-architect > aside + div {grid-column:2;grid-row:1}
+.finux-architect > .suite-edge-handle {background:#303844;color:#e6e9ee;border:1px solid #647184}
+.suite-procedural-editor main:not(.procedural-docked) > #mapLayers {grid-row:1;grid-column:1}
+.suite-procedural-editor main:not(.procedural-docked) > #map {grid-row:1;grid-column:2}
+.suite-procedural-editor main:not(.procedural-docked) > #mapTools {grid-row:1;grid-column:3}
+@media(max-width:650px){
+ .atlas-html5 > .atlas-layers {grid-column:1;grid-row:2}
+ .atlas-html5 > .atlas-viewport {grid-column:1;grid-row:3}
+ .atlas-html5 > .suite-edge-handle,.finux-architect > .suite-edge-handle {grid-column:1;grid-row:2;align-self:end;justify-self:center;width:46px;height:22px;transform:translateY(50%)}
+ .finux-architect > .suite-edge-handle {grid-row:1}
+ .finux-architect > aside + div {grid-row:2;grid-column:1}
+ .finux-architect.suite-architect-side-collapsed {grid-template-columns:1fr!important}
+ .atlas-html5 > .suite-edge-start svg,.finux-architect > .suite-edge-start svg {transform:rotate(90deg)}
+ .atlas-html5 > .suite-edge-start[aria-expanded=false] svg,.finux-architect > .suite-edge-start[aria-expanded=false] svg {transform:rotate(-90deg)}
+}
+@media(max-width:850px){
+ .suite-procedural-editor main > .suite-edge-handle {width:46px;height:22px;flex:none;align-self:center;transform:none;margin:2px 0}
+ .suite-procedural-editor main > .suite-edge-start {order:1}
+ .suite-procedural-editor main > .suite-edge-start svg,.suite-procedural-editor main > .suite-edge-end svg {transform:rotate(-90deg)}
+ .suite-procedural-editor main > .suite-edge-handle[aria-expanded=false] svg {transform:rotate(90deg)}
+}
+@media(min-width:651px){
+ .finux-architect > .suite-edge-handle {transform:translateX(calc(-50% - 1rem))}
+ .finux-architect.suite-architect-side-collapsed > .suite-edge-handle {transform:translateX(calc(-50% - .35rem))}
+}
+
+/* Compact, shared semantic asset inspector. Draft fields never claim approval. */
+.catalog-tag-editor {border:1px solid #566371;border-radius:5px;padding:6px;margin:6px 0;font-size:.83rem}
+.catalog-tag-editor h4 {margin:0 0 5px}
+.catalog-tag-editor p {margin:5px 0;color:#b5c1ce}
+.catalog-tag-editor label {display:grid;grid-template-columns:5.1em minmax(0,1fr);gap:4px;align-items:center;margin:3px 0}
+.catalog-tag-editor input {min-width:0;width:100%;box-sizing:border-box;background:#303844;color:#e6e9ee;border:1px solid #637284;border-radius:3px;padding:4px}
+.catalog-tag-editor button {margin-top:4px}
+
+/* GIS supplies context only; the actual renderer and styles are shared with Landscaper. */
+.suite-procedural-editor {--panel-2:#303844;--accent:#d8a24a;--editor-text-scale:1}
+.suite-procedural-editor #toolButtons .icon svg {display:block;width:100%;height:100%}
+
+.suite-procedural-editor > .suite-compact-topbar.suite-chrome-collapsed > #workspaceSummary {flex:1 1 0;max-width:none}

@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: MIT */
+/* Compact authoring ranges: align label, readout and track without inserting help paragraphs. */
+.range-stack:not([hidden]) {
+    display: grid;
+    gap: 4px;
+    margin-block: 6px;
+}
+.range-stack .range-stack:not([hidden]) {
+    margin: 0;
+}
+.range-stack > :empty {
+    display: none;
+}
+.range-row:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7ch minmax(0, 1fr) 16px;
+    gap: 6px;
+    align-items: center;
+    font-size: calc(12px * var(--editor-text-scale, 1));
+}
+.range-row > label {
+    margin: 0;
+}
+.range-row > output {
+    min-width: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.range-row > input[type="range"] {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+}
+.range-help {
+    position: relative;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--muted);
+    border-radius: 50%;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 14px;
+    cursor: help;
+}
+.range-tip {
+    display: none;
+    position: absolute;
+    z-index: 4;
+    right: 0;
+    bottom: 100%;
+    width: max-content;
+    max-width: 160px;
+    padding: 6px 8px;
+    border: 1px solid var(--muted);
+    border-radius: 4px;
+    background: var(--panel-2, var(--paper, white));
+    color: var(--text, var(--ink, currentColor));
+    white-space: normal;
+}
+.range-help:hover .range-tip, .range-help:focus .range-tip {
+    display: block;
+}
+

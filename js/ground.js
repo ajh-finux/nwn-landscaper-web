@@ -53,3 +53,80 @@ export function mixedTiles(area) {
         }
     return out;
 }
+
+/** Most normal maps a blended tile of `n` paints carries: the game binds 11 texture units to a material, and the paints, the
+ *  shadow map and the score maps come first (the engine's painter.rs). Up to four paints, all; five or six, two; seven, one;
+ *  eight, none. */
+export const reliefCap = n => (n <= 4 ? n : n <= 6 ? 2 : n === 7 ? 1 : 0);
+
+/** Most paints a blended tile has (the engine's BLEND_MOST): one with more is baked. */
+const BLEND_MOST = 8;
+
+/** Which paints of each tile of `area` show relief in the game, as the export gives them normal maps: tile by tile, rows from
+ *  the south, a byte for how (0 none, 1 every paint's, 2 only the paints in the next two bytes) and two palette indices (255 for
+ *  none), then a spare byte. The tiles run `reliefBand(soft)` tiles past each edge, over the edge's band, whose squares the
+ *  export draws as its tiles (its overhang.rs halo). `soft` is the area's SoftGrid; `hasNormal(m)` whether palette index m's
+ *  texture has a normal map; `blended` the area's ground where textures meet (export settings); `out` the array to fill (else a
+ *  new one) and `r` the area samples whose tiles to work out (else all). A tile of one texture shows its relief; a tile mixing
+ *  several is baked without relief, or blended with each paint's (the first reliefCap of them that have one, the texture
+ *  covering most of it first, as the engine's `most_first` orders them); a tile holding an imported area's ground has none. Past
+ *  the edge every square is baked unless blended, as the export's halo is. */
+export function reliefTiles(area, soft, hasNormal, blended, out = null, r = null) {
+    const g = soft;
+    const shows = Math.floor(SOFT.minWeight * 255);
+    const tilesY = (area.ny - 1) / SAMPLES_PER_TILE;
+    const tilesX = (area.nx - 1) / SAMPLES_PER_TILE;
+    const k = reliefBand(soft);
+    const w = tilesX + 2 * k,
+        h = tilesY + 2 * k;
+    out ??= new Uint8Array(w * h * 4);
+    // (only the tiles holding samples `r`, i0..i1 and j0..j1, when given: a tile reads the samples on its borders too)
+    const tile = (v, n, up) => Math.min(n - 1 + k, Math.max(-k, Math.floor((v - (up ? 0 : 1)) / SAMPLES_PER_TILE)));
+    const [x0, x1, y0, y1] = r
+        ? [tile(r.i0, tilesX, false), tile(r.i1, tilesX, true), tile(r.j0, tilesY, false), tile(r.j1, tilesY, true)]
+        : [-k, tilesX - 1 + k, -k, tilesY - 1 + k];
+    const band = area.band;
+    const dryAt = (i, j) =>
+        i >= 0 && j >= 0 && i < area.nx && j < area.ny
+            ? Number.isNaN(area.waterLevel[j * area.nx + i])
+            : !band || Number.isNaN(band.waterLevel[(j + band.n) * band.nx + i + band.n]);
+    const dry = new Uint32Array(256),
+        cover = new Uint32Array(256);
+    for (let ty = y0; ty <= y1; ty++)
+        for (let tx = x0; tx <= x1; tx++) {
+            const used = new Set();
+            dry.fill(0);
+            cover.fill(0);
+            for (let j = ty * SAMPLES_PER_TILE; j <= (ty + 1) * SAMPLES_PER_TILE; j++)
+                for (let i = tx * SAMPLES_PER_TILE; i <= (tx + 1) * SAMPLES_PER_TILE; i++) {
+                    const s = (Math.min(Math.max(j + g.origin, 0), g.ny - 1) * g.nx + Math.min(Math.max(i + g.origin, 0), g.nx - 1)) * 4;
+                    const m = g.out[s];
+                    used.add(m);
+                    if (g.out[s + 2] > shows) used.add(g.out[s + 1]);
+                    cover[m]++;
+                    if (dryAt(i, j)) dry[m]++;
+                }
+            const t = ((ty + k) * w + tx + k) * 4;
+            const inside = tx >= 0 && ty >= 0 && tx < tilesX && ty < tilesY;
+            out[t] = 0;
+            out[t + 1] = out[t + 2] = 255;
+            if ([...used].some(m => area.palette[m]?.startsWith('@import:'))) continue;
+            if ((inside && used.size === 1) || (blended && used.size <= 4)) {
+                out[t] = 1;
+                continue;
+            }
+            if (!blended || used.size > BLEND_MOST) continue;
+            const first = [...used]
+                .sort((a, b) => dry[b] - dry[a] || cover[b] - cover[a] || a - b)
+                .filter(hasNormal)
+                .slice(0, reliefCap(used.size));
+            out[t] = 2;
+            first.forEach((m, n) => {
+                out[t + 1 + n] = m;
+            });
+        }
+    return out;
+}
+
+/** Tiles the edge's band reaches past each edge of the area of soft grid `soft` (its halo in the export), whole ones. */
+export const reliefBand = soft => Math.floor(soft.origin / SAMPLES_PER_TILE);

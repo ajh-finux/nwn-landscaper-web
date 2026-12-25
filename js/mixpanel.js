@@ -110,8 +110,8 @@ function showMix() {
                 { className: 'mix-row', title: tex ? `${name} (${tex.category})` : name },
                 tex ? el('img', { alt: '', src: ctx.library.swatchUrl(t.id) }) : el('span', { className: 'img' }),
                 el('span', { className: 'name', textContent: name }),
-                weight,
                 share,
+                weight,
                 el('button', {
                     type: 'button',
                     className: 'remove',

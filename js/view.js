@@ -9,29 +9,72 @@
 // away from the default camera; height is three y.
 
 import { THING_COLOURS } from './thingcolours.js';
+import { GateAnimationPreviews } from './gate-animation-preview.js';
+import { renderLeanPose } from './palisade-lean.js';
+import { readCedarRailPitch } from './cedar-rail-fence.js';
+import { readWattleHeightScale } from './modular-barrier.js';
+import { readLintelLength, readLintelPitch, readStoneAgePose, readStoneScale } from './stone-age-pose.js';
+import { entityLayer } from './authoring-tools.js';
+import { creatureModel } from './preview.js';
 import * as THREE from 'three';
+import { StreamFlowView } from './stream-flow-view.js';
 import { KEEP_BUFFER } from './desktop.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PAN_STATES, anchorDistance, controlsInternals, moveOrbitPoint, releasePointer } from './camanchor.js';
+import { cameraBounds, EDITOR_DEFAULTS } from './editor-settings.js';
 import { SPACING, TILE, VOID_BELOW, WALKABLE_NZ, CHASM_DARK, SHALLOW, uprightFoot, uprightShift } from './area.js';
 import { waterMesh, WATER_FILM } from './watermesh.js';
+import { FLOW_SPEED, fallStrips, flowTexture, sheetColumns } from './falls.js';
 import { REACH, groundNormals } from './normals.js';
 import { fogRange, waterView, workShare } from './atmosphere.js';
 import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
 import { lightTexels, LIGHT_HEIGHT, LIGHT_RADIUS } from './lights.js';
-import { at as entranceAt, groundBehind, scenery as entranceScenery } from './entrance.js';
-import { metresOf, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
+import {
+    at as entranceAt,
+    local as entranceLocal,
+    groundBehind,
+    scenery as entranceScenery,
+    partTexture,
+    dressing as entranceDressing,
+    curtain as entranceCurtain,
+    darkReach,
+} from './entrance.js';
+import { metresOf, reliefGlsl, triplanarGlsl, variedGlsl, varyOf } from './triplanar.js';
 import { AmbienceLayer } from './ambienceview.js';
 import { SOFT_GLSL, SoftGrid, edgeOf, seed } from './softpaint.js';
+import { reliefBand, reliefTiles } from './ground.js';
+import { settingsOf, unwalkedDepth } from './exportsettings.js';
+import { normalOf } from './textures.js';
 import { Coarse, QUARTER, windowAt, wholeWindow } from './canvasview.js';
+import { pictureToArea, underlayHeight } from './underlay.js';
+import { scoped } from './guest.js';
+import { api } from './api.js';
+import { bridgeQuery } from './bridges.js';
+import { markerOf, onTheMap } from './markers.js';
+import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
+import { caveCeiling, fitCeiling, texturesOf } from './ceiling.js';
 
 const GRASS_LOW = new THREE.Color(0x4f7a32);
 const GRASS_HIGH = new THREE.Color(0x7d9b4a);
 const ROCK = new THREE.Color(0x8a8378);
 const BLOCKED = new THREE.Color(0xc0503c);
 const WHITE = new THREE.Color(1, 1, 1);
+/** Every paint's relief shown on a 1 by 1 tile area, until updateReliefTiles. */
+const reliefTilesTexture = () => {
+    const t = new THREE.DataTexture(new Uint8Array([1, 255, 255, 0]), 1, 1);
+    t.needsUpdate = true;
+    return t;
+};
+/** A one-layer flat normal map, until the palette's are loaded. */
+const flatNormals = () => {
+    const t = new THREE.DataArrayTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, 1);
+    t.needsUpdate = true;
+    return t;
+};
 /** The layer table (uLayers): 256 texels a row, a palette index each. Row 0, the soft paint's (softpaint.js): its edge, mean
  *  luminance and noise seed; row 1: in r, the metres one repeat of its texture covers (triplanar.js, TRI_METRES), in g the hex
- *  cells to a repeat its features are varied by (TRI_VARY; 0 for a plain repeat). */
+ *  cells to a repeat its features are varied by (TRI_VARY; 0 for a plain repeat), in b its normal map's mean up part (TRI_FACING;
+ *  0 for none, setFacing). */
 const layersTexture = () => {
     const t = new THREE.DataTexture(new Float32Array(256 * 2 * 4), 256, 2, THREE.RGBAFormat, THREE.FloatType);
     t.needsUpdate = true;
@@ -48,6 +91,13 @@ const WORK_FOG = new THREE.Color(0x3a4048);
 const BLOCKED_TINT = new THREE.Color(1.0, 0.42, 0.36);
 /** How much an open piece's neighbours' ground is dimmed (Open piece): seen, and told apart from the piece. */
 const DIMMED = 0.4;
+// After input the view draws every frame for this long (ms); idle, once in this long.
+const BUSY_MS = 1000;
+const IDLE_MS = 200;
+/** The least time between two makings of a cave's ceiling while the ground changes (ms). */
+const CEILING_MS = 250;
+// What places an object in the view (place), as syncObjects compares it.
+const PLACED = ['x', 'y', 'z', 'bearing', 'scale'];
 // Splat shading, as landscaper bakes it into the NWN tiles: each sample has
 // a texture (an index into the area palette, stored in uMat). Walkable
 // ground draws the paint smoothed (softpaint.js, uSoft), its edges crisp,
@@ -106,22 +156,34 @@ const LIGHTS_FRAGMENT = `
                 vec3 to = vec3((vec2(t) + 0.5) * ${TILE.toFixed(1)} - vArea, ${LIGHT_HEIGHT.toFixed(1)});
                 float d = length(to);
                 float fall = max(0.0, 1.0 - d / ${LIGHT_RADIUS.toFixed(1)});
-                wash += c * fall * fall * max(0.0, dot(normalize(vNormalArea), to / d));
+                wash += c * fall * fall * max(0.0, dot(reliefArea, to / d));
             }
         }
         reflectedLight.directDiffuse += diffuseColor.rgb * wash;
     }`;
 
-// The underlay (underlay.js): a picture lying on the ground to trace over, blended over the ground's colour where it covers
-// it. uUnderM maps area metres to the picture's 0..1; uUnderOpacity 0 hides it.
-const UNDERLAY_FRAGMENT = `
-    if (uUnderOpacity > 0.0) {
-        vec2 uv = (uUnderM * vec3(vArea, 1.0)).xy;
-        if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) {
-            vec4 under = texture2D(uUnder, uv);
-            diffuseColor.rgb = mix(diffuseColor.rgb, under.rgb, under.a * uUnderOpacity);
-        }
-    }`;
+// Whether layer `l` shows its relief here: on steep ground (a face in one texture) always; on walkable ground as the export gives
+// the tile normal maps (ground.js, reliefTiles; uReliefTiles a texel a tile, from uReliefBand tiles past the west and south
+// edges); past the band (the edge's models, in one texture each) always.
+const RELIEF_TILES_GLSL = `
+bool reliefShown(float l, bool steep) {
+    vec2 at = floor(vArea / ${TILE.toFixed(1)}) + uReliefBand;
+    if (steep || any(lessThan(at, vec2(0.0))) || any(greaterThanEqual(at, uReliefN))) return true;
+    vec4 t = texelFetch(uReliefTiles, ivec2(at), 0) * 255.0;
+    if (t.r < 0.5) return false;
+    if (t.r < 1.5) return true;
+    return abs(t.g - l) < 0.5 || abs(t.b - l) < 0.5;
+}`;
+
+// The relief normal (SPLAT_FRAGMENT's reliefArea) in place of three.js's own before its lights: area frame (x east, y north, z up)
+// to the world's (x east, y up, z south), then the view's. Not made unit length again: its length keeps the ground's mean
+// brightness (triRelief).
+const RELIEF_FRAGMENT = `
+    if (uTextured && uRelief) normal = (viewMatrix * vec4(reliefArea.x, reliefArea.z, -reliefArea.y, 0.0)).xyz;`;
+
+// The ground is drawn first of the opaque things, then the underlay over it (its own layers, setPictures), then the rest.
+const GROUND_ORDER = -1;
+const UNDERLAY_ORDER = -0.5;
 
 const SPLAT_VERTEX = `
     vArea = vec2(transformed.x, uSize.y - transformed.z);
@@ -133,7 +195,9 @@ const SPLAT_VERTEX = `
     vDeep = aDeep;
     vNormalUp = aUp;
     vNormalArea = vec3(normal.x, -normal.z, normal.y);`;
-const SPLAT_FRAGMENT = `
+const splatFragment = layers => `
+    // The ground's normal with its textures' relief (their normal maps, triRelief), area frame: what the lights read.
+    vec3 reliefArea = normalize(vNormalArea);
     if (uTextured) {
         // An interior's upright wall (every corner a foot or a top): the top's paint from the foot up, as the game paints it. vShift
         // over vWall.y is the tops' shift, whole at any height.
@@ -144,6 +208,8 @@ const SPLAT_FRAGMENT = `
         vec2 t = f - base;
         ivec2 b = ivec2(base);
 ${triplanarGlsl('vNormalArea', 'vArea', 'vUp')}
+        // A layer's relief normal: its normal map's (TRIRELIEF) when it has one and the view shows relief, else the ground's own.
+        #define SPLAT_N(l) TRIRELIEF(l, uRelief && reliefShown(l, steepHere) ? TRI_FACING(l) : 0.0)
         float m00 = floor(texelFetch(uMat, b, 0).r * 255.0 + 0.5);
         float m10 = floor(texelFetch(uMat, b + ivec2(1, 0), 0).r * 255.0 + 0.5);
         float m01 = floor(texelFetch(uMat, b + ivec2(0, 1), 0).r * 255.0 + 0.5);
@@ -160,11 +226,15 @@ ${triplanarGlsl('vNormalArea', 'vArea', 'vUp')}
                 folded[k] = c < 0.0 ? m : uSize[k] - m;
             }
         }
-        vec4 imported = texture2D(uImport, folded / uSize);
+        // Import previews contain 128 pixels per 10 m tile. Sample before the material branches
+        // so mipmap derivatives are valid even at the edge of a painted stroke.
+        ${layers.map((_, i) => `ground${i} = texture2D(uGround[${i}], folded / uGroundSize[${i}]);`).join('\n')}
         // (metres a pixel: worked out here, where every pixel of the ground takes the same branch)
         float softPx = length(fwidth(vArea));
+        #define FINUX_SPLAT(l) (${layers.includes(0) ? 'uOriginalGroundOnly ? ground' + layers.indexOf(0) + ' : ' : ''}${layers.includes(0) ? '((l) == 0.0 && !uShowImportedBase) ? vec4(0.31, 0.48, 0.20, 1.0) : ' : ''}${layers.map((layer, i) => '(l) == ' + layer + '.0 ? ground' + i + ' : ').join('')}TRIPLANAR(l))
         vec4 splat;
-        if (upright || vNormalUp < ${WALKABLE_NZ.toFixed(2)}) {
+        bool steepHere = upright || vNormalUp < footSteepUp(vArea);
+        if (steepHere) {
             float wq[4] = float[4]((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
             float mq[4] = float[4](m00, m10, m01, m11);
             float heaviest = m00, most = -1.0;
@@ -176,18 +246,57 @@ ${triplanarGlsl('vNormalArea', 'vArea', 'vUp')}
                     heaviest = mq[a];
                 }
             }
-            splat = heaviest == uImportLayer ? imported : TRIPLANAR(heaviest);
+            splat = FINUX_SPLAT(heaviest);
+            reliefArea = SPLAT_N(heaviest);
         } else {
             // Walkable ground: the paint smoothed or weighted, its edges crisp, broken or soft, as the export bakes it (softpaint.js).
-            #define SPLAT(l) ((l) == uImportLayer ? imported : TRIPLANAR(l))
-            SOFT_SPLAT(vArea, softPx, splat)
+            #define SPLAT(l) FINUX_SPLAT(l)
+            SOFT_SPLAT(vArea, softPx, splat, reliefArea)
         }
+        vec2 fillUv = vArea / 2.0;
+        ivec2 fillCell = ivec2(floor(vArea / ${SPACING.toFixed(4)} + 0.5));
+        splat = fillPreviewSample(splat, fillUv, folded, fillCell);
+        if (uOriginalGroundOnly) reliefArea = normalize(vNormalArea);
         diffuseColor.rgb *= splat.rgb;
+        #undef SPLAT
+        #undef FINUX_SPLAT
     }`;
+
+// Each imported picture keeps its native resolution. Constant sampler indices also work on WebGL2 drivers
+// that disallow indexing sampler arrays with the painted material number.
+function terrainSampler(layers) {
+    return `
+        ${layers.length ? `uniform sampler2D uGround[${layers.length}]; uniform vec2 uGroundSize[${layers.length}];` : ''}
+        uniform bool uShowImportedBase;
+        uniform bool uOriginalGroundOnly;
+        ${layers.map((_, i) => `vec4 ground${i};`).join('\n')}
+        vec4 terrainSample(float layer, vec2 uv) {
+            ${layers.includes(0) ? 'if (uOriginalGroundOnly) layer = 0.0;' : ''}
+            ${layers.includes(0) ? 'if (layer == 0.0 && !uShowImportedBase && !uOriginalGroundOnly) return vec4(0.31, 0.48, 0.20, 1.0);' : ''}
+            ${layers.map((layer, i) => `if (layer == ${layer}.0) return ground${i};`).join('\n')}
+            return texture(uTex, vec3(uv, layer));
+        }
+        uniform bool uFillPreview;
+        uniform bool uFillReady;
+        uniform sampler2D uFillMask;
+        uniform sampler2D uFillMap;
+        uniform vec2 uFillImportSize;
+        vec4 fillPreviewSample(vec4 original, vec2 uv, vec2 folded, ivec2 cell) {
+            if (!uFillPreview ${layers.includes(0) ? '|| uOriginalGroundOnly' : ''} ||
+                any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, uSize))) return original;
+            if (texelFetch(uFillMask, cell, 0).r < 0.5) return original;
+            if (!uFillReady) return mix(original, vec4(0.31, 0.65, 0.65, 1.0), 0.35);
+            vec2 coord = uFillImportSize.x > 0.0 ? folded / uFillImportSize : uv;
+            return texture2D(uFillMap, coord);
+        }`;
+}
 
 // The things' markers (View.setThings): each kind's parts, made at MARKER_SIZE (a selected one is drawn a quarter bigger),
 // standing `y` marker sizes up (`fixed`: metres), turned by `rot`. A trigger's and an encounter's are the same.
 const MARKER_SIZE = 1.35;
+/** How far above the ground an original stands (metres) before it is drawn at its own height: on a dock or a bridge, not merely
+ *  on ground reshaped since the import. */
+const ABOVE_GROUND = 0.5;
 const FLAG = [
     { geo: k => new THREE.CylinderGeometry(0.12 * k, 0.12 * k, 1.6 * k, 6), y: 0.8 },
     { geo: k => new THREE.OctahedronGeometry(0.3 * k), y: 1.8 },
@@ -227,29 +336,71 @@ const SKY_TOP = 90,
     SKY_BOTTOM = -30,
     SKY_CUT = -3;
 
+// The underlay's corners, as spots of its picture (south-west first, anticlockwise: its face up).
+const UNDERLAY_UV = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+];
+
+/** The underlay's layer: unlit, unfogged, see-through at its opacity, and not depth-tested, so rock and walls in front of its
+ *  height don't hide it. Drawn after the ground and before the things over it (still in the opaque pass: blended by hand). */
+function underlayMesh() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(UNDERLAY_UV.flat()), 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    const material = new THREE.MeshBasicMaterial({
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.SrcAlphaFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = UNDERLAY_ORDER;
+    mesh.visible = false;
+    return mesh;
+}
+
 /** The 3D view in `container`: the ground, objects, water, things and markers of the area, the camera, and picking with the
  *  pointer. */
 export class View {
     constructor(container) {
         this.container = container;
-        this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: KEEP_BUFFER });
+        // (The fast graphics card on a computer with two, where the browser lets a page choose; on Windows, its Graphics settings.)
+        this.renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            preserveDrawingBuffer: KEEP_BUFFER,
+            powerPreference: 'high-performance',
+        });
         this.renderer.localClippingEnabled = true;
         // Imported tiles' roofs and upper floors: cut away above this height (null: whole).
         this.cut = null;
+        this.showLegacyTileDetails = false; // responsive review: untouched legacy geometry loads on demand
         this.cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
         this.renderer.setPixelRatio(window.devicePixelRatio);
         this.renderer.setClearColor(0x1d2228);
         container.appendChild(this.renderer.domElement);
 
         this.scene = new THREE.Scene();
+        this.streamFlow = new StreamFlowView(this.scene);
         this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 4000);
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-        this.controls.enableDamping = true;
-        this.controls.dampingFactor = 0.1;
+        // Editing needs a stable aim as soon as the pointer stops moving.
+        this.controls.enableDamping = false;
         this.controls.maxPolarAngle = Math.PI / 2.05;
         // Left button sculpts; right orbits, middle pans, wheel zooms.
         this.controls.mouseButtons = { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
         this.renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+        // Each move turns round, zooms toward and pans by the ground at the view's centre (anchorTarget); after Focus, round what
+        // it focused on until the view is moved (targetHeld).
+        this.targetHeld = false;
+        this.controls.addEventListener('start', () => this.anchorTarget(PAN_STATES.has(this.controls.state)));
+        this.dropLostPointers();
 
         // The working light, and the area's own (setAtmosphere).
         this.workSun = new THREE.DirectionalLight(0xffffff, WORK_SUN);
@@ -278,8 +429,13 @@ export class View {
         this.scene.add(this.cursor);
 
         this.showWalkability = true;
+        // The game's walkable surfacemat.2da rows (null: not known), and how deep the water is that the export walks on a row
+        // the game doesn't (the water's shader, 1e9: none): Walkability shows it red, as the game keeps creatures out of it.
+        this.walkedRows = null;
+        this.unwalkedDeep = { value: 1e9 };
         this.library = null;
         this.textured = false;
+        this.importLayers = [];
         this.uniforms = {
             uTex: { value: new THREE.DataArrayTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, 1) },
             uMat: { value: null },
@@ -289,35 +445,53 @@ export class View {
             uOrigin: { value: 0 },
             uSize: { value: new THREE.Vector2(1, 1) },
             uTextured: { value: false },
+            uShowImportedBase: { value: true },
+            uOriginalGroundOnly: { value: false },
+            uFillPreview: { value: false },
+            uFillReady: { value: false },
+            uFillMask: { value: null },
+            uFillMap: { value: null },
+            uFillImportSize: { value: new THREE.Vector2() },
             // The soft paint (softpaint.js, SoftGrid): each sample's two heaviest textures and their weights, the grid's samples,
             // and samples from its first to the area's (the band's width when it has one).
             uSoft: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) },
             uSoftN: { value: new THREE.Vector2(2, 2) },
             uSoftOrigin: { value: 0 },
+            // How near each of the soft grid's samples is to a foot the smoothing repainted (SoftGrid.near): there the export
+            // draws ground under about 40 degrees as steep, easing to its 50 degree limit at FOOT_REACH (footSteepUp).
+            uFootNear: { value: footNearTexture(new Uint8Array([255]), 1, 1) },
             // One texel a palette index: its edge (r: 1 broken), mean luminance (g) and noise seed (b, a: its low and high 16 bits).
             uLayers: { value: layersTexture() },
+            // Each palette index's normal map (textures.js, buildNormalArray; a flat one where it has none), and whether the view
+            // shows the relief they give (setRelief). Its mean up part is uLayers' second row's b (0: none, or relief off).
+            uNorm: { value: flatNormals() },
+            uRelief: { value: true },
+            // Which paints show relief on each tile, as the export gives them normal maps (updateReliefTiles): a texel a tile.
+            uReliefTiles: { value: reliefTilesTexture() },
+            uReliefN: { value: new THREE.Vector2(1, 1) },
+            // (the tiles past each edge it covers: the band's)
+            uReliefBand: { value: 0 },
             // Baked shadows (shade.js): a grid SHADE_STEP apart over the area.
             uShade: { value: null },
             uShadeCells: { value: new THREE.Vector2(1, 1) },
+            // Named imports, in the order their samplers appear in the terrain shader.
+            uGround: { value: [] },
+            uGroundSize: { value: [] },
             // The baked objects' shadows (updateObjectShadows), and the area's shadow strength they are drawn at.
             uObjectShadows: { value: false },
             uShadowStrength: { value: 0 },
             // A cave's rock tops from here up are void: black.
             // An imported area's picture, and its palette index (-1: none).
-            uImport: { value: null },
-            uImportLayer: { value: -1 },
-            // The underlay's picture, where it lies (area metres to its 0..1) and how opaque it is (0: not shown).
-            uUnder: { value: new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1) },
-            uUnderM: { value: new THREE.Matrix3() },
-            uUnderOpacity: { value: 0 },
             // The tiles' lights (updateLights): one texel a tile, and whether any is lit.
             uLights: { value: new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType) },
             uLightTiles: { value: new THREE.Vector2(1, 1) },
             uLightsOn: { value: false },
         };
-        this.uniforms.uUnder.value.needsUpdate = true;
         this.uniforms.uTex.value.needsUpdate = true;
         this.raycaster = new THREE.Raycaster();
+        // (the objects' own meshes are picked, their batches drawn)
+        this.raycaster.layers.enable(PROXY_LAYER);
+        this.objectBatches = new ObjectBatches(this.scene);
         this.dirty = null;
         // Counts the ground's changes and redraws, so a kept pick (lastPick) or outline (setThings) knows the ground moved.
         this.groundVersion = 0;
@@ -328,21 +502,73 @@ export class View {
         this.ambienceKinds = new Map();
         this.night = false;
         this.ambienceMarking = false;
+        // The underlay's pictures by id (setPictures).
+        this.pictures = new Map();
         new ResizeObserver(() => this.resize()).observe(container);
+        // Drawn only when something may have changed: the camera moved, the page had input in the last second, something
+        // animates, the view was told (invalidate), and otherwise a few times a second for what nothing reported (a model
+        // arriving, a live edit). A heavy area drawn every frame kept the page too busy to answer.
+        const seenCamera = new THREE.Matrix4(),
+            seenProjection = new THREE.Matrix4();
+        this.drawnAt = 0;
+        this.busyUntil = 0;
+        const busy = () => {
+            this.busyUntil = performance.now() + BUSY_MS;
+        };
+        for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup'])
+            window.addEventListener(type, busy, { capture: true, passive: true });
         const loop = () => {
             requestAnimationFrame(loop);
             this.onFrame?.();
-            if (this.dirty) this.flush();
-            else this.followWindow();
+            if (this.dirty) {
+                this.flush();
+                this.redraw = true;
+            } else this.followWindow();
             if (this.bandDirty) this.updateBand();
+            if (this.ceilingDirty && performance.now() - this.ceilingAt > CEILING_MS) this.updateCeiling();
             this.controls.update();
             this.updateFog();
+            if (this.objectBatches.update(this.objectGroup)) this.redraw = true;
+            const now = performance.now();
             const px = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
-            this.ambience.frame(performance.now() / 1000, px);
+            const time = now / 1000;
+            if (this.gatePreviews?.frame(time) && this.thingBox?.object) this.thingBox.update();
+            this.ambience.frame(time, px);
+            this.streamFlow.frame(this.area, this.groundVersion, time);
+            if (this.falls) this.falls.material.map.offset.y = (time * FLOW_SPEED) % 1;
             // (nothing to draw while Pieces mode covers the view)
-            if (!this.covered) this.renderer.render(this.scene, this.camera);
+            if (this.covered) return;
+            this.camera.updateMatrixWorld();
+            const moved = !seenCamera.equals(this.camera.matrixWorld) || !seenProjection.equals(this.camera.projectionMatrix);
+            const due =
+                this.redraw ||
+                moved ||
+                this.renderer.shadowMap.needsUpdate ||
+                now < this.busyUntil ||
+                now - this.drawnAt >= IDLE_MS ||
+                this.animating();
+            if (!due) return;
+            seenCamera.copy(this.camera.matrixWorld);
+            seenProjection.copy(this.camera.projectionMatrix);
+            this.redraw = false;
+            this.drawnAt = now;
+            this.renderScene();
         };
         requestAnimationFrame(loop);
+    }
+
+    /** Draws the view again on the next frame (something changed that the camera and input don't show). */
+    invalidate() {
+        this.redraw = true;
+    }
+
+    /** Whether anything shown moves by itself (the falls, the ambience's motes), so the view draws every frame. */
+    animating() {
+        const shows = o => {
+            for (let n = o; n; n = n.parent) if (!n.visible) return false;
+            return true;
+        };
+        return (!!this.falls && shows(this.falls)) || this.ambience.moving(shows);
     }
 
     /**
@@ -402,7 +628,7 @@ export class View {
             const geometry = new THREE.SphereGeometry(SKY_RADIUS, 96, 32, 0, Math.PI * 2, 0, down);
             const material = new THREE.MeshBasicMaterial({ side: THREE.BackSide, fog: false, depthWrite: false, transparent: true });
             this.sky = new THREE.Mesh(geometry, material);
-            this.sky.renderOrder = -1;
+            this.sky.renderOrder = -3;
             this.sky.frustumCulled = false;
             this.sky.onBeforeRender = (_r, _s, camera) => this.sky.position.copy(camera.position);
             this.skyTextures = new Map();
@@ -449,12 +675,16 @@ export class View {
             h = this.container.clientHeight;
         if (!w || !h) return;
         this.renderer.setSize(w, h);
+        this.redraw = true;
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
     }
 
     /** Shows a new area and frames the camera on it. */
     setArea(area) {
+        this.gatePreviews?.reset();
+        this.clearCurveFillPreview();
+        this.curveThingSuppression = null;
         this.area = area;
         for (const o of [
             this.mesh,
@@ -463,6 +693,7 @@ export class View {
             this.water,
             this.skirt,
             this.band,
+            this.ceiling,
             this.entranceGroup,
             this.objectGroup,
             this.thingGroup,
@@ -502,12 +733,17 @@ export class View {
         this.shadeDirty = null;
         this.updateShade(true);
         this.mesh = new THREE.Mesh(this.windowGeometry(), this.splatMaterial());
+        this.mesh.renderOrder = -2;
         // (So three.js hands it the object shadows' map. Its own dimming darkens only the shadow light, which lights nothing.)
         this.mesh.receiveShadow = true;
+        this.mesh.renderOrder = GROUND_ORDER;
         this.scene.add(this.mesh);
         if (area.canvas) this.coarse = new Coarse(this);
         this.buildSkirt();
         this.buildBand();
+        this.ceiling = null;
+        this.ceilingDirty = true;
+        this.ceilingAt = 0;
         this.grid = new THREE.LineSegments(
             new THREE.BufferGeometry(),
             new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }),
@@ -516,12 +752,14 @@ export class View {
         this.grid.frustumCulled = false;
         this.scene.add(this.grid);
         this.paletteKey = null;
+        this.normalsKey = null;
         // (the shadows were baked whole above)
         this.markDirty(this.everything(), false);
         this.flush();
         this.updateWater();
         this.updateEntrances();
         this.updateObjects();
+        this.updateBridges();
         this.updateAmbience();
         this.updateLights();
         this.frame();
@@ -588,7 +826,7 @@ export class View {
     }
 
     /** The ground's material; `uniforms`: the band's (its own paint grid and origin, the rest the area's). */
-    splatMaterial(uniforms = this.uniforms) {
+    splatMaterial(uniforms = this.uniforms, shadeBehind = false) {
         const material = new THREE.MeshLambertMaterial({ vertexColors: true });
         material.onBeforeCompile = shader => {
             Object.assign(shader.uniforms, uniforms);
@@ -601,12 +839,13 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform sampler2D uUnder;\nuniform mat3 uUnderM;\nuniform float uUnderOpacity;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uLayers;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}${terrainSampler(this.importLayers)}`,
                 )
-                .replace('#include <color_fragment>', `#include <color_fragment>${SPLAT_FRAGMENT}${UNDERLAY_FRAGMENT}${SHADE_FRAGMENT}`)
+                .replace('#include <color_fragment>', `#include <color_fragment>${splatFragment(this.importLayers)}${shadeBehind ? SHADE_FRAGMENT.replaceAll('vArea', 'vPaint') : SHADE_FRAGMENT}`)
+                .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${RELIEF_FRAGMENT}`)
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
         };
-        material.customProgramCacheKey = () => 'landscaper-splat';
+        material.customProgramCacheKey = () => `landscaper-splat:${shadeBehind ? 'behind' : 'front'}:${this.importLayers.join(',')}`;
         return material;
     }
 
@@ -667,7 +906,7 @@ export class View {
         const area = this.area,
             light = this.shadowSun,
             group = this.objectGroup;
-        const casting = group?.visible && group.children.some(c => c.userData.object?.baked !== false && !c.userData.decal);
+        const casting = group?.visible && group.children.some(c => c.visible && c.userData.object?.baked !== false && !c.userData.decal);
         const on = !!(area && area.shadow > 0 && !area.enclosed() && casting);
         this.uniforms.uShadowStrength.value = area?.shadow ?? 0;
         this.uniforms.uObjectShadows.value = on;
@@ -718,20 +957,93 @@ export class View {
     /** Puts a copy of object `o`'s model where it stands; a baked one casts a shadow, a placeable (object mode) none, as the
      *  engine bakes them. */
     place(inst, o) {
+        inst.visible = this.objectVisible(o);
         inst.position.set(o.x, o.z, this.area.sizeY - o.y);
-        inst.rotation.y = o.bearing;
-        inst.scale.setScalar(o.scale);
-        const casts = o.baked !== false;
+        inst.rotation.y = o.bearing ?? 0;
+        inst.scale.setScalar(o.scale ?? 1);
+        inst.userData.at = PLACED.map(k => o[k]);
+        const casts = o.baked !== false,
+            batched = !inst.userData.standIn;
         inst.traverse(m => {
-            if (m.isMesh) m.castShadow = casts;
+            if (!m.isMesh) return;
+            m.castShadow = casts;
+            if (batched) m.layers.set(PROXY_LAYER);
         });
+        if (!batched) return;
+        inst.userData.batchKey = batchKey(inst, casts);
+        this.objectBatches.placed(inst, inst.userData.batchKey);
+    }
+
+    /** Preview a local fill on the real terrain shader, without changing Area or its palette. */
+    setCurveFillPreview(samples, texture) {
+        const a = this.area,
+            u = this.uniforms;
+        if (!a || !samples.size) {
+            this.clearCurveFillPreview();
+            return;
+        }
+        let mask = u.uFillMask.value;
+        if (!mask) {
+            mask = new THREE.DataTexture(new Uint8Array(a.nx * a.ny), a.nx, a.ny, THREE.RedFormat, THREE.UnsignedByteType);
+            mask.minFilter = mask.magFilter = THREE.NearestFilter;
+            mask.unpackAlignment = 1;
+            u.uFillMask.value = mask;
+        }
+        mask.image.data.fill(0);
+        for (const k of samples) mask.image.data[k] = 255;
+        mask.needsUpdate = true;
+        u.uFillPreview.value = true;
+        if (this.fillPreviewRequest?.texture === texture) return;
+        const request = { texture };
+        this.fillPreviewRequest = request;
+        u.uFillMap.value?.dispose();
+        u.uFillMap.value = null;
+        u.uFillReady.value = false;
+        u.uFillImportSize.value.set(0, 0);
+        const imported = texture.startsWith('@import:');
+        const entry = this.library?.byId.get(texture);
+        const url = imported ? '/api/import/' + encodeURIComponent(texture.slice('@import:'.length)) : entry && 'textures/' + entry.render;
+        if (!url) return;
+        new THREE.TextureLoader()
+            .loadAsync(url)
+            .then(map => {
+                if (this.fillPreviewRequest !== request) {
+                    map.dispose();
+                    return;
+                }
+                map.colorSpace = THREE.SRGBColorSpace;
+                // Catalog array layers come from top-first canvas pixels; imported pictures use TextureLoader UVs.
+                map.flipY = imported;
+                map.wrapS = map.wrapT = imported ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+                map.anisotropy = 4;
+                if (imported) u.uFillImportSize.value.set(map.image.width / 12.8, map.image.height / 12.8);
+                u.uFillMap.value = map;
+                u.uFillReady.value = true;
+            })
+            .catch(() => {
+                // Retain the boundary and a muted coverage tint if the selected image is unavailable.
+            });
+    }
+
+    /** Clear only the participant's preview, including any pending image load. */
+    clearCurveFillPreview() {
+        const u = this.uniforms;
+        if (!u?.uFillPreview) return;
+        this.fillPreviewRequest = null;
+        u.uFillPreview.value = false;
+        u.uFillReady.value = false;
+        u.uFillMask.value?.dispose();
+        u.uFillMap.value?.dispose();
+        u.uFillMask.value = u.uFillMap.value = null;
     }
 
     /** Uses the texture library to show painted textures. */
     setLibrary(library) {
         this.library = library;
         if (this.area) this.updateEntrances();
+        this.updateReliefTiles();
         this.paletteKey = null;
+        this.normalsKey = null;
         this.syncPalette();
     }
 
@@ -741,58 +1053,123 @@ export class View {
         const key = this.area.palette.join(',');
         if (key === this.paletteKey) return;
         this.paletteKey = key;
-        const tex = await this.library.buildArray(this.area.palette.slice());
-        // An import's picture (exports/<name>.import.view.png).
-        const at = this.area.palette.findIndex(id => id.startsWith('@import:'));
-        let picture = null;
-        if (at >= 0) {
-            const name = this.area.palette[at].slice('@import:'.length);
-            picture = await new Promise(resolve =>
-                new THREE.TextureLoader().load(`/api/import/${encodeURIComponent(name)}`, resolve, undefined, () => resolve(null)),
-            );
-            if (picture) {
-                picture.colorSpace = THREE.SRGBColorSpace;
-                picture.wrapS = picture.wrapT = THREE.ClampToEdgeWrapping;
-                picture.anisotropy = 4;
-            }
-        }
+        const palette = this.area.palette.slice();
+        const [tex] = await Promise.all([this.library.buildArray(palette), this.syncImports(palette)]);
         if (key !== this.paletteKey) {
             tex.dispose();
-            picture?.dispose();
             return;
         }
-        this.uniforms.uImport.value?.dispose();
-        this.uniforms.uImport.value = picture ?? new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
-        this.uniforms.uImport.value.needsUpdate = !picture;
-        this.uniforms.uImportLayer.value = picture ? at : -1;
-        this.setLayers(tex.userData.luma, picture && meanLuma(picture.image), at);
+        this.setLayers(tex.userData.luma);
         const old = this.uniforms.uTex.value;
         this.uniforms.uTex.value = tex;
         old.dispose();
+        // (the palette the view draws with now, for tests/browser/driver.js to wait on: paletteKey is set before it is built)
+        this.paletteShown = key;
         if (!this.textured) {
             this.textured = true;
             this.uniforms.uTextured.value = true;
             this.markDirty(this.everything(), false);
         }
+        this.syncNormals();
     }
 
-    /** Each palette index's edge (the catalog's; an import's is crisp), mean luminance (`luma`, by layer; the import's
-     *  `importLuma` at `importAt`) and noise seed, for the soft paint's edges; and the metres a repeat of its texture covers. */
-    setLayers(luma, importLuma, importAt) {
+    /** Loads the palette's normal maps when the view shows relief and the palette changed since they were loaded. */
+    async syncNormals() {
+        if (!this.library || !this.area || !this.uniforms.uRelief.value) return;
+        const key = this.paletteKey;
+        if (key === this.normalsKey) return;
+        this.normalsKey = key;
+        const tex = await this.library.buildNormalArray(this.area.palette.slice());
+        if (key !== this.normalsKey) {
+            tex.dispose();
+            return;
+        }
+        const old = this.uniforms.uNorm.value;
+        this.uniforms.uNorm.value = tex;
+        old.dispose();
+        this.normalFacing = tex.userData.facing;
+        this.setFacing();
+        // (for tests/browser: the palette whose normal maps the view draws with)
+        this.normalsShown = key;
+    }
+
+    /** Shows the ground's relief from its textures' normal maps, or draws it flat (the Show menu's Relief: off on a slow machine). */
+    setRelief(on) {
+        this.uniforms.uRelief.value = on;
+        if (on) this.syncNormals();
+    }
+
+    /** Each palette index's normal map's mean up part (0: none) into uLayers, where the shader reads whether it has one. */
+    setFacing() {
+        const data = this.uniforms.uLayers.value.image.data;
+        const facing = this.normalsKey === this.paletteKey ? this.normalFacing : null;
+        for (let k = 0; k < 256; k++) data[(256 + k) * 4 + 2] = facing?.[k] ?? 0;
+        this.uniforms.uLayers.value.needsUpdate = true;
+    }
+
+    /** Loads only the named imports. Adding a library swatch keeps the large ground pictures on the GPU. */
+    async syncImports(palette) {
+        const entries = palette.flatMap((id, layer) => (id.startsWith('@import:') ? [{ name: id.slice('@import:'.length), layer }] : []));
+        const key = JSON.stringify(entries.map(({ name, layer }) => [scoped(`/api/import/${encodeURIComponent(name)}`), layer]));
+        if (this.importRequest?.key === key) return this.importRequest.ready;
+        const request = { key };
+        this.importRequest = request;
+        request.ready = Promise.all(
+            entries.map(({ name }) =>
+                new THREE.TextureLoader().loadAsync(scoped(`/api/import/${encodeURIComponent(name)}`)).catch(() => null),
+            ),
+        ).then(pictures => {
+            if (this.importRequest !== request) {
+                for (const picture of pictures) picture?.dispose();
+                return;
+            }
+            for (const picture of this.uniforms.uGround.value) picture.dispose();
+            this.importLayers = [];
+            this.importLumas = new Map();
+            this.uniforms.uGround.value = [];
+            this.uniforms.uGroundSize.value = [];
+            for (const [i, picture] of pictures.entries()) {
+                if (!picture) continue;
+                picture.colorSpace = THREE.SRGBColorSpace;
+                picture.wrapS = picture.wrapT = THREE.ClampToEdgeWrapping;
+                picture.anisotropy = 4;
+                this.importLayers.push(entries[i].layer);
+                this.importLumas.set(entries[i].layer, meanLuma(picture.image));
+                this.uniforms.uGround.value.push(picture);
+                this.uniforms.uGroundSize.value.push(new THREE.Vector2(picture.image.width / 12.8, picture.image.height / 12.8));
+            }
+            this.mesh.material.needsUpdate = true;
+        });
+        return request.ready;
+    }
+
+    /** Set local zoom bounds without moving the camera or changing its target. */
+    setEditorCamera(preferences = EDITOR_DEFAULTS) {
+        this.editorCamera = preferences;
+        const size = this.area ? Math.max(this.area.sizeX, this.area.sizeY) : 0;
+        Object.assign(this.controls, cameraBounds(preferences, size));
+    }
+
+    /** Each palette index's edge, mean luminance and noise seed, for the soft paint's edges; and its repeat size and variation.
+     *  Loaded imports have crisp edges, their own luminance and no repeat variation; missing pictures use the array fallback. */
+    setLayers(luma) {
         const data = this.uniforms.uLayers.value.image.data;
         data.fill(0);
         for (const [k, id] of this.area.palette.entries()) {
             if (k > 255) break;
-            const s = seed(id);
-            data[k * 4] = k === importAt ? 0 : ({ broken: 1, soft: 2 }[edgeOf(this.library.byId.get(id))] ?? 0);
-            data[k * 4 + 1] = k === importAt && importLuma != null ? importLuma : (luma?.[k] ?? 0.5);
+            const s = seed(id),
+                imported = this.importLayers.includes(k),
+                entry = this.library.byId.get(id),
+                edge = edgeOf(entry);
+            data[k * 4] = imported ? 0 : ({ broken: 1, soft: 2 }[edge] ?? 0);
+            data[k * 4 + 1] = imported ? (this.importLumas?.get(k) ?? 0.5) : (luma?.[k] ?? 0.5);
             data[k * 4 + 2] = s & 0xffff;
             data[k * 4 + 3] = s >>> 16;
-            const entry = this.library.byId.get(id);
             data[(256 + k) * 4] = metresOf(entry);
-            data[(256 + k) * 4 + 1] = k === importAt ? 0 : varyOf(entry, edgeOf(entry));
+            data[(256 + k) * 4 + 1] = imported ? 0 : varyOf(entry, edge);
         }
         this.uniforms.uLayers.value.needsUpdate = true;
+        this.setFacing();
     }
 
     frame() {
@@ -802,8 +1179,7 @@ export class View {
         const mid = this.area.heightAt(sx / 2, sy / 2);
         this.controls.target.set(sx / 2, mid, sy / 2);
         this.camera.position.set(sx / 2, mid + s * 0.95, sy / 2 + s * 1.15);
-        this.controls.minDistance = 5;
-        this.controls.maxDistance = s * 3 + 100;
+        this.setEditorCamera(this.editorCamera);
         this.controls.update();
     }
 
@@ -812,6 +1188,7 @@ export class View {
         const mid = this.area.heightAt(x, y);
         this.controls.target.set(x, mid, this.area.sizeY - y);
         this.camera.position.set(x, mid + size * 0.95, this.area.sizeY - y + size * 1.15);
+        this.targetHeld = false;
         this.controls.update();
     }
 
@@ -823,10 +1200,44 @@ export class View {
         this.coarse?.update(this.everything());
     }
 
+    /** Moves the point the camera turns round, zooms toward and pans by onto the ground at the view's centre, the camera kept
+     *  where it is (camanchor.js): the view doesn't change, and the next move goes as far as that ground is away. A point Focus
+     *  put on what it focused on (targetHeld) stays until the view is moved (`moving`). */
+    anchorTarget(moving = false) {
+        const area = this.area,
+            c = this.controls,
+            cam = this.camera.position;
+        if (this.targetHeld && !moving) return;
+        this.targetHeld = false;
+        if (!area || !this.mesh) return;
+        const dir = c.target.clone().sub(cam);
+        if (dir.lengthSq() < 1e-12) return;
+        dir.normalize();
+        const hit = this.groundHit(cam, dir) ?? this.bandHit(cam, dir);
+        const d = anchorDistance({ hit: hit ? hit.distanceTo(cam) : null, min: c.minDistance, max: c.maxDistance });
+        if (d != null) moveOrbitPoint(c, cam.clone().addScaledVector(dir, d));
+    }
+
+    /** The orbit controls keep each pointer pressed on the view until its release reaches the document: one they never see (a
+     *  tool or menu took it, or it came up outside the window) leaves them ignoring every later press until the next one does.
+     *  Such a pointer is let go here (camanchor.js releasePointer; nothing when the controls' own parts it uses are gone). */
+    dropLostPointers() {
+        const c = this.controls;
+        if (!controlsInternals(c)) return;
+        const drop = id => releasePointer(c, id);
+        // (after the release's own listeners: the controls' is on the document)
+        window.addEventListener('pointerup', e => setTimeout(() => drop(e.pointerId)), true);
+        this.renderer.domElement.addEventListener('lostpointercapture', e => setTimeout(() => drop(e.pointerId)));
+        window.addEventListener('blur', () => {
+            for (const id of [...c._pointers]) drop(id);
+        });
+    }
+
     // --- The camera from the keyboard (the mouse's: right-drag turns, middle-drag moves, wheel zooms) ----------------
 
     /** Moves the view along the ground: `right` and `forward` in steps of a tenth of the distance to what it looks at. */
     panBy(right, forward) {
+        this.anchorTarget(true);
         const off = this.camera.position.clone().sub(this.controls.target);
         const away = new THREE.Vector3(-off.x, 0, -off.z);
         if (away.lengthSq() < 1e-6) away.set(0, 0, -1);
@@ -840,6 +1251,7 @@ export class View {
 
     /** Turns the view round what it looks at: `dTheta` about the vertical, `dPhi` up or down (radians). */
     orbitBy(dTheta, dPhi) {
+        this.anchorTarget();
         const off = this.camera.position.clone().sub(this.controls.target);
         const sph = new THREE.Spherical().setFromVector3(off);
         sph.theta += dTheta;
@@ -850,6 +1262,7 @@ export class View {
 
     /** Moves in (factor < 1) or out, within the limits the wheel has. */
     zoomBy(factor) {
+        this.anchorTarget();
         const off = this.camera.position.clone().sub(this.controls.target);
         const d = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, off.length() * factor));
         this.camera.position.copy(this.controls.target).add(off.setLength(d));
@@ -858,6 +1271,7 @@ export class View {
 
     /** Straight down on what it looks at, from where it is now. */
     topDown() {
+        this.anchorTarget();
         const off = this.camera.position.clone().sub(this.controls.target);
         const sph = new THREE.Spherical().setFromVector3(off);
         sph.phi = 0.02;
@@ -865,42 +1279,54 @@ export class View {
         this.controls.update();
     }
 
-    /** Lays picture `image` (an HTMLImageElement or canvas; null: none) under the ground, as underlay.js keeps it. */
-    setUnderlayPicture(image) {
-        const old = this.uniforms.uUnder.value;
-        const tex = image ? new THREE.Texture(image) : new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
-        if (image) {
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.anisotropy = 4;
-            tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-        }
-        tex.needsUpdate = true;
-        this.uniforms.uUnder.value = tex;
-        old.dispose();
-    }
-
-    /** Where the underlay lies: `u` is { x, y (its middle, area metres), w, h (metres), angle (radians, anticlockwise),
-     *  opacity (0 to 1), shown }, or null for none. */
-    setUnderlayPlace(u) {
-        if (!u?.shown || !(u.w > 0) || !(u.h > 0)) {
-            this.uniforms.uUnderOpacity.value = 0;
-            return;
-        }
-        const c = Math.cos(u.angle ?? 0),
-            s = Math.sin(u.angle ?? 0);
-        // Area point p: its offset from the middle turned back by the angle, over the size, plus a half.
-        this.uniforms.uUnderM.value.set(
-            c / u.w,
-            s / u.w,
-            -(c * u.x + s * u.y) / u.w + 0.5,
-            -s / u.h,
-            c / u.h,
-            (s * u.x - c * u.y) / u.h + 0.5,
-            0,
-            0,
-            1,
-        );
-        this.uniforms.uUnderOpacity.value = Math.min(1, Math.max(0, u.opacity ?? 0.6));
+    /** Lays the underlay's pictures flat over the ground, as underlay.js keeps them: `list` is `[{ id, u, image }]`, the first
+     *  drawn lowest; `u` where it lies ({ x, y (its middle, area metres), w, h (metres), angle (radians, anticlockwise), opacity
+     *  (0 to 1) }, null: not shown), `image` an HTMLImageElement or canvas (null: not loaded). Flat at underlayHeight, so the
+     *  ground's height neither hides nor bends them. */
+    setPictures(list) {
+        const a = this.area,
+            keep = new Set(list.map(p => p.id));
+        for (const [id, m] of this.pictures)
+            if (!keep.has(id)) {
+                this.scene.remove(m);
+                m.geometry.dispose();
+                m.material.map?.dispose();
+                m.material.dispose();
+                this.pictures.delete(id);
+            }
+        const height = a && list.some(p => p.u && p.image) ? underlayHeight(a) : 0;
+        list.forEach(({ id, u, image }, k) => {
+            let m = this.pictures.get(id);
+            if (!m) {
+                m = underlayMesh();
+                this.scene.add(m);
+                this.pictures.set(id, m);
+            }
+            const mat = m.material;
+            if (mat.map?.image !== (image ?? undefined)) {
+                mat.map?.dispose();
+                mat.map = null;
+                if (image) {
+                    mat.map = new THREE.Texture(image);
+                    mat.map.colorSpace = THREE.SRGBColorSpace;
+                    mat.map.anisotropy = 4;
+                    mat.map.needsUpdate = true;
+                }
+                mat.needsUpdate = true;
+            }
+            // (each over the one before it, all between the ground and what stands on it)
+            m.renderOrder = UNDERLAY_ORDER + k / 64;
+            m.visible = !!(a && image && u && u.w > 0 && u.h > 0);
+            if (!m.visible) return;
+            const pos = m.geometry.attributes.position;
+            UNDERLAY_UV.forEach(([s, t], n) => {
+                const q = pictureToArea(u, s, t);
+                pos.setXYZ(n, q.x, height, a.sizeY - q.y);
+            });
+            pos.needsUpdate = true;
+            m.geometry.computeBoundingSphere();
+            mat.opacity = Math.min(1, Math.max(0, u.opacity ?? 0.6));
+        });
     }
 
     /** The whole area, as a dirty range. */
@@ -923,10 +1349,10 @@ export class View {
         this.groundVersion++;
     }
 
-    /** Entrance `e`'s mouth darkens the shadows round it (entrance.js, darkness): the samples it reaches, as a change of the
+    /** Entrance `e`'s mouth (and a sinkhole's pit) darkens the shadows round it (entrance.js, darkness): the samples it reaches, as a change of the
      *  ground there, baked at the next updateShade. */
     markEntrance(e) {
-        const reach = Math.hypot(e.depth + 1.5, e.width / 2 + 1.5) + SHADE_STEP,
+        const reach = darkReach(e) + SHADE_STEP,
             { nx, ny } = this.area;
         const r = {
             i0: Math.max(0, Math.floor((e.x - reach) / SPACING)),
@@ -996,6 +1422,7 @@ export class View {
             }
         const span = Math.max(hi - lo, 1);
         const c = new THREE.Color();
+        this.showUnwalkedWater();
         this.colourOf = (i, j, out) => this.sampleColour(i, j, out, lo, span);
         this.coarse?.update({ i0, i1, j0, j1 });
         const inside = this.inWindow(i0, i1, j0, j1) ?? { i0: 0, i1: -1, j0: 0, j1: -1 };
@@ -1034,6 +1461,7 @@ export class View {
         this.updateNormals(i0 - REACH, i1 + REACH, j0 - REACH, j1 + REACH);
         this.updateBounds(i0, i1, j0, j1);
         this.updateGrid({ i0, i1, j0, j1 });
+        if (area.enclosed()) this.ceilingDirty = true;
         // (the edge scenery carries the outer rows and columns out: a fifth of a stroke's redraw, for a stroke far from them)
         if (i0 === 0 || j0 === 0 || i1 === n - 1 || j1 === area.ny - 1) {
             this.updateSkirt();
@@ -1120,6 +1548,31 @@ export class View {
         this.uniforms.uSoft.value = tex;
         this.uniforms.uSoftN.value.set(nx, ny);
         this.uniforms.uSoftOrigin.value = origin;
+        this.uniforms.uFootNear.value.dispose();
+        this.uniforms.uFootNear.value = footNearTexture(this.soft.near, nx, ny);
+        this.updateReliefTiles();
+    }
+
+    /** Which paints show relief on each tile (ground.js, reliefTiles), after the paint (over area samples `r`; null:
+     *  anywhere), the library or the export's ground where textures meet changed. */
+    updateReliefTiles(r = null) {
+        const a = this.area;
+        if (!a || !this.soft || !this.library) return;
+        const k = reliefBand(this.soft);
+        const tilesX = (a.nx - 1) / 16 + 2 * k,
+            tilesY = (a.ny - 1) / 16 + 2 * k;
+        const has = m => !!normalOf(this.library.byId.get(a.palette[m]));
+        this.uniforms.uReliefBand.value = k;
+        const blended = settingsOf(a).ground === 'blended';
+        const old = this.uniforms.uReliefTiles.value;
+        if (old.image.width === tilesX && old.image.height === tilesY) reliefTiles(a, this.soft, has, blended, old.image.data, r);
+        else {
+            const data = reliefTiles(a, this.soft, has, blended);
+            old.dispose();
+            this.uniforms.uReliefTiles.value = new THREE.DataTexture(data, tilesX, tilesY);
+            this.uniforms.uReliefN.value.set(tilesX, tilesY);
+        }
+        this.uniforms.uReliefTiles.value.needsUpdate = true;
     }
 
     /** The paint changed over area samples `r` (null: anywhere in the band): smoothed again as far as it reaches, and only that
@@ -1129,8 +1582,18 @@ export class View {
             this.buildSoft();
             return;
         }
-        const s = this.soft.refresh(r);
+        const s = this.soft.refresh(r),
+            m = this.soft.nearChanged;
+        if (m) {
+            const tex = this.uniforms.uFootNear.value,
+                { nx } = this.soft;
+            tex.needsUpdate = true;
+            if (!wholeLeft(tex, false)) for (let j = m.j0; j <= m.j1; j++) tex.addUpdateRange(j * nx + m.i0, m.i1 - m.i0 + 1);
+        }
         if (!s) return;
+        // (the soft grid's samples, from its first: the area's are `origin` fewer)
+        const o = this.soft.origin;
+        this.updateReliefTiles({ i0: s.i0 - o, i1: s.i1 - o, j0: s.j0 - o, j1: s.j1 - o });
         const tex = this.uniforms.uSoft.value,
             { nx, ny } = this.soft;
         tex.needsUpdate = true;
@@ -1247,6 +1710,10 @@ export class View {
             });
         }
         this.entranceGroup = new THREE.Group();
+        // (the dressing's models are the model cache's: taken away, never disposed)
+        if (this.dressingGroup) this.scene.remove(this.dressingGroup);
+        this.dressingGroup = new THREE.Group();
+        this.scene.add(this.dressingGroup);
         const area = this.area,
             size = area.sizeY,
             height = (x, y) => area.heightAt(x, y);
@@ -1274,26 +1741,218 @@ export class View {
             this.blackMaterial ??= Object.assign(new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }), {
                 userData: { shared: true },
             });
+            const rock = this.libraryMaterial(e.rock ?? 'rockCliff', 0x77716a);
             this.entranceGroup.add(
-                mesh(sc.top, flat, this.libraryMaterial(hill, 0x5d7a3a)),
-                mesh(sc.rock, tilted, this.libraryMaterial(e.rock ?? 'rockCliff', 0x77716a)),
+                e.kind === 'sinkhole' && !area.enclosed()
+                    ? this.sinkholeRoof(e, sc.top)
+                    : mesh(sc.top, flat, this.libraryMaterial(hill, 0x5d7a3a)),
+                mesh(sc.rock, tilted, rock),
                 mesh(sc.back, flat, this.blackMaterial),
             );
+            // Its built parts, each in its texture (the face in the rock), mapped a texture to 2 m as the export does.
+            const boxed = (x, y, z) => [(x + y) / 2, z / 2];
+            for (const [part, tris] of Object.entries(sc.parts)) {
+                const name = partTexture(e, part);
+                this.entranceGroup.add(mesh(tris, boxed, name ? this.gameTextureMaterial(name, 0x8a857c) : rock));
+            }
+            // Falling water over a mouth closed by it.
+            const sheet = entranceCurtain(e, height);
+            if (sheet.length) {
+                this.fallSheetMaterial ??= Object.assign(
+                    new THREE.MeshBasicMaterial({
+                        color: 0xb8d8ee,
+                        transparent: true,
+                        opacity: 0.55,
+                        side: THREE.DoubleSide,
+                        depthWrite: false,
+                    }),
+                    { userData: { shared: true } },
+                );
+                this.entranceGroup.add(mesh(sheet, flat, this.fallSheetMaterial));
+            }
+            // Its dressing: the stock models it stands round it.
+            for (const o of entranceDressing(e)) this.addDressing(o);
+            const visible =
+                !['open', 'rubble', 'vines', 'water'].includes(e.closure ?? 'open') ||
+                (e.kind && !['cave', 'choked', 'sinkhole', 'seacave', 'waterfall'].includes(e.kind) && e.closure === undefined);
             const door = new THREE.Mesh(
-                new THREE.PlaneGeometry(e.width * 0.8, 2.2),
+                new THREE.PlaneGeometry(Math.min(e.width, 4.5) * 0.9, Math.min(e.height ?? 2.9, 4) * 0.9),
                 new THREE.MeshBasicMaterial({ color: 0xff9a1f, transparent: true, opacity: 0.45, side: THREE.DoubleSide }),
             );
-            const [dx, dy] = entranceAt(e, e.depth - 0.15, 0);
-            door.position.set(dx, e.floor + 1.1, size - dy);
-            door.rotation.y = e.dir + Math.PI / 2;
+            const square = ['gate', 'adit', 'barrow', 'stairwell'].includes(e.kind);
+            const [dx, dy] = entranceAt(e, visible ? (square ? -0.3 + 0.45 : 0.5) : e.depth - 0.15, 0);
+            door.position.set(dx, e.floor + Math.min(e.height ?? 2.9, 4) * 0.45, size - dy);
+            door.rotation.y = e.dir - Math.PI / 2;
             this.entranceGroup.add(door);
         }
         this.scene.add(this.entranceGroup);
     }
 
+    /** A sinkhole's roof over its mouth as the game draws it (landscaper tile.rs): the ground, by the ground's own material and
+     *  normals, its paint and shade read at the open ground a metre behind the mouth (under the roof the shade is the mouth's
+     *  dark). `tris`: its triangles, area metres. */
+    sinkholeRoof(e, tris) {
+        const area = this.area,
+            { nx, ny } = area,
+            n = tris.length / 3;
+        const xs = [],
+            ys = [];
+        for (let k = 0; k < tris.length; k += 3) {
+            xs.push(tris[k]);
+            ys.push(tris[k + 1]);
+        }
+        const i0 = Math.max(0, Math.floor(Math.min(...xs) / SPACING) - 1),
+            i1 = Math.min(nx - 1, Math.ceil(Math.max(...xs) / SPACING) + 1),
+            j0 = Math.max(0, Math.floor(Math.min(...ys) / SPACING) - 1),
+            j1 = Math.min(ny - 1, Math.ceil(Math.max(...ys) / SPACING) + 1);
+        const normals = new Map();
+        groundNormals(
+            (i, j) => this.drawn[j * nx + i],
+            nx,
+            ny,
+            SPACING,
+            i0,
+            i1,
+            j0,
+            j1,
+            (i, j, nn) => normals.set(j * nx + i, nn),
+        );
+        // (between the samples' normals, as the heightmap gives the engine's)
+        const normalAt = (x, y) => {
+            const fx = Math.min(Math.max(x / SPACING, i0), i1 - 1e-3),
+                fy = Math.min(Math.max(y / SPACING, j0), j1 - 1e-3);
+            const i = Math.floor(fx),
+                j = Math.floor(fy),
+                tx = fx - i,
+                ty = fy - j;
+            const c = [0, 1, 2].map(k => {
+                const at = (a, b) => normals.get((j + b) * nx + i + a)[k];
+                return (at(0, 0) * (1 - tx) + at(1, 0) * tx) * (1 - ty) + (at(0, 1) * (1 - tx) + at(1, 1) * tx) * ty;
+            });
+            const len = Math.hypot(...c);
+            return c.map(v => v / len);
+        };
+        const pos = new Float32Array(n * 3),
+            nor = new Float32Array(n * 3),
+            up = new Float32Array(n),
+            shift = new Float32Array(n * 2),
+            col = new Float32Array(n * 3).fill(0.6);
+        const ground = this.mesh.geometry.attributes.color,
+            size = area.sizeY;
+        for (let t = 0; t < n; t += 3) {
+            // (each triangle turned to face up)
+            const p = [0, 1, 2].map(k => tris.slice((t + k) * 3, (t + k) * 3 + 3));
+            const cross = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+            const order = cross >= 0 ? [0, 1, 2] : [0, 2, 1];
+            order.forEach((o, k) => {
+                const [x, y, z] = p[o],
+                    v = t + k;
+                pos.set([x, z, size - y], v * 3);
+                const g = normalAt(x, y);
+                nor.set([g[0], g[2], -g[1]], v * 3);
+                up[v] = g[2];
+                const [, w] = entranceLocal(e, x, y),
+                    [bx, by] = entranceAt(e, e.depth + 1, w);
+                shift.set([x - bx, y - by], v * 2);
+                // (untextured, the ground's colour there)
+                const bi = Math.round(bx / SPACING),
+                    bj = Math.round(by / SPACING);
+                if (this.inWindow(bi, bi, bj, bj)) {
+                    const g0 = this.vertex(bi, bj);
+                    col.set([ground.getX(g0), ground.getY(g0), ground.getZ(g0)], v * 3);
+                }
+            });
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        geo.setAttribute('aShift', new THREE.BufferAttribute(shift, 2));
+        geo.setAttribute('aUp', new THREE.BufferAttribute(up, 1));
+        geo.setAttribute('aGap', new THREE.BufferAttribute(new Float32Array(n).fill(1e9), 1));
+        geo.setAttribute('aDeep', new THREE.BufferAttribute(new Float32Array(n), 1));
+        geo.setAttribute('aWall', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+        this.roofMaterial ??= Object.assign(this.splatMaterial(this.uniforms, true), { userData: { shared: true } });
+        const m = new THREE.Mesh(geo, this.roofMaterial);
+        m.receiveShadow = true;
+        return m;
+    }
+
+    /** The area's bridges as the engine models them (its bridge.rs, `GET /api/bridge`): deck, rails and posts or arch, casting
+     *  shadows as baked objects do. Each model is asked for once for a bridge and the ground under it, and kept while wanted. */
+    async updateBridges() {
+        const area = this.area;
+        if (!area) return;
+        this.bridgeModels ??= new Map();
+        if (!this.bridgeGroup) {
+            this.bridgeGroup = new THREE.Group();
+            this.scene.add(this.bridgeGroup);
+        }
+        this.bridgeAsk = (this.bridgeAsk ?? 0) + 1;
+        const ask = this.bridgeAsk;
+        const queries = area.bridges.map(b => bridgeQuery(area, b));
+        for (const q of queries)
+            if (!this.bridgeModels.has(q))
+                this.bridgeModels.set(
+                    q,
+                    api(q)
+                        .then(r => (r.ok ? r.json() : null))
+                        .then(f => (f ? this.bridgeMesh(f) : null))
+                        .catch(() => null),
+                );
+        const groups = await Promise.all(queries.map(q => this.bridgeModels.get(q)));
+        if (ask !== this.bridgeAsk || area !== this.area) return;
+        this.bridgeGroup.clear();
+        // (each model knows its bridge, for pickBridge)
+        groups.forEach((g, k) => {
+            if (!g) return;
+            g.userData.bridge = area.bridges[k].id;
+            this.bridgeGroup.add(g);
+        });
+        // (models no bridge has any more are freed)
+        for (const [q, p] of this.bridgeModels)
+            if (!queries.includes(q)) {
+                this.bridgeModels.delete(q);
+                p.then(g =>
+                    g?.traverse(m => {
+                        if (!m.isMesh) return;
+                        m.geometry.dispose();
+                        m.material.dispose();
+                    }),
+                );
+            }
+        this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    /** A bridge's model (the engine's, in area metres, as /api/model gives a model) as a group in the view, its textures the
+     *  game's through the model library. */
+    bridgeMesh(f) {
+        const g = new THREE.Group(),
+            size = this.area.sizeY;
+        for (const [texture, first, count] of f.groups) {
+            const pos = new Float32Array(count * 9),
+                uv = new Float32Array(count * 6);
+            for (let k = 0; k < count * 3; k++) {
+                const [x, y, z] = f.positions[first * 3 + k];
+                pos.set([x, z, size - y], k * 3);
+                uv.set(f.uvs[first * 3 + k], k * 2);
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+            geo.computeVertexNormals();
+            const map = this.models?.texture(texture);
+            const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : 0x8a6a4a }));
+            m.castShadow = m.receiveShadow = true;
+            g.add(m);
+        }
+        return g;
+    }
+
     /** Placed objects, from the model library (set by the app). The models' geometry and materials are the library's,
      *  shared by every copy and kept; what this group made itself (the ground patches) is freed with it. */
     async updateObjects() {
+        this.objectBatches.rebuild();
         if (this.objectGroup) {
             this.scene.remove(this.objectGroup);
             for (const c of this.objectGroup.children) if (c.userData.decal) disposeDecal(c);
@@ -1304,23 +1963,32 @@ export class View {
         this.scene.add(group);
         this.updateObjectShadows();
         if (!this.models) return;
-        // All at once, each drawn as its model arrives. (syncObjects waits for this to end before matching what is drawn.)
+        // Draw as models arrive, but keep already drawn objects during terrain edits.
         this.objectsLoading = group;
+        const initial = this.area.objects.filter(o => this.showLegacyTileDetails !== false || !o.model.startsWith('@import:'));
+        const pending = new Map(initial.map(o => [o.id, o.model]));
+        this.pendingObjectModels = pending;
         await Promise.all(
-            this.area.objects.map(async o => {
+            initial.map(async o => {
                 let model;
                 try {
                     model = await this.models.group(o.model);
                 } catch {
+                    if (pending.get(o.id) === o.model) pending.delete(o.id);
                     return;
                 }
                 if (group !== this.objectGroup) return; // rebuilt meanwhile
+                const now = this.area.objects.find(v => v.id === o.id);
+                pending.delete(o.id);
+                if (!now || now.model !== o.model) return;
+                if (group.children.some(c => !c.userData.decal && c.userData.object?.id === now.id)) return;
                 const inst = model.clone();
-                this.place(inst, o);
-                inst.userData.object = o;
+                this.place(inst, now);
+                inst.userData.object = now;
+                inst.visible = this.objectVisible(now);
                 group.add(inst);
-                this.addDecal(group, o, model.userData.flat);
-                if (o === this.selected) this.showSelection(inst);
+                this.addDecal(group, now, model.userData.flat);
+                if (now === this.selected) this.showSelection(inst);
             }),
         );
         if (this.objectsLoading === group) this.objectsLoading = null;
@@ -1334,8 +2002,8 @@ export class View {
         const group = this.objectGroup,
             objects = this.area.objects,
             byId = new Map(objects.map(o => [o.id, o]));
-        // (ids missing or given twice, or models still arriving for the objects drawn: all of them again)
-        if (!group || !this.models || this.objectsLoading || byId.size !== objects.length || byId.has(undefined)) {
+        // Only invalid identity or a missing group needs a complete rebuild.
+        if (!group || !this.models || byId.size !== objects.length || byId.has(undefined)) {
             this.updateObjects();
             return;
         }
@@ -1351,17 +2019,24 @@ export class View {
             }
             c.userData.object = now;
             if (!c.userData.decal) drawn.add(now);
-            // (a ground patch follows the ground, which undo may have moved: drawn again with its object)
-            if (c.userData.decal || ['x', 'y', 'z', 'bearing', 'scale'].some(k => now[k] !== was[k])) moved.add(now);
+            // (a ground patch follows the ground, which undo may have moved: drawn again with its object; a `set` changes the
+            // object in place, so it is matched against where it was drawn too)
+            const at = c.userData.at;
+            if (c.userData.decal || PLACED.some((k, i) => now[k] !== was[k] || now[k] !== at?.[i])) moved.add(now);
         }
-        this.removeObjects(gone);
-        for (const o of moved) if (drawn.has(o)) this.moveObject(o);
-        for (const o of objects) if (!drawn.has(o)) this.addObject(o);
+        if (gone.size) this.removeObjects(gone, false);
+        for (const o of moved) if (drawn.has(o)) this.moveObject(o, false);
+        for (const o of objects) {
+            if (drawn.has(o) || this.pendingObjectModels?.get(o.id) === o.model ||
+                (this.showLegacyTileDetails === false && o.model.startsWith('@import:'))) continue;
+            this.addObject(o);
+        }
+        if (gone.size || moved.size) this.updateObjectShadows();
     }
 
     /** Draws object `o` where it now is (moved, turned or sized), its model and its ground patch, without rebuilding the
      *  others: a drag calls it on every pointer move. Rebuilds them all when `o` isn't drawn yet. */
-    moveObject(o) {
+    moveObject(o, shadows = true) {
         const group = this.objectGroup;
         const inst = group?.children.find(c => c.userData.object === o && !c.userData.decal);
         if (!inst) {
@@ -1376,7 +2051,7 @@ export class View {
         }
         this.addDecal(group, o, inst.userData.flat);
         if (o === this.selected) this.showSelection(inst);
-        this.updateObjectShadows();
+        if (shadows) this.updateObjectShadows();
     }
 
     /** An imported thing's patch of ground, draped on the ground where it
@@ -1387,8 +2062,8 @@ export class View {
         const name = o.model.slice('@import:'.length).split(':')[0];
         const [x0, y0, x1, y1] = d.rect,
             n = 8,
-            c = Math.cos(o.bearing),
-            s = Math.sin(o.bearing),
+            c = Math.cos(o.bearing ?? 0),
+            s = Math.sin(o.bearing ?? 0),
             area = this.area;
         const pos = [],
             uv = [],
@@ -1397,8 +2072,8 @@ export class View {
             for (let i = 0; i <= n; i++) {
                 const u = x0 + ((x1 - x0) * i) / n,
                     v = y0 + ((y1 - y0) * j) / n;
-                const x = o.x + (c * u - s * v) * o.scale,
-                    y = o.y + (s * u + c * v) * o.scale;
+                const x = o.x + (c * u - s * v) * (o.scale ?? 1),
+                    y = o.y + (s * u + c * v) * (o.scale ?? 1);
                 pos.push(
                     x,
                     area.heightAt(Math.min(area.sizeX, Math.max(0, x)), Math.min(area.sizeY, Math.max(0, y))) + 0.04,
@@ -1417,7 +2092,7 @@ export class View {
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         geo.setIndex(index);
         geo.computeVertexNormals();
-        const map = this.models.picture(`/api/import-file/${encodeURIComponent(name)}/${encodeURIComponent(d.file)}`);
+        const map = this.models.picture(scoped(`/api/import-file/${encodeURIComponent(name)}/${encodeURIComponent(d.file)}`));
         const mesh = new THREE.Mesh(
             geo,
             new THREE.MeshLambertMaterial({
@@ -1433,6 +2108,7 @@ export class View {
         mesh.renderOrder = 1;
         mesh.userData.object = o;
         mesh.userData.decal = true;
+        mesh.visible = this.objectVisible(o);
         group.add(mesh);
     }
 
@@ -1440,19 +2116,28 @@ export class View {
     async addObject(o) {
         const group = this.objectGroup;
         if (!group || !this.models) return;
+        const pending = this.pendingObjectModels ??= new Map();
+        if (pending.get(o.id) === o.model) return;
+        pending.set(o.id, o.model);
         let model;
         try {
             model = await this.models.group(o.model);
         } catch {
             return;
+        } finally {
+            if (pending.get(o.id) === o.model) pending.delete(o.id);
         }
-        if (group !== this.objectGroup || !this.area.objects.includes(o)) return;
+        if (group !== this.objectGroup) return;
+        const now = this.area.objects.find(v => v.id === o.id);
+        if (!now || now.model !== o.model ||
+            group.children.some(c => !c.userData.decal && c.userData.object?.id === now.id)) return;
         const inst = model.clone();
-        this.place(inst, o);
-        inst.userData.object = o;
+        this.place(inst, now);
+        inst.userData.object = now;
+        inst.visible = this.objectVisible(now);
         group.add(inst);
         this.applyCut(inst);
-        this.addDecal(group, o, model.userData.flat);
+        this.addDecal(group, now, model.userData.flat);
         this.updateObjectShadows();
     }
 
@@ -1481,6 +2166,43 @@ export class View {
         this.updateObjectShadows();
     }
 
+    /** Replaces only the primary imported image with plain ground in this view. */
+    setImportedBaseImage(show) {
+        this.uniforms.uShowImportedBase.value = show;
+    }
+
+    /** Inspect the primary imported image, ignoring all painted layers in this view only.
+     *  Non-imported areas (no imported layer zero) keep their normal appearance. */
+    setOriginalGroundOnly(show) {
+        this.uniforms.uOriginalGroundOnly.value = !!show;
+    }
+
+    /** Shows or hides imported tile scenery and its ground patches in this view only. */
+    setLegacyTileDetails(show) {
+        this.showLegacyTileDetails = show;
+        for (const c of this.objectGroup?.children ?? []) c.visible = this.objectVisible(c.userData.object);
+        if (show && this.area && this.objectGroup) this.syncObjects();
+        this.select(this.selected);
+        this.updateObjectShadows();
+    }
+
+    /** Shows or hides the trees among the placed objects (Show > Trees), in the view only: hidden, they can't be picked. */
+    setShowTrees(on) {
+        this.objectBatches.rebuild();
+        this.showTrees = on;
+        for (const c of this.objectGroup?.children ?? []) c.visible = this.objectVisible(c.userData.object);
+        if (this.selectionBox && this.selected && !this.objectVisible(this.selected)) this.selectionBox.visible = false;
+        this.updateObjectShadows();
+    }
+
+    objectVisible(o) {
+        if (this.showTrees === false && this.models?.isTree(o?.model)) return false;
+        return (
+            (!o || !this.area?.authoringLayers || entityLayer(this.area, 'objects', o.id).visible) &&
+            (this.showLegacyTileDetails !== false || !o?.model?.startsWith('@import:'))
+        );
+    }
+
     /** Cuts the imported tiles' roofs and upper floors away above `h` metres (null: shows them whole). Only imported tile
      *  models are cut: the ground, things and anything else stay as they are. */
     setCut(h) {
@@ -1502,14 +2224,16 @@ export class View {
     }
 
     /** Takes objects (a Set) out of the view. */
-    removeObjects(gone) {
+    removeObjects(gone, shadows = true) {
+        if (!gone.size) return;
+        this.objectBatches.rebuild();
         if (!this.objectGroup) return;
         for (const c of [...this.objectGroup.children])
             if (gone.has(c.userData.object)) {
                 this.objectGroup.remove(c);
                 if (c.userData.decal) disposeDecal(c);
             }
-        this.updateObjectShadows();
+        if (shadows) this.updateObjectShadows();
     }
 
     /**
@@ -1520,8 +2244,155 @@ export class View {
      * to look at only, nothing can be picked. A door or placeable whose model is known (`thingModel(t)`, set by the Things tool)
      * is drawn as that model instead (see thingModelAt).
      */
+    queueOriginalPreview(load) {
+        this.previewQueue ??= [];
+        this.previewQueue.push(load);
+        const pump = () => {
+            this.previewLoading ??= 0;
+            while (this.previewLoading < 2 && this.previewQueue.length) {
+                this.previewLoading++;
+                this.previewQueue
+                    .shift()()
+                    .finally(() => {
+                        this.previewLoading--;
+                        pump();
+                    });
+            }
+        };
+        pump();
+    }
+
+    /** Status text only; independent from actual model and marker visibility. */
+    setPreviewLabels(show) {
+        this.showPreviewLabels = !!show;
+        for (const entry of this.originalPreviews?.values() ?? []) if (entry.label) entry.label.visible = this.showPreviewLabels;
+        this.invalidate?.();
+    }
+
+    setOriginalPreviews(ghosts) {
+        if (!this.models || !this.area) return;
+        if (this.previewArea !== this.area) {
+            if (this.originalPreviewGroup) this.scene.remove(this.originalPreviewGroup);
+            this.originalPreviewGroup = new THREE.Group();
+            this.scene.add(this.originalPreviewGroup);
+            this.originalPreviews = new Map();
+            this.previewArea = this.area;
+        }
+        const area = this.area,
+            group = this.originalPreviewGroup,
+            seen = new Set();
+        for (const g of ghosts.filter(
+            g => ['placeable', 'door'].includes(g.kind) && (!area.authoringLayers || entityLayer(area, 'originals', g.key).visible),
+        )) {
+            seen.add(g.key);
+            let entry = this.originalPreviews.get(g.key);
+            if (!entry) {
+                const container = new THREE.Group();
+                group.add(container);
+                const label = makeLabel(`${g.name || g.tag || g.key} · ${g.preview?.error || (g.preview?.model ? 'loading preview' : 'preview unavailable')}`, 0xffcf81);
+                label.position.y = 3;
+                label.visible = this.showPreviewLabels === true;
+                container.add(label);
+                entry = { container, label, object: g };
+                this.originalPreviews.set(g.key, entry);
+                if (g.preview?.model) {
+                    this.queueOriginalPreview(() =>
+                        this.models
+                            .group(`@original:${area.name}:${g.key}`)
+                            .then(model => {
+                                if (this.previewArea !== area || !this.originalPreviews.has(g.key)) return;
+                                const inst = model.clone();
+                                inst.traverse(c => {
+                                    c.userData.thing = g.key;
+                                });
+                                container.add(inst);
+                                container.remove(label);
+                                label.material.map.dispose();
+                                label.material.dispose();
+                                entry.model = inst;
+                                entry.label = null;
+                                entry.status = 'rendered';
+                            })
+                            .catch(err => {
+                                entry.status = 'fallback';
+                                entry.error = err.message;
+                                container.remove(label);
+                                label.material.map.dispose();
+                                label.material.dispose();
+                                entry.label = makeLabel(`${g.name || g.tag || g.key} · preview unavailable: ${g.preview.model}`, 0xffa080);
+                                entry.label.position.y = 3;
+                                entry.label.visible = this.showPreviewLabels === true;
+                                container.add(entry.label);
+                            }),
+                    );
+                } else entry.status = 'fallback';
+            }
+            entry.object = g;
+            entry.container.position.set(g.x, g.z ?? area.heightAt(g.x, g.y), area.sizeY - g.y);
+            renderLeanPose(entry.container, g);
+        }
+        for (const [key, e] of this.originalPreviews)
+            if (!seen.has(key)) {
+                group.remove(e.container);
+                if (e.label) {
+                    e.label.material.map.dispose();
+                    e.label.material.dispose();
+                }
+                this.originalPreviews.delete(key);
+            }
+    }
+
+    setContributors(people, self) {
+        this.contributorGroup ??= new THREE.Group();
+        if (!this.contributorGroup.parent) this.scene.add(this.contributorGroup);
+        this.contributorEntries ??= new Map();
+        const seen = new Set();
+        for (const p of people.filter(p => p.id !== self && p.connected && p.presence?.cursor)) {
+            seen.add(p.id);
+            let entry = this.contributorEntries.get(p.id);
+            const text = `${p.name} · ${p.presence.tool || 'select'}${p.presence.selection?.identity ? ` · ${p.presence.selection.identity}` : ''}`;
+            if (!entry || entry.text !== text) {
+                if (entry) {
+                    this.contributorGroup.remove(entry.label);
+                    entry.label.material.map.dispose();
+                    entry.label.material.dispose();
+                }
+                const label = makeLabel(text, 0x75e6e0);
+                this.contributorGroup.add(label);
+                entry = { label, text };
+                this.contributorEntries.set(p.id, entry);
+            }
+            const c = p.presence.cursor;
+            entry.label.position.set(c.x, this.area.heightAt(c.x, c.y) + 3, this.area.sizeY - c.y);
+        }
+        for (const [id, entry] of this.contributorEntries)
+            if (!seen.has(id)) {
+                this.contributorGroup.remove(entry.label);
+                entry.label.material.map.dispose();
+                entry.label.material.dispose();
+                this.contributorEntries.delete(id);
+            }
+    }
+
+    // Participant-local draft display. Saved Things and their IDs remain
+    // authoritative; only the owned old models/markers are temporarily hidden.
+    setCurveThingSuppression(area, ids) {
+        if (area !== this.area) return;
+        const before = this.curveThingSuppression;
+        if ((!before && !ids.length) || (before?.area === area && before.ids.size === ids.length && ids.every(id => before.ids.has(id))))
+            return;
+        this.curveThingSuppression = ids.length ? { area, ids: new Set(ids) } : null;
+        if (this.lastThings && this.lastThingsArea === area) this.setThings(...this.lastThings);
+    }
+
     setThings(things, selectedId = null, draft = null, ghosts = [], selectedKey = null, inert = false) {
         this.lastThings = [things, selectedId, draft, ghosts, selectedKey, inert];
+        this.lastThingsArea = this.area;
+        if (this.curveThingSuppression?.area === this.area) things = things.filter(t => !this.curveThingSuppression.ids.has(t.id));
+        if (this.area?.authoringLayers) {
+            things = things.filter(t => entityLayer(this.area, 'things', t.id).visible);
+            ghosts = ghosts.filter(g => entityLayer(this.area, 'originals', g.key).visible);
+        }
         const models = this.beginThingModels();
         // An outline's fill and ribbon are kept while its shape, colour, selection and the ground stay the same: a drag
         // makes only the dragged one again (500 triggers took 72 ms a frame).
@@ -1725,7 +2596,10 @@ export class View {
                 ? at(t.outline[0][0], t.outline[0][1])
                 : t.kind === 'door' && !ghost
                   ? at(...area.wallFoot(t.x, t.y))
-                  : at(t.x, t.y);
+                  : at(t.x, t.y, t.kind === 'placeable' && !ghost ? (t.zOffset ?? 0) : 0);
+            // (one standing on a dock, a bridge or an upper floor, as the game keeps it: at its own height, not on the ground under it;
+            // nearer the ground it follows the ground, which an export moves it with)
+            if (!hasOutline && (ghost || !Number.isFinite(t.zOffset)) && Number.isFinite(t.z) && t.z > p.y + ABOVE_GROUND) p.y = t.z;
             // A door or placeable as its model, once it is in (its marker until then, and when it has none).
             if (!hasOutline && models.put(t, id, p, sel, ghost)) return;
             marker(t.kind, p, c, sel, ghost, id);
@@ -1832,7 +2706,8 @@ export class View {
         this.thingLoaded ??= new Map();
         if (!this.thingLoaded.has(name)) {
             this.thingLoaded.set(name, null);
-            this.models?.group(name).then(
+            const creature = name.startsWith('creature:') ? name.slice('creature:'.length) : null;
+            (creature ? creatureModel(creature).then(g => g ?? { children: [] }) : this.models?.group(name))?.then(
                 g => {
                     if (!g.children.length) return;
                     this.thingLoaded.set(name, g);
@@ -1851,6 +2726,24 @@ export class View {
      * library's geometry; an original's has the model's materials washed toward grey, as its marker is, made once a model. The
      * selected one has a white box round it.
      */
+    gatePreviewCopy(hit, model) {
+        if (this.lastThingsArea !== this.area) return null;
+        const copy = this.thingCopies?.get(`${typeof hit === 'string' ? 'o' : 't'}:${hit}`);
+        return copy?.parent?.visible && copy.userData.model === model ? copy : null;
+    }
+
+    gatePreviewOpen(hit, model) {
+        const copy=this.gatePreviewCopy(hit,model);
+        return copy ? (this.gatePreviews?.wantsOpen(copy) ?? true) : null;
+    }
+
+    playGatePreview(hit, model, hinge) {
+        const copy=this.gatePreviewCopy(hit,model);
+        if(!copy)return false;
+        (this.gatePreviews ??= new GateAnimationPreviews()).play(copy,hinge,performance.now()/1000);
+        return true;
+    }
+
     beginThingModels() {
         if (!this.thingModelGroup) {
             this.thingModelGroup = new THREE.Group();
@@ -1869,7 +2762,9 @@ export class View {
                     model.children.map(m => {
                         const w = m.material.clone();
                         w.color.set(0xb4bac2);
-                        w.emissive = new THREE.Color(0x30353b);
+                        // Basic materials are already unlit and have no emissive uniform.
+                        // Keep the night-visible wash on lit materials without changing the shader type.
+                        if (w.emissive?.isColor) w.emissive.set(0x30353b);
                         return w;
                     }),
                 );
@@ -1883,6 +2778,7 @@ export class View {
             const key = `${ghost ? 'o' : 't'}:${id}`;
             let copy = copies.get(key);
             if (copy && (copy.userData.model !== name || copy.userData.ghost !== ghost)) {
+                this.gatePreviews?.clear(copy);
                 group.remove(copy);
                 copy = null;
             }
@@ -1896,7 +2792,17 @@ export class View {
             }
             for (const m of copy.children) m.userData.thing = id;
             copy.position.copy(p);
-            copy.rotation.y = t.bearing ?? 0;
+            renderLeanPose(copy, name.startsWith('creature:') ? { ...t, bearing: (t.bearing ?? 0) - Math.PI / 2 } : t);
+            copy.scale.setScalar(readStoneScale(t));
+            copy.scale.x *= readLintelLength(t);
+            copy.scale.y *= readWattleHeightScale(t);
+            const lintelPitch = readLintelPitch(t) || readCedarRailPitch(t);
+            if (lintelPitch) copy.rotateZ(lintelPitch);
+            const agedStone = readStoneAgePose(t);
+            if (agedStone) {
+                copy.position.y += agedStone.lift;
+                copy.rotateX(-agedStone.radians);
+            }
             used.add(key);
             if (sel) selected = copy;
             return true;
@@ -1904,6 +2810,7 @@ export class View {
         const end = () => {
             for (const [key, copy] of copies)
                 if (!used.has(key)) {
+                    this.gatePreviews?.clear(copy);
                     group.remove(copy);
                     copies.delete(key);
                 }
@@ -1929,6 +2836,92 @@ export class View {
         );
     }
 
+    addWallEditGuides(group) {
+        (this.wallEditGuideScene ??= new THREE.Scene()).add(group);
+    }
+
+    renderScene() {
+        const {renderer,camera,wallEditGuideScene:overlay}=this;
+        renderer.render(this.scene,camera);
+        if(!overlay?.children.length)return;
+        // Keep the composed colour, but replace object depth with the exact
+        // terrain shader pass so masonry never hides an edit handle and hills
+        // still do. No terrain pass when no wall editor is drawing.
+        const autoClear=renderer.autoClear;
+        const terrain=(this.wallGuideTerrain ??= new THREE.Scene());
+        const proxies=(this.wallGuideTerrainMeshes ??= []);
+        const ground=[this.mesh,this.skirt,this.band,this.coarse?.mesh].filter(m=>m?.visible);
+        const masks=new Map();
+        try {
+            renderer.autoClear=false;
+            renderer.clearDepth();
+            for(const [i,source] of ground.entries()){
+                let proxy=proxies[i];
+                if(!proxy){proxy=proxies[i]=new THREE.Mesh();proxy.matrixAutoUpdate=false;terrain.add(proxy);}
+                source.updateWorldMatrix(true,false);
+                proxy.matrix.copy(source.matrixWorld);proxy.matrixWorldNeedsUpdate=true;
+                proxy.geometry=source.geometry;proxy.material=source.material;proxy.visible=true;
+                if(!masks.has(proxy.material))masks.set(proxy.material,proxy.material.colorWrite);
+                proxy.material.colorWrite=false;
+            }
+            for(let i=ground.length;i<proxies.length;i++)proxies[i].visible=false;
+            if(ground.length)renderer.render(terrain,camera);
+        } finally {
+            for(const [material,value] of masks)material.colorWrite=value;
+            renderer.autoClear=autoClear;
+        }
+        try { renderer.autoClear=false;renderer.render(overlay,camera); }
+        finally { renderer.autoClear=autoClear; }
+    }
+
+    /** Adjust only guide materials; never redraw, refit, or edit the map. */
+    setSplineXray(on) {
+        this.splineXray = !!on;
+        for (const group of this.scene.children) {
+            if (!group.userData.splineGuides) continue;
+            group.traverse(item => {
+                if ((item.isLine || item.isPoints) && item.material)
+                    item.material.depthTest = !this.splineXray;
+            });
+        }
+    }
+
+    /** Match guide depth testing: don't select an overlay through opaque terrain or models. */
+    splinePointVisible(point, terrainOnly = false) {
+        if (this.splineXray && !terrainOnly) return true;
+        const ndc = point.clone().project(this.camera);
+        if (ndc.z < -1 || ndc.z > 1) return false;
+        const raycast = this.splineVisibilityRay ??= new THREE.Raycaster();
+        raycast.setFromCamera(ndc, this.camera);
+        const { origin, direction } = raycast.ray;
+        const limit = point.clone().sub(origin).dot(direction) - 0.02;
+        if (limit <= 0) return false;
+        const ground = this.mesh?.visible ? this.groundHit(origin, direction) : null;
+        const band = this.bandHit(origin, direction);
+        if ([ground, band].some(hit => hit && hit.distanceTo(origin) < limit)) return false;
+        if (terrainOnly) return true;
+        raycast.far = limit;
+        const groups = [this.objectGroup, this.thingModelGroup, this.originalPreviewGroup].filter(g => g?.visible);
+        return !raycast.intersectObjects(groups, true).some(hit => {
+            let node = hit.object;
+            while (node) {
+                if (!node.visible) return false;
+                node = node.parent;
+            }
+            const m = hit.object.material;
+            const mat = Array.isArray(m) ? m[hit.face?.materialIndex ?? 0] : m;
+            return hit.object.isMesh && mat?.visible !== false && !!mat &&
+                mat.depthWrite !== false && (!mat.transparent || mat.opacity === 1) && !(mat.alphaTest > 0);
+        });
+    }
+
+    showsThing(id) {
+        return this.lastThingsArea === this.area &&
+            !!this.lastThings?.[0]?.some(t => t.id === id) &&
+            (!this.area.authoringLayers || entityLayer(this.area, 'things', id).visible) &&
+            (this.curveThingSuppression?.area !== this.area || !this.curveThingSuppression.ids.has(id));
+    }
+
     /** The id of the thing whose marker is under the pointer, or null. Markers out of the Things tool are to look at, so
      *  they are only found with `any` (the right-click menu). */
     pickThing(clientX, clientY, any = false) {
@@ -1938,10 +2931,32 @@ export class View {
         // (a marker in a batch picks as its copy's thing)
         const thing = h => h.object.userData.thing ?? h.object.userData.things?.[h.instanceId] ?? null;
         const hit = this.raycaster
-            .intersectObjects([this.thingGroup, this.thingModelGroup].filter(Boolean), true)
-            .find(h => thing(h) != null);
+            .intersectObjects([this.thingGroup, this.thingModelGroup, this.originalPreviewGroup].filter(Boolean), true)
+            .find(h => {
+                const id = thing(h);
+                return (
+                    id != null &&
+                    (!this.area.authoringLayers || entityLayer(this.area, typeof id === 'string' ? 'originals' : 'things', id).visible)
+                );
+            });
         this.raycaster.params.Line.threshold = 1;
         return hit ? thing(hit) : null;
+    }
+
+    /** The bridge whose model is under the pointer: `{ id, x, y, z }`, its id and where the pointer meets it (area metres, `z` the
+     *  height there), or null. Ground in front of the model hides it. */
+    pickBridge(clientX, clientY) {
+        if (!this.bridgeGroup?.children.length || !this.area) return null;
+        this.aim(clientX, clientY);
+        const hit = this.raycaster.intersectObjects(this.bridgeGroup.children, true)[0];
+        if (!hit) return null;
+        const { origin, direction } = this.raycaster.ray,
+            ground = this.groundHit(origin, direction);
+        if (ground && ground.distanceTo(origin) < hit.distance - 0.05) return null;
+        let n = hit.object;
+        while (n && n.userData.bridge == null) n = n.parent;
+        if (!n) return null;
+        return { id: n.userData.bridge, x: hit.point.x, y: this.area.sizeY - hit.point.z, z: hit.point.y };
     }
 
     /** The corner of the selected outline under the pointer: { id, index }, or null. */
@@ -1956,7 +2971,11 @@ export class View {
     pickObject(clientX, clientY) {
         if (!this.objectGroup?.visible) return null;
         this.aim(clientX, clientY);
-        const hit = this.raycaster.intersectObject(this.objectGroup, true)[0];
+        // (a hidden object can't be picked: three.js casts through visibility)
+        const hit = this.raycaster.intersectObjects(
+            this.objectGroup.children.filter(c => c.visible),
+            true,
+        )[0];
         let n = hit?.object;
         while (n && !n.userData.object) n = n.parent;
         return n?.userData.object ?? null;
@@ -1972,6 +2991,7 @@ export class View {
 
     /** The selection box round `inst`: one box, fitted again on each move of a drag (a new one each move kept its material). */
     showSelection(inst) {
+        if (!inst.visible) return;
         if (!this.selectionBox) {
             this.selectionBox = new THREE.BoxHelper(inst);
             this.scene.add(this.selectionBox);
@@ -1981,6 +3001,46 @@ export class View {
         // Gold for scenery, blue for a real placeable.
         box.material.color.set(inst.userData.object?.baked === false ? 0x5aa0ff : 0xd8a24a);
         box.visible = true;
+    }
+
+    /** The game's or a hak's texture `name` (the engine's `/api/texture`) as a plain lit material, shared. */
+    gameTextureMaterial(name, fallback) {
+        this.gameMaterials ??= new Map();
+        if (!this.gameMaterials.has(name)) {
+            const material = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+            new THREE.TextureLoader().load(
+                `/api/texture/${encodeURIComponent(name)}`,
+                t => {
+                    t.colorSpace = THREE.SRGBColorSpace;
+                    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+                    material.map = t;
+                    material.needsUpdate = true;
+                },
+                undefined,
+                () => material.color.set(fallback),
+            );
+            material.userData.shared = true;
+            this.gameMaterials.set(name, material);
+        }
+        return this.gameMaterials.get(name);
+    }
+
+    /** One of an entrance's dressing models `o` ({ model, x, y, z, bearing, scale }), into the entrance group once it loads. */
+    addDressing(o) {
+        if (!this.models) return;
+        const group = this.dressingGroup;
+        this.models.group(o.model).then(
+            model => {
+                if (this.dressingGroup !== group || !model) return;
+                const inst = model.clone();
+                const z = o.dz === undefined ? o.z : this.area.heightAt(o.x, o.y) + o.dz;
+                inst.position.set(o.x, z, this.area.sizeY - o.y);
+                inst.rotation.y = o.bearing;
+                inst.scale.setScalar(o.scale);
+                group.add(inst);
+            },
+            () => {},
+        );
     }
 
     /** A library texture as a plain lit material (shared; `fallback` colour
@@ -2038,9 +3098,10 @@ export class View {
         }
         geo.setIndex(index);
         this.skirt = new THREE.Mesh(geo, this.mesh.material);
-        // A cave has no edge scenery.
+        // (the band draws the edge scenery; a cave without one has none)
         this.skirt.visible = !this.area.enclosed() && !this.area.band;
         this.skirt.material.side = THREE.DoubleSide;
+        this.skirt.renderOrder = GROUND_ORDER;
         this.scene.add(this.skirt);
     }
 
@@ -2076,8 +3137,10 @@ export class View {
         mat.needsUpdate = true;
         this.bandUniforms = { ...this.uniforms, uMat: { value: mat }, uN: { value: new THREE.Vector2(nx, ny) }, uOrigin: { value: n } };
         this.band = new THREE.Mesh(geo, this.splatMaterial(this.bandUniforms));
+        this.band.renderOrder = -2;
         this.band.material.side = THREE.DoubleSide;
         this.band.receiveShadow = true;
+        this.band.renderOrder = GROUND_ORDER;
         this.scene.add(this.band);
         this.updateBand();
     }
@@ -2096,10 +3159,21 @@ export class View {
         band.sync(area);
         const { n, nx, ny, heights: h } = band,
             sy = area.sizeY,
-            pos = this.band.geometry.attributes.position;
+            pos = this.band.geometry.attributes.position,
+            gap = this.band.geometry.attributes.aGap;
+        // A cave's band as the export cuts it: rock down to its ceiling, and void (black) from VOID_BELOW under it up.
+        const cave = area.enclosed() && Number.isFinite(area.roof),
+            fit = cave && area.clearance > 0 ? fitCeiling(h, nx, area.roof, area.clearance) : null;
         for (let j = 0, k = 0; j < ny; j++)
-            for (let i = 0; i < nx; i++, k++) pos.setXYZ(k, (i - n) * SPACING, h[k], sy - (j - n) * SPACING);
+            for (let i = 0; i < nx; i++, k++) {
+                const top = fit ? fit[k] : cave ? area.roof : Infinity,
+                    shown = Math.min(h[k], top);
+                pos.setXYZ(k, (i - n) * SPACING, shown, sy - (j - n) * SPACING);
+                gap.setX(k, cave ? top - shown : 1e9);
+            }
         pos.needsUpdate = true;
+        gap.needsUpdate = true;
+        if (cave) this.ceilingDirty = true;
         const geo = this.band.geometry;
         geo.computeVertexNormals();
         const nor = geo.attributes.normal,
@@ -2110,7 +3184,67 @@ export class View {
         geo.computeBoundingBox();
         this.bandUniforms.uMat.value.needsUpdate = true;
         this.refreshSoft(null);
-        this.band.visible = !area.enclosed();
+    }
+
+    /** A cave's ceiling as the export builds it (ceiling.js): faces looking down only, so the camera above the roof sees
+     *  through it to the cave, as the game's does, and one lowered inside sees rock overhead. Made again a few times a second
+     *  at most while the ground changes. */
+    updateCeiling() {
+        // (a band nobody shaped follows the cave's open edges, as the export sends it: Band.follow)
+        if (this.area.band?.follow(this.area)) this.updateBand();
+        this.ceilingDirty = false;
+        this.ceilingAt = performance.now();
+        if (this.ceiling) {
+            this.scene.remove(this.ceiling);
+            this.ceiling.geometry.dispose();
+        }
+        const area = this.area,
+            c = caveCeiling(area);
+        if (!c) {
+            this.ceiling = null;
+            return;
+        }
+        const sy = area.sizeY,
+            pos = new Float32Array(c.verts.length),
+            uv = new Float32Array((c.verts.length / 3) * 2);
+        for (let v = 0; v < c.verts.length / 3; v++) {
+            const [x, y, z] = [c.verts[3 * v], c.verts[3 * v + 1], c.verts[3 * v + 2]];
+            pos.set([x, z, sy - y], 3 * v);
+            uv.set([x / 4, y / 4], 2 * v);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        geo.setIndex(c.index);
+        geo.computeVertexNormals();
+        const paint = this.ceilingPaint();
+        if (this.ceilingMaterial?.userData.paint !== paint) {
+            this.ceilingMaterial?.dispose();
+            // (one-sided: the library's are drawn from both sides)
+            this.ceilingMaterial = this.libraryMaterial(paint, 0x5a554e).clone();
+            this.ceilingMaterial.side = THREE.FrontSide;
+            this.ceilingMaterial.userData = { paint };
+        }
+        this.ceiling = new THREE.Mesh(geo, this.ceilingMaterial);
+        this.scene.add(this.ceiling);
+        this.redraw = true;
+    }
+
+    /** The ceiling's texture, as the export picks its first (painter.rs ceiling_paints): the area's first chosen, else the one
+     *  painted most on the rock up to the roof. (The game blends two more over it.) */
+    ceilingPaint() {
+        const area = this.area,
+            h = area.heights,
+            count = new Map(),
+            chosen = texturesOf(area.export)[0];
+        if (chosen) return chosen;
+        for (let k = 0; k < h.length; k++) {
+            const top = this.fit ? this.fit.ceiling[k] : area.roof;
+            if (Math.min(h[k], top) >= top - VOID_BELOW) count.set(area.materials[k], (count.get(area.materials[k]) ?? 0) + 1);
+        }
+        let most = null;
+        for (const [m, n] of count) if (most === null || n > count.get(most)) most = m;
+        return area.palette[most ?? 0] ?? 'rock';
     }
 
     /** Where the ray from `o` along `d` first meets the band (three.js's frame), or null: marched in half-metre steps over its
@@ -2220,7 +3354,10 @@ export class View {
         }
         this.water = null;
         const { pos, depth } = waterMesh(this.area, this.drawn ?? this.area.heights);
-        if (!pos.length) return;
+        if (!pos.length) {
+            this.updateFalls();
+            return;
+        }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(depth, 1));
@@ -2237,26 +3374,110 @@ export class View {
         });
         // Where the ground is over the level, nothing (the ground hid it, flickering where the two all but met); a film over the
         // shallows, deepening to the full colour where it is too deep to walk.
+        const red = BLOCKED.toArray()
+            .map(v => v.toFixed(3))
+            .join(', ');
         material.onBeforeCompile = shader => {
+            shader.uniforms.uUnwalked = this.unwalkedDeep;
             shader.vertexShader = shader.vertexShader
                 .replace('#include <common>', '#include <common>\nattribute float aDepth;\nvarying float vDepth;')
                 .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDepth = aDepth;');
             shader.fragmentShader = shader.fragmentShader
-                .replace('#include <common>', '#include <common>\nvarying float vDepth;')
+                .replace('#include <common>', '#include <common>\nvarying float vDepth;\nuniform float uUnwalked;')
                 .replace(
                     '#include <color_fragment>',
-                    `#include <color_fragment>\nif (vDepth <= 0.0) discard;\ndiffuseColor.a *= mix(${WATER_FILM.toFixed(3)}, 1.0, smoothstep(0.0, ${SHALLOW.toFixed(3)}, vDepth));`,
+                    `#include <color_fragment>\nif (vDepth <= 0.0) discard;\ndiffuseColor.a *= mix(${WATER_FILM.toFixed(3)}, 1.0, smoothstep(0.0, ${SHALLOW.toFixed(3)}, vDepth));\nif (vDepth >= uUnwalked) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${red}), 0.6);`,
                 );
         };
         material.customProgramCacheKey = () => 'landscaper-water';
         this.water = new THREE.Mesh(geo, material);
         this.water.renderOrder = 1;
         this.scene.add(this.water);
+        this.updateFalls();
+    }
+
+    /** The falling water (falls.js): where water spills over a drop into lower water, and along the lips drawn with Draw >
+     *  Waterfall, a sheet of thin water tinted by the area's water colour, its streaks running down as the game's do. After
+     *  the water changes. */
+    updateFalls() {
+        if (this.falls) {
+            this.scene.remove(this.falls);
+            this.falls.geometry.dispose();
+            this.falls.material.dispose();
+        }
+        this.falls = null;
+        const { pos, v, edge, uv } = fallStrips(sheetColumns(this.area), this.area.sizeY);
+        if (!pos.length) return;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        // (as the game's: the water's colour lightened, a little paler at the foot; thin and glassy over the lip, thickening
+        // into streaks lower down, its open sides fading out, and fading out at its foot)
+        const look = waterView(this.area.atmosphere),
+            tint = new THREE.Color(look.fall ?? look.color).lerp(new THREE.Color(0xffffff), 0.5),
+            white = new THREE.Color(0xffffff),
+            colors = new Float32Array(v.length * 4),
+            c = new THREE.Color();
+        for (let k = 0; k < v.length; k++) {
+            c.copy(tint)
+                .lerp(white, 0.3 * v[k] ** 2)
+                .toArray(colors, k * 4);
+            const foot = Math.min(1, Math.max(0, (1 - v[k]) / 0.1));
+            colors[k * 4 + 3] = 0.8 * (0.35 + 0.65 * Math.min(1, v[k] / 0.12)) * (1 - edge[k]) * foot * foot * (3 - 2 * foot);
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        if (!this.flowMap) {
+            this.flowMap = new THREE.DataTexture(flowTexture(), 128, 256, THREE.RGBAFormat);
+            this.flowMap.wrapS = this.flowMap.wrapT = THREE.RepeatWrapping;
+            this.flowMap.magFilter = THREE.LinearFilter;
+            this.flowMap.minFilter = THREE.LinearMipmapLinearFilter;
+            this.flowMap.generateMipmaps = true;
+            this.flowMap.colorSpace = THREE.SRGBColorSpace;
+            this.flowMap.needsUpdate = true;
+        }
+        this.falls = new THREE.Mesh(
+            geo,
+            new THREE.MeshBasicMaterial({
+                map: this.flowMap,
+                vertexColors: true,
+                transparent: true,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+            }),
+        );
+        this.falls.renderOrder = 2;
+        this.scene.add(this.falls);
+    }
+
+    /** The falls again (a waterfall drawn, changed or removed). */
+    syncFalls() {
+        this.updateFalls();
+        this.frame?.();
     }
 
     setShowWalkability(on) {
         this.showWalkability = on;
         this.markDirty(this.everything(), false);
+    }
+
+    /** The water the export walks on a row the game doesn't, red under Walkability (the area's export settings now). */
+    showUnwalkedWater() {
+        const d = this.showWalkability && this.area ? unwalkedDepth(settingsOf(this.area), this.walkedRows) : null;
+        this.unwalkedDeep.value = d ?? 1e9;
+    }
+
+    /** Takes the game's walkable surfacemat.2da rows from the engine (`GET /api/bridge-kits`), once; none: deep water untinted. */
+    async loadWalkedRows() {
+        try {
+            const r = await api('/api/bridge-kits');
+            if (!r.ok) return;
+            const rows = ((await r.json()).surfaces?.rows ?? []).map(s => s.row).filter(Number.isInteger);
+            if (!rows.length) return;
+            this.walkedRows = new Set(rows);
+        } catch {
+            return;
+        }
+        if (this.area) this.markDirty(this.everything(), false);
     }
 
     /** The tile grid, draped 5 cm above the ground: the lines along the tile edges, one segment between each two samples,
@@ -2468,6 +3689,181 @@ export class View {
         this.scene.add(this.roomLine);
     }
 
+    /** Swap tiles: the picked tile's square (`{ tx, ty }`) outlined on the ground; null hides it. */
+    setTileMark(t) {
+        if (this.tileMark) {
+            this.scene.remove(this.tileMark);
+            this.tileMark.geometry.dispose();
+            this.tileMark.material.dispose();
+            this.tileMark = null;
+        }
+        if (!t || !this.area) return;
+        const s = this.area.sizeY,
+            pts = [];
+        const x0 = t.tx * TILE,
+            y0 = t.ty * TILE;
+        // (along the ground, a point every sample, so the line follows its slopes)
+        const n = TILE / SPACING;
+        const side = fx => {
+            for (let k = 0; k < n; k++) {
+                const [x, y] = fx(k / n);
+                pts.push(new THREE.Vector3(x, this.area.groundAt(x, y) + 0.2, s - y));
+            }
+        };
+        side(f => [x0 + f * TILE, y0]);
+        side(f => [x0 + TILE, y0 + f * TILE]);
+        side(f => [x0 + TILE - f * TILE, y0 + TILE]);
+        side(f => [x0, y0 + TILE - f * TILE]);
+        pts.push(pts[0].clone());
+        this.tileMark = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color: 0xffe17c, depthTest: false }),
+        );
+        this.tileMark.renderOrder = 2;
+        this.scene.add(this.tileMark);
+    }
+
+    /** An import's picture of the whole area loaded again: a tile swap redrew part of it. */
+    reloadImportPicture() {
+        this.importVersion = (this.importVersion ?? 0) + 1;
+        this.paletteKey = null;
+        return this.syncPalette();
+    }
+
+    /** Paint's Fill a shape: the outline being drawn, laid on the ground (area metres), closed back to its first point when
+     *  `closed`, else on to `hover` (where the pointer is); a ring round the first point, which closes it when clicked. Null
+     *  hides it. */
+    setShapeOutline(points, closed = false, hover = null) {
+        if (this.shapeLine) {
+            this.scene.remove(this.shapeLine);
+            this.shapeLine.geometry.dispose();
+            this.shapeLine.material.dispose();
+            this.shapeLine = null;
+        }
+        if (!points?.length) return;
+        const s = this.area.sizeY,
+            pts = [];
+        const v = (x, y) => new THREE.Vector3(x, this.area.groundAt(x, y) + 0.2, s - y);
+        // Each side cut into metre steps, so the line follows the ground between its corners.
+        const side = (a, b) => {
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y)));
+            for (let k = 0; k < steps; k++)
+                pts.push(
+                    v(a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps),
+                    v(a.x + ((b.x - a.x) * (k + 1)) / steps, a.y + ((b.y - a.y) * (k + 1)) / steps),
+                );
+        };
+        const path = [...points, ...(closed ? [points[0]] : hover ? [hover] : [])];
+        for (let k = 0; k + 1 < path.length; k++) side(path[k], path[k + 1]);
+        if (!closed) {
+            const f = points[0];
+            for (let k = 0; k < 16; k++) {
+                const a = (k / 16) * Math.PI * 2,
+                    b = ((k + 1) / 16) * Math.PI * 2;
+                pts.push(v(f.x + Math.cos(a) * 0.6, f.y + Math.sin(a) * 0.6), v(f.x + Math.cos(b) * 0.6, f.y + Math.sin(b) * 0.6));
+            }
+        }
+        this.shapeLine = new THREE.LineSegments(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color: 0xd8a24a, depthTest: false }),
+        );
+        this.shapeLine.renderOrder = 2;
+        this.scene.add(this.shapeLine);
+    }
+
+    /** The Draw tool's lines (drawtool.js), laid on the ground (area metres): `saved` (the area's roads' middle lines, faint,
+     *  to click and open), and the `draft` being drawn: its `path` and `edges`, its `anchors` (squares) and `handles` ([anchor,
+     *  handle] pairs, a ring at the handle), `hover` (a dashed reach from the last anchor). Null hides them. */
+    setDrawOverlay(o) {
+        if (this.drawLines) {
+            for (const l of this.drawLines) {
+                this.scene.remove(l);
+                l.geometry.dispose();
+                l.material.dispose();
+            }
+            this.drawLines = null;
+        }
+        if (!o) return;
+        const s = this.area.sizeY;
+        // (a point may carry its own height `z`: a cliff's line runs along its step, so the ground there is top and foot by turns)
+        const v = p => new THREE.Vector3(p.x, (p.z ?? this.area.groundAt(p.x, p.y)) + 0.25, s - p.y);
+        const along = (pts, path) => {
+            for (let k = 0; k + 1 < path.length; k++) pts.push(v(path[k]), v(path[k + 1]));
+        };
+        const ring = (pts, c, r, n = 12) => {
+            for (let k = 0; k < n; k++) {
+                const a = (k / n) * Math.PI * 2,
+                    b = ((k + 1) / n) * Math.PI * 2;
+                pts.push(
+                    v({ x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r }),
+                    v({ x: c.x + Math.cos(b) * r, y: c.y + Math.sin(b) * r }),
+                );
+            }
+        };
+        const lines = (pts, color) => {
+            if (!pts.length) return;
+            const l = new THREE.LineSegments(
+                new THREE.BufferGeometry().setFromPoints(pts),
+                new THREE.LineBasicMaterial({ color, depthTest: !this.splineXray, depthWrite: false, transparent: true }),
+            );
+            l.userData.splineGuides = true;
+            l.renderOrder = 2;
+            this.scene.add(l);
+            this.drawLines.push(l);
+        };
+        this.drawLines = [];
+        const faint = [];
+        for (const path of o.saved ?? []) along(faint, path);
+        lines(faint, 0xb9c2ca);
+        const d = o.draft;
+        if (!d) return;
+        const main = [],
+            handles = [];
+        along(main, d.path ?? []);
+        for (const e of d.edges ?? []) along(main, e);
+        for (const a of d.anchors) ring(main, a, 0.45, 4);
+        if (d.chosen) ring(main, d.chosen, 0.8, 4);
+        // (a point that starts a section: a circle round it)
+        for (const a of d.sections ?? []) ring(main, a, 0.7);
+        for (const [a, h] of d.handles ?? []) {
+            handles.push(v(a), v(h));
+            ring(handles, h, 0.3, 8);
+        }
+        if (d.hover) along(handles, [d.anchors.at(-1), d.hover]);
+        lines(main, 0xd8a24a);
+        lines(handles, 0x7fc6ff);
+        // (a lake's or coast's planned cut: a dot on each sample it will lower, pale where shallow, deep blue where deepest)
+        if (d.dots?.length) {
+            const pos = new Float32Array(d.dots.length * 3),
+                col = new Float32Array(d.dots.length * 3);
+            d.dots.forEach((p, n) => {
+                const q = v(p);
+                pos.set([q.x, q.y, q.z], n * 3);
+                col.set([0.2 - 0.2 * p.f, 0.45 - 0.42 * p.f, 0.95 - 0.6 * p.f], n * 3);
+            });
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            const dots = new THREE.Points(
+                g,
+                new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true, depthTest: !this.splineXray, depthWrite: false }),
+            );
+            dots.userData.splineGuides = true;
+            dots.renderOrder = 2;
+            this.scene.add(dots);
+            this.drawLines.push(dots);
+        }
+    }
+
+    /** Where area point (x, y) on the ground (or `z` metres up) is on the page, in pixels as a pointer event gives them, or null
+     *  when behind the camera. */
+    screenAt(x, y, z = this.area.groundAt(x, y)) {
+        const p = new THREE.Vector3(x, z, this.area.sizeY - y).project(this.camera);
+        if (p.z > 1) return null;
+        const r = this.renderer.domElement.getBoundingClientRect();
+        return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+    }
+
     /** The descent being dragged: its box, each hall at its floor, and each ramp's line (null hides it; an error shows the box alone). */
     setDescentPreview(plan) {
         if (this.descentLine) {
@@ -2540,6 +3936,8 @@ export class View {
             pts.push(new THREE.Vector3(x, this.area.heightAt(x, y) + 0.15, this.area.sizeY - y));
         }
         this.cursor.geometry.setFromPoints(pts);
+        // three.js keeps the sphere it culls by from the ring's first place: stale, it hid the ring anywhere off screen from there.
+        this.cursor.geometry.computeBoundingSphere();
         this.cursor.visible = true;
     }
 
@@ -2555,19 +3953,15 @@ export class View {
             });
         }
         this.markers = new THREE.Group();
-        for (const w of warnings) {
-            const failed = w.kind === 'failed_route',
-                closed = w.kind === 'closed_passage';
-            const at = failed ? w.stops_at : closed ? w.at : [(w.from[0] + w.to[0]) / 2, (w.from[1] + w.to[1]) / 2];
-            const color = failed ? 0xe0402a : 0xff9a1f;
+        for (const w of onTheMap(warnings)) {
+            const m = markerOf(w);
+            if (!m) continue;
+            const { at, label: text, color } = m;
             const ground = this.area.heightAt(at[0], at[1]);
             const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 5, 12), new THREE.MeshBasicMaterial({ color }));
             pillar.position.set(at[0], ground + 2.5, this.area.sizeY - at[1]);
             this.markers.add(pillar);
-            const label = makeLabel(
-                failed ? 'Route stops here' : closed ? 'Passage closed' : `Tile ${w.tile[0]},${w.tile[1]}: too winding`,
-                color,
-            );
+            const label = makeLabel(text, color);
             label.position.set(at[0], ground + 6, this.area.sizeY - at[1]);
             this.markers.add(label);
         }
@@ -2582,11 +3976,39 @@ export class View {
         this.updateObjectShadows();
     }
 
+    /** The Entrance tool's green pillars where along a wall a refused cave fits in one tile (`[{ x, y }]`; empty: none). */
+    setFitMarks(points) {
+        if (this.fitMarks) {
+            this.scene.remove(this.fitMarks);
+            this.fitMarks.traverse(c => {
+                c.geometry?.dispose();
+                c.material?.dispose?.();
+            });
+            this.fitMarks = null;
+        }
+        if (!points.length || !this.area) return;
+        this.fitMarks = new THREE.Group();
+        for (const { x, y } of points) {
+            const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 4, 12), new THREE.MeshBasicMaterial({ color: 0x33cc55 }));
+            pillar.position.set(x, this.area.heightAt(x, y) + 2, this.area.sizeY - y);
+            this.fitMarks.add(pillar);
+        }
+        this.scene.add(this.fitMarks);
+    }
+
     /** Shows or hides the markers (they stay, and update, either way). */
     setShowMarkers(on) {
         this.showMarkers = on;
         if (this.markers) this.markers.visible = on;
     }
+}
+
+/** A texture of SoftGrid.near (a byte a sample, `nx` by `ny`), read texel by texel (footSteepUp). */
+function footNearTexture(near, nx, ny) {
+    const tex = new THREE.DataTexture(near, nx, ny, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.minFilter = tex.magFilter = THREE.NearestFilter;
+    tex.needsUpdate = true;
+    return tex;
 }
 
 /**

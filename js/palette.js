@@ -57,3 +57,17 @@ export function allCollapsed(collapsed, categories) {
 export function swatchHidden(collapsed, category, id, selected) {
     return collapsed.has(category) && id !== selected;
 }
+
+/** Whether texture `t` ({ id, name, category, source }) matches the Paint panel's search `query`: every word of it is in one of
+ *  those, ignoring case and accents ("dry gra" finds Dry grass). An empty query matches every texture. */
+export function textureMatches(t, query) {
+    const fold = v =>
+        String(v ?? '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const text = [t.name, t.id, t.category, t.source].map(fold).join(' ');
+    return words.every(w => text.includes(w));
+}

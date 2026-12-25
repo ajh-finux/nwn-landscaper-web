@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// What the page shows only in the desktop app (desktop.js says when): the Help menu, which opens the data folder and the log;
+// What the page shows only in the desktop app (desktop.js says when): Help's items that open the data folder and the log;
 // Area, Game folders…, which shows the app's page for the game's folders again; and the app's own words where a browser's would
 // mislead (no "How to start the engine": the app starts it). Each item asks the engine inside the app, which a browser's engine
 // doesn't answer: `POST /api/app/open` with `{"what": "data" | "log" | "folders"}`, 204 when done, else `{ error }`.
@@ -38,7 +38,6 @@ export function initDesktop(app = IN_APP) {
         "The engine inside the app stopped answering, so importing, exporting, the path check, the texture library and the game's models and blueprints are off. Sculpting works, and the app keeps your area. Restart the app; its log, landscaper.log in the data folder, says what went wrong.";
     $('nowebglBrowser').hidden = true;
     $('nowebglApp').hidden = false;
-    $('menuHelp').hidden = false;
-    $('btnFolders').hidden = false;
+    for (const id of ['sepHelp', 'helpData', 'helpLog', 'btnFolders']) $(id).hidden = false;
     for (const [id, item] of Object.entries(OPENS)) $(id).onclick = () => openInApp(item);
 }

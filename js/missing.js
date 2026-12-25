@@ -11,6 +11,8 @@ import { api, failure, json } from './api.js';
 import { DEFAULT_TEXTURE } from './area.js';
 import { categoriesOf } from './palette.js';
 import { $, el, say } from './dom.js';
+import { edit } from './edits.js';
+import { turnOf, turnedId } from './turn.js';
 
 /** The palette id of an imported area's own ground: drawn from the import's picture, never from the library. */
 const IMPORT = '@import:';
@@ -40,13 +42,15 @@ const CATEGORY_WORDS = [
 
 /**
  * The textures of `palette` the library lacks (`has(id)` false), each once in palette order, with `share`: the part of the
- * area's samples (`materials`, palette indices) painted with it, 0 to 1. An imported area's own ground isn't the library's.
+ * area's samples (`materials`, palette indices) painted with it, 0 to 1. An imported area's own ground isn't the library's. A
+ * turned texture's ground (turn.js) counts as its texture's.
  */
 export function missingTextures(palette, materials, has) {
     const counts = new Map();
     for (const k of materials) counts.set(k, (counts.get(k) ?? 0) + 1);
     const out = [];
-    palette.forEach((id, k) => {
+    palette.forEach((turned, k) => {
+        const id = turnOf(turned).id;
         if (id.startsWith(IMPORT) || has(id)) return;
         const n = counts.get(k) ?? 0;
         const seen = out.find(m => m.id === id);
@@ -102,9 +106,13 @@ export function suggestSwap(id, catalog, starters = []) {
     return fallback ? { id: fallback.id, why: 'nothing closer in this library' } : null;
 }
 
-/** `palette` with every `from` made `to` (a new list). Its samples keep their indices, so only the texture they name changes. */
+/** `palette` with every `from` made `to` (a new list), its turns too, each keeping its turn. Its samples keep their indices, so
+ *  only the texture they name changes. */
 export function swapped(palette, from, to) {
-    return palette.map(id => (id === from ? to : id));
+    return palette.map(id => {
+        const t = turnOf(id);
+        return id === from ? to : t.id === from ? turnedId(to, t.degrees, t.mirror) : id;
+    });
 }
 
 /** What app.js gives this file (initMissing): `area()`, `readOnly()`, `library`, `refresh()` (redraws after a change, as undo
@@ -179,8 +187,7 @@ async function addStarters(ids, button) {
 function swap(from, to) {
     const a = ctx.area();
     if (!a || ctx.readOnly() || !ctx.library.byId.has(to)) return;
-    a.beginStroke();
-    a.palette = swapped(a.palette, from, to);
+    edit(a, { type: 'set', changes: [{ path: ['palette'], value: swapped(a.palette, from, to) }] });
     ctx.refresh();
     say(`${from} is ${ctx.library.byId.get(to).name} now (undo takes it back).`);
     showMissing();

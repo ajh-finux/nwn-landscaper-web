@@ -1,0 +1,143 @@
+/* Finux suite control metrics. UI scale is distinct from camera/geometry units.
+ * Every chrome island scales once. Track widths reserve the scaled space. */
+:root {
+ --suite-ui-zoom: var(--editor-ui-scale, 1);
+ --suite-rail:180px;
+ --suite-rail-folded:48px;
+ --suite-tool-icon:36px;
+ --suite-tool-icon-folded:28px;
+ --suite-toolbar-height:44px;
+ --suite-pane-button:30px;
+ --suite-compact-button:26px;
+ --suite-edge-width:24px;
+ --suite-edge-height:46px;
+ --suite-rail-pad:8px;
+ --suite-tool-size:74px;
+ --suite-tool-folded:38px;
+ --suite-rail-gap:5px;
+}
+/* Legacy main chrome had both a CSS zoom and scaled px values. Local
+ * scale=1 disables duplicate multipliers; the root still sizes its tracks. */
+#topbar,#tools,#toolButtonsCollapse,#editorPanels,#status,#canvasChat,#editorLoading,#editorPlacementNotice,
+dialog:not(#finuxToolView) {
+ --editor-ui-scale:1;
+ zoom:var(--suite-ui-zoom);
+}
+dialog:not(#finuxToolView) {
+ max-inline-size:calc(94vw / var(--suite-ui-zoom));
+ max-block-size:calc(94dvh / var(--suite-ui-zoom));
+}
+/* Modal suite shell includes world canvases. Never zoom the shell or a map. */
+#finuxToolView {zoom:1;max-inline-size:none;max-block-size:none}
+#finuxToolView .finux-view-bar,
+#finuxToolView .atlas-toolbar,
+#finuxToolView .atlas-layers,
+#finuxToolView .atlas-dock-layout [data-dock-pane],
+#finuxToolView .atlas-map-camera > *,
+#finuxToolView .atlas-coords,
+#finuxToolView .finux-architect > aside,
+#finuxToolView .architect-floor-tools,
+#finuxToolView .architect-floor-workspace [data-dock-pane],
+#finuxToolView .architect-scene-preview > header,
+#finuxToolView .architect-assembly-tabs,
+#finuxToolView .architect-assembly-controls,
+#finuxToolView .architect-step-controls,
+#finuxToolView .architect-assembly-tools,
+#finuxToolView .architect-construction-start,
+#finuxToolView .architect-assembly-menu {
+ --editor-ui-scale:1;
+ zoom:var(--suite-ui-zoom);
+}
+#finuxToolView .finux-view-bar #finuxToolReturn {min-height:var(--suite-pane-button)}
+/* Rail controls share the actual Landscaper metric: 180px, 8px padding, 5px gap and a
+ * scrollbar allowance; fixed 74px square buttons at 100%. */
+#tools, #finuxToolView .atlas-layers, #finuxToolView .finux-architect>aside,
+.suite-procedural-editor #mapLayers {padding:var(--suite-rail-pad)}
+#toolButtons,#finuxToolView .suite-tool-rail,#finuxToolView .architect-tool-rail,
+.suite-procedural-editor .suite-tool-rail {grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--suite-rail-gap)}
+#toolButtons .tool,#finuxToolView .suite-tool-rail>button:not(.suite-chrome-toggle),
+#finuxToolView .architect-tool-rail .tool,.suite-procedural-editor .suite-tool-rail>button:not(.suite-chrome-toggle) {
+ box-sizing:border-box;width:100%;min-width:0;min-height:68px;aspect-ratio:1;justify-content:center;
+}
+#toolButtons .tool .icon,#finuxToolView .suite-tool-rail .suite-rail-icon,
+#finuxToolView .architect-tool-rail .tool .icon,.suite-procedural-editor .suite-tool-rail .suite-rail-icon {
+ width:var(--suite-tool-icon);height:var(--suite-tool-icon)
+}
+.toolbar-condensed #tools,#finuxToolView .atlas-layers.suite-side-collapsed,
+#finuxToolView .finux-architect.suite-architect-side-collapsed>aside,
+.suite-procedural-editor #mapLayers.suite-side-collapsed {padding:4px 2px}
+.toolbar-condensed #toolButtons,#finuxToolView .suite-side-collapsed .suite-tool-rail,
+#finuxToolView .suite-architect-side-collapsed .architect-tool-rail,
+.suite-procedural-editor .suite-side-collapsed .suite-tool-rail {grid-template-columns:1fr;gap:3px}
+.toolbar-condensed #toolButtons .tool,#finuxToolView .suite-side-collapsed .suite-tool-rail>button:not(.suite-chrome-toggle),
+#finuxToolView .suite-architect-side-collapsed .architect-tool-rail .tool,
+.suite-procedural-editor .suite-side-collapsed .suite-tool-rail>button:not(.suite-chrome-toggle) {min-height:38px;height:auto;aspect-ratio:1;padding:3px 0}
+.toolbar-condensed #toolButtons .tool .icon,#finuxToolView .suite-side-collapsed .suite-rail-icon,
+#finuxToolView .suite-architect-side-collapsed .architect-tool-rail .tool .icon,
+.suite-procedural-editor .suite-side-collapsed .suite-rail-icon {width:var(--suite-tool-icon-folded);height:var(--suite-tool-icon-folded)}
+.top-btn {height:var(--suite-toolbar-height)}
+.suite-chrome-toggle {min-height:var(--suite-pane-button)}
+.suite-edge-handle.suite-chrome-toggle {min-height:0;width:calc(var(--suite-edge-width)*var(--suite-ui-zoom));min-width:0;height:calc(var(--suite-edge-height)*var(--suite-ui-zoom))}
+.suite-edge-handle svg {width:calc(14px * var(--suite-ui-zoom));height:calc(14px * var(--suite-ui-zoom))}
+#finuxToolView .atlas-dock-layout {
+ grid-template-columns:min(46%,calc(268px * var(--suite-ui-zoom))) 1fr min(46%,calc(292px * var(--suite-ui-zoom)));
+}
+#finuxToolView .atlas-map-camera {gap:calc(5px * var(--suite-ui-zoom))}
+#finuxToolView .atlas-map-camera .atlas-map-scale {zoom:1}
+#finuxToolView .atlas-dock-layout .pane-heading>.suite-chrome-toggle,
+#finuxToolView .architect-floor [data-dock-pane] .suite-chrome-toggle,
+.suite-procedural-editor .suite-procedural-pane>.suite-chrome-toggle {width:var(--suite-compact-button);min-width:var(--suite-compact-button);height:var(--suite-compact-button);min-height:0}
+#finuxToolView .atlas-layer-line button {min-height:var(--suite-compact-button)}
+#finuxToolView .atlas-map-fits button {width:var(--suite-pane-button);height:var(--suite-pane-button)}
+#finuxToolView .atlas-zoom-ladder button {width:var(--suite-pane-button);height:var(--suite-pane-button)}
+/* Preserve independent world view drawing: only peripheral chrome scales. */
+body.suite-procedural-editor > header, body.suite-procedural-editor > .status,
+body.suite-procedural-editor > .warning-notice,body.suite-procedural-editor #mapLayers,
+body.suite-procedural-editor #mapTools, body.suite-procedural-editor #areaActions,
+html[data-suite-view="worldview"] body > header, html[data-suite-view="worldview"] body > .status,
+html[data-suite-view="worldview"] #mapLayers,html[data-suite-view="worldview"] #mapTools,
+html[data-suite-view="worldview"] #areaActions {
+ zoom:var(--suite-ui-zoom)
+}
+body.suite-procedural-editor #map :is(.hint,.north,.scale),html[data-suite-view="worldview"] #map :is(.hint,.north,.scale) {zoom:var(--suite-ui-zoom)}
+@media(min-width:651px) {
+ #finuxToolView .atlas-html5,#finuxToolView .finux-architect {grid-template-columns:calc(var(--suite-rail)*var(--suite-ui-zoom)) minmax(0,1fr)}
+ #finuxToolView .atlas-html5.atlas-side-compact,#finuxToolView .finux-architect.suite-architect-side-collapsed {grid-template-columns:calc(var(--suite-rail-folded)*var(--suite-ui-zoom)) minmax(0,1fr)!important}
+ #finuxToolView .atlas-html5 .suite-tool-rail {justify-content:stretch}
+}
+@media(min-width:851px) {
+ :is(.suite-procedural-editor,html[data-suite-view="worldview"] body) main:not(.procedural-docked) {grid-template-columns:calc(var(--suite-rail)*var(--suite-ui-zoom)) minmax(0,1fr) calc(275px * var(--suite-ui-zoom))}
+ .suite-procedural-editor main.suite-procedural-compact:not(.procedural-docked) {grid-template-columns:calc(var(--suite-rail-folded)*var(--suite-ui-zoom)) minmax(0,1fr) calc(275px * var(--suite-ui-zoom))}
+ .suite-procedural-editor main.suite-procedural-inspector-compact:not(.procedural-docked) {grid-template-columns:calc(var(--suite-rail)*var(--suite-ui-zoom)) minmax(0,1fr) calc(48px * var(--suite-ui-zoom))}
+ .suite-procedural-editor main.suite-procedural-inspector-compact.suite-procedural-compact:not(.procedural-docked) {grid-template-columns:calc(var(--suite-rail-folded)*var(--suite-ui-zoom)) minmax(0,1fr) calc(48px * var(--suite-ui-zoom))}
+}
+@media(max-width:650px) {
+ #finuxToolView .suite-edge-handle.suite-chrome-toggle {width:calc(var(--suite-edge-height)*var(--suite-ui-zoom));height:calc(var(--suite-edge-width)*var(--suite-ui-zoom))}
+}
+@media(max-width:850px) {
+ .suite-procedural-editor main > .suite-edge-handle.suite-chrome-toggle {width:calc(var(--suite-edge-height)*var(--suite-ui-zoom));height:calc(var(--suite-edge-width)*var(--suite-ui-zoom))}
+}
+/* The optional disposable assembly study has no dependency on the shell. */
+body:has(>main>.board>#canvas) > :is(header,footer),body:has(>main>.board>#canvas) main>aside,
+body:has(>main>.board>#canvas) .board>:is(.bar,.tip) {zoom:var(--suite-ui-zoom)}
+
+/* Exact reference targets: scrollbar allowance lives in rail, not button size. */
+#toolButtons,#finuxToolView .suite-tool-rail,#finuxToolView .architect-tool-rail,
+.suite-procedural-editor .suite-tool-rail {
+ grid-template-columns:repeat(2,var(--suite-tool-size));justify-content:start
+}
+#toolButtons .tool,#finuxToolView .suite-tool-rail>button:not(.suite-chrome-toggle),
+#finuxToolView .architect-tool-rail .tool,.suite-procedural-editor .suite-tool-rail>button:not(.suite-chrome-toggle) {
+ width:var(--suite-tool-size);height:var(--suite-tool-size);min-height:var(--suite-tool-size);max-height:none;aspect-ratio:1
+}
+.toolbar-condensed #toolButtons,#finuxToolView .suite-side-collapsed .suite-tool-rail,
+#finuxToolView .suite-architect-side-collapsed .architect-tool-rail,
+.suite-procedural-editor .suite-side-collapsed .suite-tool-rail {grid-template-columns:var(--suite-tool-folded)}
+.toolbar-condensed #toolButtons .tool,#finuxToolView .suite-side-collapsed .suite-tool-rail>button:not(.suite-chrome-toggle),
+#finuxToolView .suite-architect-side-collapsed .architect-tool-rail .tool,
+.suite-procedural-editor .suite-side-collapsed .suite-tool-rail>button:not(.suite-chrome-toggle) {
+ width:var(--suite-tool-folded);height:var(--suite-tool-folded);min-height:var(--suite-tool-folded);max-height:none
+}
+
+#finuxToolView .atlas-html5 .suite-tool-rail{grid-template-columns:repeat(2,var(--suite-tool-size));justify-content:start}
+#finuxToolView .atlas-html5.atlas-side-compact .suite-tool-rail{grid-template-columns:var(--suite-tool-folded)}

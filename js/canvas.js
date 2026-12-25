@@ -8,6 +8,11 @@
 
 import { Area, SPACING, TILE } from './area.js';
 import { generateHeightMap } from './noise.js';
+import { validCurves, curvesOnto } from './roads.js';
+import { streamBodies, curvesForSave, curvesFromSave } from './streams.js';
+import { presence, tidy as tidyGroups } from './groups.js';
+import { tidy as tidyLayers } from './layers.js';
+import { picturesForSave } from './pictures.js';
 
 /** Tiles a block covers each way, and its samples a side less one (blocks share their edge row, as pieces do). */
 export const BLOCK_TILES = 16;
@@ -58,14 +63,45 @@ const HEADER_FIELDS = [
     'things',
     'nextThingId',
     'entranceNextId',
+    'curves',
+    'nextCurveId',
     'settings',
     'originals',
+    'groups',
+    'layers',
     'created',
-    'underlay',
 ];
 
 /** A canvas being edited: an Area over the whole canvas, with the engine's block versions and the blocks changed since the
  *  last save. */
+/**
+ * Coast record `r` as a canvas saved before kept it, how deep each sample past its old area's edge was cut (`carried`), with
+ * where that area lies instead (`frame`, roads.js coastOnto). Make a canvas centres the area with the same room on every side,
+ * and every carried sample lies in that room, the sea crossing the edge carried from the first sample past it: so the room
+ * reaches one sample further in than the carried sample furthest from the canvas's edge, rounded up to whole tiles. (Its bed
+ * isn't a guide: ground kept by hand past the edge was in it too. Piece 1 tells it only until pieces are recut.)
+ */
+function carriedToFrame(r, c) {
+    if (r?.carried === undefined) return r;
+    const { carried, ...out } = r,
+        t = TILE / SPACING,
+        { nx, ny } = c;
+    let far = -1;
+    for (const [k] of carried) {
+        const i = k % nx,
+            j = (k / nx) | 0;
+        far = Math.max(far, Math.min(i, nx - 1 - i, j, ny - 1 - j));
+    }
+    let room = far < 0 ? null : Math.ceil((far + 1) / t) * t;
+    if (room === null) {
+        const p = c.canvas.pieces.find(q => q.id === 1),
+            ph = p?.h ?? p?.w;
+        if (p && Number.isInteger(p.x) && p.x === p.y && 2 * p.x + p.w === c.tiles && 2 * p.y + ph === c.tilesY) room = p.x * t;
+    }
+    if (room !== null && nx - 2 * room >= 2 && ny - 2 * room >= 2) out.frame = [room, room, nx - 2 * room, ny - 2 * room];
+    return out;
+}
+
 export class CanvasArea extends Area {
     constructor(name, tiles, tilesY = tiles, ground = 0) {
         super(name, tiles, undefined, undefined, undefined, tilesY);
@@ -186,12 +222,24 @@ export class CanvasArea extends Area {
     /** The header the engine keeps (canvas.json): what an area's JSON holds besides its ground's grids, which are in the
      *  blocks. (Not Area.toJSON: it encodes the whole grid, 30 ms at 64 by 64, only to drop it.) */
     header() {
+        if (this.paintCurves.length || this.groups.some(g => !Array.isArray(g?.members) || g.members.length < 2 ||
+            g.barrier || g.members.some(m => typeof m !== 'string' || m.startsWith('original:'))))
+            throw new Error('Fitted or malformed Finux groups and editable curves cannot be saved on a multi-area canvas.');
         const o = Object.fromEntries(HEADER_FIELDS.map(f => [f, this[f]]));
         // (none set: no key, so a canvas saved before the Export dialog reads the same to publish)
         if (o.export == null) delete o.export;
+        // (no roads: no keys, so a canvas without any reads as before them)
+        if (!o.curves.length) delete o.curves;
+        else o.curves = curvesForSave(o.curves);
+        if (o.nextCurveId <= 1) delete o.nextCurveId;
+        // (no groups: no key, as an area's)
+        if (!o.groups.length) delete o.groups;
+        if (!o.layers.length) delete o.layers;
+        Object.assign(o, picturesForSave(this.underlays));
         o.lights = this.lightsForExport();
         const prefix = this.canvas.tagPrefix ? { tagPrefix: this.canvas.tagPrefix } : {};
         return {
+            ...this.extraJSON,
             ...o,
             ...prefix,
             kind: 'surface',
@@ -268,6 +316,12 @@ export class CanvasArea extends Area {
      * `a` is left as it was.
      */
     static fromArea(a, name, room) {
+        const present = presence(a);
+        if (a.paintCurves.length)
+            throw new Error('Cannot convert editable curves from the Finux layer system to a canvas without losing their edit data.');
+        if (a.groups.some(g => !Array.isArray(g?.members) || g.members.length < 2 || g.barrier ||
+            g.members.some(m => typeof m !== 'string' || !present(m) || (a.authoringLayers && m.startsWith('original:')))))
+            throw new Error('Cannot convert malformed or fitted Finux groups, or imported groups owned by the Finux layers.');
         if (a.enclosed()) throw new Error('A cave or an interior has no edge to grow from: only an open area becomes a canvas.');
         const tiles = a.tiles + 2 * room,
             tilesY = a.tilesY + 2 * room;
@@ -279,7 +333,7 @@ export class CanvasArea extends Area {
         c.created = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
         // The ground: the band's grids (the area's own in their middle), or the area's without one, their edge carried out.
         a.band?.sync(a);
-        const g = a.band ?? { nx: a.nx, ny: a.ny, n: 0, heights: a.heights, materials: a.materials },
+        const g = a.band ?? { nx: a.nx, ny: a.ny, n: 0, heights: a.heights, materials: a.materials, blend: a.blend },
             at = (i, n) => Math.min(Math.max(i, 0), n - 1);
         for (let j = 0; j < c.ny; j++) {
             const row = at(j - off + g.n, g.ny) * g.nx;
@@ -287,10 +341,11 @@ export class CanvasArea extends Area {
                 const k = row + at(i - off + g.n, g.nx);
                 c.heights[j * c.nx + i] = g.heights[k];
                 c.materials[j * c.nx + i] = g.materials[k];
+                c.blend[j * c.nx + i] = g.blend[k];
             }
         }
         // The layers only the area's own samples have.
-        for (const field of ['chasm', 'blend']) {
+        for (const field of ['chasm']) {
             const src = a[field];
             if (!src) continue;
             const out = new src.constructor(c.nx * c.ny);
@@ -306,6 +361,33 @@ export class CanvasArea extends Area {
         c.things = structuredClone(a.things).map(t => outline(moved(t)));
         c.entrances = a.entrances.map(moved);
         c.ambience = a.ambience.map(moved);
+        // The roads, onto the canvas's samples (their paint past the area's edge now the canvas's own ground).
+        c.curves = curvesOnto(a, c.nx, c.ny, off);
+        // (a coast's sea runs on past the band to the canvas's edge, as its ground does: its water there too)
+        let nextId = Math.max(0, ...c.water.map(w => w.id ?? 0)) + 1;
+        for (const s of c.curves)
+            if (s.frame && s.level != null) {
+                let bodies;
+                try {
+                    bodies = streamBodies(c, s);
+                } catch {
+                    continue; // (its water as the area had it, the band's)
+                }
+                const gone = new Set(s.water);
+                c.water = c.water.filter(w => !gone.has(w.id));
+                s.water = bodies.map(() => nextId++);
+                c.water.push(...bodies.map((b, n) => ({ ...b, bounds: [...b.bounds], id: s.water[n] })));
+            }
+        // The guard above keeps editable global fittings and originals out of a derived canvas.
+        // Other native records retain their saved group and member identities.
+        c.groups = a.groups.flatMap(g => {
+            const members = g.members.filter(m => !m.startsWith('original:') && present(m));
+            return members.length >= 2 ? [{ ...g, members }] : [];
+        });
+        tidyGroups(c);
+        // The layers, as the area had them (curves keep their ids); its pictures are the area's, kept under its name, as before.
+        c.layers = structuredClone(a.layers);
+        tidyLayers(c);
         if (a.lights) {
             c.lights = Array.from({ length: tiles * tilesY }, () => [0, 0]);
             for (let ty = 0; ty < a.tilesY; ty++)
@@ -317,6 +399,7 @@ export class CanvasArea extends Area {
             nextObjectId: a.nextObjectId,
             nextThingId: a.nextThingId,
             entranceNextId: a.entranceNextId,
+            nextCurveId: a.nextCurveId,
             // (the canvas's own, for pieces cut later: the area's tag stays with the area's piece)
             settings: (({ tag, ...rest }) => structuredClone(rest))(a.settings ?? {}),
         });
@@ -355,6 +438,8 @@ export class CanvasArea extends Area {
             materials: null,
             band: null,
             water: [],
+            // (its curves are read below, against the canvas's samples: against these few, most would be left out, and said so)
+            curves: undefined,
         });
         for (const f of Object.keys(area)) {
             if (
@@ -379,6 +464,8 @@ export class CanvasArea extends Area {
             c[f] = area[f];
         }
         c.band = null;
+        // Header structural fields are not extension metadata and must not be resurrected.
+        for (const key of ['ground', 'pieces', 'pieceNextId', 'tagPrefix']) delete c.extraJSON[key];
         c.lights = Array.isArray(h.lights) && h.lights.length === c.tiles * c.tilesY ? h.lights : null;
         c.heights.fill(c.canvas.ground);
         const [bx, by] = c.blocks();
@@ -396,6 +483,10 @@ export class CanvasArea extends Area {
         c.canvas.pieceNextId = h.pieceNextId ?? 1;
         c.canvas.tagPrefix = typeof h.tagPrefix === 'string' && h.tagPrefix ? h.tagPrefix : null;
         c.water = Array.isArray(h.water) ? h.water : [];
+        // (read against the canvas's own samples: the area read above was 3 tiles)
+        const curves = curvesFromSave(h.curves);
+        c.curves = validCurves(curves, c.nx * c.ny, 0, c.nx) ? curves.map(r => carriedToFrame(r, c)) : [];
+        c.nextCurveId = Math.max(Number.isInteger(h.nextCurveId) ? h.nextCurveId : 1, ...c.curves.map(r => r.id + 1));
         dropEmpty(c);
         c.floodWater();
         c.canvas.savedHeader = JSON.stringify(c.header());

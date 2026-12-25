@@ -7,6 +7,9 @@
 :root {
     /* (the browser's own controls drawn dark: an unticked box, a list's popup, a scroll bar) */
     color-scheme: dark;
+    --editor-ui-scale: 1;
+    --editor-text-scale: 1;
+    font-size: calc(100% * var(--editor-text-scale));
     --bg: #1d2228;
     --panel: #262c34;
     --panel-2: #303844;
@@ -35,7 +38,7 @@ body {
     background: var(--bg);
     color: var(--text);
     font:
-        15px / 1.4 system-ui,
+        0.9375rem / 1.4 system-ui,
         -apple-system,
         "Segoe UI",
         sans-serif;
@@ -44,8 +47,8 @@ body {
 
 body {
     display: grid;
-    grid-template-columns: 160px 1fr;
-    grid-template-rows: 64px 1fr 30px;
+    grid-template-columns: calc(180px * var(--editor-ui-scale)) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) calc(30px * var(--editor-ui-scale));
     grid-template-areas: "top top" "tools view" "status status";
 }
 
@@ -53,8 +56,10 @@ body {
     grid-area: top;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 0 14px;
+    flex-wrap: wrap;
+    gap: calc(6px * var(--editor-ui-scale)) calc(10px * var(--editor-ui-scale));
+    min-height: calc(64px * var(--editor-ui-scale));
+    padding: calc(6px * var(--editor-ui-scale)) calc(14px * var(--editor-ui-scale));
     background: var(--panel);
     border-bottom: 1px solid #000;
 }
@@ -67,7 +72,7 @@ body {
     align-items: baseline;
     column-gap: 0.3em;
     margin-right: 6px;
-    font-size: 18px;
+    font-size: 1.125rem;
     color: var(--muted);
 }
 .brand > span {
@@ -85,7 +90,7 @@ body {
     border: 1px solid var(--accent);
     border-radius: 999px;
     color: var(--accent);
-    font-size: 10px;
+    font-size: 0.625rem;
     line-height: 14px;
     text-decoration: none;
     white-space: nowrap;
@@ -110,8 +115,8 @@ body {
 
 .icon {
     display: inline-block;
-    width: 28px;
-    height: 28px;
+    width: calc(28px * var(--editor-ui-scale));
+    height: calc(28px * var(--editor-ui-scale));
 }
 .icon svg {
     width: 100%;
@@ -137,6 +142,12 @@ button {
     border: 1px solid #000;
     border-radius: 8px;
 }
+#returnOverview {
+    text-decoration: none;
+}
+.top-btn[hidden] {
+    display: none;
+}
 .top-btn:hover {
     background: #3a4452;
 }
@@ -144,12 +155,28 @@ button {
     border-color: var(--accent);
     background: #3d3a30;
 }
-.top-btn:disabled {
+.top-btn:disabled,
+.top-btn[aria-disabled="true"] {
     opacity: 0.45;
     cursor: default;
 }
 .top-btn {
     white-space: nowrap;
+}
+.disposable-tab {
+    cursor: pointer;
+}
+.disposable-tab input {
+    margin: 0;
+    accent-color: var(--accent);
+}
+.disposable-tab:has(input:checked) {
+    border-color: var(--accent);
+    background: #3d3a30;
+}
+.disposable-tab:has(input:disabled) {
+    opacity: 0.45;
+    cursor: default;
 }
 .top-btn.live {
     gap: 6px;
@@ -198,56 +225,48 @@ button {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 10px;
+    padding: calc(10px * var(--editor-ui-scale));
     background: var(--panel);
     border-right: 1px solid #000;
     overflow-x: hidden;
     overflow-y: auto;
 }
 
-/* Two equal columns, whatever the labels (a long one doesn't widen its column). */
-#toolButtons {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
+#toolButtonsCollapse {
+    grid-area: view;
+    align-self: center;
+    justify-self: start;
+    z-index: 2;
+    transform: translateX(-50%);
+    width: max(22px, calc(24px * var(--editor-ui-scale)));
+    height: calc(46px * var(--editor-ui-scale));
+    padding: 0;
 }
-
-.tool {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    width: 110px;
-    padding: 5px 4px 4px;
-    background: var(--panel-2);
-    border: 2px solid transparent;
-    border-radius: 12px;
-    font-size: 14px;
-    line-height: 1.2;
+#toolButtonsCollapse svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin: auto;
 }
-.tool .icon {
-    width: 36px;
-    height: 36px;
+#toolButtonsCollapse[aria-expanded="false"] svg {
+    transform: scaleX(-1);
 }
-.tool:hover {
-    background: #3a4452;
+body.pieces-mode #toolButtonsCollapse {
+    display: none;
 }
-.tool.active {
-    border-color: var(--accent);
-    background: #3d3a30;
-    color: #fff;
+body.toolbar-condensed:not(.pieces-mode) {
+    grid-template-columns: max(44px, calc(48px * var(--editor-ui-scale))) minmax(0, 1fr);
 }
-.tool .key {
-    font-size: 11px;
-    color: var(--muted);
+.toolbar-condensed #tools {
+    padding: 4px 2px;
+    scrollbar-width: thin;
 }
-
 .slider-group {
     display: flex;
     flex-direction: column;
     gap: 4px;
     padding: 6px 2px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: var(--muted);
 }
 .slider-group .slider-head {
@@ -258,6 +277,23 @@ button {
 }
 .slider-group output {
     color: var(--text);
+}
+/* The preset row under the sliders: the list takes the width, Save… and Delete sit under it side by side. */
+.brush-presets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin-top: 6px;
+}
+.brush-presets select {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+.brush-presets .note {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 0.75rem;
+    min-height: 1em;
 }
 input[type="range"] {
     width: 100%;
@@ -311,16 +347,104 @@ input[type="radio"] {
     display: block;
 }
 
+/* The compass (compass.js): the view's lower right, clear of the panels on that side. */
+#compass {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 1;
+    width: 58px;
+    height: 58px;
+    padding: 0;
+    border: 1px solid #000;
+    border-radius: 50%;
+    background: rgba(38, 44, 52, 0.85);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+}
+#compass:hover {
+    background: rgba(48, 56, 68, 0.95);
+}
+#compass svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+#compass .compass-ring {
+    fill: none;
+    stroke: var(--panel-2);
+    stroke-width: 1;
+}
+#compass .compass-tick {
+    stroke: var(--muted);
+    stroke-width: 1;
+}
+#compass .compass-north {
+    fill: var(--accent);
+}
+#compass .compass-south {
+    fill: var(--muted);
+}
+#compass text {
+    font:
+        600 0.5625rem system-ui,
+        sans-serif;
+    text-anchor: middle;
+    dominant-baseline: central;
+    fill: var(--muted);
+}
+#compass .compass-n {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    fill: var(--accent);
+}
+#viewport:has(> #openPanel:not([hidden])) #compass {
+    right: 276px;
+}
+#viewport:has(> #inspector:not([hidden])) #compass,
+body:has(> #report:not([hidden])) #compass {
+    right: 384px;
+}
+
 #status {
     grid-area: status;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 14px;
     padding: 0 14px;
     background: var(--panel);
     border-top: 1px solid #000;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.8125rem;
+}
+
+/* One line always: help gives way; people and message keep a share of the bar;
+   the workspace identity and its Back to mine action stay in view. */
+#status > * {
+    flex: none;
+    white-space: nowrap;
+}
+#statusPos,
+#shareWho,
+#statusMsg {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#statusPos {
+    flex-shrink: 1;
+    min-width: 0;
+}
+#shareWho {
+    max-width: 25%;
+}
+#statusMsg {
+    max-width: 35%;
+}
+#statusFolder {
+    margin-left: -6px;
+    padding: 1px 8px;
+    font-size: 0.75rem;
 }
 
 #report {
@@ -340,7 +464,7 @@ input[type="radio"] {
     margin: 0 0 10px;
 }
 #report .big {
-    font-size: 22px;
+    font-size: 1.375rem;
     font-weight: 600;
 }
 #report .good {
@@ -354,10 +478,13 @@ input[type="radio"] {
 }
 #report .note {
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.8125rem;
+}
+#report a {
+    color: var(--accent);
 }
 #report code {
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
     word-break: break-all;
 }
@@ -370,7 +497,8 @@ input[type="radio"] {
     font-weight: 600;
     margin: 0 0 8px;
 }
-#report .export-bar {
+#report .export-bar,
+.side-panel .wall-fit-meter:not([hidden]) {
     display: block;
     width: 100%;
     height: 8px;
@@ -387,7 +515,7 @@ input[type="radio"] {
     top: 4px;
     background: none;
     border: none;
-    font-size: 22px;
+    font-size: 1.375rem;
     color: var(--muted);
 }
 
@@ -401,7 +529,7 @@ input[type="radio"] {
    top bar is short of room the title takes two lines, and the version goes beside NWN, above Landscaper. */
 #menuAbout {
     grid-area: version;
-    font-size: 15px;
+    font-size: 0.9375rem;
 }
 @media (max-width: 1500px) {
     .brand {
@@ -419,7 +547,7 @@ input[type="radio"] {
 }
 .menu-btn.version-btn {
     padding: 1px 4px;
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
     background: transparent;
     border-color: transparent;
@@ -457,6 +585,17 @@ input[type="radio"] {
 }
 a.menu-item {
     color: var(--text);
-    font-size: 14px;
+    font-size: 0.875rem;
     text-decoration: none;
+}
+
+
+/* Scale chrome independently from the viewport/canvas and its world-space tools. */
+#topbar, #tools, #toolButtonsCollapse, #editorPanels, #status, #canvasChat, dialog,
+#editorLoading, #editorPlacementNotice {
+    zoom: var(--editor-ui-scale);
+}
+dialog {
+    max-inline-size: calc(94vw / var(--editor-ui-scale));
+    max-block-size: calc(94dvh / var(--editor-ui-scale));
 }

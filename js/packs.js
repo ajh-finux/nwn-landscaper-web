@@ -124,3 +124,23 @@ export function progressOf(job) {
 export function stillThere(catalog, id) {
     return (catalog ?? []).some(t => t.id === id);
 }
+
+/** The textures areas brought in (area files), as rows for the dialog: `id`, `name`, `swatch` (the library's file), `by` (who
+ *  brought it, with which area, when: "Brought in by ann with glade, 2 Dec 2026"), and `remove` (whether this user may take it
+ *  out: an admin does). */
+export function broughtRows(answer) {
+    return (answer.brought ?? []).map(t => {
+        const b = t.brought ?? {};
+        const when = Number.isFinite(b.at)
+            ? new Date(b.at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+            : '';
+        const who = [b.by && `by ${b.by}`, b.area && `with ${b.area}`].filter(Boolean).join(' ');
+        return {
+            id: t.id,
+            name: t.name || t.id,
+            swatch: t.swatch,
+            by: `Brought in${who ? ` ${who}` : ''}${when ? `, ${when}` : ''}`,
+            remove: !!answer.manage,
+        };
+    });
+}

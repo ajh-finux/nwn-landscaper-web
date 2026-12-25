@@ -120,6 +120,7 @@ export async function linkedArea() {
         throw new Error(`${file} isn't an area this page could open (${err.message}).`);
     }
     if (!(await bigAreaOk(a.tiles, a.tilesY))) return null;
+    a.origin = { kind: 'showcase', from: a.name };
     if (!(await saveNew(a))) {
         const copy = freeName(a.name, await areaNames());
         const answer = await ask({
@@ -156,6 +157,7 @@ async function openFile(ctx, file) {
         return;
     }
     if (!(await bigAreaOk(a.tiles, a.tilesY))) return;
+    a.origin = { kind: 'file', from: file.name };
     try {
         if (!(await saveNew(a))) {
             const yes = await ask({
@@ -189,8 +191,6 @@ export function initWebDemo(ctx) {
     if (!web.on) return;
     $('noEngineHow').hidden = true;
     $('noEngineWhy').textContent = NO_ENGINE_HERE(web.failed);
-    $('menuHelp').hidden = false;
-    for (const id of ['helpData', 'helpLog', 'sepHelp']) $(id).hidden = true;
     $('helpSource').hidden = false;
     // Under the title: where to get the app for the desktop.
     document

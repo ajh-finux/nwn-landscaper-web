@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Copyright (C) 2026 plenarius */
 /* SPDX-License-Identifier: MIT */
 
-/* The Open and Import dialogs, who is editing, the activity list, the Publish dialog's progress, the selected
+/* The Open and Import dialogs, the Invite dialog, who is editing, the activity list, the Publish dialog's progress, the selected
    placeable's numbers and the question dialog. */
 
 .open-list {
@@ -34,7 +34,7 @@
     gap: 4px;
     padding: 8px 0;
     border-bottom: 1px solid #000;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .entrance-row select {
     font: inherit;
@@ -50,6 +50,24 @@
 }
 #openDialog {
     width: min(760px, 92vw);
+}
+#moduleOverviewDialog {
+    width: min(760px, 92vw);
+}
+#moduleOverviewList {
+    min-width: 0;
+}
+.module-overview-card {
+    padding: 10px 12px;
+    border: 1px solid #000;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+.module-overview-card p {
+    margin: 5px 0;
+}
+.module-overview-card details {
+    margin: 8px 0;
 }
 #importDialog input {
     box-sizing: border-box;
@@ -75,7 +93,7 @@
 }
 .import-src h3 {
     margin: 0 0 8px;
-    font-size: 15px;
+    font-size: 0.9375rem;
 }
 .import-src label {
     margin-top: 0;
@@ -86,7 +104,7 @@
     gap: 10px;
     margin: 10px 0;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .import-or::before,
 .import-or::after {
@@ -165,7 +183,8 @@
 .open-row > button:first-child {
     flex: 1;
 }
-.open-list button.reimport {
+.open-list button.reimport,
+.open-list button.open-delete {
     flex: none;
     justify-content: center;
     align-items: center;
@@ -174,13 +193,19 @@
 .open-list button.reimport:hover {
     color: var(--text);
 }
+/* Deletes: muted like Re-import until pointed at, then red. */
+.open-list button.open-delete:hover,
+.open-list button.open-delete:focus-visible {
+    color: var(--bad);
+    border-color: var(--bad-fill);
+}
 #report details {
     margin: -4px 0 10px 14px;
 }
 #report summary {
     cursor: pointer;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 #report details p {
     margin: 6px 0 0;
@@ -200,8 +225,75 @@ dialog button.busy:disabled {
     opacity: 1;
     color: var(--accent);
 }
+#shareWho {
+    color: var(--accent);
+}
+#shareWho.offline {
+    color: var(--warn);
+    font-weight: 600;
+}
+#chatOpen {
+    padding: 1px 8px;
+    font-size: 0.75rem;
+}
+/* The live session's chat (chatui.js): over the view's lower right, above the status bar. */
+#chatPanel {
+    position: absolute;
+    right: 16px;
+    bottom: 40px;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: 320px;
+    max-height: 45vh;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: 1px solid #000;
+    border-radius: 12px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+#chatPanel[hidden] {
+    display: none;
+}
+#chatPanel h3 {
+    margin: 0 0 6px;
+    font-size: 0.9375rem;
+}
+#chatList {
+    flex: 1;
+    min-height: 60px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+#chatList li {
+    margin: 0 0 6px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+#chatList b {
+    margin-right: 6px;
+    color: var(--muted);
+}
+#chatList li.mine b {
+    color: var(--accent);
+}
+#chatList li.agent b {
+    color: var(--good);
+}
+#chatNote:empty {
+    display: none;
+}
+.chat-say {
+    display: flex;
+    gap: 6px;
+}
+.chat-say input {
+    flex: 1;
+    min-width: 0;
+}
 #who {
-    margin-right: 14px;
     color: var(--muted);
 }
 #who.viewing {
@@ -222,6 +314,69 @@ dialog button.busy:disabled {
     align-items: center;
     gap: 8px;
     margin-bottom: 10px;
+}
+.open-shared h3,
+#inviteDialog h3 {
+    margin: 4px 0 6px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+.open-shared .open-list {
+    margin-bottom: 10px;
+}
+#inviteDialog {
+    width: min(520px, 94vw);
+}
+.invite-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+}
+.invite-add label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+}
+.invite-add input,
+.invite-add select,
+.invite-add button {
+    box-sizing: border-box;
+    height: 34px;
+}
+.invite-add input,
+.invite-add select {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 6px;
+    padding: 5px;
+}
+.invite-add label:first-child {
+    flex: 1;
+}
+.invite-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 40vh;
+    overflow-y: auto;
+}
+.invite-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 8px;
+}
+.invite-list:empty::before {
+    content: "Nobody yet.";
+    color: var(--muted);
 }
 .open-who select {
     flex: 1;
@@ -246,7 +401,7 @@ dialog button.busy:disabled {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .activity-filters input,
 .activity-filters select {
@@ -272,7 +427,7 @@ dialog button.busy:disabled {
 .activity-table table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .activity-table th {
     position: sticky;
@@ -309,6 +464,12 @@ dialog button.busy:disabled {
 #pubText.ok {
     color: #5cc46a;
 }
+/* What to remember and what isn't sent: quieter than the first line. */
+#publishDialog .pub-sub {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 0.8125rem;
+}
 .progress {
     height: 6px;
     border-radius: 3px;
@@ -334,7 +495,7 @@ dialog button.busy:disabled {
 }
 .elapsed {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 0.75rem;
     margin: 0 0 8px;
 }
 
@@ -346,7 +507,7 @@ dialog button.busy:disabled {
 }
 #objPanel h4 {
     margin: 0 0 6px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: var(--muted);
     font-weight: 600;
 }
@@ -359,21 +520,21 @@ dialog button.busy:disabled {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
 }
 .numgrid input {
     width: 100%;
     padding: 5px 6px;
     font: inherit;
-    font-size: 14px;
+    font-size: 0.875rem;
     color: var(--text);
     background: var(--panel-2);
     border: 1px solid #000;
     border-radius: 6px;
 }
 #objPanel .note {
-    font-size: 12px;
+    font-size: 0.75rem;
 }
 
 /* A question to the person (in place of the browser's own pop-ups). */
@@ -388,7 +549,7 @@ dialog button.busy:disabled {
     flex-direction: column;
     gap: 4px;
     margin: 6px 0 4px;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 #askLabel[hidden] {
     display: none;

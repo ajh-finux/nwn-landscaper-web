@@ -4,7 +4,8 @@
 // The Light tool's panel: the presets, the two colours the brush paints, and filling or clearing the whole area. The brush itself
 // is strokes.js's (lightStamp in lights.js).
 
-import { LIGHT_COLORS, LIGHT_PRESETS, lightKind, swatch, lightFill, litTiles } from './lights.js';
+import { LIGHT_COLORS, LIGHT_PRESETS, lightKind, swatch, litTiles } from './lights.js';
+import { edit } from './edits.js';
 import { $, el } from './dom.js';
 
 /** What app.js gives this file (initLightTool): `area()`, `readOnly()`, `view`, `night()` (whether the view shows the area's
@@ -61,8 +62,7 @@ export function initLightTool(c) {
     const fill = (with_, said) => {
         const a = ctx.area();
         if (!a || ctx.readOnly()) return;
-        a.beginStroke();
-        if (lightFill(a, with_)) {
+        if (edit(a, { type: 'lightFill', pair: [...with_] }).changed) {
             ctx.view.updateLights();
             ctx.saveSoon();
         }

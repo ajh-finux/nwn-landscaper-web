@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The top bar's menus (File, Area, Show, Share, Help in the desktop app, and the version beside the title): one open at a time, closed by a pick, a click elsewhere or Escape.
+// The top bar's menus (File, Area, Show, Share, Help, and the version beside the title): one open at a time, closed by a pick, a click elsewhere or Escape.
 // From the keyboard: Enter, Space or the down arrow opens one at its first item, the arrows (and Home, End) move through
 // its items, Escape closes it and gives the focus back to its button, and Tab out of it closes it.
 function closeMenus() {
@@ -16,6 +16,25 @@ function closeMenus() {
 const menuItems = list =>
     [...list.querySelectorAll('button, input, a[href]')].filter(i => !i.disabled && !i.closest('[hidden]') && i.getClientRects().length);
 
+/** Keep a dropdown within the viewport and give long menus their own scrollbar. */
+export function menuViewport(rect, width, height, margin = 6) {
+    const availableWidth = Math.max(0, width - 2 * margin);
+    const w = Math.min(rect.width, availableWidth);
+    const left = Math.max(margin, Math.min(rect.left, width - margin - w));
+    const maxHeight = Math.max(0, height - margin - rect.top);
+    return { shift: left - rect.left, maxHeight };
+}
+function fitMenu(list) {
+    list.style.transform = '';
+    list.style.maxHeight = '';
+    const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
+    const initial = menuViewport(list.getBoundingClientRect(), width, height);
+    list.style.maxHeight = `${initial.maxHeight}px`;
+    // Adding a vertical scrollbar can change intrinsic width. Clamp the final rectangle.
+    const fit = menuViewport(list.getBoundingClientRect(), width, height);
+    list.style.transform = `translateX(${fit.shift}px)`;
+}
+
 /** Wires every `.menu` of the page: opening, closing and moving through it from the keyboard. */
 export function initMenus() {
     for (const m of document.querySelectorAll('.menu')) {
@@ -24,6 +43,10 @@ export function initMenus() {
         const open = focus => {
             closeMenus();
             list.hidden = false;
+            // A right-aligned menu whose button the top bar wrapped to the left opens from its button's left instead of off the page.
+            list.classList.remove('menu-flip');
+            if (m.classList.contains('menu-right') && list.getBoundingClientRect().left < 0) list.classList.add('menu-flip');
+            fitMenu(list);
             btn.classList.add('active');
             btn.setAttribute('aria-expanded', 'true');
             if (focus) menuItems(list)[0]?.focus();
@@ -64,6 +87,9 @@ export function initMenus() {
             else closeMenus();
         });
     }
+    window.addEventListener('resize', () => {
+        for (const list of document.querySelectorAll('.menu-list:not([hidden])')) fitMenu(list);
+    });
     document.addEventListener('click', closeMenus);
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape') closeMenus();

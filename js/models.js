@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { api, json } from './api.js';
 import { thumbnail } from './thumbnail.js';
+import { reviewFootprints } from './review-footprint-cache.js';
 
 /** What a search shows at a time; "Show more" adds as many again. */
 export const PAGE = 48;
@@ -32,6 +33,43 @@ export const WHOLE = {
     statue: ['statue', 'statues'],
     fence: ['fence', 'fences', 'fencing'],
 };
+/** Things that show something else: a placeable named for one of these is that thing, not what it shows, so a quick button
+ *  passes over "Painting, burning tree" and "Statue, man carrying a boulder" (#254). */
+const SHOWS = new Set(
+    [
+        'painting paintings portrait portraits tapestry tapestries banner banners pennant pennants flag flags screen screens',
+        'sign signs signpost plaque plaques poster posters map maps rug rugs carpet carpets curtain curtains window windows',
+        'mural murals drawing drawings relief reliefs sculpture sculptures statue statues statuette bust busts idol idols',
+        'icon icons emblem emblems shield shields',
+    ]
+        .join(' ')
+        .split(' '),
+);
+/** Words that start what a thing stands on or carries: "Jungle tree on standing rock" is a tree, "Roofed shrine with statue" a
+ *  shrine. */
+const BESIDE = /\b(?:on|with|carrying|holding|before|atop|beside|behind|under|near)\b.*/;
+const wordsOf = s => s.split(/[^a-z]+/).filter(Boolean);
+
+/** What a placeable's name and label say it is, for the quick buttons: `own`, the words naming the thing (each comma part up
+ *  to an "on" or "with", and the model's), and `head`, the words before the first comma ("Painting" in "Painting, tree"). */
+export function kindWords({ name = '', label = '', model = '' }) {
+    const own = new Set(wordsOf(String(model).toLowerCase()));
+    const head = new Set();
+    for (const text of [name, label]) {
+        const parts = String(text ?? '')
+            .toLowerCase()
+            .split(/[,(]/);
+        for (const w of wordsOf(parts[0])) head.add(w);
+        for (const part of parts) for (const w of wordsOf(part.replace(BESIDE, ''))) own.add(w);
+    }
+    return { own, head };
+}
+
+/** Whether a placeable of kind `kind` ([`kindWords`]) is one of quick button `forms` (a [`WHOLE`] entry): a word naming it is one
+ *  of them, and it isn't a painting, banner or statue of one. */
+export function isKind(kind, forms) {
+    return forms.some(w => kind.own.has(w)) && ![...kind.head].some(w => SHOWS.has(w) && !forms.includes(w));
+}
 
 /** At most this many models in the mix a group's chip gives Scatter: enough variety, few enough to see and change. */
 export const MIX = 12;
@@ -93,6 +131,8 @@ export class ModelLibrary {
         this.index = []; // one entry a model there is, in the list's order: { p, text (lower case), source }
         this.plants = null; // model -> { kind, height, width, large }, once asked for (loadGroups)
         this.flats = new Map(); // model -> Promise<flat JSON>
+        this.loadedFlats = new Map(); // model -> flat JSON, once in (loadedFlat)
+        this.reviewFootprints = new Map(Object.entries(reviewFootprints));
         this.groups = new Map(); // model -> Promise<THREE.Group>
         this.textures = new Map(); // name -> THREE.Texture
         this.loaded = new Map(); // name -> Promise (settles when the image is in)
@@ -113,13 +153,14 @@ export class ModelLibrary {
     setList(list) {
         this.list = list;
         this.index = [];
+        this.trees = null;
         const seen = new Set();
         for (const p of list) {
             // A row whose model is nowhere can't be drawn or baked (an engine before sources said none: all are there).
             if (p.source === null || seen.has(p.model)) continue;
             seen.add(p.model);
             const source = p.source ?? 'game';
-            this.index.push({ p, source, text: `${p.name} ${p.label} ${p.model}`.toLowerCase() });
+            this.index.push({ p, source, text: `${p.name} ${p.label} ${p.model}`.toLowerCase(), kind: kindWords(p) });
         }
     }
 
@@ -171,6 +212,21 @@ export class ModelLibrary {
         return out;
     }
 
+    /** Whether `model` is a tree, as the Place tool's tree chip finds them; by the model's own name when the list lacks it. */
+    isTree(model) {
+        if (!model) return false;
+        if (!this.trees) {
+            this.trees = new Map();
+            for (const e of this.index) this.trees.set(e.p.model, isKind(e.kind, WHOLE.tree));
+        }
+        return this.trees.get(model) ?? isKind(kindWords({ model }), WHOLE.tree);
+    }
+
+    /** The name a placeable of `model` shows in the panels (its model's when none has one, or the list isn't loaded). */
+    nameOf(model) {
+        return this.index?.find(e => e.p.model === model)?.p.name || model;
+    }
+
     /** Where the models come from, the game first, then each hak by how many it gives: [{ source, count }]. */
     sources() {
         const count = new Map();
@@ -186,7 +242,7 @@ export class ModelLibrary {
     search(query, { offset = 0, limit = PAGE, source = '', first = null } = {}) {
         const group = GROUPS[query.trim().toLowerCase()];
         const whole = WHOLE[query.trim().toLowerCase()];
-        const matches = whole ? e => e.text.split(/[^a-z]+/).some(w => whole.includes(w)) : e => words.every(w => e.text.includes(w));
+        const matches = whole ? e => isKind(e.kind, whole) : e => words.every(w => e.text.includes(w));
         // (An underscore parts words, as a space does: "saguaro_cactus" finds the label Saguaro_Cactus and the name "Saguaro cactus".)
         const words = group
             ? []
@@ -213,17 +269,59 @@ export class ModelLibrary {
         if (!this.flats.has(model)) {
             this.flats.set(
                 model,
-                api(`/api/model/${encodeURIComponent(model)}`).then(r => {
-                    if (r.ok) return r.json();
-                    if (r.status === 404 && !this.missing.has(model)) {
-                        this.missing.add(model);
-                        this.onMissing?.(model);
-                    }
-                    return Promise.reject(new Error(`no model ${model}`));
-                }),
+                api(
+                    model.startsWith('@original:')
+                        ? (() => {
+                              const [name, ...key] = model.slice(10).split(':');
+                              return `/api/original-model?name=${encodeURIComponent(name)}&key=${encodeURIComponent(key.join(':'))}`;
+                          })()
+                        : `/api/model/${encodeURIComponent(model)}`,
+                ).then(
+                    r => {
+                        if (r.ok)
+                            return r.json().then(f => {
+                                this.loadedFlats.set(model, f);
+                                return f;
+                            });
+                        if (r.status === 404 && !this.missing.has(model)) {
+                            this.missing.add(model);
+                            this.onMissing?.(model);
+                        }
+                        if (r.status !== 404) this.again(model);
+                        return Promise.reject(new Error(`no model ${model}`));
+                    },
+                    err => {
+                        this.again(model);
+                        throw err;
+                    },
+                ),
             );
         }
         return this.flats.get(model);
+    }
+
+    /** Lets a model whose answer failed otherwise than with a 404 (the engine busy, the network) be asked for once more. */
+    again(model) {
+        this.retried ??= new Set();
+        if (this.retried.has(model)) return;
+        this.retried.add(model);
+        this.flats.delete(model);
+    }
+
+    /** Null when every one of `list`'s models is in (or the engine has none of it); else asks for them and resolves when they
+     *  are, or after `ms`: what an edit that moves objects with the ground waits for, so it carries their bases. */
+    settled(list, ms) {
+        const want = [...new Set(list)].filter(m => !this.loadedFlats.has(m) && !this.missing.has(m) && !this.reviewFootprints.has(m));
+        if (!want.length) return null;
+        return Promise.race([
+            Promise.allSettled(want.map(m => this.flat(m).catch(() => this.flat(m)))),
+            new Promise(r => setTimeout(r, ms)),
+        ]);
+    }
+
+    /** The model's flat if it is in already, a stand-in's when the engine has no such model, else null: for what can't wait. */
+    loadedFlat(model) {
+        return this.loadedFlats.get(model) ?? (this.missing.has(model) ? STAND_IN_FLAT : null);
     }
 
     /** The model's shape for placing and moving an object: its flat, or a stand-in's when the engine has no such model. */
@@ -244,7 +342,12 @@ export class ModelLibrary {
                 }),
             );
             const t = new THREE.TextureLoader().load(
-                `/api/texture/${encodeURIComponent(name)}`,
+                name.startsWith('@original:')
+                    ? (() => {
+                          const [area, texture] = name.slice(10).split(':');
+                          return `/api/original-texture?name=${encodeURIComponent(area)}&texture=${encodeURIComponent(texture)}`;
+                      })()
+                    : `/api/texture/${encodeURIComponent(name)}`,
                 () => done(),
                 undefined,
                 () => done(),
@@ -265,6 +368,20 @@ export class ModelLibrary {
             this.textures.set(url, t);
         }
         return this.textures.get(url);
+    }
+
+    /** Forgets tile `key`'s pieces of import `name` (`@import:<name>:<key>` and `..._<k>`) and their ground patches: a tile swap
+     *  replaced their files under the same names. */
+    forgetPieces(name, key) {
+        const m = `@import:${name}:${key}`.toLowerCase();
+        const mine = s => s.toLowerCase() === m || s.toLowerCase().startsWith(`${m}_`);
+        for (const map of [this.flats, this.loadedFlats, this.groups, this.reviewFootprints]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
+        const patch = `/api/import-file/${encodeURIComponent(name)}/decal_${key}`;
+        for (const [k, t] of [...this.textures]) {
+            if (!k.includes(patch)) continue;
+            t.dispose();
+            this.textures.delete(k);
+        }
     }
 
     /** The model as a group to clone (shared geometry and materials). */
@@ -334,7 +451,35 @@ export class ModelLibrary {
     }
 
     async render(model) {
-        const g = await this.group(model);
+        return this.renderParts([model], 96);
+    }
+
+    /** Actual co-located feature models, at a larger resolution than list thumbnails. */
+    featureThumbnail(names, wanted = () => true) {
+        const key = JSON.stringify(names);
+        this.featureThumbs ??= new Map();
+        const kept = this.featureThumbs.get(key);
+        if (kept) {
+            kept.wants?.push(wanted);
+            return kept.url;
+        }
+        const entry = { wants: [wanted] };
+        entry.url = this.thumbQueue = (this.thumbQueue ?? Promise.resolve()).then(async () => {
+            if (!entry.wants.some(w => w())) return '';
+            const url = await this.renderParts(names, 240, true);
+            return url;
+        }).catch(() => '').then(url => {
+            if (!url) this.featureThumbs.delete(key);
+            entry.wants = null;
+            return url;
+        });
+        this.featureThumbs.set(key, entry);
+        return entry.url;
+    }
+
+    async renderParts(names, pixels, exact = false) {
+        const groups = await Promise.all(names.map(name => this.group(name)));
+        if (exact && names.some(name => this.missing.has(name))) return '';
         if (!this.thumbScene) {
             this.thumbScene = new THREE.Scene();
             this.thumbScene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2.2));
@@ -343,30 +488,27 @@ export class ModelLibrary {
             this.thumbScene.add(sun);
             this.thumbCamera = new THREE.PerspectiveCamera(35, 1, 0.05, 500);
         }
-        // Its textures in first: an untextured mesh draws black.
-        await Promise.all(g.userData.flat.groups.map(([texture]) => this.loaded.get(texture)));
-        const box = new THREE.Box3().setFromObject(g);
-        const centre = box.getCenter(new THREE.Vector3()),
-            size = box.getSize(new THREE.Vector3()).length() || 1;
-        // Drawn as a copy that shares the model's arrays and pictures, freed from the thumbnail renderer afterwards: the model
-        // stays in the view's renderer, and the thumbnail renderer keeps nothing.
-        const copy = new THREE.Group(),
-            made = [];
-        for (const m of g.children) {
-            const geo = new THREE.BufferGeometry();
-            for (const [name, attribute] of Object.entries(m.geometry.attributes)) geo.setAttribute(name, attribute);
-            geo.setIndex(m.geometry.index);
-            const material = m.material.clone();
-            if (material.map) material.map = material.map.clone();
-            copy.add(new THREE.Mesh(geo, material));
-            made.push(geo, material, material.map);
+        await Promise.all(groups.flatMap(g => g.userData.flat.groups.map(([texture]) => this.loaded.get(texture))));
+        const copy = new THREE.Group(), made = [];
+        try {
+            for (const g of groups) for (const m of g.children) {
+                const geo = new THREE.BufferGeometry();
+                for (const [name, attribute] of Object.entries(m.geometry.attributes)) geo.setAttribute(name, attribute);
+                geo.setIndex(m.geometry.index);
+                const material = m.material.clone();
+                if (material.map) material.map = material.map.clone();
+                copy.add(new THREE.Mesh(geo, material));
+                made.push(geo, material, material.map);
+            }
+            const box = new THREE.Box3().setFromObject(copy);
+            const centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length() || 1;
+            this.thumbScene.add(copy);
+            this.thumbCamera.position.copy(centre).add(new THREE.Vector3(-0.6, 0.55, 0.75).normalize().multiplyScalar(size * 1.45));
+            this.thumbCamera.lookAt(centre);
+            return thumbnail(this.thumbScene, this.thumbCamera, pixels);
+        } finally {
+            this.thumbScene.remove(copy);
+            for (const x of made) x?.dispose();
         }
-        this.thumbScene.add(copy);
-        this.thumbCamera.position.copy(centre).add(new THREE.Vector3(-0.6, 0.55, 0.75).normalize().multiplyScalar(size * 1.45));
-        this.thumbCamera.lookAt(centre);
-        const url = thumbnail(this.thumbScene, this.thumbCamera, 96);
-        this.thumbScene.remove(copy);
-        for (const x of made) x?.dispose();
-        return url;
     }
 }

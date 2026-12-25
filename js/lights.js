@@ -7,6 +7,7 @@
 // lamps and torches stay placeables.
 
 import { TILE, MAX_LIGHT } from './area.js';
+import * as dm from './dmath.js';
 
 /** lightcolor.2da's rows 0 to 31: the name, the colour the game lights with (RED, GREEN, BLUE: past 1 is brighter than white)
  *  and the one the toolset shows (TOOLSETRED...), as the stock table has them. */
@@ -89,7 +90,7 @@ export function lightStamp(area, x, y, radius, pair) {
     for (let ty = Math.max(0, at[1] - reach); ty <= Math.min(tilesY - 1, at[1] + reach); ty++) {
         for (let tx = Math.max(0, at[0] - reach); tx <= Math.min(tiles - 1, at[0] + reach); tx++) {
             const under = tx === at[0] && ty === at[1];
-            if (!under && Math.hypot((tx + 0.5) * TILE - x, (ty + 0.5) * TILE - y) > radius) continue;
+            if (!under && dm.hypot((tx + 0.5) * TILE - x, (ty + 0.5) * TILE - y) > radius) continue;
             changed = area.setLight(tx, ty, pair) || changed;
         }
     }

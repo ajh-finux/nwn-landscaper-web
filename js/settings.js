@@ -7,9 +7,12 @@
 // An area without settings (made before this existed) is shown the standard template, but only what the
 // builder changes is kept: the rest stays what the area has.
 
+import { shared } from './canvas-state.js';
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
-import { $ } from './dom.js';
+import { $, el, say } from './dom.js';
+import { edit } from './edits.js';
+import { soundPrefs, onSound, playing, playPreview, stopPreview, soundUrl } from './sounds.js';
 
 const PVP = [
     [0, 'No PvP'],
@@ -27,7 +30,8 @@ const get = (o, path, d = '') => path.split('.').reduce((v, k) => v?.[k], o) ?? 
 const put = (o, path, v) => {
     const ks = path.split('.');
     let t = o;
-    for (const k of ks.slice(0, -1)) t = t[k] ??= {};
+    // (a value where a group should be, such as `weather: 5`, becomes the group)
+    for (const k of ks.slice(0, -1)) t = t[k] = t[k] !== null && typeof t[k] === 'object' ? t[k] : {};
     t[ks.at(-1)] = v;
 };
 
@@ -66,6 +70,36 @@ const FIELDS = [
     // (The sky is chosen in Sky & fog, with the light it suits: atmosphere.js.)
 ];
 
+/** Play and Stop beside a music or ambient sound choice: the row chosen, as the game plays it. */
+function previewButton(f, select) {
+    const key = `settings:${f.p}`;
+    const b = el('button', { type: 'button', className: 'small soundplay' });
+    b.dataset.path = f.p;
+    const start = () => {
+        const name = select.selectedOptions[0]?.text ?? `Row ${select.value}`;
+        playPreview(key, soundUrl(f.list, select.value), why => say(`${name} can't be previewed: ${why}`));
+    };
+    b.sync = () => {
+        const on = playing() === key,
+            off = !soundPrefs().on;
+        b.textContent = on ? '■ Stop' : '▶ Play';
+        b.setAttribute('aria-pressed', String(on));
+        b.disabled = off;
+        b.title = off
+            ? 'Sound is off: turn it on in Show > Sound previews'
+            : on
+              ? 'Stop the preview'
+              : `Hear ${f.l.toLowerCase()} as the game plays it`;
+    };
+    b.onclick = () => (playing() === key ? stopPreview() : start());
+    // (a new choice while it plays: hear the new one)
+    select.addEventListener('change', () => {
+        if (playing() === key) start();
+    });
+    b.sync();
+    return b;
+}
+
 /** Opens the dialog for `area`. `template`: what a new area starts with; `onSave()` after OK. */
 export function openSettings(area, template, lists, onSave) {
     const dlg = $('settingsDialog'),
@@ -77,10 +111,17 @@ export function openSettings(area, template, lists, onSave) {
     body.textContent = '';
     const inputs = [];
     let section = null;
+    // (Play is off with the editor's sound: say where it is turned on)
+    const mutedNote = el('span', { className: 'note', textContent: ' (sound is off: Show > Sound previews)' });
+    const syncMuted = () => {
+        mutedNote.hidden = soundPrefs().on;
+    };
+    syncMuted();
     for (const f of FIELDS) {
         if (f.h) {
             const h = document.createElement('h4');
             h.textContent = f.h;
+            if (f.h === 'Music and sound') h.append(mutedNote);
             section = document.createElement('div');
             section.className = 'setgrid';
             body.append(h, section);
@@ -89,36 +130,47 @@ export function openSettings(area, template, lists, onSave) {
         const label = document.createElement('label');
         const span = document.createElement('span');
         span.textContent = f.l;
-        let input;
-        if (f.list && lists?.[f.list]?.length) {
-            // A choice from the game's own table, by name (the number it stores is the table's row).
-            input = document.createElement('select');
-            const rows = lists[f.list];
-            const now = Number(get(current, f.p, 0));
-            for (const r of rows) input.add(new Option(r.name, r.row));
-            if (!rows.some(r => r.row === now)) input.add(new Option(`Row ${now}`, now));
-            input.value = String(now);
-        } else if (f.t === 'select') {
-            input = document.createElement('select');
-            for (const [v, n] of f.o) input.add(new Option(n, v));
-            input.value = String(get(current, f.p, f.o[0][0]));
-        } else {
-            input = document.createElement('input');
-            input.type = f.t === 'check' ? 'checkbox' : f.t;
-            if (f.max && f.t === 'text') input.maxLength = f.max;
-            if (f.t === 'number') {
-                if (f.min != null) input.min = f.min;
-                if (f.max != null) input.max = f.max;
+        try {
+            let input;
+            if (f.list && lists?.[f.list]?.length) {
+                // A choice from the game's own table, by name (the number it stores is the table's row).
+                input = document.createElement('select');
+                const rows = lists[f.list];
+                const now = Number(get(current, f.p, 0));
+                for (const r of rows) input.add(new Option(r.name, r.row));
+                if (!rows.some(r => r.row === now)) input.add(new Option(`Row ${now}`, now));
+                input.value = String(now);
+            } else if (f.t === 'select') {
+                input = document.createElement('select');
+                for (const [v, n] of f.o) input.add(new Option(n, v));
+                input.value = String(get(current, f.p, f.o[0][0]));
+            } else {
+                input = document.createElement('input');
+                input.type = f.t === 'check' ? 'checkbox' : f.t;
+                if (f.max && f.t === 'text') input.maxLength = f.max;
+                if (f.t === 'number') {
+                    if (f.min != null) input.min = f.min;
+                    if (f.max != null) input.max = f.max;
+                }
+                if (f.t === 'check') input.checked = !!get(current, f.p, false);
+                else input.value = get(current, f.p, f.t === 'number' ? 0 : '');
             }
-            if (f.t === 'check') input.checked = !!get(current, f.p, false);
-            else input.value = get(current, f.p, f.t === 'number' ? 0 : '');
+            if (f.p === 'name' && area.settings?.nameText) input.placeholder = area.settings.nameText;
+            if (f.note) label.title = f.note;
+            if ((f.list === 'music' || f.list === 'ambient') && input.tagName === 'SELECT') {
+                input.dataset.path = f.p;
+                label.append(span, el('span', { className: 'soundrow' }, input, previewButton(f, input)));
+            } else label.append(span, input);
+            if (f.p.startsWith('scripts.')) label.appendChild(scriptPicker(input, 'action'));
+            section.appendChild(label);
+            inputs.push([f, input, f.t === 'check' ? input.checked : input.value]);
+        } catch (err) {
+            // One field that can't be shown mustn't take the sections after it with it; OK keeps the area's value.
+            console.error(`Area settings: ${f.p}:`, err);
+            span.textContent = `${f.l}: can't be shown (${err.message})`;
+            label.replaceChildren(span);
+            section.appendChild(label);
         }
-        if (f.p === 'name' && area.settings?.nameText) input.placeholder = area.settings.nameText;
-        if (f.note) label.title = f.note;
-        label.append(span, input);
-        if (f.p.startsWith('scripts.')) label.appendChild(scriptPicker(input, 'action'));
-        section.appendChild(label);
-        inputs.push([f, input, f.t === 'check' ? input.checked : input.value]);
     }
     // Local variables.
     const vh = document.createElement('h4');
@@ -126,7 +178,7 @@ export function openSettings(area, template, lists, onSave) {
     const vbox = document.createElement('div');
     vbox.className = 'varbox';
     body.append(vh, vbox);
-    const vars = structuredClone(current.vars ?? []);
+    const vars = structuredClone(Array.isArray(current.vars) ? current.vars : []);
     let varsChanged = false;
     const drawVars = () => {
         vbox.textContent = '';
@@ -138,6 +190,19 @@ export function openSettings(area, template, lists, onSave) {
         });
     };
     drawVars();
+    // (one preview at a time, and none once the dialog is gone)
+    const unhear = onSound(() => {
+        for (const b of body.querySelectorAll('button.soundplay')) b.sync();
+        syncMuted();
+    });
+    dlg.addEventListener(
+        'close',
+        () => {
+            unhear();
+            stopPreview();
+        },
+        { once: true },
+    );
     const ok = $('settingsOk');
     ok.onclick = e => {
         // Nothing is applied while a value is out of range: the browser shows which one, and the dialog stays open.
@@ -155,8 +220,11 @@ export function openSettings(area, template, lists, onSave) {
         // An empty name keeps the original's (and a new area's own).
         if (!out.name) delete out.name;
         if (varsChanged || area.settings) out.vars = vars.filter(v => v.name?.trim());
-        area.beginStroke();
-        area.settings = out;
+        if (shared.active) {
+            shared.command({ type: 'properties', properties: { settings: out } });
+            return;
+        }
+        edit(area, { type: 'set', changes: [{ path: ['settings'], value: out }] });
         onSave?.();
     };
     dlg.showModal();

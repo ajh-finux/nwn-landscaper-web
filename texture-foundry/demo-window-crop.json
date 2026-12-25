@@ -1,0 +1,10 @@
+{
+  "label": "Synthetic geometric exercise",
+  "sourceFilename": "demo-window-crop.png",
+  "sourceSHA256": "a16c19bdec2b7c7da92aacebb6985ecc6c03bf45650d7b201d7fe2f0e0b5d3db",
+  "sourcePixels": [
+    320,
+    320
+  ],
+  "usage": "Original synthetic fixture; illustrative only, no game assets."
+}

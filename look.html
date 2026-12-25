@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Copyright (C) 2026 plenarius -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The 3D view alone, for an AI participant's pictures (js/look.js): no tools, no saving, no live session. -->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-kGkDpilfc1u3Vrr22vTtgpEiH28fRD0yuSrJdcXBNDE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+    <title>Landscaper look</title>
+    <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2228; } #viewport { width: 100%; height: 100%; }</style>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "./vendor/three/three.module.js",
+            "three/addons/": "./vendor/three/addons/",
+            "codemirror": "./vendor/codemirror/codemirror.js",
+            "simplex-noise": "./vendor/simplex-noise/simplex-noise.js"
+        }
+    }
+    </script>
+    <script type="module" src="js/look.js"></script>
+</head>
+<body>
+    <main id="viewport"></main>
+</body>
+</html>

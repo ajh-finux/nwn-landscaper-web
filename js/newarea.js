@@ -4,6 +4,7 @@
 // The New area dialog: its size, what kind of ground it starts as (a blank ground, or a starter landscape), its module.
 
 import { Area, TILE } from './area.js';
+import { shared } from './canvas-state.js';
 import { descentPlan, cutDescent } from './tools.js';
 import { $, el, say } from './dom.js';
 import { api, engine } from './api.js';
@@ -11,6 +12,7 @@ import { ask } from './ask.js';
 import { browserCopy, saveNew } from './save.js';
 import { TERRAIN_STARTERS, seedTerrain, starterSettings } from './starters.js';
 import { bigAreaOk } from './webdemo.js';
+import { generateNew } from './geomorphui.js';
 
 /** What app.js gives this file (initNewArea): `setArea(a)`, the Things tool (`thingsTool`) and the texture `library`. */
 let ctx = null;
@@ -24,7 +26,25 @@ const showSize = () => {
 // The descending cave: a switchback descent already laid, to show what it is and to change. How many floors depends on the size.
 // `floor` is the halls' texture where the library has it (a team's own library may); otherwise the first of `stock` it has,
 // from the engine's starter library (src/starter_textures.json), which every install builds from the game's files.
-const DESCENT_STARTERS = {
+export const DESCENT_STARTERS = {
+    crypt: {
+        from: 'interior',
+        floors: 6,
+        drop: 5,
+        ceiling: 4,
+        floor: 'flagIrregular',
+        stock: ['floorFlag', 'floorSlabs', 'floorStone'],
+        size: [12, 12],
+    },
+    dungeon: {
+        from: 'interior',
+        floors: 4,
+        drop: 4,
+        ceiling: 4,
+        floor: 'cobbles',
+        stock: ['floorCobble', 'floorStone', 'floorBrick'],
+        size: [12, 8],
+    },
     'descending-cave': {
         from: 'cave',
         floors: 5,
@@ -60,6 +80,7 @@ export const START_GROUPS = [
             { value: 'dunes', name: 'Dune desert', text: 'Wind-piled dunes, all walkable' },
             { value: 'lake-valley', name: 'Valley with a lake', text: 'A meadow ringed by hills' },
             { value: 'descending-cave', name: 'Descending cave', text: 'Five floors down through rock' },
+            { value: 'geomorphs', name: 'Generated cave', text: 'Joined from a set of geomorphs, from a seed' },
         ],
     },
 ];
@@ -97,11 +118,11 @@ function showStart(value) {
 /** The texture a starter's halls are painted with: its own when the library has it, else its first stock one the library
  *  has, else none (the halls keep the rock's texture), as the Room and Descent tools choose (strokes.js). An id the library
  *  doesn't have draws grey and fails the export. */
-function starterFloor(starter, library) {
+export function starterFloor(starter, library) {
     return [starter.floor, ...starter.stock].find(id => library.byId.has(id));
 }
 
-function seedDescent(created, starter, floor) {
+export function seedDescent(created, starter, floor) {
     const floors = Math.min(starter.floors, Math.floor(Math.min(created.tiles, created.tilesY) / 2));
     const plan = descentPlan(created, { x: 0, y: 0 }, { x: created.sizeX, y: created.sizeY }, { floors, drop: starter.drop });
     if (plan.error) {
@@ -110,6 +131,15 @@ function seedDescent(created, starter, floor) {
     }
     cutDescent(created, plan, floor === undefined ? undefined : created.materialIndex(floor));
     created.clearance = starter.ceiling;
+}
+
+export function newAreaTextSettings(label = '', note = '') {
+    const settings = {};
+    for (const [key, value, limit] of [['name', label, 60], ['comments', note, 200]]) {
+        if (typeof value !== 'string' || value.length > limit) throw new Error(`Area ${key} must be at most ${limit} characters.`);
+        if (value.trim()) settings[key] = value.trim();
+    }
+    return settings;
 }
 
 /** Wires the New area dialog. `c`: { setArea(a), thingsTool, library } from app.js. */
@@ -145,8 +175,15 @@ export function initNewArea(c) {
     showStart(START_DEFAULT);
     // The name box starts empty: with the open area's name in it, Create replaced the open area. The dialog's returnValue is
     // cleared too: Escape closes a dialog keeping its last one, and a stale "ok" used to create an area.
+    const areaId = $('newName');
+    const validateId = () => areaId.setCustomValidity(!(areaId.validity.patternMismatch || areaId.validity.valueMissing || areaId.validity.tooLong) ? '' :
+        'Use 1–9 lowercase letters (a–z), digits (0–9), or underscores (_) for the Area ID.');
+    areaId.addEventListener('input', validateId);
     $('btnNew').onclick = () => {
-        $('newName').value = '';
+        areaId.value = '';
+        validateId();
+        $('newAreaLabel').value = '';
+        $('newAreaNote').value = '';
         $('newDialog').returnValue = '';
         $('newDialog').showModal();
     };
@@ -155,8 +192,9 @@ export function initNewArea(c) {
     $('newCreate').onclick = async e => {
         e.preventDefault();
         const form = $('newDialog').querySelector('form');
+        validateId();
         if (!form.reportValidity()) return;
-        const name = $('newName').value.trim().toLowerCase();
+        const name = areaId.value;
         const button = $('newCreate');
         button.disabled = true;
         try {
@@ -180,6 +218,25 @@ const replaceIt = name =>
  *  and this browser's copies are looked at here, and the engine refuses (409) a new area's first save over one it has
  *  unless `replace=1` says the builder agreed. */
 async function create(name, form) {
+    const label = $('newAreaLabel').value;
+    const note = $('newAreaNote').value;
+    if (shared.active) {
+        await shared.run({
+            type: 'file',
+            action: 'create',
+            name,
+            label,
+            note,
+            start: new FormData(form).get('start'),
+            tiles: Math.round(+$('newW').value),
+            tilesY: Math.round(+$('newH').value),
+            base: +$('newBase').value,
+            module: $('newModule').value.trim().toLowerCase() || name,
+        });
+        await shared.run({ type: 'file', action: 'open', name });
+        $('newDialog').close('ok');
+        return;
+    }
     let replace = false;
     if (await nameTaken(name)) {
         if (!(await replaceIt(name))) {
@@ -195,7 +252,11 @@ async function create(name, form) {
     if (!(await bigAreaOk(tiles($('newW').value), tiles($('newH').value)))) return;
     const starter = DESCENT_STARTERS[start],
         terrain = TERRAIN_STARTERS[start];
-    const created = Area.create(name, tiles($('newW').value), starter?.from ?? (terrain ? 'flat' : start), base, tiles($('newH').value));
+    // (a generated cave starts as the rock a set's geomorphs are cut from: its floor at 0)
+    const geo = start === 'geomorphs';
+    const created = geo
+        ? Area.create(name, tiles($('newW').value), 'cave', 0, tiles($('newH').value))
+        : Area.create(name, tiles($('newW').value), starter?.from ?? (terrain ? 'flat' : start), base, tiles($('newH').value));
     if (starter || terrain) {
         // (the library comes from the engine a moment after the page starts)
         const library = ctx.library;
@@ -204,10 +265,12 @@ async function create(name, form) {
         else seedTerrain(created, terrain, base, library);
     }
     created.module = $('newModule').value.trim().toLowerCase() || created.name;
+    created.origin = { kind: 'new' };
     // A new area starts with the project's template (the standard scripts and so on; the server's, or a plain one).
     const meta = await ctx.thingsTool.loadMeta();
     created.settings = { ...structuredClone(meta.template ?? {}), tag: created.name };
     if (terrain) created.settings = starterSettings(created.settings, terrain);
+    Object.assign(created.settings, newAreaTextSettings(label, note));
     delete created.settings._note;
     // The engine has the last word: an area made since the list was read (another tab, a teammate) is refused with 409.
     if (!(await saveNew(created, replace))) {
@@ -218,6 +281,7 @@ async function create(name, form) {
     }
     $('newDialog').close('ok');
     ctx.setArea(created);
+    if (geo) await generateNew();
 }
 
 /** Whether an area called `name` exists: in the engine's list, or kept in this browser. */

@@ -1,0 +1,53 @@
+/* SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors */
+/* SPDX-License-Identifier: MIT */
+
+main.procedural-docked {
+    display: block;
+    position: relative;
+}
+#mapDock,
+.procedural-dock-panel {
+    height: 100%;
+    min-height: 0;
+}
+.procedural-dock-panel > #map,
+.procedural-dock-panel > #mapLayers,
+.procedural-dock-panel > #mapTools {
+    height: 100%;
+    border: 0;
+}
+#dockCommands {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+#dockCommands[hidden] { display: none; }
+
+.procedural-workspace {
+    --ink: #e1eae1;
+    --muted: #a3b6ac;
+    --line: #334741;
+    --paper: #17201e;
+    --area-boundary: #a8c2bd;
+    --area-boundary-missing: #92aaa9;
+    --blue: #b0d1a6;
+    background: var(--paper);
+    color: var(--ink);
+    color-scheme: dark;
+}
+.procedural-workspace header,
+.procedural-workspace #mapLayers,
+.procedural-workspace aside,
+.procedural-workspace #areaActions { background: #1e2a27; }
+.procedural-workspace button,
+.procedural-workspace select { background: #293936; }
+.procedural-workspace #map { background: #243430; }
+.procedural-workspace #map :is(.hint, .north, .scale) { background: #192522ed; }
+.procedural-workspace .warning-notice { background: #3a3221; color: #e5cca0; }
+.procedural-workspace :is(#mapInspect, #mapElevation) select { max-width: 100%; }
+.procedural-workspace .procedural-dock-actions { display: flex; align-items: center; gap: 4px; padding-inline: 4px; }
+.procedural-workspace .procedural-dock-actions[hidden],
+.procedural-workspace .procedural-rolled-up { display: none; }
+.procedural-workspace .procedural-dock-actions button { padding: 0 5px; min-height: 22px; }
+
+.procedural-dock-panel #mapElevation { background: transparent; color: inherit; }

@@ -122,7 +122,7 @@ function shadeRect(area, strength, data, r) {
             const x = i * SHADE_STEP,
                 y = j * SHADE_STEP;
             const t = terrain(x, y, height, !area.enclosed()),
-                dark = darkness(area.entrances, x, y);
+                dark = darkness(area.entrances, x, y, height(x, y));
             data.set(
                 [Math.round(255 * combine(strength, t) * dark), Math.round(255 * t[0]), Math.round(255 * t[1]), Math.round(255 * dark)],
                 (j * mx + i) * 4,

@@ -1,0 +1,24 @@
+/* Shared original Landscaper windowshade mask; only inner-pane buttons. */
+.pane-windowshade::before {
+    content: '';
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    vertical-align: middle;
+    background: currentColor;
+    mask: url(icons/windowshade.svg) center / contain no-repeat;
+}
+.pane-windowshade[aria-expanded="false"]::before {
+    transform: rotate(180deg);
+}
+/* Shared inner-windowshade control uses Landscaper's 28px target at 100%.
+   The existing suite chrome zoom applies once to its owning pane. */
+:root { --pane-disclosure-size: 28px; }
+.pane-heading .pane-windowshade,
+#editorPanels .shared-panel-heading .pane-windowshade,
+.suite-procedural-editor .suite-procedural-pane > .suite-chrome-toggle.pane-windowshade {
+    width: var(--pane-disclosure-size);
+    min-width: var(--pane-disclosure-size);
+    height: var(--pane-disclosure-size);
+    padding: 0;
+}

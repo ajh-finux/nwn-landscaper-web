@@ -1,0 +1,10 @@
+{
+  "label": "Synthetic geometric exercise",
+  "sourceFilename": "demo-flat-master.png",
+  "sourceSHA256": "ec20f7fd99aa781c9e0dfeaa76d672cf6195126356fc72af2c2d6a775ab82adc",
+  "sourcePixels": [
+    512,
+    512
+  ],
+  "usage": "Original synthetic fixture; illustrative only, no game assets."
+}

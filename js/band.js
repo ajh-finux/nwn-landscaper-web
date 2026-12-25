@@ -8,6 +8,7 @@
 
 import { SPACING, MAX_RISE, dryShallows, toBase64, fromBase64 } from './area.js';
 import { blendForSave, blendFromSave } from './blend.js';
+import * as dm from './dmath.js';
 
 /** Samples beyond each side: 5 tiles, 50 m, as far as the game's scene reaches past an area. */
 export const BAND = 80;
@@ -17,6 +18,38 @@ const SOFTEN = 24;
 export const EASE = 0.5;
 /** A saved band's heights are whole centimetres (16 bits, half the bytes of every bit): a band is seen, never walked. */
 const CM = 100;
+/** Height `h` as centimetres from `base` (whole metres), and back: one exact value for each, whatever the base. */
+const toCm = (h, base) => Math.round((h - base) * CM);
+const fromCm = (base, cm) => (base * CM + cm) / CM;
+
+/** How far a grown band's paint wanders along the edge as it is mirrored, per sample out (Band.grown). */
+const WARP = 0.6;
+/** Samples a grown band's wandering noise varies over (7.5 m). */
+const CELL = 12;
+/** Samples over which a grown band's mirrored slope levels off. */
+const FALL = 24;
+/** How far above the highest water a grown band keeps ground whose edge is dry (m): no new lagoons past a beach. */
+const DRY = 0.3;
+
+/** A number from 0 to 1 for whole (x, y) and stream `s`, the same everywhere: a live session's editors grow the same band. */
+function hash(x, y, s) {
+    let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Smooth value noise from -1 to 1 at (x, y), stream `s`. */
+function wander(x, y, s) {
+    const x0 = Math.floor(x),
+        y0 = Math.floor(y),
+        fx = x - x0,
+        fy = y - y0,
+        u = fx * fx * (3 - 2 * fx),
+        v = fy * fy * (3 - 2 * fy);
+    const a = hash(x0, y0, s) + (hash(x0 + 1, y0, s) - hash(x0, y0, s)) * u,
+        b = hash(x0, y0 + 1, s) + (hash(x0 + 1, y0 + 1, s) - hash(x0, y0 + 1, s)) * u;
+    return (a + (b - a) * v) * 2 - 1;
+}
 
 export class Band {
     /** The band round `area`, `n` samples a side; its grids given, or empty. */
@@ -42,12 +75,57 @@ export class Band {
      *  it made and from what (untouched). */
     static fill(area) {
         const from = Band.seed(area),
-            b = Band.extruded(area).ease(area);
+            b = Band.extruded(area).ease(area).asSaved(area);
         b.first = {
             made: { nx: b.nx, ny: b.ny, heights: b.heights.slice(), materials: b.materials.slice(), blend: b.blend.slice() },
             from,
         };
         return b;
+    }
+
+    /** The band grown on from the ground near the area's edge, rather than the edge carried straight out (fill), whose every
+     *  detail runs on 50 m as a streak: each band sample takes the paint the area has as far in as it is out, mirrored and
+     *  wandering along the edge so its patches go on as patches; its height goes on with the slope at the edge (the ground
+     *  mirrored through the edge's height), levelling off farther out, then eased as the fill is. Dry ground at the edge
+     *  stays above the water. Not a fill: an import's export builds it. */
+    static grown(area) {
+        const b = new Band(area),
+            { n, nx, ny } = b,
+            ax = area.nx,
+            ay = area.ny;
+        const wet = Band.seed(area).wet,
+            top = area.water.length ? Math.max(...area.water.map(w => w.level)) + DRY : -Infinity;
+        const clamp = (v, hi) => Math.min(hi, Math.max(0, v));
+        for (let j = 0, k = 0; j < ny; j++)
+            for (let i = 0; i < nx; i++, k++) {
+                const ai = i - n,
+                    aj = j - n,
+                    ei = clamp(ai, ax - 1),
+                    ej = clamp(aj, ay - 1),
+                    e = ej * ax + ei;
+                const dx = ai - ei,
+                    dy = aj - ej,
+                    t = Math.max(Math.abs(dx), Math.abs(dy));
+                if (!t) {
+                    b.heights[k] = area.heights[e];
+                    b.materials[k] = area.materials[e];
+                    b.blend[k] = area.blend[e];
+                    continue;
+                }
+                const w = t * WARP,
+                    mi = clamp(Math.round(ei - dx + wander(i / CELL, j / CELL, 1) * w), ax - 1),
+                    mj = clamp(Math.round(ej - dy + wander(i / CELL, j / CELL, 2) * w), ay - 1),
+                    m = mj * ax + mi;
+                b.materials[k] = area.materials[m];
+                b.blend[k] = area.blend[m];
+                // (the slope mirrored through the edge: inside it rises, so out here it goes on falling, and the other way)
+                const he = area.heights[e],
+                    hm = area.heights[clamp(ej - dy, ay - 1) * ax + clamp(ei - dx, ax - 1)];
+                let h = he + (he - hm) * dm.exp(-t / FALL);
+                if (!wet[k] && he >= top && h < top) h = top;
+                b.heights[k] = h;
+            }
+        return b.ease(area).asSaved(area);
     }
 
     /** What the fill of `area` is made from, all of it the band's own samples: the area's edge carried out (extruded), and
@@ -91,6 +169,21 @@ export class Band {
      *  since). A band read from a save is shaped unless the save says it was still its fill. */
     shaped(area) {
         return !this.first || !this.same(this.first.made, area);
+    }
+
+    /** A cave's band nobody shaped follows its edge: filled again (Band.fill, in place) once the edge has changed since its
+     *  fill. A cave starts as solid rock, so its first fill is rock; the floor dug out to an open edge then runs on past it.
+     *  Returns whether it changed. */
+    follow(area) {
+        if (!area.enclosed() || this.shaped(area) || this.untouched(area)) return false;
+        const f = Band.fill(area);
+        if (f.nx !== this.nx || f.ny !== this.ny) return false;
+        this.heights.set(f.heights);
+        this.materials.set(f.materials);
+        this.blend.set(f.blend);
+        this.first = f.first;
+        this.floodWater(area);
+        return true;
     }
 
     /** Eases the band's heights along the edge: each ring of samples round the area (those as far out as each other) averaged
@@ -289,25 +382,61 @@ export class Band {
         dryShallows(level, h, this.waterLevel);
     }
 
+    /** The band's own samples (not the area's in its middle), ascending: kept, as a save and every command read them. */
+    ownKeys(area) {
+        if (this.ownCache?.ax !== area.nx || this.ownCache.ay !== area.ny) {
+            const keys = new Int32Array(this.nx * this.ny - area.nx * area.ny);
+            for (let j = 0, k = 0, x = 0; j < this.ny; j++)
+                for (let i = 0; i < this.nx; i++, k++) if (!this.inArea(i, j, area)) keys[x++] = k;
+            this.ownCache = { ax: area.nx, ay: area.ny, keys };
+        }
+        return this.ownCache.keys;
+    }
+
+    /** The whole metres a save counts samples `own`'s heights from in centimetres, or null when it keeps every bit: ground
+     *  more than 320 m from the middle of its range, or not a number (centimetres are 16 bits). */
+    cmBase(own) {
+        let low = Infinity,
+            high = -Infinity;
+        const h = this.heights;
+        for (let x = 0; x < own.length; x++) {
+            const v = h[own[x]];
+            // (a NaN keeps every bit, as before)
+            if (Number.isNaN(v)) return null;
+            if (v < low) low = v;
+            if (v > high) high = v;
+        }
+        const base = Math.round((low + high) / 2);
+        return Math.max(high - base, base - low) < 320 ? base : null;
+    }
+
+    /** The band's own samples as its save reads back (toJSON, fromJSON): heights to the centimetre, and no second texture
+     *  without a weight. Every editor of a live session holds the band so after each command (commands.js), the one that
+     *  opened the engine's save as the one that made it, or a command reading the band would differ between them. Returns
+     *  the band. */
+    asSaved(area) {
+        const own = this.ownKeys(area);
+        const base = this.cmBase(own),
+            h = this.heights,
+            bl = this.blend;
+        for (let x = 0; x < own.length; x++) {
+            const k = own[x];
+            if (base !== null) h[k] = fromCm(base, toCm(h[k], base));
+            if (bl[k] < 256 || (bl[k] & 255) >= area.palette.length) bl[k] = 0;
+        }
+        return this;
+    }
+
     /** The band as an area's save keeps it: null while it is the untouched first fill (opening the area fills it again);
      *  else its own samples (not the area's in its middle), heights to the centimetre (CM), and their weights when any has one. */
     toJSON(area) {
         if (this.untouched(area)) return null;
-        const own = [];
-        for (let j = 0, k = 0; j < this.ny; j++) for (let i = 0; i < this.nx; i++, k++) if (!this.inArea(i, j, area)) own.push(k);
+        const own = this.ownKeys(area);
         const materials = Uint8Array.from(own, k => this.materials[k]);
-        let low = Infinity,
-            high = -Infinity;
-        for (const k of own) {
-            low = Math.min(low, this.heights[k]);
-            high = Math.max(high, this.heights[k]);
-        }
-        const base = Math.round((low + high) / 2);
+        const base = this.cmBase(own);
         // (Still the first fill, of an edge changed since: an import's export goes on leaving it out, as Band.shaped says.)
         const filled = this.shaped(area) ? {} : { filled: true };
-        // (Ground more than 320 m from the middle of its range, or not a number, keeps every bit, as before: centimetres are
-        // 16 bits.)
-        if (!(Math.max(high - base, base - low) < 320)) {
+        if (base === null) {
             const o = {
                 n: this.n,
                 heights: toBase64(new Uint8Array(this.heights.buffer.slice(0))),
@@ -318,7 +447,7 @@ export class Band {
             if (blend) o.blend = blend;
             return o;
         }
-        const cm = Int16Array.from(own, k => Math.round((this.heights[k] - base) * CM));
+        const cm = Int16Array.from(own, k => toCm(this.heights[k], base));
         const o = { n: this.n, base, cm: toBase64(new Uint8Array(cm.buffer)), own: toBase64(materials), ...filled };
         const blend = blendForSave(Uint16Array.from(own, k => this.blend[k]));
         if (blend) o.blend = blend;
@@ -356,7 +485,7 @@ export class Band {
             for (let j = 0, k = 0, x = 0; j < b.ny; j++)
                 for (let i = 0; i < b.nx; i++, k++)
                     if (!b.inArea(i, j, area)) {
-                        b.heights[k] = o.base + cm[x] / CM;
+                        b.heights[k] = fromCm(o.base, cm[x]);
                         if (blend) b.blend[k] = blend[x];
                         b.materials[k] = materials[x++];
                     }

@@ -69,3 +69,9 @@ path = "docs/screenshot.png"
 precedence = "override"
 SPDX-FileCopyrightText = ["Copyright (C) 2026 plenarius", "Beamdog"]
 SPDX-License-Identifier = "MIT AND LicenseRef-Beamdog"
+
+[[annotations]]
+path = "vendor/dockview/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) 2021 mathuo"
+SPDX-License-Identifier = "MIT"

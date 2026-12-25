@@ -1,0 +1,19 @@
+/* SPDX-License-Identifier: MIT */
+#reviewProfilePicker:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+#reviewProfileActive {
+    max-width: 20rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#reviewProfileSelect { max-width: 12rem; }
+#reviewProfileOpen { white-space: nowrap; }
+@media (max-width: 1050px) {
+    #reviewProfileActive { max-width: 10rem; }
+    #reviewProfileSelect { max-width: 9rem; }
+}

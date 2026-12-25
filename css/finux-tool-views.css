@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: MIT */
+#finuxToolPicker { grid-column: 1 / 3; min-width: 0; }
+#finuxToolPicker[hidden], .finux-brand-static[hidden] { display: none; }
+#finuxToolPicker, #finuxToolViewPicker, #finuxToolReturn {
+    color: inherit; background: var(--panel, #26313e); border: 1px solid #64748b;
+    padding: .35em .6em; border-radius: 6px; font: inherit;
+}
+#finuxToolPicker { color: var(--accent, #e9b960); }
+#finuxToolView {
+    box-sizing: border-box; max-width: none; max-height: none; width: 100%; height: 100%;
+    border: 0; margin: 0; padding: 0; overflow: auto;
+    background: var(--bg, #171f29); color: var(--text, #f0f3f5);
+}
+.finux-view-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .8rem;
+    border-bottom: 1px solid #64748b; padding: .7rem 1rem;
+}
+.finux-view-bar #finuxToolReturn { margin-left: auto; min-height: 2.5rem; }
+#finuxToolContent { padding: 1rem; }
+
+/* Suite typography, control contrast and spacing; the canvases remain view-specific. */
+#finuxToolView, html[data-suite-view="worldview"] {
+    --suite-background: #171f29;
+    --suite-panel: #202a36;
+    --suite-divider: #425268;
+    --suite-text: #edf2f8;
+    --suite-muted: #b5c4d4;
+    background: var(--suite-background);
+    color: var(--suite-text);
+    font-family: system-ui,sans-serif;
+}
+.finux-suite-frame { width: 100%; height: calc(100dvh - 6rem); display: block; border: 1px solid var(--suite-divider); border-radius: .55rem; }
+html[data-suite-view="worldview"] { --ink: var(--suite-text); --muted: var(--suite-muted); --line: var(--suite-divider); --paper: var(--suite-background); }
+html[data-suite-view="worldview"] :is(header,aside,button,select,input,#areaActions) { color: var(--suite-text); background: var(--suite-panel); }
+html[data-suite-view="worldview"] :is(#openEditorHome,#openInLandscaper,#contextOpenArea,#routeTools,#regionalLayerExtras) { display:none !important; }
+.finux-architect { display:grid; grid-template-columns:minmax(13rem,20rem) minmax(0,1fr); gap:1rem; }
+.finux-architect > * { min-width:0; border:1px solid var(--suite-divider); background:var(--suite-panel); padding:1rem; border-radius:.55rem; }
+.finux-architect h2 { margin-block-start:0; }
+.finux-architect label { display:grid; gap:.45rem; }
+.finux-architect select { padding:.45rem; border-radius:.35rem; background:var(--suite-background); color:inherit; }
+.finux-interior-plan { display:block; width:min(100%,54rem); height:auto; image-rendering:pixelated; border:1px solid var(--suite-divider); border-radius:.4rem; }
+@media (max-width: 650px) { .finux-architect { grid-template-columns:1fr; } }
+
+/* The existing suite shell and Landscaper brand each get the same compact
+   view strip, in the native chooser's original slot. Chrome is already
+   scaled once by suite-scale.css; do not multiply button metrics again. */
+.suite-view-switcher {display:flex;align-items:center;flex:none;min-width:0}
+.suite-view-switcher[hidden] {display:none}
+.brand > .suite-view-switcher {grid-column:1/3}
+.brand > .suite-brand-name {
+    grid-area:nwn;font-size:.76rem;font-weight:600;color:var(--accent,#e9b960);white-space:nowrap;
+}
+.suite-brand-name[hidden] {display:none}
+.suite-view-switcher > select {display:none}
+.suite-view-icons {display:flex;align-items:center;gap:3px;flex:none}
+.suite-view-icon {
+    width:var(--suite-compact-button,26px);height:var(--suite-compact-button,26px);
+    min-width:var(--suite-compact-button,26px);padding:2px;
+    border:1px solid var(--line,#64748b);border-radius:5px;color:var(--text,#edf2f8);
+    background:var(--panel,#303844);display:inline-grid;place-items:center;
+    cursor:pointer;font:inherit;
+}
+.suite-view-icon .suite-view-glyph {display:block;width:20px;height:20px;pointer-events:none}
+.suite-view-glyph svg {display:block;width:100%;height:100%}
+.suite-view-icon[aria-pressed="true"] {border-color:var(--accent,#d8a24a);background:#493e2a;color:#f1dfb5}
+.suite-view-icon:focus-visible {outline:2px solid var(--accent,#d8a24a);outline-offset:2px}
+#finuxToolDescription {flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#finuxToolView .finux-view-bar {flex-wrap:nowrap}
+@media(max-width:760px) {
+    .brand > .suite-brand-name {display:none}
+    .suite-view-icons {display:none}
+    .suite-view-switcher > select:not([hidden]) {display:block;max-width:145px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:550px) {
+    #finuxToolDescription {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    #finuxToolReturn {font-size:0;min-width:var(--suite-pane-button,30px);padding:0}
+    #finuxToolReturn::before {content:'↩';font-size:16px}
+    .finux-view-bar #finuxToolReturn {margin-left:auto}
+    .finux-view-bar .suite-view-switcher {flex:1 1 0;min-width:0}
+    .finux-view-bar .suite-view-switcher > select {width:100%;min-width:0}
+}

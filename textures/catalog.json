@@ -1,0 +1,40 @@
+{
+  "textures": [
+    {
+      "id": "demo0",
+      "name": "Sample slate",
+      "category": "Synthetic review fixture",
+      "source": "Original synthetic test swatch; not installed",
+      "swatch": "demo0_128.png",
+      "size": [
+        128,
+        128
+      ],
+      "original": "synthetic:review-only"
+    },
+    {
+      "id": "demo1",
+      "name": "Sample paving",
+      "category": "Synthetic review fixture",
+      "source": "Original synthetic test swatch; not installed",
+      "swatch": "demo1_128.png",
+      "size": [
+        128,
+        128
+      ],
+      "original": "synthetic:review-only"
+    },
+    {
+      "id": "demo2",
+      "name": "Sample moss",
+      "category": "Synthetic review fixture",
+      "source": "Original synthetic test swatch; not installed",
+      "swatch": "demo2_128.png",
+      "size": [
+        128,
+        128
+      ],
+      "original": "synthetic:review-only"
+    }
+  ]
+}

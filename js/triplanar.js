@@ -151,6 +151,102 @@ float triShade(vec3 p) {
     return 1.0 + ${g(VARY_SHADE)} * (${SHADE_WAVES.map(([a, b, c, d]) => `0.5 * sin(p.x * ${g(a)} + p.y * ${g(b)} + p.z * ${g(c)} + ${g(d)})`).join(' + ')});
 }`;
 
+/** A side whose weight is under this is left flat by the relief (no reads): its share of the normal changes by under 1%. */
+export const RELIEF_SIDE_FLOOR = 0.01;
+
+/** The ground's relief from a texture's normal map, as the game's shader tilts it: from each side the texture is drawn from, the
+ *  normal map's direction there (x along the side's u, y along its v, z out), whiteout-blended into the ground's normal `s` (`a`
+ *  and `b` its parts along u and v, `c` its part out of the side): ([x + a, y + b, |z| * c]). From above u is east and v north;
+ *  along x, u is north and v up; along y, u east and v up. The sides then blend by the colour's weights `w`, and the result is
+ *  made unit length. As landscaper's ls_tp_fs. */
+export const whiteout = (t, s, axis) => {
+    const [a, b, c] = axis === 0 ? [s[1], s[2], s[0]] : axis === 1 ? [s[0], s[2], s[1]] : [s[0], s[1], s[2]];
+    const v = [t[0] + a, t[1] + b, Math.abs(t[2]) * c];
+    return axis === 0 ? [v[2], v[0], v[1]] : axis === 1 ? [v[0], v[2], v[1]] : v;
+};
+
+/** The relief normal at a point: `taps[axis]` the normal map's direction read from each side (unit, [x, y, z]), `s` the
+ *  ground's normal, `w` the sides' weights (weights()), `facing` the normal map's mean up part (meanFacing): unit length, then
+ *  divided by `facing`, so on average it faces the light as the flat ground does. */
+export const relief = (taps, s, w, facing = 1) => {
+    const n = [0, 0, 0];
+    for (let axis = 0; axis < 3; axis++) {
+        const d = w[axis] < RELIEF_SIDE_FLOOR ? s : whiteout(taps[axis], s, axis);
+        for (let k = 0; k < 3; k++) n[k] += d[k] * w[axis];
+    }
+    const len = Math.hypot(...n) * facing;
+    return n.map(c => c / len);
+};
+
+/** GLSL (global, after variedGlsl, with the sampler2DArray `uNorm` declared): `vec3 triRelief(...)`, relief() for layer `layer`
+ *  of uNorm (the ground's normal `s` itself when `facing` is 0: no normal map) at the three sides' texture points, each read as
+ *  triVaried reads the colour there (the same cells and offsets, weighed by the colour's taps), so the relief lies under the
+ *  stones it belongs to. TRIRELIEF(layer) (triplanarGlsl) calls it. Its length is also scaled by the normal map's own read
+ *  length (1 at full detail): far off, the mipmaps average the directions into a shorter one whose up part is the mean facing
+ *  itself, so ground the mipmaps flatten isn't brightened by 1 / facing (the game's DDS keeps each mip level's mean facing). */
+export const reliefGlsl = `
+vec4 triNormTap(vec2 uv, float layer) {
+    vec3 t = texture(uNorm, vec3(uv.x, -uv.y, layer)).rgb * 2.0 - 1.0;
+    return vec4(t.xy, sqrt(max(0.0, 1.0 - dot(t.xy, t.xy))), length(t));
+}
+vec4 triVariedN(vec2 uv, float layer, float cells) {
+    if (cells <= 0.0) return triNormTap(uv, layer);
+    vec2 su = uv * cells;
+    vec2 k = vec2(su.x - ${g(SKEW[0])} * su.y, ${g(SKEW[1])} * su.y);
+    vec2 b = floor(k);
+    vec2 f = k - b;
+    float fz = 1.0 - f.x - f.y;
+    float s = 1.0 - step(0.0, fz);
+    float s2 = 2.0 * s - 1.0;
+    vec3 w = vec3(-fz * s2, s - f.y * s2, s - f.x * s2);
+    w /= max(w.x, max(w.y, w.z));
+    vec2 v1 = b + vec2(s, s), v2 = b + vec2(s, 1.0 - s), v3 = b + vec2(1.0 - s, s);
+    vec3 cls = vec3(triClass(v1), triClass(v2), triClass(v3));
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 3; i++) {
+        vec3 e = vec3(1.0) - step(vec3(0.5), abs(cls - vec3(float(i))));
+        float share = pow(max(dot(w, e), 0.0), ${g(VARY_SHARPNESS)});
+        if (share < 1e-4) continue;
+        vec2 v = v1 * e.x + v2 * e.y + v3 * e.z;
+        vec2 at = uv + vec2(${OFFSET.map(([a, b2, c]) => `sin(v.x * ${g(a)} + v.y * ${g(b2)} + ${g(c)})`).join(', ')});
+        float weight = share * (${g(VARY_LIGHT)} + dot(triTap(at, layer).rgb, vec3(0.3, 0.59, 0.11)));
+        sum += triNormTap(at, layer) * weight;
+        total += weight;
+    }
+    return sum / max(total, ${g(VARY_FLOOR)});
+}
+vec3 triRelief(vec2 x, vec2 y, vec2 z, vec3 w, vec3 s, float layer, float cells, float facing) {
+    if (facing <= 0.0) return s;
+    vec3 n = vec3(0.0);
+    float k = 0.0;
+    if (w.x >= ${g(RELIEF_SIDE_FLOOR)}) {
+        vec4 t = triVariedN(x, layer, cells);
+        n += vec3(abs(t.z) * s.x, t.x + s.y, t.y + s.z) * w.x;
+        k += t.w * w.x;
+    } else {
+        n += s * w.x;
+        k += facing * w.x;
+    }
+    if (w.y >= ${g(RELIEF_SIDE_FLOOR)}) {
+        vec4 t = triVariedN(y, layer, cells);
+        n += vec3(t.x + s.x, abs(t.z) * s.y, t.y + s.z) * w.y;
+        k += t.w * w.y;
+    } else {
+        n += s * w.y;
+        k += facing * w.y;
+    }
+    if (w.z >= ${g(RELIEF_SIDE_FLOOR)}) {
+        vec4 t = triVariedN(z, layer, cells);
+        n += vec3(t.x + s.x, t.y + s.y, abs(t.z) * s.z) * w.z;
+        k += t.w * w.z;
+    } else {
+        n += s * w.z;
+        k += facing * w.z;
+    }
+    return normalize(n) * min(k, 1.0) / facing;
+}`;
+
 /** Where the face's own normal and the smoothed `normal` agree this closely (the cosine between them), the weights take the
  *  smoothed one, so rolling ground blends smoothly; where they part (floor meeting a wall, a cliff's foot), the face's own, as
  *  landscaper's export blends by the ground's own slope there (its triplanar.rs, `blend_normal`). */
@@ -182,4 +278,5 @@ export const triplanarGlsl = (normal, area, up) => `
         #ifndef TRI_VARY
         #define TRI_VARY(layer) 0.0
         #endif
+        #define TRIRELIEF(layer, facing) triRelief(triX / TRI_METRES(layer), triY / TRI_METRES(layer), triZ / TRI_METRES(layer), triW, triS, layer, TRI_VARY(layer), facing)
         #define TRIPLANAR(layer) ((${['x', 'y', 'z'].map(a => `triVaried(tri${a.toUpperCase()} / TRI_METRES(layer), layer, TRI_VARY(layer)) * triW.${a}`).join(' + ')}) * (TRI_VARY(layer) > 0.0 ? triShade(triP) : 1.0))`;

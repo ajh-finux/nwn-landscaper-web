@@ -4,17 +4,29 @@
 // The report box over the view: what an export or a path check found, or why something failed.
 
 import { $, el } from './dom.js';
+import { COUNTED } from './markers.js';
 import { clickCount } from './routes.js';
+import { context, prepareLink, REPORT_PAGE, remember, sendTeamReport, TEAM_WORDS, teamDraft } from './problem.js';
 
 /** How many of `area`'s objects stand on its band, past its edge: scenery, not objects outside the area. */
 export const onBand = area => area?.objects.filter(o => area.beyond(o.x, o.y)).length ?? 0;
+
+/** What the report's buttons do, set by app.js: `useSurfaceRow(row)` makes `row` the area's walked deep water's surface row
+ *  (null: the report offers no button). */
+export const reportActions = { useSurfaceRow: null };
 
 /** Shows what an export or a path check (`checkOnly`) found in the report box: `r` is the engine's report, `area` the area sent. */
 export function showReport(r, checkOnly = false, area = null) {
     const band = onBand(area);
     const failed = r.warnings.filter(w => w.kind === 'failed_route').length;
     const closed = r.warnings.filter(w => w.kind === 'closed_passage').length;
-    const winding = r.warnings.length - failed - closed;
+    const winding = r.warnings.filter(w => w.kind === 'expensive_crossing').length;
+    const bridges = r.warnings.filter(w => w.kind === 'bridge_not_crossed');
+    // (a kind this editor doesn't count yet: listed with the engine's reason)
+    const others = r.warnings.filter(w => !COUNTED.includes(w.kind) && w.kind !== 'unwalked_surface');
+    // Ground on a surface row the game doesn't walk: one line for each row (its stretches share it), and the routes it stops.
+    const unwalked = [...new Map(r.warnings.filter(w => w.kind === 'unwalked_surface').map(w => [w.surface, w])).values()];
+    const atUnwalked = r.warnings.filter(w => w.kind === 'failed_route' && w.cause === 'unwalked_surface').length;
     // Routes too long for one click that shorter clicks complete (newer engines): no fault, said apart.
     const long = r.routes.long ?? 0,
         clicks = (r.long_routes ?? []).map(w => w.clicks);
@@ -40,7 +52,14 @@ export function showReport(r, checkOnly = false, area = null) {
                 : []),
             ...(failed
                 ? [
-                      p('bad', `● ${failed} route(s) stop short: red markers, where the walker stops.`),
+                      p(
+                          'bad',
+                          atUnwalked === 0
+                              ? `● ${failed} route(s) stop short: red markers, where the walker stops.`
+                              : atUnwalked === failed
+                                ? `● ${failed} route(s) stop short, all at ground the game doesn't walk: one red marker on each stretch of it.`
+                                : `● ${failed} route(s) stop short: ${atUnwalked} at ground the game doesn't walk (one red marker on each stretch of it), the rest at red markers where the walker stops.`,
+                      ),
                       explain(
                           `The ground joins the two ends, but NWN's pathfinding finds no way through, so a player clicking past there stops short. NWN only crosses from one 10 m tile to the next at a few fixed points on each tile edge, so the usual causes are a passage the tiles can't use (see closed passages), a steep step between tile heights, or a narrow way along a tile edge or corner. Widen or straighten the way there, soften the slope, or keep openings away from tile edges and corners (every 10 m on the grid).`,
                       ),
@@ -62,6 +81,34 @@ export function showReport(r, checkOnly = false, area = null) {
                       ),
                   ]
                 : []),
+            ...(bridges.length
+                ? [
+                      p(
+                          'warn',
+                          `● ${bridges.length} bridge${bridges.length > 1 ? 's' : ''} creatures can't walk across: orange markers on ${bridges.length > 1 ? 'them' : 'it'}.`,
+                      ),
+                      explain(bridges[0].why ?? "The game's pathfinding can't walk this bridge from one bank to the other."),
+                  ]
+                : []),
+            ...unwalked.map(w => {
+                const use = reportActions.useSurfaceRow;
+                const row = (w.rows ?? []).find(x => x.row === w.suggest);
+                return el(
+                    'p',
+                    { className: 'bad' },
+                    `● ${w.why}. `,
+                    row && use
+                        ? el('button', {
+                              type: 'button',
+                              className: 'use-row',
+                              textContent: `Use row ${row.row} (${row.label})`,
+                              title: "Sets Export's surface row for walked deep water to this one (Undo takes it back); check paths again to see",
+                              onclick: () => use(row.row),
+                          })
+                        : null,
+                );
+            }),
+            ...others.map(w => p('warn', `● ${w.why ?? String(w.kind).replaceAll('_', ' ')}`)),
             ...(r.missing_models?.length
                 ? [
                       p(
@@ -161,7 +208,18 @@ export function settingsLine(s) {
     if (s.edge === 'none') said.push('no scenery past the edge');
     if (s.tiles === 'rebuild') said.push('every imported tile rebuilt');
     if (s.picture && s.picture !== 512) said.push(`ground pictures ${s.picture} px`);
-    if (s.trees === 'placeables') said.push('trees as placeables');
+    if (s.trees === 'baked') said.push('trees baked');
+    const rows = [
+        Number.isInteger(s.deep_water_surface) && s.deep_water_surface !== 17 && `surface row ${s.deep_water_surface}`,
+        Number.isInteger(s.deep_water_short_surface) && `short swimmers' row ${s.deep_water_short_surface}`,
+    ].filter(Boolean);
+    const row = rows.length ? ` (${rows.join(', ')})` : '';
+    if (s.deep_water === 'walkable') said.push(`deep water walkable${row}`);
+    if (s.deep_water === 'swim') said.push(`deep water walked at swim depth${row}`);
+    if (s.fall_sounds === false) said.push('waterfalls silent');
+    if (s.ceiling === false) said.push('no cave ceiling');
+    else if (typeof s.ceiling_relief === 'number' && s.ceiling_relief !== 2) said.push(`cave ceiling relief ${s.ceiling_relief} m`);
+    if (s.ceiling_textures?.length) said.push(`cave ceiling in ${s.ceiling_textures.join(', ')}`);
     const switches = s.switches?.length ? ` Debugging switches set: ${s.switches.join(', ')}, over the area's choices.` : '';
     if (!said.length && !switches) return null;
     const text = said.length ? `Export settings: ${said.join(', ')}.${switches}` : switches.trim();
@@ -209,13 +267,100 @@ function updated(u, download = false) {
 
 /** A problem in the report box: `title` says what failed, `msg` why. */
 export function showError(msg, title) {
-    $('reportBody').replaceChildren(el('h3', { className: 'bad', textContent: title }), el('p', { textContent: msg }));
+    remember(`${title}: ${msg}`);
+    const p = el('p', { className: 'note' });
+    p.append(reportLink(p, 'Report this'));
+    $('reportBody').replaceChildren(el('h3', { className: 'bad', textContent: title }), el('p', { textContent: msg }), p);
     $('report').hidden = false;
 }
 
-/** Wires the report box's close button. */
+/**
+ * A link to the report page with a draft (problem.js); on a team server, a click opens the team's report dialog, or, without a
+ * reports hub there, puts TEAM_WORDS in `place`.
+ */
+function reportLink(place, text) {
+    const a = el('a', { href: REPORT_PAGE, target: '_blank', rel: 'noopener', textContent: text });
+    a.onclick = e => {
+        if (prepareLink(a, e)) return;
+        if (context.reports) openTeamReport();
+        else place.replaceChildren(TEAM_WORDS);
+    };
+    return a;
+}
+
+/** What the team dialog says of where a report goes. */
+export const teamNote = project =>
+    `Goes to the ${project ?? "server's"} team: it becomes a report you can follow on the website. Others can read the title and ` +
+    'what you write; what is under “For the team only” stays with the team.';
+
+/**
+ * Report a problem on a team server: the dialog with a fresh draft (problem.js `teamDraft`), editable; Send hands it to the engine
+ * and shows the report's number and link, or the engine's words for why it wasn't sent. Resolves once the dialog is open.
+ */
+export function openTeamReport(draft = teamDraft()) {
+    const dlg = $('problemDialog');
+    const facts = [
+        ['Editor', draft.context.editor],
+        ['Engine', draft.context.engine],
+        ['Runs as', draft.context.platform],
+        ['Area open', draft.context.area_name],
+    ].filter(([, v]) => v);
+    const errors = draft.context.errors ?? [];
+    $('problemNote').textContent = teamNote(context.project);
+    $('problemTitle').value = draft.title;
+    $('problemText').value = draft.text;
+    $('problemFacts').replaceChildren(...facts.map(([k, v]) => el('li', { textContent: `${k}: ${v}` })));
+    $('problemErrorsLabel').hidden = !errors.length;
+    $('problemErrors').checked = true;
+    $('problemErrorsText').textContent = `The last ${errors.length === 1 ? 'error' : `${errors.length} errors`} the editor met`;
+    $('problemErrorList').textContent = errors.join('\n');
+    $('problemForm').hidden = false;
+    $('problemError').hidden = true;
+    $('problemSent').hidden = true;
+    $('problemSend').hidden = false;
+    $('problemSend').disabled = false;
+    $('problemCancel').textContent = 'Cancel';
+    $('problemSend').onclick = async () => {
+        $('problemSend').disabled = true;
+        $('problemError').hidden = true;
+        const edited = { ...draft, title: $('problemTitle').value, text: $('problemText').value };
+        try {
+            const sent = await sendTeamReport(edited, $('problemErrors').checked);
+            const words = el('span', { textContent: `Sent: report #${sent.id}` });
+            $('problemSent').replaceChildren(words);
+            if (sent.url) {
+                words.textContent += '. ';
+                $('problemSent').append(
+                    el('a', { href: sent.url, target: '_blank', rel: 'noopener', textContent: 'Follow it on the website' }),
+                );
+            }
+            $('problemSent').hidden = false;
+            $('problemForm').hidden = true;
+            $('problemSend').hidden = true;
+            $('problemCancel').textContent = 'Close';
+        } catch (e) {
+            $('problemError').textContent = e.message;
+            $('problemError').hidden = false;
+            $('problemSend').disabled = false;
+        }
+    };
+    dlg.showModal();
+    $('problemTitle').focus();
+}
+
+/**
+ * Wires the report box's close button, and Help > Report a problem…, which on a team server opens the team's report dialog, or
+ * says where to report.
+ */
 export function initReport() {
     $('reportClose').onclick = () => {
         $('report').hidden = true;
+    };
+    const item = $('helpReport');
+    item.onclick = e => {
+        if (prepareLink(item, e)) return;
+        if (context.reports) return openTeamReport();
+        $('reportBody').replaceChildren(el('h3', { textContent: 'Report a problem' }), el('p', { textContent: TEAM_WORDS }));
+        $('report').hidden = false;
     };
 }

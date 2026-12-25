@@ -7,11 +7,18 @@
 
 // biome-ignore-all lint/complexity/useArrowFunction: these are ThingsTool methods, written as functions like the rest so that `this` works in them
 
+import { shared } from './canvas-state.js';
 import { ThingsTool } from './things.js';
+import { creaturePreview } from './preview.js';
 import { renderVars } from './vars.js';
 import { scriptPicker } from './scripts.js';
 import { conversationPicker } from './dialogs.js';
 import { api, json } from './api.js';
+import { edit } from './edits.js';
+import { recordChanges } from './commands.js';
+import { goToButtons, linkedAreas } from './arealinks.js';
+import { el } from './dom.js';
+import { onSound, playPreview, playing, soundPrefs, stopPreview } from './sounds.js';
 
 const BOOLEAN = new Set([
     'HasMapNote',
@@ -163,7 +170,7 @@ const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 ThingsTool.prototype.linkTargets = function (self) {
     const a = this.area(),
         tags = new Set(this.moduleLinks?.filter(l => l.area !== a.name).map(l => l.tag));
-    for (const t of a.things) if (t !== self && ['waypoint', 'door'].includes(t.kind) && t.tag) tags.add(t.tag);
+    for (const t of a.things) if (t.id !== self?.id && ['waypoint', 'door'].includes(t.kind) && t.tag) tags.add(t.tag);
     for (const g of this.ghosts()) if (['waypoint', 'door'].includes(g.kind) && g.tag) tags.add(g.tag);
     return [...tags].sort();
 };
@@ -206,10 +213,30 @@ ThingsTool.prototype.renderOriginals = function () {
  *  values, from blueprintFields) is known; a setting the blueprint doesn't have is off in the game. */
 const blueprintsChoice = (fields, f) => (fields ? `The blueprint's (${fields[f] ? 'on' : 'off'})` : "The blueprint's");
 
+/** What a box left to the blueprint shows in grey: the blueprint's own value, or nothing when it has none. */
+const blueprintsValue = (fields, f) => (fields && fields[f] !== undefined && fields[f] !== '' ? String(fields[f]) : '');
+
+/** Shows the blueprint's own values in the open form: an on/off choice's text, a box's grey text (a script box's button then
+ *  opens the blueprint's script) and the trap list's first choice. */
+ThingsTool.prototype.showBlueprintValues = function (key, fields) {
+    for (const e of this.ctx.$('thingProps').querySelectorAll('[data-bp-field]')) {
+        if (e.dataset.bpKey !== key) continue;
+        const f = e.dataset.bpField;
+        if (e.tagName === 'INPUT') {
+            e.placeholder = blueprintsValue(fields, f);
+            e.dispatchEvent(new Event('blueprint'));
+        } else if (f === 'TrapType') {
+            const row = fields?.TrapFlag ? fields.TrapType : undefined,
+                name = row === undefined ? 'none' : (this.lists?.traps?.find(tr => tr.row === row)?.name ?? `row ${row}`);
+            e.text = fields ? `The blueprint's (${name})` : "The blueprint's";
+        } else e.text = blueprintsChoice(fields, f);
+    }
+};
+
 /** A blueprint's own values for the settings a thing made from it can change (`GET /api/blueprint-fields`: `{label: value}`),
  *  asked once per blueprint. Null while it is asked, false when the engine has none to give (an engine from before that call,
- *  or a blueprint it doesn't know): the form then says only "The blueprint's". When the answer comes, the open form's
- *  choices are relabelled in place, so a choice the builder has open stays as it is. */
+ *  or a blueprint it doesn't know): the form then says only "The blueprint's" and its boxes stay empty. When the answer
+ *  comes, the open form is filled in place (showBlueprintValues), so a choice the builder has open stays as it is. */
 ThingsTool.prototype.blueprintFields = function (t) {
     const key = `${t.kind}:${t.blueprint}`;
     // (A change to one of the builder's own blueprints drops the whole cache, so an answer still under way lands in the old one.)
@@ -228,9 +255,7 @@ ThingsTool.prototype.blueprintFields = function (t) {
             .catch(() => cache.delete(key))
             .finally(() => {
                 const fields = cache.get(key);
-                if (!fields || cache !== this.fieldsCache) return;
-                for (const o of this.ctx.$('thingProps').querySelectorAll('option[data-bp-field]'))
-                    if (o.dataset.bpKey === key) o.text = blueprintsChoice(fields, o.dataset.bpField);
+                if (fields && cache === this.fieldsCache) this.showBlueprintValues(key, fields);
             });
     }
     return cache.get(key);
@@ -254,12 +279,53 @@ ThingsTool.prototype.loadLists = async function () {
     if (this.active) this.renderProps();
 };
 
+/** Play and Stop for a placed sound: its blueprint's first sound, as the game plays it. Every such button follows the one preview
+ *  playing (sounds.js). */
+let heard = false;
+function soundPlay(resref, say) {
+    const key = `thing-sound:${resref}`;
+    const b = el('button', { type: 'button', className: 'small soundplay' });
+    b.dataset.key = key;
+    b.sync = () => {
+        const on = playing() === key,
+            off = !soundPrefs().on;
+        b.textContent = on ? '■ Stop' : '▶ Play';
+        b.setAttribute('aria-pressed', String(on));
+        b.disabled = off;
+        b.title = off ? 'Sound is off: turn it on in Show > Sound previews' : on ? 'Stop it' : 'Hear it as the game plays it';
+    };
+    b.onclick = () =>
+        playing() === key
+            ? stopPreview()
+            : playPreview(key, `/api/thing-sound?resref=${encodeURIComponent(resref)}`, why => say(`${resref} can't be played: ${why}`));
+    if (!heard) {
+        heard = true;
+        onSound(() => {
+            for (const x of document.querySelectorAll('#thingProps button.soundplay')) x.sync();
+        });
+    }
+    b.sync();
+    return b;
+}
+
+/** What is wrong with a typed tag, or '': the game's scripts find an object by its tag, which has no spaces. */
+export const tagProblem = v =>
+    /\s/.test(v.trim()) ? `No spaces in a tag: scripts find the object by it (${v.trim().replace(/\s+/g, '_')} would do)` : '';
+
 /** The form of a thing's (or, `original`, an imported object's) properties into `box`. */
 ThingsTool.prototype.propsForm = function (box, t, k, original) {
     if (!original) {
         const head = document.createElement('h4');
         head.textContent = `${k.label}${t.blueprint ? `: ${t.label ?? t.blueprint}` : ''}`;
         box.appendChild(head);
+        if (k.kind === 'sound' && t.blueprint) box.appendChild(soundPlay(t.blueprint, this.ctx.say));
+        if (t.blueprint)
+            box.appendChild(
+                el('p', {
+                    className: 'note',
+                    textContent: `Grey text is blueprint ${t.blueprint}'s own value: the game uses it unless you type another.`,
+                }),
+            );
     }
     const row = (text, input) => {
         const l = document.createElement('label');
@@ -277,23 +343,27 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
         if (type === 'checkbox') i.checked = !!value;
         else i.value = value ?? '';
         i.onchange = () => {
-            this.area().beginStroke();
             apply(type === 'checkbox' ? i.checked : i.value);
-            this.changed();
+            this.propsChanged();
         };
         return i;
     };
-    row(
+    const tagIn = row(
         'Tag',
         field(
             'text',
             t.tag ?? '',
             v => {
-                t.tag = v.trim() || undefined;
+                if (!tagProblem(v)) t.tag = v.trim() || undefined;
             },
             { maxLength: 32, placeholder: t.blueprint ? "the blueprint's" : '' },
         ),
     );
+    // (the export refuses a tag with a space: say so while it is typed, not at the export)
+    tagIn.oninput = () => {
+        tagIn.setCustomValidity(tagProblem(tagIn.value));
+        tagIn.reportValidity();
+    };
     row(
         'Name',
         field(
@@ -369,6 +439,15 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
         groups.get(name).push(f);
     }
     if (!this.lists) this.loadLists();
+    // A thing made from a blueprint keeps only what the builder changed: the rest is the blueprint's, shown in grey.
+    const bpKey = !original && t.blueprint ? `${t.kind}:${t.blueprint}` : '',
+        bpFields = bpKey ? this.blueprintFields(t) : null;
+    const fromBlueprint = (e, f) => {
+        if (!bpKey) return e;
+        e.dataset.bpKey = bpKey;
+        e.dataset.bpField = f.label;
+        return e;
+    };
     for (const name of SECTION_ORDER.filter(n => groups.has(n))) {
         const fs = groups.get(name);
         const details = document.createElement('details');
@@ -399,13 +478,12 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
             if (f.label === 'TrapType' && this.lists?.traps?.length) {
                 const sel = document.createElement('select');
                 sel.dataset.keep = String(t.id);
-                sel.add(new Option('(none)', ''));
+                sel.add(fromBlueprint(new Option(bpKey ? "The blueprint's" : '(none)', ''), f));
                 for (const tr of this.lists.traps) sel.add(new Option(`${tr.name}`, String(tr.row)));
                 sel.value = t.fields.TrapType !== undefined ? String(t.fields.TrapType) : '';
                 sel.onchange = () => {
-                    this.area().beginStroke();
                     setv(sel.value === '' ? undefined : +sel.value);
-                    this.changed();
+                    this.propsChanged();
                 };
                 into(label(f.label), sel);
             } else if (BOOLEAN.has(f.label)) {
@@ -415,30 +493,33 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                 sel.dataset.keep = String(t.id);
                 if (!original && t.blueprint) {
                     // Its text says the blueprint's own value once the engine has said it.
-                    const own = new Option(blueprintsChoice(this.blueprintFields(t), f.label), '');
-                    own.dataset.bpKey = `${t.kind}:${t.blueprint}`;
-                    own.dataset.bpField = f.label;
-                    sel.add(own);
+                    sel.add(fromBlueprint(new Option(blueprintsChoice(bpFields, f.label), ''), f));
                 } else if (!original) sel.add(new Option('Not set', ''));
                 sel.add(new Option('On', '1'));
                 sel.add(new Option('Off', '0'));
                 const v = t.fields[f.label];
                 sel.value = v === undefined || v === '' ? (original ? '0' : '') : v ? '1' : '0';
                 sel.onchange = () => {
-                    this.area().beginStroke();
                     setv(sel.value === '' ? undefined : +sel.value);
-                    this.changed();
+                    this.propsChanged();
                 };
                 into(label(f.label), sel);
-            } else if ('bifwdh'.includes(f.type))
-                into(
-                    label(f.label),
-                    field('number', t.fields[f.label] ?? '', v => setv(v === '' ? undefined : +v), { step: f.type === 'f' ? 0.5 : 1 }),
-                );
-            else {
+            } else if ('bifwdh'.includes(f.type)) {
                 const input = into(
                     label(f.label),
-                    field('text', t.fields[f.label] ?? '', v => setv(v.trim()), { maxLength: f.type === 'r' ? 16 : 200 }),
+                    fromBlueprint(
+                        field('number', t.fields[f.label] ?? '', v => setv(v === '' ? undefined : +v), { step: f.type === 'f' ? 0.5 : 1 }),
+                        f,
+                    ),
+                );
+                if (bpKey) this.blueprintsBox(input, t, f.label, bpFields);
+            } else {
+                const input = into(
+                    label(f.label),
+                    fromBlueprint(
+                        field('text', t.fields[f.label] ?? '', v => setv(v.trim()), { maxLength: f.type === 'r' ? 16 : 200 }),
+                        f,
+                    ),
                 );
                 // A script: found by name as you type, and (for admins) opened beside it.
                 if (f.type === 'r' && /^(Script|On)/.test(f.label)) input.parentElement.appendChild(scriptPicker(input, 'action'));
@@ -462,8 +543,12 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                         list.appendChild(Object.assign(document.createElement('option'), { value: tag }));
                     input.setAttribute('list', list.id);
                     input.after(list);
-                    list.after(this.destinationPicker(t, input));
+                    list.after(
+                        this.destinationPicker(t, input),
+                        goToButtons(linkedAreas(t.fields, this.allLinks, this.area().name), this.ctx.goTo),
+                    );
                 }
+                if (bpKey) this.blueprintsBox(input, t, f.label, bpFields);
             }
         }
     }
@@ -474,14 +559,59 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
     vh.textContent = 'Local variables';
     box.appendChild(vh);
     t.vars ??= [];
-    renderVars(box, t.vars, { before: () => this.area().beginStroke(), after: () => this.changed(), keep: String(t.id) });
+    renderVars(box, t.vars, { after: () => this.propsChanged(), keep: String(t.id) });
+};
+
+/** A box of a thing made from a blueprint: the blueprint's value in grey while the box is empty, and, once the builder has
+ *  typed one of their own, a button that takes it out so the blueprint's counts again. */
+ThingsTool.prototype.blueprintsBox = function (input, t, label, fields) {
+    input.placeholder = blueprintsValue(fields, label);
+    input.title = `Empty: blueprint ${t.blueprint}'s own value`;
+    // (a script's button, made before, names the blueprint's script now)
+    input.dispatchEvent(new Event('blueprint'));
+    const back = el('button', { type: 'button', className: 'small', textContent: "Use the blueprint's" });
+    const sync = () => {
+        back.hidden = t.fields[label] === undefined || t.fields[label] === '';
+    };
+    back.onclick = () => {
+        delete t.fields[label];
+        input.value = '';
+        input.dispatchEvent(new Event('change'));
+    };
+    input.addEventListener('change', sync);
+    sync();
+    // (beside a script's or conversation's own button, when it has one)
+    const row = input.parentElement.querySelector('.scriptbtns');
+    if (row) row.appendChild(back);
+    else input.parentElement.appendChild(el('span', { className: 'scriptbtns' }, back));
 };
 
 /** Draws the properties panel again for what is selected; in someone else's workspace (read-only) with every control off,
  *  however often it is drawn (its lists and the blueprint's values arrive later and draw it again). */
+/** A picture of creature blueprint `resref` at the top of the panel `box` (filled in when the server has baked it; nothing for
+ *  another kind, or a creature it can't show). */
+function picture(box, kind, resref) {
+    if (kind !== 'creature' || !resref) return;
+    const img = document.createElement('img');
+    img.className = 'thing-picture';
+    img.alt = '';
+    img.hidden = true;
+    box.appendChild(img);
+    creaturePreview(resref).then(url => {
+        if (!url || !img.isConnected) return;
+        img.src = url;
+        img.hidden = false;
+    });
+}
+
 ThingsTool.prototype.renderProps = function () {
     this.drawProps();
     this.lockReadOnly();
+    // (a placed sound's preview stops with its Play button: when another is selected, or none)
+    const box = this.ctx.$('thingProps'),
+        key = playing();
+    if (key?.startsWith('thing-sound:') && (box.hidden || ![...box.querySelectorAll('button.soundplay')].some(b => b.dataset.key === key)))
+        stopPreview();
 };
 
 /** The properties panel: of the selected thing, or of the selected original (an imported area's own object). */
@@ -491,6 +621,8 @@ ThingsTool.prototype.drawProps = function () {
         t = this.active ? this.selected() : null;
     const g = this.active && this.selectedKey ? this.originals.find(x => x.key === this.selectedKey) : null;
     if (g) {
+        this.workThing = null;
+        if (this.workShared?.identity !== `original:${g.key}`) this.workShared = null;
         box.hidden = false;
         $('thingDelete').hidden = true;
         // Typing in a field must not be torn down by the redraw its own change causes.
@@ -499,6 +631,7 @@ ThingsTool.prototype.drawProps = function () {
         const head = document.createElement('h4');
         head.textContent = `Original ${g.kind}: ${g.name || g.tag || g.resref}`;
         box.appendChild(head);
+        picture(box, g.kind, g.resref);
         const info = document.createElement('p');
         info.className = 'note';
         const m = this.area().originals.moved[g.key];
@@ -515,9 +648,11 @@ ThingsTool.prototype.drawProps = function () {
             back.type = 'button';
             back.textContent = 'Put it back where it was';
             back.onclick = () => {
-                const a = this.area();
-                a.beginStroke();
-                delete a.originals.moved[g.key];
+                if (shared.active) {
+                    shared.command({ type: 'revert', identity: `original:${g.key}`, part: 'movement' });
+                    return;
+                }
+                edit(this.area(), { type: 'set', changes: [{ path: ['originals', 'moved', g.key] }] });
                 this.changed();
             };
             box.appendChild(back);
@@ -527,16 +662,19 @@ ThingsTool.prototype.drawProps = function () {
         const k = this.kindOf({ kind: g.kind });
         const t = this.workingCopy(g);
         this.workOrig = { g, t };
+        if (shared.active) this.workShared = { identity: `original:${g.key}`, t, base: structuredClone(t) };
         this.propsForm(box, t, k, true);
         if (edited) {
             const reset = document.createElement('button');
             reset.type = 'button';
             reset.textContent = 'Put its properties back';
             reset.onclick = () => {
-                const a = this.area();
-                a.beginStroke();
+                if (shared.active) {
+                    shared.command({ type: 'revert', identity: `original:${g.key}`, part: 'properties' });
+                    return;
+                }
                 this.workOrig = null;
-                delete a.originals.edited[g.key];
+                edit(this.area(), { type: 'set', changes: [{ path: ['originals', 'edited', g.key] }] });
                 this.changed();
             };
             box.appendChild(reset);
@@ -548,14 +686,36 @@ ThingsTool.prototype.drawProps = function () {
     // (nothing selected: no original's form is being worked on either, so a change can't write one into another area)
     if (!t) {
         this.workOrig = null;
+        this.workThing = null;
+        this.workShared = null;
         return;
     }
     // Typing in a field must not be torn down by the redraw its own change causes.
     if (box.contains(document.activeElement) && document.activeElement.dataset.keep === String(t.id)) return;
     box.textContent = '';
     this.workOrig = null;
-    const k = this.kindOf(t);
-    this.propsForm(box, t, k, false);
+    this.workShared = null;
+    // The form edits a copy; each change is an edit of the fields it changed (propsChanged).
+    const copy = structuredClone(t);
+    this.workThing = { id: t.id, from: structuredClone(t), t: copy };
+    if (shared.active) this.workShared = { identity: `thing:${t.id}`, t: copy, base: structuredClone(copy) };
+    picture(box, t.kind, t.blueprint);
+    this.propsForm(box, copy, this.kindOf(copy), false);
+};
+
+/** A change made in the properties panel, as one edit: the original's (what differs from what it had), or the fields of the
+ *  thing's copy that the panel changed since its last edit. */
+ThingsTool.prototype.propsChanged = function () {
+    if (shared.active) return this.changed();
+    if (this.ctx.readOnly()) return;
+    const a = this.area();
+    if (this.workOrig) edit(a, this.originalCommand());
+    else if (this.workThing && a.things.some(x => x.id === this.workThing.id)) {
+        const w = this.workThing;
+        edit(a, { type: 'set', changes: recordChanges(['things', { id: w.id }], w.from, w.t) });
+        w.from = structuredClone(w.t);
+    }
+    this.changed();
 };
 
 /** What a container, creature or store holds, or what an encounter spawns: the list the blueprint has to start from, changed
@@ -601,11 +761,10 @@ ThingsTool.prototype.contentsSection = function (box, t, original = false) {
         return;
     }
     const edit = fn => {
-        this.area().beginStroke();
         const next = (mine ?? (encounter ? base?.creatures : base?.items) ?? []).map(i => ({ ...i }));
         fn(next);
         t[field] = next;
-        this.changed();
+        this.propsChanged();
     };
     const rows = document.createElement('div');
     rows.className = 'stock';
@@ -690,9 +849,8 @@ ThingsTool.prototype.contentsSection = function (box, t, original = false) {
             textContent: original ? 'Put its contents back' : "Use the blueprint's",
         });
         back.onclick = () => {
-            this.area().beginStroke();
             delete t[field];
-            this.changed();
+            this.propsChanged();
         };
         d.appendChild(back);
     }
@@ -729,11 +887,10 @@ ThingsTool.prototype.equipmentSection = function (box, t, original = false) {
     const list = mine ?? base?.equipment ?? [];
     sum.textContent = `Worn and wielded (${base || mine ? list.length : '…'})${mine ? ' · changed' : ''}`;
     const edit = fn => {
-        this.area().beginStroke();
         const next = (mine ?? base?.equipment ?? []).map(i => ({ ...i }));
         fn(next);
         t.equipment = next;
-        this.changed();
+        this.propsChanged();
     };
     const rows = document.createElement('div');
     rows.className = 'stock';
@@ -810,9 +967,8 @@ ThingsTool.prototype.equipmentSection = function (box, t, original = false) {
             textContent: original ? 'Put its gear back' : "Use the blueprint's",
         });
         back.onclick = () => {
-            this.area().beginStroke();
             delete t.equipment;
-            this.changed();
+            this.propsChanged();
         };
         d.appendChild(back);
     }
@@ -878,11 +1034,10 @@ ThingsTool.prototype.destinationPicker = function (t, _input) {
     };
     wps.onchange = () => {
         if (!wps.value) return;
-        this.area().beginStroke();
         t.fields ??= {};
         t.fields.LinkedTo = wps.value;
         t.fields.LinkedToFlags = 2;
-        this.changed();
+        this.propsChanged();
         this.renderProps();
     };
     return d;

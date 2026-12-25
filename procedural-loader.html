@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Landscaper area loader</title>
+    <style>
+        body { color-scheme: dark; background: #181e25; color: #e5ebf1; font: 1rem system-ui, sans-serif; }
+        main { max-width: 36rem; margin: 3rem auto; padding: 0 1rem; }
+        form, label { display: grid; gap: .5rem; }
+        form { margin-block: 1rem; }
+        input, select, button { font: inherit; padding: .45rem; }
+        a { color: #ffcd7c; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Landscaper area loader</h1>
+        <p>Choose an area from a procedural region to open its saved copy in Landscaper.</p>
+        <form id="package">
+            <label>Region package URL <input id="source" required></label>
+            <button>Load package</button>
+        </form>
+        <label>Or open a region JSON file <input id="file" type="file" accept=".json,application/json"></label>
+        <label>Area <select id="area" disabled></select></label>
+        <p id="status" role="status"></p>
+        <a id="open" hidden target="_blank" rel="noopener">Open in Landscaper ↗</a>
+    </main>
+    <script type="module" src="js/procedural-loader.js"></script>
+</body>
+</html>

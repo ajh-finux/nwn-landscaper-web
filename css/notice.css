@@ -5,6 +5,7 @@
 
 /* Without the engine: one line over the view saying what still works, with a link to how to start it. */
 #noEngine,
+#softGpu,
 #missingTex,
 #missingModels {
     position: absolute;
@@ -21,19 +22,25 @@
     border: 1px solid var(--warn);
     border-radius: 10px;
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
-    font-size: 14px;
+    font-size: 0.875rem;
     z-index: 20;
 }
 #noEngine[hidden],
+#softGpu[hidden],
 #missingTex[hidden],
 #missingModels[hidden] {
     display: none;
 }
-#noEngine b {
+#noEngine b,
+#softGpu b {
     color: var(--warn);
 }
 /* Placeables whose models the engine lacks (missingmodels.js): above the textures' notice when both show. */
 #missingTex:not([hidden]) ~ #missingModels {
+    bottom: 150px;
+}
+/* Software rendering (gpu.js): above the engine's notice when both show. */
+#noEngine:not([hidden]) ~ #softGpu {
     bottom: 150px;
 }
 /* Textures the library hasn't got (missing.js): the export is refused until they are added or swapped. */
@@ -44,6 +51,7 @@
     color: var(--missing);
 }
 #noEngine span,
+#softGpu span,
 #missingTex span,
 #missingModels span {
     color: var(--muted);
@@ -52,6 +60,7 @@
     color: var(--accent);
 }
 #noEngineClose,
+#softGpuClose,
 #missingTexClose,
 #missingModelsClose {
     position: absolute;
@@ -59,7 +68,7 @@
     top: 4px;
     background: none;
     border: none;
-    font-size: 22px;
+    font-size: 1.375rem;
     color: var(--muted);
 }
 
@@ -70,13 +79,13 @@
     border: 1px solid var(--warn);
     border-radius: 8px;
     background: rgba(38, 44, 52, 0.6);
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 .needs-game p {
     margin: 0 0 8px;
 }
 /* (By id, so it outweighs the panels' own rules for their lists.) */
-:is(#placePanel, #scatterPanel, #thingsPanel).no-game > :not(h3, .panel-close, .needs-game),
+:is(#placePanel, #scatterPanel, #thingsPanel).no-game > :not(h3, .pane-heading, .panel-close, .needs-game),
 :is(#scriptDialog, #importDialog).no-game > :not(h2, .needs-game, .dialog-buttons, form),
 :is(#scriptDialog, #importDialog).no-game > form > :not(h2, .needs-game, .dialog-buttons),
 :is(#scriptDialog, #importDialog).no-game .dialog-buttons > :not([data-close], [value="cancel"]) {

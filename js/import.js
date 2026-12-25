@@ -5,11 +5,12 @@
 // builder's own .mod or .erf files uploaded here) and Re-import in the Open dialog. Both open the area when done; while one
 // runs, its dialog can't be closed.
 
+import { shared } from './canvas-state.js';
 import { ask } from './ask.js';
 import { api, engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 import { showError } from './report.js';
-import { flushSave } from './save.js';
+import { flushSave, holdSaves, releaseSaves } from './save.js';
 
 /** What app.js gives this file (initImport): `readOnly()` and `openArea(a, settle)` (see app.js). */
 let ctx = null;
@@ -52,13 +53,31 @@ async function showImportList() {
     } catch {
         /* none */
     }
+    let exported = [];
+    try {
+        exported = ((await (await api('/api/areas')).json()).areas ?? []).filter(a => a.exported);
+    } catch {
+        /* none */
+    }
     if (mine !== importSeq) return; // a newer search is on its way
     box.textContent = '';
     const words = $('importFind').value.toLowerCase().split(/\s+/).filter(Boolean);
     const own = uploads
         .flatMap(u => (u.areas ?? []).map(a => ({ ...a, upload: u.file, from: `your file ${u.file}` })))
         .filter(a => words.every(w => `${a.tag} ${a.area} ${a.tileset} ${a.upload}`.toLowerCase().includes(w)));
-    const found = [...own, ...(r.sources ?? [])];
+    const editorExports = exported
+        .filter(a => words.every(w => a.name.toLowerCase().includes(w)))
+        .map(a => ({
+            area: a.name,
+            tag: a.name,
+            width: a.tiles,
+            height: a.tilesY ?? a.tiles,
+            kind: a.kind,
+            editorExport: a.name,
+            tileset: 'editor export',
+            from: 'Landscaper (retains saved groups)',
+        }));
+    const found = [...editorExports, ...own, ...(r.sources ?? [])];
     for (const s of found) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -73,7 +92,8 @@ async function showImportList() {
         b.append(...areaRow(s, `${s.width}×${s.height} · ${s.tileset} · ${kind}${s.from ? ` · ${s.from}` : ''}${state}`));
         b.disabled = !allowed;
         if (!allowed) b.title = 'Ask an admin to assign this area to you';
-        if (importChosen?.area === s.area && importChosen?.upload === s.upload) b.classList.add('selected');
+        if (importChosen?.area === s.area && importChosen?.upload === s.upload && importChosen?.editorExport === s.editorExport)
+            b.classList.add('selected');
         b.onclick = () => {
             importChosen = s;
             for (const o of box.children) o.classList.toggle('selected', o === b);
@@ -83,6 +103,7 @@ async function showImportList() {
                     .toLowerCase()
                     .replace(/[^a-z0-9_]/g, '')
                     .slice(0, 9) || 'imported';
+            if (s.editorExport) $('importName').value = s.editorExport.slice(0, 4) + '_copy';
             $('importName').oninput();
         };
         box.appendChild(b);
@@ -136,7 +157,7 @@ let reimporting = false;
 export function initImport(c) {
     ctx = c;
     $('btnImport').onclick = async () => {
-        if (ctx.readOnly()) return;
+        if (!shared.active && ctx.readOnly()) return;
         $('openDialog').close();
         $('importStatus').textContent = '';
         $('importDialog').showModal();
@@ -202,23 +223,59 @@ export function initImport(c) {
     $('importGo').onclick = async () => {
         if (!importChosen) return;
         if (importing) return;
-        const name = $('importName').value;
+        const name = $('importName').value,
+            editorExport = importChosen.editorExport;
         setImporting(true);
         $('importStatus').textContent =
             `Importing ${importChosen.tag || importChosen.area} as ${name}… (reading its tiles and the module's haks takes a little while)`;
         try {
-            const res = await api(
-                `/api/import?area=${encodeURIComponent(importChosen.area)}&name=${encodeURIComponent(name)}${importChosen.upload ? `&upload=${encodeURIComponent(importChosen.upload)}` : ''}`,
-                { method: 'POST' },
-            );
-            const r = await res.json();
-            if (!res.ok) throw new Error(r.error || res.statusText);
+            if (shared.active) {
+                await shared.run({
+                    type: 'file',
+                    action: 'import',
+                    name,
+                    ...(editorExport
+                        ? { editorExport }
+                        : { area: importChosen.area, ...(importChosen.upload ? { upload: importChosen.upload } : {}) }),
+                });
+                await shared.run({ type: 'file', action: 'open', name });
+                setImporting(false);
+                $('importDialog').close();
+                say(`Imported ${name}`);
+                return;
+            }
+            // (the area open may be the one coming back, whose working copy the engine merges into: nothing of it left to save)
+            await flushSave();
+            // (and holds its saves until the answer: a change made meanwhile is in what the engine merges into)
+            const open = ctx.area()?.name ?? null;
+            holdSaves(open);
+            let r;
+            try {
+                const res = await api(
+                    editorExport ? `/api/import?editor_export=${encodeURIComponent(editorExport)}&name=${encodeURIComponent(name)}` : `/api/import?area=${encodeURIComponent(importChosen.area)}&name=${encodeURIComponent(name)}${importChosen.upload ? `&upload=${encodeURIComponent(importChosen.upload)}` : ''}`,
+                    { method: 'POST' },
+                );
+                r = await res.json();
+                if (!res.ok) throw new Error(r.error || res.statusText);
+            } finally {
+                releaseSaves(!!r?.broughtBack && r.name === open);
+            }
             setImporting(false);
             $('importDialog').close();
+            // An area the Landscaper exported: its editable area opened instead, with the toolset's changes (roundtrip.js).
+            if (r.broughtBack) {
+                await ctx.openArea({ name: r.name });
+                const n = r.changes + r.clashes;
+                return say(
+                    `${importChosen.area} opened as your editable area ${r.name}, with ${n} change${n === 1 ? '' : 's'} from the toolset.${r.notes?.length ? ` Notes: ${r.notes.join(' ')}` : ''}`,
+                );
+            }
             await ctx.openArea({ name });
-            say(
-                `Imported ${importChosen.tag || importChosen.area} as ${name}: ${r.standing} tiles with trees or buildings, ${r.objects} objects (placed on export).${r.notes.length ? ` Notes: ${r.notes.join('; ')}` : ''}`,
-            );
+            if (editorExport) say(`Imported editor export ${editorExport} as ${name}, retaining group membership.`);
+            else
+                say(
+                    `Imported ${importChosen.tag || importChosen.area} as ${name}: ${r.standing} tiles with trees or buildings, ${r.objects} objects (placed on export).${r.notes.length ? ` Notes: ${r.notes.join('; ')}` : ''}`,
+                );
         } catch (err) {
             $('importStatus').textContent = `Couldn't import: ${err.message}`;
             setImporting(false);

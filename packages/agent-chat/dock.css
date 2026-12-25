@@ -1,0 +1,15 @@
+/* Shared, framework-independent bottom dock; host pages retain their own layout. */
+body.agent-chat-host{padding-bottom:var(--agent-chat-height,44px)}
+.agent-chat-dock{box-sizing:border-box;position:fixed;z-index:30;left:0;right:0;bottom:0;height:var(--agent-chat-height,44px);display:flex;flex-direction:column;background:var(--panel,Canvas);color:var(--ink,CanvasText);border-top:1px solid var(--line,GrayText);font:14px/1.4 system-ui,sans-serif;min-width:0;overflow:hidden}
+.agent-chat-dock *{box-sizing:border-box}
+.agent-chat-dock [hidden]{display:none!important}
+.agent-chat-dock button,.agent-chat-dock input,.agent-chat-dock textarea{font:inherit;color:inherit;background:var(--panel,Canvas);border:1px solid var(--line,GrayText);border-radius:4px;padding:5px 8px;min-width:0;max-width:100%}
+.agent-chat-bar{display:flex;align-items:center;gap:8px;padding:5px 12px;min-height:42px;flex:none}
+.agent-chat-bar strong{white-space:nowrap}
+.agent-chat-bar [role=status]{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+.agent-chat-grip{height:8px;cursor:ns-resize;touch-action:none;flex:none}
+.agent-chat-dock[data-collapsed=true] .agent-chat-grip{display:none}
+.agent-chat-body{display:flex;flex-direction:column;flex:1;min-height:0;padding:0 12px 8px;gap:6px}
+.agent-chat-count{margin:0;font-size:12px;opacity:.75}
+.agent-chat-rows{min-width:0}
+@media(max-width:540px){.agent-chat-bar{padding:4px 6px;gap:5px}.agent-chat-body{padding:0 6px 6px}}

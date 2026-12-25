@@ -7,6 +7,7 @@
 import { api, failure, json } from './api.js';
 import { $, el } from './dom.js';
 import { pieceLabel } from './pieces.js';
+import { offerFolder, saveToComputer, savedWhere } from './savefile.js';
 import { everyPiece, publishRows, refusedOf, removedLines, sendText, warningLines } from './canvaspub.js';
 
 /** What publish.js gives this file: `area()`, `me()`. */
@@ -172,12 +173,12 @@ async function send() {
     st.busy = true;
     draw();
     $('cpNote').disabled = true;
-    show('Opening the pull requests (this can take a minute: it uploads the tile files)…', 'work');
+    show('Sending for review (this can take a minute: it uploads the tile files)…', 'work');
     try {
         const note = encodeURIComponent($('cpNote').value.trim());
         const r = await call(`/api/canvas-publish?${q(names)}&note=${note}`, { method: 'POST' });
         notes(warningLines(r.warnings));
-        show('Sent. The review service opened these pull requests:', 'ok');
+        show('Sent. The review service made these for review:', 'ok');
         for (const [label, url] of Object.entries(r.pr_urls ?? {})) {
             if (!/^https:\/\//.test(url ?? '')) continue;
             $('cpLinks').append(el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', textContent: `${label}: ${url}` })));
@@ -205,16 +206,16 @@ async function download() {
         const res = await api(`/api/canvas-package-download?${q(names)}`);
         if (!res.ok) throw new Error(await failure(res));
         const file = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? `${canvasName()}-package.zip`;
-        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: file });
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+        const saved = await saveToComputer(file, await res.blob());
         notes(warningLines(plan.warnings));
-        show(
-            `Downloaded ${file}: unzip it into your module's repository (MANIFEST.md says where each file goes). It doesn't count as a publish.`,
-            'ok',
-        );
+        if (!saved) show('Not saved.');
+        else {
+            show(
+                `${saved.folder ? `Saved ${savedWhere(saved)}` : `Downloaded ${file}`}: unzip it into your module's repository (MANIFEST.md says where each file goes). It doesn't count as a publish.`,
+                'ok',
+            );
+            if (saved.folder) $('cpText').append(' ', offerFolder(saved));
+        }
     } catch (err) {
         show(`Couldn't build the package: ${err.message}`, 'err');
     }

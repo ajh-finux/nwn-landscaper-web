@@ -74,14 +74,96 @@ export function sampleMix(m, v) {
 export function paintOver(m, v, p, w, pin) {
     if (w <= 0) return [m, v];
     if (w >= 1) return [p, pin ? pinned(p) : 0];
-    const shares = new Map();
-    for (const [t, s] of sampleMix(m, v)) shares.set(t, s * (1 - w));
-    shares.set(p, (shares.get(p) ?? 0) + w);
-    // (Map keeps the order of insertion: the textures there first, `p` last, so a stable sort keeps them on a tie)
-    const [[a, wa], [b, wb] = [a, 0]] = [...shares].sort((x, y) => y[1] - x[1]);
+    // (sampleMix's one or two textures, heaviest first, then `p` if new: at most three, held in locals because a brush calls
+    // this for every sample it reaches, and a Map and a sort a sample were most of a dab's cost)
+    const sw = weightOf(v),
+        sv = secondOf(v);
+    let t0 = m,
+        s0 = 1,
+        t1 = -1,
+        s1 = 0;
+    if (sw && sv !== m) {
+        const share = sw / 255;
+        if (share > 0.5) {
+            t0 = sv;
+            s0 = share;
+            t1 = m;
+            s1 = 1 - share;
+        } else {
+            s0 = 1 - share;
+            t1 = sv;
+            s1 = share;
+        }
+    }
+    s0 *= 1 - w;
+    s1 *= 1 - w;
+    let t2 = -1,
+        s2 = 0;
+    if (p === t0) s0 += w;
+    else if (p === t1) s1 += w;
+    else if (t1 < 0) {
+        t1 = p;
+        s1 = w;
+    } else {
+        t2 = p;
+        s2 = w;
+    }
+    // (the two heaviest, the earlier first on a tie: a stable sort's first two)
+    let a = t0,
+        wa = s0,
+        b = t1,
+        wb = s1;
+    if (t1 >= 0 && s1 > s0) {
+        a = t1;
+        wa = s1;
+        b = t0;
+        wb = s0;
+    }
+    if (t2 >= 0) {
+        if (s2 > wa) {
+            b = a;
+            wb = wa;
+            a = t2;
+            wa = s2;
+        } else if (s2 > wb) {
+            b = t2;
+            wb = s2;
+        }
+    }
+    if (b < 0) {
+        b = a;
+        wb = 0;
+    }
     const q = Math.round((255 * wb) / (wa + wb));
     if (q === 0) return a === p ? [p, pin ? pinned(p) : 0] : [m, v];
     return [a, blendValue(b, q)];
+}
+
+/**
+ * Sample (paint `m`, blend `v`) once `parts` (`[[texture, share], ...]`, shares summing to 1 at most) have been painted over it
+ * with weight `w` (0..1): each texture gets w times its share, the sample's own the rest, the two heaviest kept (paintOver,
+ * one part after another). Returns [paint, blend].
+ */
+export function paintPartsOver(m, v, parts, w, pin) {
+    if (parts.length === 1) return paintOver(m, v, parts[0][0], w * parts[0][1], pin);
+    // (the last part at its weight, each earlier one at what the later ones leave of it)
+    if (parts.length === 2) {
+        const [a, sa] = parts[0],
+            [b, sb] = parts[1],
+            wb = Math.min(1, w * sb);
+        const [m1, v1] = paintOver(m, v, a, Math.min(1, (w * sa) / (1 - w * sb)), false);
+        return paintOver(m1, v1, b, wb, pin);
+    }
+    const weights = [];
+    let later = 0;
+    for (let k = parts.length - 1; k >= 0; k--) {
+        const x = (w * parts[k][1]) / (1 - w * later);
+        weights[k] = Math.min(1, x);
+        later += parts[k][1];
+    }
+    let out = [m, v];
+    for (let k = 0; k < parts.length; k++) out = paintOver(out[0], out[1], parts[k][0], weights[k], pin && k === parts.length - 1);
+    return out;
 }
 
 /**
@@ -95,8 +177,32 @@ export class StrokePaint {
         this.was = new Map();
     }
 
+    /** Paints sample k with several textures at once (paintPartsOver): a mix's patches where they meet. */
+    putMix(k, parts, w, pin = false) {
+        if (parts.length === 1 && parts[0][1] === 1) return this.put(k, parts[0][0], w, pin);
+        const g = this.grid;
+        g.paintLog?.add(k);
+        // (a sample's parts are where it lies, so its textures name them; negative, never a texture as put's are)
+        let key = -1;
+        for (const [p] of parts) key = key * 256 - p;
+        let s = this.was.get(k);
+        if (!s || s.p !== key) {
+            s = { m: g.materials[k], v: g.blend[k], w: 0, p: key };
+            this.was.set(k, s);
+        }
+        if (w <= s.w) return false;
+        s.w = w;
+        const [m, v] = paintPartsOver(s.m, s.v, parts, w, pin);
+        if (m === g.materials[k] && v === g.blend[k]) return false;
+        g.materials[k] = m;
+        g.blend[k] = v;
+        return true;
+    }
+
     put(k, p, w, pin) {
         const g = this.grid;
+        // (a tool painting over a road takes the sample from it, the same texture too: roads.js watchCurves)
+        g.paintLog?.add(k);
         let s = this.was.get(k);
         if (!s) {
             s = { m: g.materials[k], v: g.blend[k], w: 0, p };

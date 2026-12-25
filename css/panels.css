@@ -10,7 +10,7 @@
     left: 12px;
     top: 12px;
     bottom: 12px;
-    width: 268px;
+    width: min(calc(268px * var(--editor-ui-scale)), calc(100% - 24px));
     z-index: 1;
     overflow-y: auto;
     padding: 10px 12px;
@@ -19,13 +19,43 @@
     border-radius: 12px;
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
 }
+#selectionPanel {
+    bottom: auto;
+    width: 248px;
+    max-width: calc(100% - 24px);
+    max-height: calc(100% - 24px);
+    box-sizing: border-box;
+    padding: 8px 10px;
+}
+.selection-panel-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+#selectionPanel .selection-panel-heading h3 {
+    margin: 0;
+}
+#selectionPanel details {
+    margin-top: 8px;
+}
+#selectionPanel summary {
+    cursor: pointer;
+    padding: 4px 0;
+}
+#selectionReopen {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+    z-index: 1;
+}
 .side-panel h3 {
     margin: 0 0 6px;
-    font-size: 16px;
+    font-size: 1rem;
 }
 .side-panel h4 {
     margin: 12px 0 6px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--muted);
     text-transform: uppercase;
@@ -41,7 +71,7 @@
 }
 .palette-all button {
     padding: 2px 8px;
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--muted);
     background: none;
     border-color: transparent;
@@ -87,7 +117,7 @@
 .category .count {
     margin-left: auto;
     padding: 0 7px;
-    font-size: 11px;
+    font-size: 0.6875rem;
     letter-spacing: 0;
     background: rgba(0, 0, 0, 0.25);
     border-radius: 9px;
@@ -113,11 +143,11 @@
 }
 .mix-row {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) 64px 34px 22px;
+    grid-template-columns: 28px minmax(0, 1fr) 4ch minmax(0, 64px) 22px;
     align-items: center;
     gap: 6px;
     padding: 2px 3px;
-    font-size: 12px;
+    font-size: 0.75rem;
     background: var(--panel-2);
     border-radius: 7px;
 }
@@ -135,12 +165,14 @@
     white-space: nowrap;
 }
 .mix-row input[type="range"] {
-    width: 64px;
+    width: 100%;
+    min-width: 0;
     margin: 0;
 }
 .mix-row output {
     color: var(--muted);
     text-align: right;
+    font-variant-numeric: tabular-nums;
 }
 .mix-row .remove {
     width: 22px;
@@ -155,6 +187,20 @@
     color: var(--text);
     background: #3a4452;
 }
+/* (Turn and Mirror: the swatches show the texture as it is laid) */
+.paint-turn-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.paint-turn-name {
+    font-size: 0.8125rem;
+}
+#paletteBody .swatch img,
+#mixStrip img {
+    transform: var(--paint-turn, none);
+}
 .mix-options {
     display: flex;
     align-items: center;
@@ -163,7 +209,7 @@
 }
 .mix-options button {
     padding: 3px 10px;
-    font-size: 13px;
+    font-size: 0.8125rem;
 }
 #mixPanel[hidden] {
     display: none;
@@ -175,10 +221,12 @@
 
 .swatches {
     display: grid;
-    grid-template-columns: repeat(3, 76px);
+    grid-template-columns: repeat(3, minmax(0, 76px));
     gap: 8px;
 }
 .swatch {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -187,13 +235,15 @@
     background: var(--panel-2);
     border: 2px solid transparent;
     border-radius: 10px;
-    font-size: 11px;
+    font-size: 0.6875rem;
     line-height: 1.2;
     text-align: center;
 }
 .swatch img {
     width: 66px;
-    height: 66px;
+    max-width: 100%;
+    height: auto;
+    aspect-ratio: 1;
     border-radius: 6px;
     display: block;
 }
@@ -215,7 +265,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--muted);
-    font-size: 10px;
+    font-size: 0.625rem;
 }
 .swatches .more {
     grid-column: 1 / -1;
@@ -225,7 +275,7 @@ select.from {
     margin: 0 0 6px;
     padding: 5px 8px;
     font: inherit;
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: var(--text);
     background: var(--panel-2);
     border: 1px solid #000;
@@ -241,7 +291,7 @@ select.from[hidden] {
     top: 4px;
     background: none;
     border: none;
-    font-size: 22px;
+    font-size: 1.375rem;
     color: var(--muted);
 }
 .segmented {
@@ -267,7 +317,7 @@ select.from[hidden] {
     gap: 8px;
     align-items: center;
     margin: 6px 0;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .presets {
     display: grid;
@@ -282,7 +332,7 @@ select.from[hidden] {
     background: var(--panel-2);
     border: 2px solid transparent;
     border-radius: 10px;
-    font-size: 12px;
+    font-size: 0.75rem;
 }
 .preset .look {
     align-self: stretch;
@@ -313,13 +363,13 @@ select.from[hidden] {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .colours {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .colours label {
     display: flex;
@@ -340,7 +390,8 @@ input[type="color"] {
 /* A slider row: its <label> (pointed at the slider), the readout and the slider. The row was the <label> once; the cursor and
    unicode-bidi are what a <label> has, so the row looks and behaves as before. */
 .side-panel .slider,
-#cutRow {
+#cutRow,
+#soundVolumeRow {
     cursor: default;
     unicode-bidi: normal;
 }
@@ -349,13 +400,14 @@ input[type="color"] {
     flex-direction: column;
     gap: 2px;
     margin: 8px 0 2px;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .side-panel .slider output {
     color: var(--muted);
 }
 
-.side-panel input[type="search"] {
+.side-panel input[type="search"],
+#modelTreeSearch {
     width: 100%;
     padding: 8px 10px;
     margin: 4px 0 6px;
@@ -371,9 +423,119 @@ input[type="color"] {
     gap: 6px;
     margin-bottom: 6px;
 }
+/* (the Draw tool shows Paint's panel without its Brush and Fill a shape, and a new road without Keep its texture or mix) */
+#paintModes[hidden],
+#drawOwnRow[hidden],
+#drawFields [hidden],
+#drawSectionRow[hidden],
+#drawSectionFields[hidden],
+#drawSecDepthRow[hidden],
+#drawSecBankRow[hidden] {
+    display: none;
+}
+/* (one line per kind; the fields under it in one grid, with the same order in every kind) */
+/* (its children's margins inside it, so its measured height is all it takes) */
+#drawFields {
+    display: flow-root;
+}
+/* A dockable draft action pane, independent of the scrollable Draw settings. */
+#drawButtons {
+    flex: 0 0 auto;
+    bottom: auto;
+}
+#drawButtons .row-buttons {
+    margin: 6px 0 0;
+    gap: 6px;
+}
+#drawButtons .row-buttons button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+#drawButtons[hidden] {
+    display: none;
+}
+/* Sectioned Draw is independent of the pending action pane. */
+#palette.draw-stream #drawBox {
+    border-bottom: 0;
+}
+#drawBox {
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #000;
+}
+#drawFields .draw-note {
+    margin: 0 0 8px;
+}
+#drawFields .numgrid,
+#drawSectionFields {
+    margin: 0 0 4px;
+}
+/* (Megalith: the search box with its button beside it, and the stone type, across both columns; a long name ends in an
+   ellipsis) */
+#drawStoneGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#drawStoneGrid > .wide {
+    grid-column: 1 / -1;
+}
+#drawStoneGrid > div > label {
+    display: block;
+    margin-bottom: 2px;
+}
+#drawStoneGrid .draw-find {
+    display: flex;
+    gap: 6px;
+}
+#drawStoneGrid .draw-find input {
+    flex: 1;
+    min-width: 0;
+}
+#drawStoneBlueprint {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.numgrid label > span {
+    white-space: nowrap;
+}
+.numgrid select:not([multiple]):not([size]) {
+    width: 100%;
+    padding: 5px 6px;
+    font: inherit;
+    font-size: 0.875rem;
+}
+.numgrid input:disabled,
+.numgrid select:disabled {
+    opacity: 0.5;
+}
+/* (a lake's or a coast's cross-section, shore to shore or shore to sea, deeper down) */
+#drawProfileView {
+    margin: 4px 0 6px;
+}
+#drawProfileSvg {
+    display: block;
+    width: 100%;
+    height: 64px;
+    background: var(--bg);
+    border-radius: 3px;
+}
+#drawProfileSvg .bed {
+    fill: #3d7fb8;
+    fill-opacity: 0.45;
+    stroke: #7fc6ff;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+#drawProfileView figcaption {
+    margin: 2px 0 0;
+}
+/* (a stream that paints nothing: Draw shows its box alone) */
+#palette.draw-stream > :not(h3, .pane-heading, #drawBox, #drawButtons) {
+    display: none;
+}
 .chips button {
     padding: 4px 10px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     background: var(--panel-2);
     border: 1px solid #000;
     border-radius: 14px;
@@ -388,37 +550,16 @@ input[type="color"] {
 }
 .side-panel .note {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 0.75rem;
     margin: 4px 0 8px;
 }
 .swatch img.thumb {
     background: #1d2228;
 }
 
-/* Tools two to a row: square, big icon over a short name. */
-#toolButtons .tool {
-    width: auto;
-    min-width: 0;
-    padding: 5px 2px 3px;
-    font-size: 12px;
-    border-radius: 10px;
-}
-#toolButtons .tool > span {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: clip;
-    white-space: nowrap;
-}
-#toolButtons .tool .icon {
-    width: 32px;
-    height: 32px;
-}
-#toolButtons .tool .key {
-    font-size: 10px;
-}
-
 /* Dragging across the view must not select the panels' text. */
 #tools,
+#brushControls,
 .side-panel,
 #topbar,
 #status {
@@ -430,12 +571,161 @@ input[type="color"] {
     -webkit-user-select: text;
 }
 
+.tool-options-panel {
+    bottom: auto;
+    width: 220px;
+}
+.tool-group-options {
+    display: grid;
+    /* The side rail can gain or lose a scrollbar. Use its observed tile
+       width, with a one-column fallback if this flyout is narrower still. */
+    --subtype-width: var(--main-tool-width, 62px);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--subtype-width)), var(--subtype-width)));
+    gap: 4px;
+    margin-top: 8px;
+}
+/* Elevation is one compact family of four square controls. */
+#elevationPanel .tool-group-options {
+    grid-template-columns: repeat(2, minmax(0, var(--subtype-width)));
+}
+#elevationPanel .tool-group-options .tool {
+    aspect-ratio: 1;
+    height: auto;
+}
+#fixedStepGroup:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .35rem;
+}
+#fixedStepGroup > label:first-child, #fixedStepGroup .note { grid-column: 1 / -1; }
+#fixedStepDistance { width: 5em; }
+
+#barrierSections .tool-subheading {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    margin: .35rem 0 0;
+    font-size: calc(.85rem * var(--editor-text-scale, 1));
+}
+#barrierSections .tool-subheading .icon {
+    width: 21px;
+    height: 21px;
+}
+#palisadeWoodControls {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-inline-size: 0;
+}
+#palisadeWoodControls:disabled {
+    color: var(--muted);
+}
+#barrierSections:not([hidden]) {
+    display: grid;
+    gap: .35rem;
+    margin-block: .65rem;
+}
+#barrierSectionPick {
+    min-width: 0;
+    width: 100%;
+}
+#barrierSections p {
+    margin: 0;
+    color: var(--muted);
+    font-size: calc(.8rem * var(--editor-text-scale, 1));
+}
+.tool-group-options[hidden] {
+    display: none;
+}
+.tool-group-options .tool {
+    width: 100%;
+    height: max(var(--main-tool-height, 68px), calc(50px + 18px * var(--editor-text-scale, 1)));
+    justify-content: center;
+}
+.tool-group-options .tool > .icon + span:not(.tool-caption) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+}
+#wallAccessoryPlacement:not([hidden]) {
+    display: grid;
+    gap: .35rem;
+    margin-block: .45rem;
+}
+#wallAccessoryPlacement .note {
+    margin: 0;
+}
+#drawPanel .draw-error {
+    color: var(--text);
+    overflow-wrap: anywhere;
+    font-size: calc(12px * var(--editor-text-scale, 1));
+    line-height: 1.4;
+    margin: 0;
+}
+#drawPanel .draw-error:not(:empty) {
+    margin-top: 8px;
+    padding: 6px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+}
+#brushControls[hidden] {
+    display: none;
+}
+#drawProfile:not([hidden]) {
+    display: grid;
+    gap: 5px;
+}
+#drawProfile input[type="number"] {
+    width: 80px;
+}
+
+#brushControls .brush-presets {
+    display: grid;
+    gap: 5px;
+    margin-top: 10px;
+    font-size: calc(12px * var(--editor-text-scale, 1));
+}
+#brushControls .brush-presets label {
+    color: var(--muted);
+}
+#brushControls .brush-presets select {
+    width: 100%;
+    min-width: 0;
+    font: inherit;
+    background: var(--panel-2);
+    color: var(--text);
+}
+#brushControls .brush-preset-actions {
+    display: flex;
+    gap: 5px;
+}
+#brushControls .brush-preset-actions button {
+    flex: 1;
+    padding: 5px;
+    font: inherit;
+}
+#brushControls #brushPresetStatus {
+    margin: 0;
+    color: var(--muted);
+}
+#brushControls #brushPresetStatus:empty {
+    display: none;
+}
+
 /* The underlay panel: its buttons in a row that wraps, and its width and turn side by side. */
 .underlay-row {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin: 6px 0;
+}
+.underlay-row[hidden] {
+    display: none;
 }
 .underlay-fields {
     display: flex;
@@ -451,6 +741,19 @@ input[type="color"] {
 }
 .underlay-fields input {
     width: 5.5em;
+}
+/* A look picture's note: what to take from it, the panel's width. */
+.underlay-say {
+    display: block;
+    margin: 6px 0;
+}
+.underlay-say textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 3px;
+    font: inherit;
+    resize: vertical;
 }
 #underlayMove.active,
 #underlayMeasure.active {
@@ -474,7 +777,7 @@ input[type="color"] {
     background: var(--panel-2);
     border: 2px solid transparent;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     text-align: left;
 }
 .amb-kind.active {
@@ -496,7 +799,7 @@ input[type="color"] {
     align-items: center;
     gap: 8px;
     margin: 6px 0;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 #ambienceLive.heavy {
     color: #f0a040;
@@ -519,3 +822,607 @@ input[type="color"] {
 #lightPresets .preset.suits:not(.active) {
     border-color: #6d7a8c;
 }
+
+/* The Scatter mix's shares: a row a model, its name cut short, its share and what that makes of the whole. */
+.shares {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 2px 0 8px;
+}
+.share-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4.5em 3em auto;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8125rem;
+}
+.share-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.share-row input[type="number"] {
+    width: 100%;
+    padding: 3px 6px;
+}
+.share-row output {
+    color: var(--muted);
+    text-align: right;
+}
+.share-remove {
+    padding: 0 6px;
+    color: var(--muted);
+    background: none;
+    border-color: transparent;
+}
+
+/* The Select tool: its outlines over the view (selection, destination, the shape being dragged), and the button that shows its
+   options again once hidden. */
+.select-overlay {
+    position: fixed;
+    pointer-events: none;
+    z-index: 0;
+    overflow: visible;
+}
+.select-reopen {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+    z-index: 1;
+}
+
+/* The Select tool's list of what is in the area (thinglist.js): its rows absolutely placed in a sizer as tall as all of them,
+   only those in sight made. */
+.thing-list-panel:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    width: 320px;
+    overflow: hidden;
+}
+.thing-list-panel .note {
+    flex: none;
+}
+.thing-list {
+    position: relative;
+    flex: 1;
+    min-height: 120px;
+    overflow-y: auto;
+    border-top: 1px solid #000;
+}
+.thing-list-sizer {
+    position: relative;
+}
+.thing-list-head,
+.thing-list-row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.thing-list-head {
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--panel);
+}
+.thing-list-head:hover,
+.thing-list-row:hover {
+    background: var(--panel-2);
+    color: var(--text);
+}
+.thing-list-head .chevron::before {
+    content: "▾";
+    display: inline-block;
+    width: 10px;
+}
+.thing-list-head[aria-expanded="false"] .chevron::before {
+    content: "▸";
+}
+.thing-list-head .n {
+    margin-left: auto;
+    font-weight: 400;
+}
+.thing-list-head .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: none;
+}
+.thing-list-row {
+    padding-left: 30px;
+}
+.thing-list-row .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 0 1 auto;
+}
+.thing-list-row .more {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+.thing-list-row.selected {
+    background: #4a4330;
+    color: #fff;
+    box-shadow: inset 3px 0 #ffe17c;
+}
+.thing-list-row .del {
+    flex: none;
+    padding: 0 6px;
+    font-size: 0.9375rem;
+    line-height: 20px;
+    color: var(--muted);
+    background: none;
+    border: none;
+    visibility: hidden;
+}
+.thing-list-row:hover .del,
+.thing-list-row.selected .del {
+    visibility: visible;
+}
+.thing-list-row .del:hover {
+    color: var(--bad);
+}
+.select-list-reopen {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    z-index: 1;
+}
+
+/* Draw's layers: two lines each, its show and lock ticks, name and count over its buttons. */
+.layer-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 4px 0;
+}
+.layer-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(4em, 1fr) minmax(0, auto);
+    align-items: center;
+    gap: 2px 6px;
+    padding: 3px 5px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+.layer-row.active {
+    border-color: var(--accent, #d9a441);
+}
+.layer-row.hidden-layer .layer-name {
+    opacity: 0.55;
+}
+.layer-row .layer-name,
+.layer-row .layer-count {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.layer-row label.check {
+    margin: 0;
+    gap: 2px;
+}
+.layer-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 4px;
+}
+.layer-actions button {
+    flex: 1;
+    min-width: 0;
+    padding: 1px 0;
+}
+/* (Draw > Bridge: a texture field for each part of its style, a swatch beside each name) */
+.bridge-textures {
+    margin: 6px 0 2px;
+}
+.bridge-textures-head {
+    font-size: 0.75rem;
+    opacity: 0.8;
+    margin-bottom: 3px;
+}
+.bridge-texture {
+    display: grid;
+    grid-template-columns: 4.2em 1fr auto auto;
+    align-items: center;
+    gap: 6px;
+    margin: 3px 0;
+}
+/* The swatch and name: a click opens the picker under it. */
+.bridge-texture-pick {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    padding: 2px 6px 2px 2px;
+    font: inherit;
+    font-size: 0.75rem;
+    text-align: left;
+}
+.bridge-texture.picking .bridge-texture-pick {
+    outline: 1px solid var(--accent, #6cf);
+}
+.bridge-texture-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.bridge-texture-name.own {
+    opacity: 0.65;
+}
+.bridge-swatch {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.bridge-swatch.missing {
+    visibility: hidden;
+}
+/* The deck's Turn: lit while its texture is laid the other way. */
+.bridge-texture-turn[aria-pressed="true"] {
+    outline: 1px solid var(--accent, #6cf);
+    color: var(--accent, #6cf);
+}
+.bridge-texture-reset[hidden] {
+    visibility: hidden;
+    display: inline-block;
+}
+.bridge-picker {
+    margin: 2px 0 8px;
+    padding: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.25);
+}
+.bridge-picker-search {
+    width: 100%;
+    box-sizing: border-box;
+    margin-bottom: 6px;
+    font: inherit;
+    font-size: 0.75rem;
+    padding: 3px 5px;
+}
+.bridge-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+    gap: 4px;
+    max-height: 290px;
+    overflow-y: auto;
+}
+.bridge-picker-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 2px;
+    font-size: 0.625rem;
+    border: 1px solid transparent;
+    background: none;
+}
+.bridge-picker-tile img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 2px;
+}
+/* (a texture's name, up to 16 characters, on two lines at most) */
+.bridge-picker-tile span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    line-height: 1.15;
+}
+.bridge-picker-tile:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+.bridge-picker-tile.chosen {
+    border-color: var(--accent, #6cf);
+}
+.bridge-picker-none {
+    grid-column: 1 / -1;
+    margin: 4px;
+    opacity: 0.7;
+}
+
+.palisade-materials {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.palisade-materials button {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 6px;
+    min-height: 34px;
+    text-align: left;
+    padding: 4px 6px;
+}
+.palisade-materials svg {
+    width: 22px;
+    height: 22px;
+    flex: none;
+}
+
+.palisade-gates h4 {
+    margin: 9px 0 5px;
+}
+.palisade-gate-buttons button {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+.palisade-gate-buttons svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.side-panel .wall-fit-status:not([hidden]) {
+    border-left: 3px solid var(--accent);
+    padding: 5px 8px;
+    background: var(--panel-2);
+    color: var(--text);
+}
+
+
+/* A tight rail keeps the help on the existing label and focusable slider
+   instead of sacrificing track space to another icon. */
+.brush-ranges {
+    color: var(--muted);
+}
+.brush-ranges output {
+    color: var(--text);
+}
+.range-row.inline-range-help:not([hidden]) {
+    position: relative;
+    grid-template-columns: minmax(0, 1.1fr) 6.25ch minmax(0, 1fr);
+    gap: 3px;
+    font-size: calc(11px * var(--editor-text-scale, 1));
+}
+.inline-range-help > .range-tip {
+    max-width: 100%;
+}
+.inline-range-help > label:hover ~ .range-tip,
+.inline-range-help > input:focus-visible + .range-tip {
+    display: block;
+}
+
+/* Editor panes and their independently windowshaded boxes. */
+.pane-heading {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 6px;
+}
+.pane-heading h3 { flex: 1; min-width: 0; margin: 0; }
+.pane-heading button {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    font-size: calc(17px * var(--editor-text-scale, 1));
+    line-height: 1;
+}
+.windowshaded .pane-heading { margin-bottom: 0; }
+.editor-box {
+    border: 1px solid #77808b;
+    border-radius: 7px;
+    margin: 7px 0;
+}
+.editor-box > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    list-style: none;
+    cursor: pointer;
+    font-weight: 600;
+    padding: 7px 9px;
+}
+.editor-box > summary::-webkit-details-marker { display: none; }
+
+.editor-box[open] > summary { border-bottom: 1px solid #525d68; }
+.editor-box-body { padding: 6px 9px 9px; }
+.editor-box-body > label { margin: 5px 0; }
+.feature-palette {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
+    gap: 5px;
+    margin: 8px 0;
+}
+.feature-button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 6px 3px;
+    min-width: 0;
+    font-size: calc(11px * var(--editor-text-scale, 1));
+    line-height: 1.15;
+}
+.feature-button .icon { width: 30px; height: 30px; }
+.feature-button.preferred { border-style: dashed; border-color: var(--muted); }
+.feature-button.attached { box-shadow: inset 0 -3px var(--accent); }
+.feature-button.armed { border-color: var(--accent); background: #3d3a30; }
+#wallFittingTiles [draggable="true"] { cursor: grab; }
+#wallFittingTiles [aria-disabled="true"] { opacity: .6; cursor: help; }
+.feature-preview {
+    position: fixed;
+    z-index: 20;
+    width: min(248px, calc(100vw - 16px));
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--muted);
+    border-radius: 8px;
+    box-shadow: 0 6px 20px #0008;
+    pointer-events: none;
+}
+.feature-preview-image { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--bg); border-radius: 4px; }
+.feature-preview-image[hidden] { display: none; }
+#toolControlBox { display: flex; flex-direction: column; gap: 4px; }
+#toolButtonsCollapse {
+    grid-area: view;
+    align-self: center;
+    justify-self: start;
+    z-index: 21;
+    transform: translateX(-50%);
+    width: 22px;
+    height: 46px;
+    padding: 0;
+    border-radius: 6px;
+}
+#toolButtonsCollapse svg { display: block; width: 14px; height: 14px; margin: auto; }
+#toolButtonsCollapse[aria-expanded="false"] svg { transform: scaleX(-1); }
+.pieces-mode #toolButtonsCollapse { display: none; }
+body.toolbar-condensed:not(.pieces-mode) { grid-template-columns: calc(48px * var(--editor-ui-scale)) minmax(0, 1fr); }
+.toolbar-condensed #tools { padding: 4px 2px; scrollbar-width: thin; }
+
+
+/* Pane chrome uses real shapes instead of font-dependent Unicode glyphs. */
+.pane-close-icon::before, .editor-box > summary::after {
+    content: '';
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    vertical-align: middle;
+    background: currentColor;
+    mask: url(icons/windowshade.svg) center / contain no-repeat;
+}
+.editor-box > summary:not([open])::after {
+    transform: rotate(180deg);
+}
+.pane-close-icon::before { mask-image: url(icons/close-pane.svg); }
+
+.editor-loading {
+    position: absolute;
+    z-index: 20;
+    inset: 16px auto auto 50%;
+    transform: translateX(-50%);
+    display: grid;
+    gap: 8px;
+    min-width: 180px;
+    max-width: calc(100% - 32px);
+    padding: 11px 15px;
+    border: 1px solid #77808b;
+    border-radius: 8px;
+    background: #242a33;
+    color: #f3f5f7;
+    box-shadow: 0 2px 12px #0008;
+    text-align: center;
+    pointer-events: none;
+}
+#editorLoading[data-startup] {
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+}
+.editor-loading progress {
+    width: 100%;
+    height: 7px;
+    accent-color: #d8a24a;
+}
+.editor-loading[hidden], .editor-loading progress[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+    .editor-loading progress:indeterminate { animation: none; }
+}
+
+button[data-apply-ready="true"]:not(:disabled) {
+    border-color: #80c991;
+    box-shadow: 0 0 7px #69da8799, inset 0 0 5px #69da8740;
+}
+
+#editorLoading:not([hidden]) ~ .placement-notice { display: none; }
+.placement-notice {
+    width: max-content;
+    max-width: min(500px, calc(100% - 32px));
+    padding: 13px 18px;
+    font-size: calc(16px * var(--editor-text-scale, 1));
+    font-weight: 550;
+}
+.placement-notice[data-state="blocked"] { border-color: #e7a266; }
+.placement-notice[data-state="ready"] { border-color: #80c991; }
+
+
+/* Title-side help is opt-in; the popover is not clipped by a scrolling pane. */
+.pane-heading:has(.pane-help-button) h3 { flex: 0 1 auto; }
+.pane-heading .pane-help-button { margin-right: auto; }
+.side-panel .pane-help-button {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 14px;
+    line-height: 1;
+}
+.editor-box > summary .pane-help-button { margin: 0 auto 0 6px; }
+.pane-help {
+    inset: 72px 12px auto auto;
+    margin: 0;
+    width: min(360px, calc(100vw - 24px));
+    max-height: calc(100dvh - 96px);
+    overflow: auto;
+    padding: 12px;
+    color: #edf3fa;
+    background: #262d37;
+    border: 1px solid #8799ad;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px #0008;
+    font-size: calc(14px * var(--editor-text-scale, 1));
+    line-height: 1.45;
+}
+.pane-help p { color: inherit; margin: 0; }
+.pane-help p + p { margin-top: .65em; }
+#editorPlacementNotice:not([hidden]) { display: flex; align-items: center; gap: 10px; }
+#editorPlacementDismiss { flex: none; width: 26px; height: 26px; pointer-events: auto; }
+
+.open-list-loading { margin: 12px 0; }
+.open-list-loading p { margin: 0 0 6px; }
+.open-list-loading progress { display: block; width: 100%; height: 9px; accent-color: #d8a24a; }
+
+
+/* A windowshade never modifies a field's own hidden/disabled state. */
+.auto-windowshade.windowshaded > :not(.pane-heading, .shared-panel-heading, .dock-grip) {
+    display: none !important;
+}
+#editorPanels .auto-windowshade .pane-heading .panel-close {
+    position: static;
+    margin: 0;
+}
+#editorPanels .shared-panel-heading .pane-windowshade {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+}
+#drawBox .chips {
+    gap: 4px;
+    margin-bottom: 4px;
+}
+#drawBox .chips button { padding: 3px 7px; }
+#drawFields .draw-note { margin-bottom: 4px; }
+#drawBox { margin-bottom: 4px; padding-bottom: 4px; }
+
+/* Floating reports and legacy live-share chat use the same independent shade.
+   Nested Draw Layers shrinks to its header without changing field visibility. */
+#layerBox .pane-heading h4 { flex: 1; min-width: 0; margin: 0; }
+#chatPanel > .pane-heading h3, #report > .pane-heading h3 { margin: 0; }
+#chatPanel > .pane-heading .panel-close, #report > .pane-heading #reportClose {
+    position: static; margin: 0; flex: none;
+}
+#chatPanelBody:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
+#chatPanelBody[hidden], #reportBody[hidden], #layerBoxBody[hidden] { display: none !important; }

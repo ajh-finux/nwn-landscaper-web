@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+#suiteChatHost {display:contents;}
+#suiteChatInfo {position:fixed;bottom:42px;right:16px;z-index:5;max-width:min(420px,90vw);padding:.8rem;background:var(--panel,#202a36);border:1px solid #687b8d;border-radius:.4rem;}
+#suiteChatInfo[hidden] {display:none!important;}
+#finuxToolView[open] {display:flex;flex-direction:column;overflow:hidden;}
+#finuxToolContent {min-height:0;flex:1;overflow:auto;}
+#finuxToolView #suiteChatHost {display:flex;position:relative;flex:none;flex-direction:column;background:var(--panel,#202a36);}
+#finuxToolView #suiteChatInfo {position:static;max-width:none;margin:.2rem .8rem;}
+#finuxToolView #canvasChat:not([hidden]) {height:var(--canvas-chat-height,220px);margin:.15rem .6rem;flex:none;}
+#finuxToolView #chatPanel:not([hidden]) {position:absolute;right:12px;bottom:12px;z-index:4;max-width:calc(100vw - 24px);}
+#finuxToolView #chatOpen:not([hidden]) {align-self:flex-end;margin:.25rem .65rem;}
+.suite-chat-entry {white-space:nowrap;}

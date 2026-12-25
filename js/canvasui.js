@@ -63,6 +63,7 @@ export function canvasShown(a) {
 
 /** Opens the dialog to make a canvas (`new`), to make one from the area open (`from`), or to pick one to open (`open`). */
 async function show(mode) {
+    if (ctx.readOnly()) return;
     const dlg = $('canvasDialog'),
         open = mode === 'open',
         from = mode === 'from',
@@ -108,6 +109,7 @@ async function show(mode) {
 
 /** Opens canvas `name` from the engine. */
 async function openCanvas(name) {
+    if (ctx.readOnly()) return;
     $('canvasMsg').textContent = `Opening ${name}…`;
     try {
         await ctx.flushSave();
@@ -143,6 +145,7 @@ function roomShown() {
 
 /** Makes a canvas from the area open, as the dialog says, on the engine, and opens it. The area is left as it is. */
 async function fromArea() {
+    if (ctx.readOnly()) return;
     const a = ctx.area(),
         name = $('canvasName').value.trim(),
         room = Math.round(+$('canvasRoom').value),
@@ -176,6 +179,7 @@ async function fromArea() {
 
 /** Makes the canvas the dialog describes, on the engine, and opens it. */
 async function create() {
+    if (ctx.readOnly()) return;
     const name = $('canvasName').value.trim(),
         w = Math.round(+$('canvasW').value),
         h = Math.round(+$('canvasH').value),

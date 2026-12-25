@@ -1,0 +1,81 @@
+/* The toolbar and the flyout tiles share the same button treatment. */
+#toolButtons .tool,
+.tool-group-options .tool {
+    min-width: 0;
+    padding: 5px 2px 3px;
+    font-size: 0.75rem;
+    border-radius: 10px;
+}
+#toolButtons .tool {
+    width: auto;
+}
+#toolButtons .tool > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: clip;
+    white-space: nowrap;
+}
+#toolButtons .tool .icon,
+.tool-group-options .tool .icon {
+    flex: none;
+    width: calc(32px * var(--editor-ui-scale, 1));
+    height: calc(32px * var(--editor-ui-scale, 1));
+}
+#toolButtons .tool .key,
+.tool-group-options .tool .key {
+    font-size: 0.625rem;
+}
+
+/* A fixed tile with an inline shortcut; changing modes never moves neighbors. */
+#toolButtons .tool {
+    height: max(68px, calc(50px + 18px * var(--editor-text-scale, 1)));
+    padding-inline: 0;
+    justify-content: center;
+}
+#toolButtons .tool .icon,
+.tool-group-options .tool .icon { width: 36px; height: 36px; }
+.tool .tool-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: 1px;
+    text-align: left;
+}
+.tool .tool-caption-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tool .tool-shortcut {
+    flex: none;
+    box-sizing: border-box;
+    min-width: 16px;
+    max-width: 50%;
+    min-height: 16px;
+    padding: 1px 2px;
+    border-radius: 3px;
+    background: #d8e2ed;
+    color: #000;
+    font: 800 calc(12px * var(--editor-text-scale, 1)) / 1.15 system-ui, sans-serif;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+.tool .tool-shortcut:empty { display: none; }
+.tool.active .tool-shortcut { background: #ffda91; }
+.tool:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.toolbar-condensed #toolButtons { grid-template-columns: 1fr; gap: 3px; }
+.toolbar-condensed #toolButtons .tool { height: 38px; min-height: 36px; padding: 3px 0; }
+.toolbar-condensed #toolButtons .tool > span:not(.icon) { display: none; }
+.toolbar-condensed #toolButtons .tool { color: #e1e8f2; }
+.toolbar-condensed #toolButtons .tool .icon { width: 28px; height: 28px; }
+.toolbar-condensed #toolButtons .tool.active { color: #fff0d2; }

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The app's updates in the version menu (the engine's DESIGN-desktop-app.md, question 6), in the desktop app only. At start the
-// app asks GitHub whether a newer version is out; `GET /api/app/update` says what it found:
+// The app's updates in the version menu (the engine's DESIGN-desktop-app.md, question 6), in the desktop app only. At start, and
+// every 4 hours after, the app asks GitHub whether a newer version is out; `GET /api/app/update` says what it found:
 //   { state: 'checking' }                               still asking (asked again below)
 //   { state: 'none' }                                   nothing newer, or no answer: the menu shows nothing
 //   { state: 'available', version, notes, how, error }  `how`: 'install' (the app installs it), 'deb' or 'download' (by hand)
@@ -20,6 +20,8 @@ const RELEASES = 'https://github.com/plenarius/nwn-landscaper/releases/tag/';
 /** How often the menu asks again while the app checks or installs, and for how long at most while it checks. */
 export const POLL_MS = 2000;
 const CHECKING_FOR_MS = 120_000;
+/** How often the menu asks the app again otherwise, so a release the app found while the editor was open shows without a reload. */
+export const RECHECK_MS = 30 * 60_000;
 
 /** Release notes (the changelog's Markdown) as plain paragraphs for the question dialog: headings, bullets, bold and links. */
 export function plainNotes(md) {
@@ -126,7 +128,9 @@ export async function refresh(started = Date.now()) {
     show(s);
     if (before?.state === 'installing' && s?.state === 'available' && s.error) showError(s.error, `Couldn't update to ${s.version}`);
     const again = s?.state === 'installing' || (s?.state === 'checking' && Date.now() - started < CHECKING_FOR_MS);
-    if (again) timer = setTimeout(() => refresh(started), POLL_MS);
+    timer = again ? setTimeout(() => refresh(started), POLL_MS) : setTimeout(() => refresh(), RECHECK_MS);
+    // (in the tests' Node, the long wait doesn't keep the run going)
+    timer?.unref?.();
 }
 
 /** "Update to X.Y.Z": the notes and the question, then the install. */

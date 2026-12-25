@@ -9,17 +9,26 @@
          changes the hash, and the browser then refuses it until the hash here is updated), no script from elsewhere, no
          requests to another site. It backs up the rule that data goes into the page as text (README, "Development"). The
          engine reads this tag and sends the same policy as a header, adding frame-ancestors 'none': change it here only. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-kGkDpilfc1u3Vrr22vTtgpEiH28fRD0yuSrJdcXBNDE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
-    <title>NWN Landscaper</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-r3rHG4dlb7qJ7HzytvUEm/ZqpqhCtHrsKtQRgkHDG64='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+    <title>NWN Landscaper · Current</title>
+    <meta name="finux-review-build" content="first-look-synthetic-20261224">
     <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/rail-base.css">
+    <link rel="stylesheet" href="packages/agent-chat/dock.css">
+    <link rel="stylesheet" href="css/canvas.css">
     <link rel="stylesheet" href="css/dialogs.css">
     <link rel="stylesheet" href="css/panels.css">
+    <link rel="stylesheet" href="css/compact-ranges.css">
+    <link rel="stylesheet" href="css/pane-disclosure.css">
+    <link rel="stylesheet" href="css/rail-detail.css">
     <link rel="stylesheet" href="css/areas.css">
     <link rel="stylesheet" href="css/things.css">
     <link rel="stylesheet" href="css/menus.css">
     <link rel="stylesheet" href="css/editors.css">
     <link rel="stylesheet" href="css/pieces.css">
     <link rel="stylesheet" href="css/notice.css">
+    <link rel="stylesheet" href="css/authoring-layers.css">
+    <link rel="stylesheet" href="./css/review-profiles.css">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M4 40 L18 18 L26 28 L32 20 L44 40 Z' fill='%23d8a24a'/%3E%3C/svg%3E">
     <script type="importmap">
     {
@@ -27,15 +36,24 @@
             "three": "./vendor/three/three.module.js",
             "three/addons/": "./vendor/three/addons/",
             "codemirror": "./vendor/codemirror/codemirror.js",
-            "simplex-noise": "./vendor/simplex-noise/simplex-noise.js"
+            "simplex-noise": "./vendor/simplex-noise/simplex-noise.js",
+            "./packages/agent-chat/protocol.mjs": "./packages/agent-chat/protocol.js"
         }
     }
     </script>
+    <link rel="stylesheet" href="css/pane-docking.css">
+    <link rel="stylesheet" href="css/finux-tool-views.css">
+    <link rel="stylesheet" href="css/suite-chrome.css">
+    <link rel="stylesheet" href="css/architect-view.css">
+    <link rel="stylesheet" href="css/suite-scale.css">
+    <link rel="stylesheet" href="css/suite-chat.css">
+    <script type="module" src="js/pane-docking.js"></script>
 </head>
 <body>
     <header id="topbar">
         <div class="brand">
-            <span>NWN</span> <b>Landscaper</b>
+            <span class="finux-brand-static">NWN</span> <b class="finux-brand-static">Landscaper</b>
+            <select id="finuxToolPicker" aria-label="Switch tool view" hidden></select>
             <div class="menu" id="menuAbout" hidden>
                 <button class="menu-btn version-btn" type="button" id="versionBtn" aria-haspopup="true" aria-expanded="false"></button>
                 <div class="menu-list" hidden>
@@ -46,26 +64,64 @@
                 </div>
             </div>
         </div>
+        <div id="reviewProfilePicker" hidden aria-label="Test module profiles">
+            <strong id="reviewProfileActive" role="status"></strong>
+            <label>Test module <select id="reviewProfileSelect" disabled></select></label>
+            <button type="button" id="reviewProfileOpen" disabled title="The current tab and its draft stay open">Open or focus module tab</button>
+        </div>
         <div class="menu" id="menuFile">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">File</button>
             <div class="menu-list" hidden>
+                <p class="menu-note" data-stay>Every change saves itself a moment after you make it (Ctrl+S or ⌘S saves at once).</p>
                 <button type="button" class="menu-item" id="btnNew" title="New area (N)"><span class="icon" data-icon="newArea"></span><span>New area</span><kbd>N</kbd></button>
+                <button type="button" class="menu-item" id="btnNewModel" hidden title="An area from a diorama of land as a GLB file (an AI model maker’s): its ground, paint, roads, water and woods"><span>New area from a 3D model…</span></button>
                 <button type="button" class="menu-item" id="btnOpen" title="Open another area (O)"><span class="icon" data-icon="open"></span><span>Open…</span><kbd>O</kbd></button>
+                <button type="button" class="menu-item" id="btnModuleOverview"><span>Module overview…</span></button>
+                <button type="button" class="menu-item" id="btnModulePull" hidden><span>Pull from module…</span></button>
+                <button type="button" class="menu-item" id="btnModuleSave" hidden disabled><span>Save to module</span></button>
+                <button type="button" class="menu-item" id="btnCanvasCopy" hidden><span>Save as…</span></button>
                 <button type="button" class="menu-item" id="btnShowcase" title="A copy of one of the showcase's finished areas, to look round and change"><span>Open a showcase…</span></button>
                 <button type="button" class="menu-item" id="btnNewCanvas" title="A landscape larger than one area, to cut into areas later"><span>New canvas…</span></button>
                 <button type="button" class="menu-item" id="btnOpenCanvas" title="Open one of your canvases"><span>Open canvas…</span></button>
                 <button type="button" class="menu-item" id="btnCanvasFromArea" title="A canvas round the area open, which becomes its first piece: the area itself is left as it is"><span>Make a canvas from this area…</span></button>
                 <button type="button" class="menu-item" id="btnVersion" hidden title="Keep this version of the area in the team's history (autosave doesn't)"><span>Save version</span></button>
                 <button type="button" class="menu-item" id="btnDelete" title="Delete the area open: it leaves your areas, and its last copy is kept to bring back"><span>Delete area…</span></button>
+                <button type="button" class="menu-item" id="btnInvite" hidden title="Let other team users edit the area open with you, live, in your workspace"><span>Invite…</span></button>
+                <button type="button" class="menu-item" id="btnHandover" hidden title="Give the area open to another builder of the team, to finish and publish as theirs"><span>Hand over…</span></button>
                 <hr class="menu-sep" id="sepAreaFile" hidden>
                 <button type="button" class="menu-item" id="btnDownloadArea" hidden title="Save the area open as a file on your computer: the browser's storage is no backup"><span>Download area</span></button>
                 <button type="button" class="menu-item" id="btnOpenFile" hidden title="Open an area from a file you downloaded"><span>Open area from a file…</span></button>
                 <input type="file" id="areaFile" accept=".json,application/json" hidden>
+                <button type="button" class="menu-item" id="btnSaveFile" hidden title="Save the area open as a file with its textures, to open on the Forge or another Landscaper"><span>Save area file</span></button>
+                <button type="button" class="menu-item" id="btnOpenAreaFile" hidden title="Open an area saved as a file, from the Landscaper on your computer or the Forge"><span>Open area file…</span></button>
+                <input type="file" id="areaFileIn" accept=".lsarea,.json,.zip" hidden>
                 <hr class="menu-sep" id="sepFile" hidden>
                 <button type="button" class="menu-item" id="btnActivity" hidden title="Who searched, imported and exported what (admins)"><span>Activity (admins)</span></button>
             </div>
         </div>
+        <a class="top-btn" id="returnOverview" href="#" hidden target="_blank" rel="noopener">Return to overview</a>
         <div id="areaInfo"></div>
+        <button type="button" class="top-btn" id="btnEditorSettings" aria-label="Settings" title="Editor settings" aria-haspopup="dialog" aria-controls="editorSettingsDialog"><span aria-hidden="true">⚙</span></button>
+        <div class="menu" id="menuHelp">
+            <button class="top-btn menu-btn" type="button" id="btnKeybindings" aria-label="Help" title="Help" aria-haspopup="true" aria-expanded="false"><span aria-hidden="true">?</span></button>
+            <div class="menu-list" hidden>
+                <a class="menu-item" href="https://landscaper.layonara.com/" target="_blank" rel="noopener">Handbook</a>
+                <button type="button" class="menu-item" id="btnAppearance" hidden><span>Appearance…</span></button>
+                <button type="button" class="menu-item" id="btnHelpBindings" title="Help and keybinding settings (F1)"><span>Help and keybindings…</span><kbd>F1</kbd></button>
+                <button type="button" class="menu-item" id="btnKeys" title="View and configure camera and editor shortcuts"><span>Camera and editor shortcuts…</span></button>
+                <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
+                <a class="menu-item" id="helpReport" href="https://landscaper.layonara.com/report/" target="_blank" rel="noopener" title="Tell us what went wrong: the handbook's report page opens with a draft, which you check before it becomes a public issue">Report a problem…</a>
+                <p class="menu-note" id="helpGpu" data-stay hidden></p>
+                <hr class="menu-sep" id="sepHelp" hidden>
+                <button type="button" class="menu-item" id="helpData" hidden title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
+                <button type="button" class="menu-item" id="helpLog" hidden title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
+            </div>
+        </div>
+        <button type="button" class="top-btn" id="btnCanvas">Shared canvas</button>
+        <label class="top-btn disposable-tab" id="disposableTabLabel">
+            <input type="checkbox" id="disposableTab" autocomplete="off">
+            <span>Disposable</span>
+        </label>
         <div class="menu" id="menuArea">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Area</button>
             <div class="menu-list" hidden>
@@ -75,7 +131,12 @@
                 <button type="button" class="menu-item" id="btnFolders" hidden title="Where the game and its user folder are: the app asks again"><span>Game folders…</span></button>
                 <button type="button" class="menu-item" id="btnHaks" hidden title="Your module's haks: Place and Scatter offer their placeables, and exports bake them"><span>Module haks…</span></button>
                 <button type="button" class="menu-item" id="btnHeightmap" title="Replace this area's ground with a greyscale heightmap image"><span>Import heightmap…</span></button>
-                <button type="button" class="menu-item" id="btnUnderlay" title="A picture under the ground to trace over: a battlemat or a map"><span>Underlay…</span></button>
+                <button type="button" class="menu-item" id="btnUnderlay" title="A see-through picture laid flat over the ground to trace over: a battlemat or a map"><span>Underlay…</span></button>
+                <button type="button" class="menu-item" id="btnGeomorphs" title="Save a square of a cave as a geomorph, stamp one, or generate the area from a set"><span>Geomorphs…</span></button>
+                <button type="button" class="menu-item" id="btnSectionedDraw" title="Open the editor for width/depth sections, lake profiles and new design layers">Sectioned Draw</button>
+                <button type="button" class="menu-item" id="btnGroupSelect" title="Select and manage local persistent object groups">Group Selection</button>
+                <button type="button" class="menu-item" id="btnPurge" hidden title="An imported outdoor area: its tileset's ground painted over with grass, the objects cut from its tiles taken out"><span>Clear the original tiles…</span></button>
+                <button type="button" class="menu-item" id="btnTileSwap" hidden title="An imported area: pick a tile and step through its tileset's tiles that fit there ([ and ])"><span>Swap tiles…</span></button>
             </div>
         </div>
         <div class="mode-switch" id="modeSwitch" hidden role="group" aria-label="Canvas mode">
@@ -86,16 +147,20 @@
         <div class="spacer"></div>
         <button type="button" class="top-btn icon-only" id="btnUndo" title="Undo (Ctrl+Z)"><span class="icon" data-icon="undo"></span><span class="lbl">Undo</span></button>
         <button type="button" class="top-btn icon-only" id="btnRedo" title="Redo (Ctrl+Y)"><span class="icon" data-icon="redo"></span><span class="lbl">Redo</span></button>
+        <button type="button" class="top-btn" id="btnShare" hidden aria-pressed="false" title="Edit this area with others, live: everyone who opens it on this engine sees each change as it is made"><span class="lbl">Share live</span></button>
         <span class="group-sep"></span>
         <button type="button" class="top-btn" id="btnDetail" hidden aria-pressed="true" title="A canvas is drawn at full detail round what the camera looks at, the rest at a quarter: off draws all of it at a quarter, for broad shaping"><span class="lbl">Full detail near</span></button>
         <button type="button" class="top-btn" id="btnCheck" title="Check how NWN will path this area (nothing is exported)"><span class="icon" data-icon="check"></span><span class="lbl">Check paths</span></button>
-        <button type="button" class="top-btn live" id="btnLive" title="Check paths after each edit (click to turn off or on)"><span class="dot"></span><span id="liveText">Live</span></button>
+        <button type="button" class="top-btn live" id="btnLive" title="Check paths after each edit (click to turn off or on)"><span class="dot"></span><span id="liveText">Paths</span></button>
         <button type="button" class="top-btn active" id="btnWalk" title="Show where NWN won't let creatures walk (W)"><span class="icon" data-icon="walk"></span><span class="lbl">Walkable</span></button>
         <button type="button" class="top-btn" id="btnMarkers" title="Show or hide the path check's markers on the map (M); the checks go on"><span class="icon" data-icon="markers"></span><span class="lbl">Markers hidden</span></button>
         <div class="menu" id="menuShow">
-            <button class="top-btn menu-btn" type="button" id="btnShow" aria-haspopup="true" aria-expanded="false" title="Which things show on the map when the Things tool isn't selected">Show</button>
+            <button class="top-btn menu-btn" type="button" id="btnShow" aria-haspopup="true" aria-expanded="false" title="Which things show on the map when the Things tool isn't selected, and the editor's sound">Show</button>
             <div class="menu-list" hidden>
                 <label class="menu-item" data-stay title="The trees, rocks and bushes placed with Place and Scatter. Unticked, the view hides them, to sculpt or paint the ground under them; Place, Scatter and Things still show them. The area and its export keep them."><input type="checkbox" id="showScenery"><span>Scenery (Place and Scatter)</span></label>
+                <label class="menu-item" data-stay title="The trees among them, and the area's tree placeables. Unticked, the view hides them in every tool, to work on the ground under them: clicks, the Select tool and Scatter's erase pass them by. The area and its export keep them."><input type="checkbox" id="showTrees"><span>Trees</span></label>
+                <label class="menu-item" data-stay title="Stones and cobbles lit with the bumps their textures' normal maps give them, as the game lights them. Untick on a slow machine: the ground is then drawn flat, in the view only"><input type="checkbox" id="showRelief" checked><span>Ground relief (normal maps)</span></label>
+                <div class="menu-item" data-stay id="soundVolumeRow" title="The editor plays no sound of its own as you work: only when you press Play, beside an area's music and ambient sound in Area settings or a placed sound in Things. Unticked, Play is off. Remembered in this browser"><input type="checkbox" id="soundOn" checked><label for="soundOn">Sound previews</label><input type="range" id="soundVolume" min="0" max="100" step="5" value="60" aria-label="Volume"><output id="soundVolumeOut">60%</output></div>
                 <hr class="menu-sep">
                 <p class="menu-note" data-stay>On the map out of the Things tool (in it, everything shows). The area's own objects as well as yours.</p>
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="creature"><span class="dot"></span><span>Creatures</span></label>
@@ -107,61 +172,77 @@
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="item"><span class="dot"></span><span>Items</span></label>
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="door"><span class="dot"></span><span>Doors</span></label>
                 <label class="menu-item" data-stay><input type="checkbox" data-kind="placeable"><span class="dot"></span><span>Placeables</span></label>
+                <label class="menu-item" data-stay title="Show status labels for loading or unavailable original model previews; does not hide the object models or change the area."><input type="checkbox" id="showPreviewLabels"><span>Preview labels</span></label>
                 <hr class="menu-sep">
+                <label class="menu-item" data-stay title="Preview only: replace the primary imported ground image with plain green ground. Painted textures and other imported layers stay visible."><input type="checkbox" id="showImportedBase" checked><span>Imported base image</span></label>
+                <label class="menu-item" data-stay title="Preview only: show the original imported ground instead of current paint. Overrides Imported base image while active without changing that toggle. Legacy tile details remain independent. Untick to return."><input type="checkbox" id="showOriginalGround"><span>Original ground only</span></label>
+                <label class="menu-item" data-stay title="Preview only: show or hide scenery retained from imported tiles, including its ground patches. Painted terrain and original placeables stay visible."><input type="checkbox" id="showLegacyTiles"><span>Legacy tile details</span></label>
+                <button class="menu-item" id="btnLegacyPurge" type="button">Inspect and purge legacy tiles…</button>
                 <label class="menu-item" data-stay title="For an imported building: hide what is above this height, to look inside"><input type="checkbox" id="showCut"><span>Cut away roofs and upper floors</span></label>
-                <div class="menu-item" data-stay id="cutRow"><label for="cutHeight">Cut at</label><input type="range" id="cutHeight" min="1" max="8" step="0.25" value="3"><output id="cutOut">3 m</output></div>
+                <div class="range-row menu-item" id="cutRow" data-stay><label for="cutHeight">Cut at</label><output id="cutOut" for="cutHeight" aria-live="off">3 m</output><input type="range" id="cutHeight" min="1" max="8" step="0.25" value="3" aria-describedby="cutHeightHelp"><span class="range-help" tabindex="0" aria-label="About Cut at" aria-describedby="cutHeightHelp"><span aria-hidden="true">?</span><span id="cutHeightHelp" class="range-tip" role="tooltip">With Cut away on, hide imported geometry above this height.</span></span></div>
                 <hr class="menu-sep">
+                <label class="menu-item" data-stay title="Show and pick spline guides through terrain and buildings. Off by default."><input type="checkbox" id="showSplineXray"><span>X-ray splines</span></label>
                 <div class="menu-row" data-stay><button type="button" id="showAll">All</button><button type="button" id="showNone">None</button></div>
             </div>
         </div>
+        <button type="button" class="top-btn" id="btnAuthoringLayers" aria-expanded="false" aria-controls="authoringLayerDialog">Layers</button>
         <span class="group-sep"></span>
-        <button type="button" class="top-btn primary" id="btnExport" title="Export to Neverwinter Nights"><span class="icon" data-icon="exportNwn"></span><span class="lbl">Export to NWN</span></button>
+        <button type="button" class="top-btn primary" id="btnExport" title="Export to Neverwinter Nights"><span class="icon" data-icon="exportNwn"></span><span class="lbl">Export</span></button>
+        <button type="button" class="top-btn" id="btnDevelopmentExport" hidden>Stage for Development</button>
         <div class="menu menu-right" id="menuShare">
             <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Share</button>
             <div class="menu-list" hidden>
-                <button type="button" class="menu-item" id="btnPublish" hidden title="Send your last export to the team for review as pull requests (or, where there is no review service, build a package of its files to download)"><span>Publish to the team…</span></button>
-            </div>
-        </div>
-        <div class="menu menu-right" id="menuHelp" hidden>
-            <button class="top-btn menu-btn" type="button" aria-haspopup="true" aria-expanded="false">Help</button>
-            <div class="menu-list" hidden>
-                <a class="menu-item" href="https://landscaper.layonara.com/" target="_blank" rel="noopener">Handbook</a>
-                <a class="menu-item" id="helpSource" hidden href="https://github.com/plenarius/nwn-landscaper" target="_blank" rel="noopener" title="The engine running in this page is free software (GPL-3.0): its source">Source code</a>
-                <hr class="menu-sep" id="sepHelp">
-                <button type="button" class="menu-item" id="helpData" title="Your areas, workspaces, texture library and exports"><span>Open the data folder</span></button>
-                <button type="button" class="menu-item" id="helpLog" title="What the engine wrote in this start and the one before: landscaper.log in the data folder"><span>Open the log</span></button>
+                <button type="button" class="menu-item" id="btnPublish" hidden title="Send your last export to the team for review (or, where there is no review service, build a package of its files to download)"><span>Publish to the team…</span></button>
             </div>
         </div>
     </header>
 
-    <nav id="tools">
-        <div id="toolButtons"></div>
-        <div class="slider-group">
-            <div class="slider-head"><label for="brushSize">Brush size</label><output id="sizeOut" for="brushSize"></output></div>
-            <input type="range" id="brushSize" min="1" max="30" step="0.5" value="6">
-            <div class="slider-head"><label for="brushStrength" id="strengthLabel">Strength</label><output id="strengthOut" for="brushStrength"></output></div>
-            <input type="range" id="brushStrength" min="0.05" max="1" step="0.05" value="0.5">
-            <div id="softnessGroup" hidden>
-                <div class="slider-head"><label for="brushSoftness" title="How far the texture fades out towards the brush's rim: 0 paints hard, one texture a point">Softness</label><output id="softnessOut" for="brushSoftness"></output></div>
-                <input type="range" id="brushSoftness" min="0" max="1" step="0.05" value="0.5">
-            </div>
+    <nav id="tools" aria-label="Editor tools">
+        <div id="toolControlBox">
+            <div id="toolButtons"></div>
         </div>
     </nav>
 
+    <button type="button" id="toolButtonsCollapse" class="tool-sidebar-handle" aria-controls="tools" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>
+    </button>
+
     <main id="viewport">
+        <div id="editorLoading" class="editor-loading" data-startup>
+            <span id="editorLoadingText" role="status">Starting Landscaper…</span>
+            <progress id="editorLoadingMeter" aria-label="Landscaper loading"></progress>
+        </div>
+        <div id="editorPlacementNotice" class="editor-loading placement-notice" hidden><span id="editorPlacementMessage" role="status"></span><button id="editorPlacementDismiss" type="button" class="pane-close-icon" aria-label="Dismiss notification" title="Dismiss notification" hidden></button></div>
+        <noscript><p>Enable JavaScript to run Landscaper.</p></noscript>
+        <div id="editorPanels" aria-busy="true">
+            <div id="toolPanels">
+<section id="streamReshapePanel" class="side-panel" hidden>
+                    <h3>Water</h3>
+                    <button type="button" id="pullStream" aria-pressed="false">Pull existing channel</button>
+                    <p class="note">Drag a handle on flooded ground to bend its channel. Brush size sets the fixed outer boundary, up to 25 m. On imported water the ring fits inside its bounds and holds the seams fixed.</p>
+                </section>
         <section id="underlayPanel" class="side-panel" hidden>
             <button type="button" class="panel-close" id="underlayClose" title="Close">×</button>
             <h3>Underlay</h3>
-            <p class="note">A picture under the ground to trace over: a battlemat, a map from a book. Only you see it here; it isn't exported.</p>
+            <p class="note">See-through pictures laid flat over the ground to trace over: a battlemat, a map from a book. Or a look to match: a photo of what the area should feel like, kept with it and shown to an AI building it. They aren't exported. Draw &gt; Layers can hold them.</p>
             <div class="underlay-row">
                 <button type="button" id="underlayPick">Choose picture…</button>
+                <button type="button" id="underlayAdd" hidden title="Another picture, over the others">Add picture…</button>
                 <button type="button" id="underlayRemove">Remove</button>
+            </div>
+            <div class="underlay-row" id="underlayListRow" hidden>
+                <label>Picture <select id="underlayList" title="The picture these settings change (the top first)"></select></label>
+                <button type="button" id="underlayUp" title="Over the picture above it">Up</button>
+                <button type="button" id="underlayDown" title="Under the picture below it">Down</button>
             </div>
             <input type="file" id="underlayFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
             <div id="underlayControls">
+                <label class="check" title="Not laid on the ground: a picture of what the area should look like"><input type="checkbox" id="underlayLook"> A look to match</label>
+                <label class="underlay-say">What to take from it <textarea id="underlayLookNote" rows="2" maxlength="500" placeholder="e.g. hedged lanes, round doors in the hillsides"></textarea></label>
+                <div id="underlayPlaced">
                 <label class="check"><input type="checkbox" id="underlayShown" checked> Show <small>(U)</small></label>
-                <div class="slider"><label for="underlayOpacity">See-through</label> <output id="underlayOpacityOut"></output>
-                    <input type="range" id="underlayOpacity" min="0.1" max="1" step="0.05"></div>
+                <label title="The Draw layer that holds it: hidden or locked with it">Layer <select id="underlayLayer"></select></label>
+                <div class="range-row"><label for="underlayOpacity">See-through</label><output id="underlayOpacityOut" for="underlayOpacity" aria-live="off"></output><input type="range" id="underlayOpacity" min="0.1" max="1" step="0.05" aria-describedby="underlayOpacityHelp"><span class="range-help" tabindex="0" aria-label="About See-through" aria-describedby="underlayOpacityHelp"><span aria-hidden="true">?</span><span id="underlayOpacityHelp" class="range-tip" role="tooltip">100% is fully opaque; lower values let more of the map show through. Underlays are not exported.</span></span></div>
                 <h4>Place</h4>
                 <div class="underlay-row">
                     <button type="button" id="underlayMove" title="Drag the picture over the ground (Esc stops)">Move</button>
@@ -172,8 +253,80 @@
                     <label>Width <input type="number" id="underlayWidth" min="1" max="2000" step="0.5"> <small>m</small></label>
                     <label>Turn <input type="number" id="underlayAngle" min="-360" max="360" step="1"> <small>°</small></label>
                 </div>
+                </div>
                 <p class="note" id="underlayNote"></p>
             </div>
+        </section>
+        <section id="geoPanel" class="side-panel" hidden>
+            <button type="button" class="panel-close" id="geoClose" title="Close">×</button>
+            <h3>Geomorphs</h3>
+            <p class="note">Squares of whole tiles kept in sets beside your areas, whose sides meet at the middle of tile edges: save one from a cave, stamp it into another turned or mirrored, or generate a whole cave from a set.</p>
+            <h4>Save as geomorph</h4>
+            <div class="underlay-row">
+                <button type="button" id="geoSavePick" title="Click the ground: the square is laid round the tile you click">Pick square</button>
+                <label>Set <select id="geoSaveSet"></select></label>
+            </div>
+            <div class="underlay-fields" id="geoSaveNewRow">
+                <label>New set <input type="text" id="geoSaveNew" maxlength="16" placeholder="caves2" pattern="[a-z0-9_]{1,16}"></label>
+                <label>Size <input type="number" id="geoSaveSize" min="1" max="16" step="1" value="4"> <small>tiles</small></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Id <input type="text" id="geoSaveId" maxlength="16" placeholder="deadend" pattern="[a-z0-9_]{1,16}"></label>
+                <label>Name <input type="text" id="geoSaveName" maxlength="40" placeholder="Dead end"></label>
+            </div>
+            <div class="underlay-row">
+                <button type="button" id="geoSave" class="primary">Save</button>
+                <button type="button" id="geoSaveOverride" hidden disabled title="Save again with the sockets you clicked">Save sockets</button>
+            </div>
+            <h4>Stamp</h4>
+            <div class="underlay-fields">
+                <label>Set <select id="geoStampSet"></select></label>
+                <label>Geomorph <select id="geoStampId"></select></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Turn <select id="geoStampTurn"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+                <label class="check"><input type="checkbox" id="geoStampMirror"> Mirror</label>
+                <button type="button" id="geoStampPlace" title="Click the ground: stamped round the nearest tile corner">Place</button>
+            </div>
+            <h4>Generate</h4>
+            <div class="underlay-fields">
+                <label>Set <select id="geoGenSet"></select></label>
+                <label>Slots across <input type="number" id="geoGenW" min="1" max="32" value="3"></label>
+                <label>up <input type="number" id="geoGenH" min="1" max="32" value="3"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Entrance <select id="geoGenEntrance"><option value="">none</option><option value="n">north</option><option value="e">east</option><option value="s">south</option><option value="w" selected>west</option></select></label>
+                <label title="The slot along that side (from the west or the south)">at <input type="number" id="geoGenEntranceAt" min="0" max="31" value="1"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Exit <select id="geoGenExit"><option value="">none</option><option value="n">north</option><option value="e" selected>east</option><option value="s">south</option><option value="w">west</option></select></label>
+                <label title="The slot along that side (from the west or the south)">at <input type="number" id="geoGenExitAt" min="0" max="31" value="1"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Loops <select id="geoGenLoops"><option value="none">none</option><option value="few" selected>a few</option><option value="many">many</option></select></label>
+                <label>Dead ends <select id="geoGenDeadEnds"><option value="keep" selected>keep</option><option value="prune">prune</option></select></label>
+            </div>
+            <div class="underlay-fields">
+                <label title="Floor levels in 5 m steps">Levels from <input type="number" id="geoGenLevelMin" min="-8" max="8" value="0"></label>
+                <label>to <input type="number" id="geoGenLevelMax" min="-8" max="8" value="0"></label>
+            </div>
+            <div class="underlay-fields">
+                <label>Seed <input type="number" id="geoGenSeed" min="0" step="1"></label>
+                <button type="button" id="geoGenSeedNew" title="Another seed at random">🎲</button>
+            </div>
+            <div class="underlay-row">
+                <button type="button" id="geoGenerate" class="primary" title="A layout of the set over this area, every slot stamped">Generate</button>
+                <button type="button" id="geoRerollAll" title="A new seed: every slot but the locked ones again">Reroll all</button>
+            </div>
+            <div id="geoSlot" hidden>
+                <div class="underlay-row">
+                    <button type="button" id="geoReroll" title="Another geomorph that fits the slot's neighbours">Reroll slot</button>
+                    <button type="button" id="geoLock" title="Kept as it is through Reroll all">Lock slot</button>
+                    <button type="button" id="geoDone" title="Stop choosing slots: the layout stays with the area">Done</button>
+                </div>
+                <p class="note" id="geoSlotNote"></p>
+            </div>
+            <p class="note" id="geoNote" role="status"></p>
         </section>
         <section id="skyPanel" class="side-panel" hidden>
             <button type="button" class="panel-close" id="skyClose" title="Close">×</button>
@@ -203,26 +356,23 @@
                 <label><input type="color" id="skyDiffuse"> Light <small>(diffuse)</small></label>
                 <label><input type="color" id="skyFog"> Fog colour</label>
             </div>
-            <div class="slider"><label for="skyFogAmount">Fog</label> <output id="skyFogOut"></output>
-                <input type="range" id="skyFogAmount" min="0" max="40" step="1"></div>
+            <div class="range-stack">
+                <div class="range-row"><label for="skyFogAmount">Fog</label><output id="skyFogOut" for="skyFogAmount" aria-live="off"></output><input type="range" id="skyFogAmount" min="0" max="40" step="1" aria-describedby="skyFogAmountHelp"><span class="range-help" tabindex="0" aria-label="About Fog" aria-describedby="skyFogAmountHelp"><span aria-hidden="true">?</span><span id="skyFogAmountHelp" class="range-tip" role="tooltip">How thick the fog looks: light at 0, thick from 20.</span></span></div>
+                <div class="range-row"><label for="shadowStrength">Baked shadows</label><output id="shadowOut" for="shadowStrength" aria-live="off"></output><input type="range" id="shadowStrength" min="0" max="1" step="0.05" aria-describedby="shadowStrengthHelp"><span class="range-help" tabindex="0" aria-label="About Baked shadows" aria-describedby="shadowStrengthHelp"><span aria-hidden="true">?</span><span id="shadowStrengthHelp" class="range-tip" role="tooltip">Strength of the shadows baked into the tiles; 0 is off.</span></span></div>
+                <div class="range-row"><label for="skyClip">View distance</label><output id="skyClipOut" for="skyClip" aria-live="off"></output><input type="range" id="skyClip" min="20" max="200" step="5" aria-describedby="skyClipHelp"><span class="range-help" tabindex="0" aria-label="About View distance" aria-describedby="skyClipHelp"><span aria-hidden="true">?</span><span id="skyClipHelp" class="range-tip" role="tooltip">Distance in metres before the sky and fog hide distant objects.</span></span></div>
+            </div>
             <label class="check"><input type="checkbox" id="skyShadows"> Shadows</label>
             <h4>Water</h4>
             <select id="skyWater" class="from" aria-label="Water"></select>
-            <h4>Shadows</h4>
-            <div class="slider"><label for="shadowStrength">Baked shadows</label> <output id="shadowOut"></output>
-                <input type="range" id="shadowStrength" min="0" max="1" step="0.05"></div>
             <div id="grassBox">
                 <h4>Grass</h4>
                 <label class="check"><input type="checkbox" id="grassOn"> The game's grass <small>(on Grass textures)</small></label>
-                <div class="slider"><label for="grassDensity">Density</label> <output id="grassDensityOut"></output>
-                    <input type="range" id="grassDensity" min="1" max="10" step="0.5"></div>
-                <div class="slider"><label for="grassHeight">Height</label> <output id="grassHeightOut"></output>
-                    <input type="range" id="grassHeight" min="0.3" max="2" step="0.1"></div>
+                <div class="range-stack">
+                    <div class="range-row"><label for="grassDensity">Density</label><output id="grassDensityOut" for="grassDensity" aria-live="off"></output><input type="range" id="grassDensity" min="1" max="10" step="0.5" aria-describedby="grassDensityHelp"><span class="range-help" tabindex="0" aria-label="About Density" aria-describedby="grassDensityHelp"><span aria-hidden="true">?</span><span id="grassDensityHelp" class="range-tip" role="tooltip">Enable the game’s grass first. Controls how densely grass on Grass textures is drawn.</span></span></div>
+                    <div class="range-row"><label for="grassHeight">Height</label><output id="grassHeightOut" for="grassHeight" aria-live="off"></output><input type="range" id="grassHeight" min="0.3" max="2" step="0.1" aria-describedby="grassHeightHelp"><span class="range-help" tabindex="0" aria-label="About Height" aria-describedby="grassHeightHelp"><span aria-hidden="true">?</span><span id="grassHeightHelp" class="range-tip" role="tooltip">Enable the game’s grass first. Sets grass height in metres.</span></span></div>
+                </div>
             </div>
             <p class="note">How the ground where textures meet is drawn, and a smaller download, are in the Export settings (Export to NWN).</p>
-            <h4>View</h4>
-            <div class="slider"><label for="skyClip">View distance</label> <output id="skyClipOut"></output>
-                <input type="range" id="skyClip" min="20" max="200" step="5"></div>
         </section>
         <section id="placePanel" class="side-panel" hidden>
             <h3>Place</h3>
@@ -233,14 +383,14 @@
                     <label>North <small>m</small><input type="number" id="objY" step="0.1"></label>
                     <label>Turn <small>°</small><input type="number" id="objAngle" step="5"></label>
                     <label>Size <small>×</small><input type="number" id="objScale" step="0.05" min="0.1" max="5"></label>
+                    <label title="Metres above the ground under it; below it when negative. 0 stands it on the ground.">Height <small>m</small><input type="number" id="objLift" step="0.1"></label>
                 </div>
-                <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes.</p>
+                <p class="note"><b>G</b> move · <b>R</b> turn · <b>S</b> size · <b>H</b> height above the ground, then move the mouse and click (Esc cancels). <b>X</b>/<b>Y</b> lock a move to an axis; type a number for an exact value; Shift is fine, Ctrl snaps. Or drag the handles on the object: arrows move, the ring turns, the corner box sizes, the upward arrow raises or sinks it. The height stays when it is moved or the ground under it changes.</p>
             </div>
             <input id="placeSearch" type="search" placeholder="Search placeables…" autocomplete="off">
             <select id="placeFrom" class="from" aria-label="Where the placeables come from" hidden></select>
             <div class="chips" id="placeChips"></div>
-            <div class="slider"><label for="placeScale">Size</label> <output id="placeScaleOut"></output>
-                <input type="range" id="placeScale" min="0.5" max="2" step="0.05" value="1"></div>
+            <div class="range-row"><label for="placeScale">Size</label><output id="placeScaleOut" for="placeScale" aria-live="off"></output><input type="range" id="placeScale" min="0.5" max="2" step="0.05" value="1" aria-describedby="placeScaleHelp"><span class="range-help" tabindex="0" aria-label="About Size" aria-describedby="placeScaleHelp"><span aria-hidden="true">?</span><span id="placeScaleHelp" class="range-tip" role="tooltip">100% is the model’s authored size. For selected scenery, this changes that object.</span></span></div>
             <label class="check"><input type="checkbox" id="placeRandom" checked> Random turn</label>
             <label class="check"><input type="checkbox" id="placeSolid" checked> Blocks walking</label>
             <label class="check" title="Baked only: creatures walk on its top (stairs, ramps, bridges, flat rocks), not just round it"><input type="checkbox" id="placeWalkTop"> Walkable top</label>
@@ -255,6 +405,7 @@
             </div>
             <p class="note">Click to place, drag to turn. Shift-click one to remove it. Baked into the terrain: it blocks walking and casts shadows; with Walkable top, creatures walk on top of it.</p>
             <p class="note">Place puts scenery down from a model. For a placeable with settings (a chest that holds items, a lever with a script), use Things, which places one from its blueprint.</p>
+            <button type="button" id="openBuildingInterior" hidden>Open linked interior in Architect</button>
             <p class="note count" id="placeCount"></p>
             <div class="swatches" id="placeResults"></div>
         </section>
@@ -264,12 +415,13 @@
             <select id="scatterFrom" class="from" aria-label="Where the placeables come from" hidden></select>
             <div class="chips" id="scatterChips"></div>
             <p class="note">Click models to add them to the mix (click again to take one out). Drag to scatter; Shift-drag to erase.</p>
-            <div class="slider"><label for="scatterDensity">Density</label> <output id="scatterDensityOut"></output>
-                <input type="range" id="scatterDensity" min="1" max="60" step="1" value="12"></div>
-            <div class="slider"><label for="scatterMin">Smallest</label> <output id="scatterMinOut"></output>
-                <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
-            <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>
-                <input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25"></div>
+            <div class="range-stack">
+                <div class="range-row"><label for="scatterDensity">Density <small>/ 100 m²</small></label><output id="scatterDensityOut" for="scatterDensity" aria-live="off"></output><input type="range" id="scatterDensity" min="1" max="60" step="1" value="12" aria-describedby="scatterDensityHelp"><span class="range-help" tabindex="0" aria-label="About Density" aria-describedby="scatterDensityHelp"><span aria-hidden="true">?</span><span id="scatterDensityHelp" class="range-tip" role="tooltip">Target number of models per 100 square metres; actual placements depend on terrain and brush settings.</span></span></div>
+                <div class="range-row"><label for="scatterMin">Smallest</label><output id="scatterMinOut" for="scatterMin" aria-live="off"></output><input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8" aria-describedby="scatterMinHelp"><span class="range-help" tabindex="0" aria-label="About Smallest" aria-describedby="scatterMinHelp"><span aria-hidden="true">?</span><span id="scatterMinHelp" class="range-tip" role="tooltip">Low end of the random model scale range; 100% is the original size.</span></span></div>
+                <div class="range-row"><label for="scatterMax">Largest</label><output id="scatterMaxOut" for="scatterMax" aria-live="off"></output><input type="range" id="scatterMax" min="0.4" max="2" step="0.05" value="1.25" aria-describedby="scatterMaxHelp"><span class="range-help" tabindex="0" aria-label="About Largest" aria-describedby="scatterMaxHelp"><span aria-hidden="true">?</span><span id="scatterMaxHelp" class="range-tip" role="tooltip">High end of the random model scale range; 100% is the original size.</span></span></div>
+            </div>
+            <p class="note" id="scatterSharesNote" hidden>Each model's share: how often it is picked against the others. 5 and 20 make one in five and four in five.</p>
+            <div id="scatterShares" class="shares" hidden></div>
             <label class="check"><input type="checkbox" id="scatterSolid" checked> Blocks walking</label>
             <label class="check"><input type="checkbox" id="scatterSteep" checked> Not on steep ground or water</label>
             <p class="note">Drag past the area's edge to scatter on the band: scenery the game shows beyond the edge, never in the way.</p>
@@ -281,8 +433,7 @@
             <h3>Ambience</h3>
             <p class="note">Particles the export bakes into the tiles: mist, spray, fireflies, leaves, motes, light shafts, blowing sand and snow, embers, ground fog. Click a kind for the brush: drag to add it, Shift-drag to clear it. Fill puts the ticked kinds where the area calls for them, in place of the ones they had.</p>
             <div id="ambienceKinds" class="amb-kinds"></div>
-            <div class="slider"><label for="ambienceDensity">Density</label> <output id="ambienceDensityOut"></output>
-                <input type="range" id="ambienceDensity" min="0.25" max="2" step="0.05" value="1"></div>
+            <div class="range-row"><label for="ambienceDensity">Density</label><output id="ambienceDensityOut" for="ambienceDensity" aria-live="off"></output><input type="range" id="ambienceDensity" min="0.25" max="2" step="0.05" value="1" aria-describedby="ambienceDensityHelp"><span class="range-help" tabindex="0" aria-label="About Density" aria-describedby="ambienceDensityHelp"><span aria-hidden="true">?</span><span id="ambienceDensityHelp" class="range-tip" role="tooltip">How densely the selected ambience is painted; 100% is normal.</span></span></div>
             <label class="amb-wind">Wind blows towards <select id="ambienceWind"></select></label>
             <div class="underlay-row">
                 <button type="button" id="ambienceFill" title="The ticked kinds where the area calls for them: mist on water, spray where it drops, leaves under trees, fireflies on grass near water, motes and light shafts in gaps in the trees and at cave mouths, sand on dunes, snow on ridges, ground fog in hollows">Fill</button>
@@ -296,6 +447,13 @@
             <h3>Things</h3>
             <div class="chips" id="thingKinds"></div>
             <p class="note" id="thingHint"></p>
+            <div id="wallAccessoryPlacement" hidden>
+                <strong id="wallAccessoryName"></strong>
+                <p class="note" id="wallAccessoryNote"></p>
+                <label id="wallAccessoryFlanksRow" hidden><input type="checkbox" id="wallAccessoryFlanks"> Include measured 4-ft native wall sections</label>
+                <p class="note" id="wallAccessoryExtent"></p>
+                <button type="button" id="wallAccessoryCancel">Cancel accessory placement</button>
+            </div>
             <div id="thingPick" hidden>
                 <input id="thingSearch" type="search" placeholder="Search by name or resref…" autocomplete="off">
                 <div id="thingResults" class="bplist"></div>
@@ -305,17 +463,24 @@
             <div id="thingOrigs" class="thingprops" hidden></div>
         </section>
         <!-- The selected thing's properties, on the right so the list on the left and the form don't share one scroll. -->
-        <section id="inspector" class="side-panel right" hidden>
-            <button type="button" class="panel-close" id="inspectorClose" title="Close (Esc)">×</button>
-            <h3>Properties</h3>
-            <div id="thingProps" class="thingprops" hidden></div>
-            <button type="button" id="thingDelete" class="danger" hidden>Delete it</button>
-        </section>
+
         <section id="chasmPanel" class="side-panel" hidden>
             <h3>Chasm</h3>
             <p class="note">Drag to open a bottomless chasm: the ground drops away into the dark, and nobody can walk into it or across it, as with a cliff or deep water. Shift-drag fills it in again, the ground as it was. In a cave or an interior it opens only in dug floor, so it stops at the walls.</p>
             <p class="note">A chasm on the area's edge carries on beyond it, so a plateau or an island seems to stand over nothing. To cross one, leave a strip of ground across it (Shift-drag one back): a land bridge at least 6 m wide, over the middle of a tile's edge, where NWN's pathfinding crosses from tile to tile.</p>
             <button type="button" id="chasmEdge" title="A chasm as wide as the brush size all round the area">Along the whole edge</button>
+        </section>
+        <section id="tilePanel" class="side-panel" hidden>
+            <button type="button" class="panel-close" id="tileClose" title="Close (Esc)">×</button>
+            <h3>Swap tiles</h3>
+            <p class="note">Click a tile on the map, then step through the tiles of its tileset that fit there: the same ground at each corner and the same road, stream or wall across each edge, so it meets its neighbours. Its ground, trees and rocks come from the new tile, as an import makes them. The export keeps it as the tileset's own tile.</p>
+            <p id="tileInfo"></p>
+            <div class="underlay-row">
+                <button type="button" id="tileBack" title="The tile before this one that fits here ([)">Back</button>
+                <button type="button" id="tileNext" title="The next tile that fits here (])">Next</button>
+            </div>
+            <p class="note" id="tileCount" role="status"></p>
+            <p class="note">Each step is one undo. Tiles of a piece of several tiles (a big building, a 2 by 2 rock) can't be swapped. In a live session, the others see the new tile's ground after they reload.</p>
         </section>
         <section id="lightPanel" class="side-panel" hidden>
             <h3>Light</h3>
@@ -332,6 +497,80 @@
             <p class="note" id="lightCount"></p>
             <p class="note">The game lights with them by day too: outdoors by day, leave them off. The view shows them under the area's light (Sky &amp; fog, Show in the view).</p>
         </section>
+        <button type="button" id="selectReopen" class="select-reopen" aria-controls="selectPanel" hidden>Select options</button>
+        <section id="selectPanel" class="side-panel" aria-labelledby="selectHeading" hidden>
+            <button type="button" class="panel-close" id="selectClose" title="Hide these options (the tool stays on)">×</button>
+            <h3 id="selectHeading">Select</h3>
+            <div class="chips" id="selectShape" role="radiogroup" aria-label="Selection shape">
+                <button type="button" data-shape="lines" title="Pick a Draw curve or a body of water">Lines</button>
+                <button type="button" data-shape="box" title="Drag a box round objects">Box</button>
+                <button type="button" data-shape="circle" title="Drag out from the circle's middle">Circle</button>
+                <button type="button" data-shape="lasso" title="Draw round objects freehand">Lasso</button>
+            </div>
+            <div id="selectLines">
+                <p class="note">Click a Draw curve or a body of water.</p>
+                <p id="selectLineInfo" class="note" role="status">Nothing chosen.</p>
+                <div class="chips">
+                    <button type="button" id="selectLineOpen" disabled>Open</button>
+                    <button type="button" id="selectLineDelete" disabled>Delete</button>
+                </div>
+            </div>
+            <div id="selectObjects" hidden>
+                <label>Drag to <select id="selectAction"><option value="select">Select</option><option value="move">Move the selection</option></select></label>
+                <label>Selection <select id="selectOperation"><option value="replace">Replace</option><option value="add">Add (Shift)</option><option value="subtract">Subtract (Alt)</option></select></label>
+                <label>Takes <select id="selectMatch"><option value="touching">What it touches</option><option value="enclosed">What is wholly inside</option></select></label>
+                <p id="selectCount" class="note" role="status">Nothing selected.</p>
+                <div class="chips">
+                    <button type="button" id="selectClear" disabled>Clear</button>
+                    <button type="button" id="selectFocus" disabled>Focus</button>
+                    <button type="button" id="selectDelete" disabled>Delete</button>
+                </div>
+                <div class="chips">
+                    <button type="button" id="selectSameModel" disabled title="Every shown object with a model or blueprint in the selection">Same model</button>
+                    <button type="button" id="selectSameType" disabled title="Every shown object of a type in the selection">Same type</button>
+                </div>
+                <h4>Groups</h4>
+                <label>Group <select id="selectGroupList" title="Select a saved group by its name"><option value="">No groups yet</option></select></label>
+                <label>Name <input type="text" id="selectGroupName" placeholder="Group 1" autocomplete="off" spellcheck="false"></label>
+                <div class="chips">
+                    <button type="button" id="selectGroupMake" disabled title="Keep the selection as a group that selects, moves and turns as one">Group</button>
+                    <button type="button" id="selectGroupRename" disabled title="Give the selected group the name typed above">Rename</button>
+                    <button type="button" id="selectGroupUngroup" disabled title="Let the selected group go; its members stay where they are">Ungroup</button>
+                </div>
+                <p id="selectGroupInfo" class="note" role="status"></p>
+                <h4>Move and turn</h4>
+                <div class="numgrid">
+                    <label>East <small>m</small><input type="number" id="selectDx" step="any" value="0"></label>
+                    <label>North <small>m</small><input type="number" id="selectDy" step="any" value="0"></label>
+                    <label>Turn <small>°</small><input type="number" id="selectTurn" step="any" min="-360" max="360" value="0"></label>
+                    <label>Nudge <small>m</small><input type="number" id="selectNudge" min="0.1" max="100" step="any" value="1"></label>
+                </div>
+                <div class="chips">
+                    <button type="button" id="selectWest" title="Nudge west">← W</button>
+                    <button type="button" id="selectEast" title="Nudge east">E →</button>
+                    <button type="button" id="selectSouth" title="Nudge south">↓ S</button>
+                    <button type="button" id="selectNorth" title="Nudge north">N ↑</button>
+                </div>
+                <label>Axis <select id="selectAxis"><option value="free">Free</option><option value="east-west">East–west only</option><option value="north-south">North–south only</option></select></label>
+                <label class="check"><input type="checkbox" id="selectSnap"> Snap the first one to a grid</label>
+                <label>Grid <small>m</small><input type="number" id="selectGrid" min="0.1" max="100" step="any" value="1"></label>
+                <p id="selectPreview" class="note"></p>
+                <div class="chips">
+                    <button type="button" id="selectApply" disabled>Apply</button>
+                    <button type="button" id="selectCancel" disabled>Cancel</button>
+                </div>
+            </div>
+        </section>
+        <!-- Everything placed in the area, for the Select tool: on the right, so the tool's options and the list don't share one scroll. -->
+        <section id="selectListPanel" class="side-panel right thing-list-panel" aria-labelledby="selectListHeading" hidden>
+            <button type="button" class="panel-close" id="selectListClose" title="Hide the list (the tool stays on)">×</button>
+            <h3 id="selectListHeading">In the area</h3>
+            <input id="selectListSearch" type="search" placeholder="Filter by name, tag or resref…" autocomplete="off" spellcheck="false" aria-label="Filter the list by name, tag or resref">
+            <p class="note" id="selectListCount" role="status"></p>
+            <div id="selectList" class="thing-list"></div>
+            <p class="note">Click to select it and look at it; Ctrl+click adds or takes away, Shift+click takes a run; right-click for its menu.</p>
+        </section>
+        <button type="button" id="selectListReopen" class="select-list-reopen" aria-controls="selectListPanel" hidden>In the area</button>
         <section id="rampPanel" class="side-panel" hidden>
             <h3>Ramp</h3>
             <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
@@ -351,19 +590,139 @@
         </section>
         <section id="entrancePanel" class="side-panel" hidden>
             <h3>Entrances</h3>
-            <p class="note">Click a slope (or a cave wall) to carve one; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
+            <p class="note">Click a slope (or a cave wall) to carve one; click one to open it; Shift-click one to remove it. Each has a door: pick where it leads (an entrance door in the same module), or link it in the toolset.</p>
+            <div id="entranceForm">
+                <p id="entranceOpen" class="note" hidden></p>
+                <label>Kind<select id="entKind" title="What it is: each kind sets the options below"></select></label>
+                <div id="entSizes" class="chips" role="group" aria-label="Cave sizes"><button type="button" data-size="crawl" title="A crawl hole, 1.4 by 1.2 m">Crawl</button><button type="button" data-size="person" title="A person's height, 2.5 by 2.9 m">Person</button><button type="button" data-size="wagon" title="A wagon's width, 5 by 4 m">Wagon</button><button type="button" data-size="maw" title="A cavern maw, 15 by 9 m">Maw</button></div>
+                <label>Width <small>metres</small><input id="entWidth" type="number" min="1" max="16" step="0.1" value="4"></label>
+                <label>Height <small>metres</small><input id="entHeight" type="number" min="1" max="10" step="0.1" value="2.9"></label>
+                <label>Depth <small>metres</small><input id="entDepth" type="number" min="2" max="10" step="0.5" value="4"></label>
+                <label>Closure<select id="entClosure" title="What closes it: a door's look, or what is across the mouth"></select></label>
+                <label>Approach<select id="entApproach" title="How it is reached"></select></label>
+                <div id="entDressing" class="checks" role="group" aria-label="Dressing"></div>
+                <div id="entTextures" class="bridge-textures" hidden></div>
+                <label>Footsteps<select id="entSurface" title="The floor's walkmesh surface: the sound of feet on it"></select></label>
+                <button id="entClose" type="button" class="small" hidden title="Close it (Escape): the fields then set the next one">Close</button>
+            </div>
             <div id="entranceList"></div>
         </section>
         <section id="palette" class="side-panel" hidden>
-            <h3>Textures</h3>
-            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
+            <h3 id="paletteTitle">Textures</h3>
+            <div id="drawBox" hidden>
+                <div class="chips" role="group" aria-label="What Draw draws"><button id="drawRoad" type="button" class="active" aria-pressed="true" title="A road painted along a curve">Road</button><button id="drawStream" type="button" aria-pressed="false" title="A stream bed cut along a curve, dry or holding water">Stream</button><button id="drawLake" type="button" aria-pressed="false" title="A lake bed cut inside a closed outline, dry or holding water">Lake</button><button id="drawCoast" type="button" aria-pressed="false" title="A sea bed cut on one side of a curve: a shelf, then deeper">Coast</button><button id="drawCliff" type="button" aria-pressed="false" title="The ground on one side of a curve raised, or a plateau inside an outline">Cliff</button><button id="drawForest" type="button" aria-pressed="false" title="Trees (Scatter's mix) along a curve, or all over the inside of an outline">Forest edge</button><button id="drawFall" type="button" aria-pressed="false" title="A waterfall poured over a line you draw on the lip of a drop">Waterfall</button><button id="drawMegalith" type="button" aria-pressed="false" title="A circle of standing stones round a centre you click, as one group">Megalith</button><button id="drawBridge" type="button" aria-pressed="false" title="A bridge from one bank to the other, which creatures walk over (and under, where there is ground)">Bridge</button></div>
+                <div id="drawFields">
+                    <div id="drawStoneFields" hidden>
+                        <p class="note">Click the centre, then the rim. Check the preview and press Enter to place an editable stone group. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#stone-circles" target="_blank" rel="noopener" title="Stone circles in the handbook" aria-label="Stone circles in the handbook">?</a></p>
+                        <div class="numgrid" id="drawStoneGrid">
+                            <div class="wide" title="Placeables whose name has this word"><label for="drawStoneQuery">Find a placeable</label><div class="draw-find"><input id="drawStoneQuery" type="search" value="stone"><button id="drawStoneFind" type="button">Search</button></div></div>
+                            <label class="wide" title="The placeable every stone is"><span>Stone type</span><select id="drawStoneBlueprint"></select></label>
+                            <label title="How many stones round the ring"><span>Stone count</span><input id="drawStoneCount" type="number" min="3" max="64" step="1" value="12"></label>
+                        </div>
+                        <p class="note" id="drawStoneResults" role="status"></p>
+                        <p class="note" id="drawStoneFit" role="status"></p>
+                    </div>
+                <p class="note draw-note" id="drawRoadNote">Pick its texture or mix below. Click points along the road, drag to curve it; Enter paints it. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#draw-a-road" target="_blank" rel="noopener" title="Roads in the handbook" aria-label="Roads in the handbook">?</a></p>
+                <p class="note draw-note" id="drawStreamNote" hidden>Click points along the stream; Enter cuts its bed. <a class="export-help" href="https://landscaper.layonara.com/handbook/terrain/#streams" target="_blank" rel="noopener" title="Streams in the handbook" aria-label="Streams in the handbook">?</a></p>
+                <p class="note draw-note" id="drawLakeNote" hidden>Click points round the lake's shore; Enter cuts its bed. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#lakes" target="_blank" rel="noopener" title="Lakes in the handbook" aria-label="Lakes in the handbook">?</a></p>
+                <p class="note draw-note" id="drawCoastNote" hidden>Click points along the shore; Enter cuts the sea bed on its side. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#coasts" target="_blank" rel="noopener" title="Coasts in the handbook" aria-label="Coasts in the handbook">?</a></p>
+                <p class="note draw-note" id="drawCliffNote" hidden>Click points along the cliff's top; Enter raises the ground on its side. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#cliffs" target="_blank" rel="noopener" title="Cliffs in the handbook" aria-label="Cliffs in the handbook">?</a></p>
+                <p class="note draw-note" id="drawFallNote" hidden>Click points along the lip; Enter pours water over it, down to the lower side. Falls where water spills into lower water come by themselves. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#waterfalls" target="_blank" rel="noopener" title="Waterfalls in the handbook" aria-label="Waterfalls in the handbook">?</a></p>
+                <p class="note draw-note" id="drawBridgeNote" hidden>Drag from one bank to the other. Click a bridge to change it, drag it to move it or an end to move that end; Shift+click its deck to bend it there, Shift+click a bend to straighten it; G, R, S and H or its handles move, turn, widen and raise it, as a placed model's; Delete takes it away. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#bridges" target="_blank" rel="noopener" title="Bridges in the handbook" aria-label="Bridges in the handbook">?</a></p>
+                <p class="note draw-note" id="drawForestNote" hidden>Click points along the edge; Enter plants Scatter's trees beside it. <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#forest-edges" target="_blank" rel="noopener" title="Forest edges in the handbook" aria-label="Forest edges in the handbook">?</a></p>
+                    <div id="drawBridgeFields" hidden>
+                        <div class="numgrid">
+                            <label title="Across the deck: 2 m at least, room for one creature; 4 m or more, so creatures pass each other on it"><span>Width <small>m</small></span><input id="drawBridgeWidth" type="number" min="2" max="10" step="0.5" value="4"></label>
+                            <label title="The deck's height; its ends ramp to it from each bank. Empty: level with the higher bank"><span>Deck <small>m</small></span><input id="drawBridgeDeck" type="number" min="-1000" max="1000" step="0.1" placeholder="higher bank"></label>
+                            <label title="What it is built of"><span>Style</span><select id="drawBridgeStyle"><option value="planks">Wood planks</option><option value="arch">Stone arch</option><option value="rope">Rope</option></select></label>
+                            <label id="drawBridgeArchesRow" hidden title="Arches side by side, on piers with cutwaters between them where there is ground to stand them on: for a long bridge over a river"><span>Arches</span><input id="drawBridgeArches" type="number" min="1" max="8" step="1" value="1"></label>
+                            <label id="drawBridgeSurfaceRow" title="The deck's walkmesh surface: the sound of feet on it. The style's, else one of the game's walkable surfaces"><span>Footsteps</span><select id="drawBridgeSurface"><option value="">Style's</option></select></label>
+                        </div>
+                        <label class="check" title="Rails (wood), parapets (stone) or rope handrails along its sides"><input type="checkbox" id="drawBridgeRails" checked> Rails</label>
+                        <div id="drawBridgeTextures" class="bridge-textures" hidden></div>
+                    </div>
+                    <div class="numgrid">
+                        <label id="drawWidthRow" title="Road and stream: across. Cliff and forest edge: the strip beside the line"><span>Width <small>m</small></span><input id="stockDrawWidth" type="number" min="1" max="30" step="0.5" value="4"></label>
+                        <label id="drawDepthRow" hidden title="How deep the bed is at its line"><span>Depth <small>m</small></span><input id="drawDepth" type="number" min="0.25" max="10" step="0.25" value="1"></label>
+                        <label id="drawBankRow" hidden title="How far in from the shore the bed falls: shorter is steeper"><span>Bank <small>m</small></span><input id="drawBank" type="number" min="0.1" max="100" step="0.5" value="4"></label>
+                        <label id="drawShelfRow" hidden title="The shallow shelf out from the shore, before the deeper fall"><span>Shelf <small>m</small></span><input id="drawShelf" type="number" min="0.625" max="99" step="0.5" value="4"></label>
+                        <label id="drawProfileRow" hidden title="The shape of the lake's bed from shore to middle"><span>Profile</span><select id="stockDrawProfile"><option value="bell">Smooth bell</option><option value="steep">Steep bank</option><option value="capped">Bell, flat floor</option><option value="bowl">Bowl</option><option value="shelf">Shelf</option><option value="flat">Flat</option></select></label>
+                        <label id="drawCapRow" hidden title="How deep the flat floor lies"><span>Floor <small>m</small></span><input id="drawCap" type="number" min="0.25" max="10" step="0.25" value="1.5"></label>
+                        <label id="drawSeaRow" hidden title="Which side of the line the sea is, as you walk it from its first point"><span>Sea</span><select id="drawSea"><option value="left">Left</option><option value="right">Right</option></select></label>
+                        <label id="drawHeightRow" hidden title="How far its side is raised; below zero, lowered"><span>Height <small>m</small></span><input id="stockDrawHeight" type="number" min="-50" max="50" step="0.25" value="4"></label>
+                        <label id="drawFallHeightRow" hidden title="How far it drops; 0 or empty: down to the ground"><span>Drop <small>m</small></span><input id="drawFallHeight" type="number" min="0" max="200" step="0.5" placeholder="to ground"></label>
+                        <label id="drawSpacingRow" hidden title="Metres between the cells a tree may stand in"><span>Spacing <small>m</small></span><input id="drawSpacing" type="number" min="0.625" max="20" step="0.125" value="4"></label>
+                        <label id="drawWaterDepthRow" hidden title="How deep the water stands in the bed, with Water ticked: up to the bed's depth. Empty: full"><span>Water depth <small>m</small></span><input id="drawWaterDepth" type="number" min="0.25" max="10" step="0.25" placeholder="full" disabled></label>
+                        <label id="drawWaterLevelRow" hidden title="The water's height, with Water ticked"><span>Water level <small>m</small></span><input id="stockDrawWaterLevel" type="number" min="-1000" max="1000" step="0.1" disabled></label>
+                        <label id="drawFalloffRow" hidden title="How far the ground behind its top eases back down. Empty: three times its height (a plateau: sheer)"><span>Falloff <small>m</small></span><input id="drawFalloff" type="number" min="0" max="100" step="0.5" value="" placeholder="auto"></label>
+                        <label id="drawRoughRow" hidden title="How much its top edge wanders and dips: 0 is a smooth wall"><span>Rough <small>0 to 1</small></span><input id="drawRough" type="number" min="0" max="1" step="0.1" value="1"></label>
+                        <label id="drawDensityRow" hidden title="How many of the cells hold a tree"><span>Density <small>0 to 1</small></span><input id="stockDrawDensity" type="number" min="0" max="1" step="0.05" value="0.6"></label>
+                        <label id="drawSideRow" hidden title="Which side of the line, as you walk it from its first point"><span>Side</span><select id="stockDrawSide"><option value="left">Left</option><option value="right">Right</option><option value="both">Both</option></select></label>
+                        <label id="drawFadeRow" title="How far the paint fades into the ground at its edge: 0 is a hard edge"><span>Soft edge <small>m</small></span><input id="drawFade" type="number" min="0" max="15" step="0.25" value="0"></label>
+                    </div>
+                    <label class="check" id="drawClosedRow" hidden title="The points go round an outline: a plateau, or trees all over its inside"><input type="checkbox" id="drawClosed"> Closed outline</label>
+                    <label class="check" id="drawWetRow" hidden title="The bed holds water: a stream's to its water depth, a lake's or coast's to its water level"><input type="checkbox" id="drawWet"> Water</label>
+                    <label class="check" id="drawLevelRow" title="Flat across the road, smooth along it"><input type="checkbox" id="stockDrawLevelGround"> Level the ground under it</label>
+                    <label class="check" id="drawFordRow" title="With level ground: the road dips through the streams it crosses, and their water runs over it"><input type="checkbox" id="drawFord"> Ford the streams it crosses</label>
+                    <fieldset id="drawStreamFlow" hidden>
+                        <legend>Directional flow</legend>
+                        <label>Material <select id="drawFlowMaterial">
+                            <option value="">Ordinary water / dry</option>
+                            <option value="water">Flowing water</option><option value="mud">Mud</option><option value="lava">Lava</option>
+                        </select></label>
+                        <div id="drawFlowSettings" hidden>
+                            <label title="Source discharge in preview cubic metres per second">Source <input id="drawFlowRate" type="number" min="0.01" max="100" step="0.05" value="1"> m³/s</label>
+                            <div class="range-row"><label for="drawFlowGrade">Minimum incline</label><output id="drawFlowGradeOut" for="drawFlowGrade" aria-live="off"></output><input type="range" id="drawFlowGrade" min="0" max="400" step="0.1" value="0.1" aria-describedby="drawFlowGradeHelp"><span class="range-help" tabindex="0" aria-label="About Minimum incline" aria-describedby="drawFlowGradeHelp"><span aria-hidden="true">?</span><span id="drawFlowGradeHelp" class="range-tip" role="tooltip">Downhill grade needed for this material to move.</span></span></div>
+                            <label>Direction <select id="drawFlowDirection"><option value="forward">First → last point</option><option value="reverse">Last → first point</option></select></label>
+                            <label>Destination <select id="drawFlowEnd"><option value="outlet">Outlet</option><option value="basin">Sealed sinkhole (pool)</option><option value="drain">Draining sinkhole</option></select></label>
+                            <p class="note" id="drawFlowStatus" role="status"></p>
+                        </div>
+                    </fieldset>
+                    <label class="check" id="drawBedRow" hidden title="Paint the bed, bank to bank, with the texture or mix chosen below"><input type="checkbox" id="drawBed"> Paint its bed</label>
+                    <label class="check" id="drawFallSoundRow" hidden title="The game's waterfall sound at its foot"><input type="checkbox" id="drawFallSound" checked> Sound</label>
+                    <label class="check" id="drawFaceRow" hidden title="Paint its steep face with the texture or mix chosen below"><input type="checkbox" id="drawFace"> Paint its face</label>
+                    <p class="note" id="drawTrees" hidden></p>
+                    <p class="note" id="drawStreamFit" hidden></p>
+                    <figure id="drawProfileView" hidden><svg id="drawProfileSvg" viewBox="0 0 240 64" preserveAspectRatio="none" aria-hidden="true"><polygon class="bed" id="drawProfileBed" points=""/></svg><figcaption class="note" id="drawProfileText"></figcaption></figure>
+                </div>
+                <div id="drawSectionRow" hidden>
+                    <label class="check" title="From this point to the next section, the curve has its own width (a stream its own depth and banks)"><input type="checkbox" id="drawSection"> Section from this point</label>
+                    <div class="numgrid" id="drawSectionFields">
+                        <label title="The section's width"><span>Width <small>m</small></span><input id="drawSecWidth" type="number" min="1" max="30" step="0.5"></label>
+                        <label id="drawSecDepthRow" title="How deep the section's bed is at its line: with Water, below its water"><span>Depth <small>m</small></span><input id="drawSecDepth" type="number" min="0.25" max="10" step="0.25"></label>
+                        <label id="drawSecBankRow" title="How steep its banks rise from the water: metres up a metre out (1 is 45°)"><span>Banks <small>m per m</small></span><input id="drawSecBank" type="number" min="0.25" max="4" step="0.25"></label>
+                        <label id="drawSecLevelRow" title="The section's own water level: lower than the water before it, the stream falls here (a waterfall). Empty: the stream's level"><span>Water <small>m</small></span><input id="drawSecLevel" type="number" min="-1000" max="1000" step="0.1" placeholder="same"></label>
+                        <label title="Metres it eases in over from the part before, centred on this point: 0 is a step; empty, as far as the width changes"><span>Ease <small>m</small></span><input id="drawSecEase" type="number" min="0" max="60" step="0.5" placeholder="auto"></label>
+                    </div>
+                </div>
+                <label class="check" id="drawOwnRow" hidden><input type="checkbox" id="drawOwn" checked> <span id="drawOwnWhat">Keep its texture or mix</span></label>
+                <section id="layerBox" class="layer-box" aria-label="Layers">
+                    <div class="pane-heading"><h4>Layers <a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#layers" target="_blank" rel="noopener" title="Layers in the handbook" aria-label="Layers in the handbook">?</a></h4><button type="button" id="layerBoxShade" class="pane-windowshade" aria-expanded="true" aria-controls="layerBoxBody" aria-label="Collapse Layers"></button></div>
+                    <div id="layerBoxBody"><label title="New curves go in this layer (yours only)">Draw into <select id="layerActive"><option value="">No layer</option></select></label>
+                    <div id="layerList" class="layer-list"></div>
+                    <p class="note" id="layerInfo" role="status"></p>
+                    <div class="chips">
+                        <button type="button" id="layerNew" title="A new layer on top; the curve open in Draw goes in it">New layer</button>
+                        <button type="button" id="layerOut" title="Take the curve open in Draw out of its layer">Out of layer</button>
+                        <button type="button" id="layerImport" title="Read a layer file (.ls-layer.json) into this area as a new layer">Import layer…</button>
+                    </div>
+                    <input type="file" id="layerFile" accept=".json,application/json" hidden></div>
+                </section>
+            </div>
+            <div class="chips"><button id="btnPick" type="button" title="Click the ground to paint with the texture that is there: a tileset's own texture on an imported area (I, or Alt-click)">Pick from the ground</button><button id="btnReplace" type="button" aria-pressed="false" title="Click the ground: every bit of ground with that texture is repainted with what Paint paints now, one texture or the mix; in Fill a shape, outline where first">Replace…</button><button id="btnPacks" type="button" title="Texture packs to add to the library">Get more textures…</button></div>
+            <div id="replaceRow" hidden>
+                <p id="replaceNote" class="note" role="status"></p>
+                <div class="slider"><label for="replaceFade" title="How far the new paint fades out over the ground beside it, so it meets other textures softly: 0 keeps their edges as they are">Soft edge</label> <output id="replaceFadeOut" for="replaceFade"></output>
+                    <input type="range" id="replaceFade" min="0" max="10" step="0.25" value="2"></div>
+            </div>
+            <div id="immediatePaintModes" class="chips" role="group" aria-label="How Paint lays its paint"><button id="paintBrushMode" type="button" title="Paint with the brush as you drag">Brush</button><button id="paintShapeMode" type="button" title="Click corners on the ground to outline a shape (or Shift-drag a rectangle); its inside is painted when it closes">Fill a shape</button></div>
+            <p id="shapeNote" class="note" hidden>Click the ground to lay corners; click the first corner or press Enter to paint the inside. Shift-drag: a rectangle. Backspace takes the last corner back, Escape drops the shape. Softness (of the brush's size) fades its edge in; a mix fills in its patches.</p>
             <div id="mixPanelWrap" class="mix">
                 <div class="chips" role="group" aria-label="What the brush paints"><button id="paintOne" type="button" title="The brush paints the texture you click">One texture</button><button id="paintMix" type="button" title="The brush paints a blend of several textures in patches (Shift-click a texture to start one)">Mix</button></div>
                 <div id="mixPanel" hidden>
                     <p class="note">Click textures to put them in or take them out (Shift-pick adds one from the ground). Cover: how much ground it paints.</p>
                     <div id="mixStrip" class="mix-strip"></div>
-                    <div class="slider"><label for="mixPatch">Patch size</label> <output id="mixPatchOut"></output>
-                        <input type="range" id="mixPatch" min="1" max="20" step="0.5" value="4"></div>
+                    <div class="range-row"><label for="mixPatch">Patch size</label><output id="mixPatchOut" for="mixPatch" aria-live="off"></output><input type="range" id="mixPatch" min="1" max="20" step="0.5" value="4" aria-describedby="mixPatchHelp"><span class="range-help" tabindex="0" aria-label="About Patch size" aria-describedby="mixPatchHelp"><span aria-hidden="true">?</span><span id="mixPatchHelp" class="range-tip" role="tooltip">Size of the texture patches in metres.</span></span></div>
                     <div class="mix-options">
                         <label class="check" title="The mix thins out toward the brush's rim, so a stroke has no hard edge"><input type="checkbox" id="mixSoft" checked> Soft edge</label>
                         <span><button type="button" id="mixShuffle" title="Lay the patches out anew for the next strokes">Reshuffle</button>
@@ -371,9 +730,372 @@
                     </div>
                 </div>
             </div>
+            <div id="paintTurnRow" class="paint-turn"><div class="paint-turn-head"><span class="paint-turn-name">Turn</span><label class="check" title="Lay the texture mirrored, left for right. Each turn or mirror of a texture is one of the area's 255 textures"><input type="checkbox" id="paintMirror"> Mirror</label></div>
+                <div class="chips" role="group" aria-label="How the texture is turned"><button id="paintTurn0" type="button" class="active" aria-pressed="true" title="Lay the texture as it comes">0°</button><button id="paintTurn90" type="button" aria-pressed="false" title="Lay the texture a quarter turn clockwise">90°</button><button id="paintTurn180" type="button" aria-pressed="false" title="Lay the texture upside down">180°</button><button id="paintTurn270" type="button" aria-pressed="false" title="Lay the texture a quarter turn anticlockwise">270°</button></div></div>
+            <div id="sharedCurvePanel" hidden>
+                <button id="btnPaintCurve" type="button" hidden aria-pressed="false" aria-controls="paintCurveTools">Road / closed shape</button>
+            </div>
+            <p id="sharedPaintHelp" class="note" hidden>Drag to paint freehand. For straight lines, click the start, then Shift-click each endpoint.</p>
+            <div id="roadReshapePanel" hidden>
+                <button type="button" id="pullRoad" aria-pressed="false">Pull painted strip</button>
+                <p class="note">Click-drag a painted strip to show its pull handle. Vacated samples take nearby ground. Use Draw → Road to change saved roads.</p>
+            </div>
+            <input id="paletteSearch" type="search" placeholder="Search textures…" aria-label="Search the textures by name or category" autocomplete="off" spellcheck="false">
+            <p id="paletteNoMatch" class="note" hidden>No texture matches.</p>
             <div id="paletteBody"></div>
         </section>
-        <section id="openPanel" class="open-panel" hidden aria-label="The open piece on the canvas">
+
+
+
+
+                <section id="brushControls" class="side-panel tool-options-panel" aria-labelledby="toolOptionsHeading">
+                    <div class="pane-heading"><h3 id="toolOptionsHeading">Options</h3>
+                        <button type="button" id="brushPresetSave" aria-label="Save brush preset" title="Save brush preset" style="width:22px;height:22px;padding:0;display:grid;place-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3z M7 3v6h9V3 M7 21v-8h10v8"/></svg></button>
+                        <button type="button" class="pane-help-button" popovertarget="toolOptionsHelp" aria-label="Options help" title="Options help">?</button>
+                        <button id="toolOptionsShade" type="button" class="pane-windowshade" aria-controls="toolOptionsBody" aria-expanded="true" aria-label="Collapse Options" title="Collapse Options"></button>
+                    </div>
+                    <div id="toolOptionsHelp" class="pane-help" popover aria-label="Options help"><p>Brush size and strength apply to the active tool. Use the save icon to store a preset. Choose a saved preset below to load it.</p></div>
+                    <div id="toolOptionsBody">
+                    <div class="range-stack brush-ranges">
+                        <div class="range-row inline-range-help"><label for="brushSize">Brush size</label><output id="sizeOut" for="brushSize" aria-live="off"></output><input type="range" id="brushSize" min="0.5" max="50" step="0.5" value="6" aria-describedby="brushSizeHelp"><span id="brushSizeHelp" class="range-tip" role="tooltip">Brush size in metres for the current tool.</span></div>
+                        <div class="range-row inline-range-help"><label for="brushStrength" id="strengthLabel">Strength</label><output id="strengthOut" for="brushStrength" aria-live="off"></output><input type="range" id="brushStrength" min="0.05" max="1" step="0.05" value="0.5" aria-describedby="brushStrengthHelp"><span id="brushStrengthHelp" class="range-tip" role="tooltip">Controls how strongly the current tool applies.</span></div>
+                        <div id="fixedStepGroup" hidden>
+                            <label title="Each click applies the chosen vertical step; fast clicks are grouped."><input id="fixedStepEnabled" type="checkbox"> Fixed step per click</label>
+                            <label for="fixedStepDistance">Vertical step (m)</label>
+                            <input id="fixedStepDistance" type="number" min="0.05" max="4" step="0.05" value="0.4">
+                            <p class="note">Click to step; rapid clicks combine into one Undo. Uncheck for hold-to-sculpt.</p>
+                        </div>
+                        <div id="softnessGroup" hidden>
+                            <div class="range-row inline-range-help"><label for="brushSoftness">Softness</label><output id="softnessOut" for="brushSoftness" aria-live="off"></output><input type="range" id="brushSoftness" min="0" max="1" step="0.05" value="0.5" aria-describedby="brushSoftnessHelp"><span id="brushSoftnessHelp" class="range-tip" role="tooltip">How far the texture fades towards the brush rim: 0% paints a hard edge, 100% fades to the centre.</span></div>
+                        </div>
+                    </div>
+                    <div class="brush-presets">
+                        <label for="brushPreset">Brush preset</label>
+                        <select id="brushPreset" aria-label="Brush presets for current tool"></select>
+                        <div class="brush-preset-actions"><button type="button" id="brushPresetDelete" disabled>Delete</button></div>
+                        <p id="brushPresetStatus" role="status" aria-live="polite"></p>
+                    </div>
+
+                    </div>
+                </section>
+            </div>
+            <div id="itemPanels">
+                <section id="drawButtons" class="side-panel" aria-labelledby="drawPendingHeading" hidden>
+                    <div class="pane-heading"><h3 id="drawPendingHeading">Pending changes</h3></div>
+                    <p class="note" id="drawPendingSummary"></p>
+                    <div class="row-buttons" id="drawPendingActions"><button type="button" id="drawApply" class="primary" title="Paint the road (Enter)">Apply</button><button type="button" id="drawCancel" title="Drop it; a road you opened stays as it was (Escape)">Cancel</button><button type="button" id="drawDelete" hidden title="Take the road away: the ground under it comes back, but where it was painted over (Delete)">Delete road</button></div>
+                </section>
+                <button id="selectionReopen" type="button" aria-controls="selectionPanel" hidden>Select options</button>
+                <section id="selectionPanel" class="side-panel" aria-labelledby="selectionHeading" hidden>
+                    <div class="pane-heading"><h3 id="selectionHeading">Select</h3><button type="button" class="pane-help-button" popovertarget="selectionPaneHelp" aria-label="Select help" title="Select help">?</button><button id="selectionShade" class="pane-windowshade" type="button" aria-controls="selectionPaneBody" aria-expanded="true" aria-label="Collapse pane" title="Collapse pane"></button><button id="selectionClose" class="pane-close-icon" type="button" aria-label="Close Select options" title="Close Select options"></button></div>
+                    <div id="selectionPaneHelp" class="pane-help" popover aria-label="Select help"><p id="selectionLinesHelp" class="note">Click a line or handle to open its options. Click an object to select it; Delete removes selected objects. Right-click for the object menu.</p><p class="note">Drag around objects. Circle starts at its centre; Lasso follows the pointer. Shift adds; Alt subtracts. Delete removes the selection.</p></div><div id="selectionPaneBody">
+                    <label>Selection shape <select id="selectionShape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
+
+                    <p id="selectionSummary" class="note"></p>
+                    <div id="selectionObjects" hidden>
+                        <label>Action <select id="selectionObjectMode"><option value="select">Select objects</option><option value="move">Move selection</option></select></label>
+                        <div class="chips"><button id="selectionObjectsApply" type="button" disabled>Apply transform</button><button id="selectionObjectsCancel" type="button" disabled>Cancel transform</button></div>
+                        <label>Selection operation <select id="selectionOperation"><option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
+                        <label>Match objects <select id="selectionMatch"><option value="touching">Touching the shape</option><option value="enclosed">Fully enclosed</option></select></label>
+
+                        <p id="selectionObjectsCount" class="note" role="status">0 selected</p>
+                        <button id="selectionObjectsClear" type="button">Clear selection</button>
+                        <button id="selectionFocus" type="button" disabled>Focus selection <kbd>Shift+f</kbd></button>
+                        <div class="chips"><button id="selectionSameModel" type="button" disabled title="Use the selected models to match displayed objects across the whole area, including off screen. Uses Selection operation; unknown models do not match.">Select same model</button><button id="selectionSameType" type="button" disabled title="Use selected types, such as Placeable or Door, to match displayed objects across the whole area, including off screen. Uses Selection operation.">Select same type</button></div>
+                        <details>
+                            <summary>Saved groups</summary>
+                        <label>Group <select id="savedGroup"><option value="">Choose a group</option></select></label>
+                        <button id="savedGroupEditSpline" type="button" hidden>Edit placeable spline</button>
+                        <label>Name <input id="savedGroupName" maxlength="120" type="text"></label>
+                        <div class="chips"><button id="savedGroupCreate" type="button">Create from selection</button><button id="savedGroupRename" type="button">Rename</button><button id="savedGroupUngroup" type="button">Ungroup</button></div>
+                        <p class="note">Select the building, doors and return waypoints explicitly. The first member is the rotation pivot. Selecting any saved member selects its whole group.</p>
+                        </details>
+                        <details id="selectionMovement">
+                            <summary>Move together</summary>
+                        <label>Rotation (degrees) <input id="savedGroupAngle" type="number" min="-360" max="360" step="any" value="0"></label>
+                        <p class="note">Drag in Move selection mode or enter offsets. Yellow marks the selection; dashed cyan shows its destination.</p>
+                        <label>Δ east (m) <input id="selectionDeltaEast" type="number" step="any" value="0"></label>
+                        <label>Δ north (m) <input id="selectionDeltaNorth" type="number" step="any" value="0"></label>
+                        <label>Movement axis <select id="selectionMoveAxis"><option value="free">Free</option><option value="east-west">East–West</option><option value="north-south">North–South</option></select></label>
+                        <label class="check" title="The first selected object’s origin is the grid reference. Only moving axes snap; other objects keep their spacing."><input id="selectionGridSnap" type="checkbox"> Snap group reference to grid</label>
+                        <label>Grid spacing (m) <input id="selectionGridSpacing" type="number" min="0.1" max="100" step="any" value="1"></label>
+                        <label>Nudge step (m) <input id="selectionNudgeStep" type="number" min="0.1" max="100" step="any" value="1"></label>
+                        <div class="chips"><button id="selectionNudgeWest" type="button">← West</button><button id="selectionNudgeEast" type="button">East →</button><button id="selectionNudgeSouth" type="button">↓ South</button><button id="selectionNudgeNorth" type="button">North ↑</button></div>
+                        <p id="selectionObjectsPreview" class="note"></p>
+                        </details>
+                    </div>
+                    <div id="selectionWater" hidden>
+                        <h4>Water body</h4>
+                        <p id="selectionWaterInfo" class="note"></p>
+                        <div class="chips"><button id="selectionWaterEdit" type="button">Open Water tool</button></div>
+                        <p class="note">Water has flood seeds and bounds, without a saved centreline. Open the Water tool to change its level.</p>
+                    </div>
+                </div>
+                </section>
+                <section id="inspector" class="side-panel right" hidden>
+            <button type="button" class="panel-close" id="inspectorClose" title="Close (Esc)">×</button>
+            <h3>Properties</h3>
+            <div id="thingProps" class="thingprops" hidden></div>
+            <button type="button" id="thingDelete" class="danger" hidden>Delete it</button>
+        </section>
+<section id="paintCurveTools" class="side-panel right" hidden>
+                    <div class="pane-heading"><h3 id="paintCurveHeading">Road / closed shape</h3><button type="button" class="pane-help-button" popovertarget="curvePaneHelp" aria-label="Draw help" title="Draw help">?</button><button id="paintCurveShade" class="pane-windowshade" type="button" aria-controls="paintCurvePaneBody" aria-expanded="true" aria-label="Collapse pane" title="Collapse pane"></button><button id="paintCurveClose" class="pane-close-icon" type="button" aria-label="Close curve pane" title="Close pane"></button></div>
+                    <div id="curvePaneHelp" class="pane-help" popover aria-label="Draw help"><p id="drawDesignHelp" class="note" hidden>Click to place points; drag handles to curve; Enter applies; Escape cancels.</p><p id="paintCurveHelp" class="note">Closed freeform: click 3–128 outline nodes; shape preset: click opposite bounding corners. The chosen texture previews on the actual ground, with a cyan outline; buildings do not clip the fill. If the image is unavailable, the preview uses a muted tint. Move whole shape: toggle then drag its outline. Corner makes a sharp node; Smooth restores automatic handles. Choose Add node, then click a boundary, or double-click the line to insert an anchor. Drag a segment, anchor or orange handle to reshape it. Remove node (Shift+Delete) takes out the selected anchor. Enter applies; Escape removes the last new point while drawing. Delete (Delete or Backspace) removes the saved curve and restores its owned paint. Repaint restores the saved footprint without changing its shape or crossing order. It replaces manual paint within the footprint and keeps that paint underneath for later move or deletion. Apply or cancel draft changes first. In Paint, click ground to extend a new road or freeform outline. Fill is checked by default for new closed shapes. Uncheck it to paint only the closed outline using road width and strength. Saved shapes keep their original paint mode; delete and create a new shape to change it. Filled shapes ignore road width and strength. Invalid outlines turn red.</p></div><div id="paintCurvePaneBody">
+                    <p id="drawDestination" class="note" hidden></p>
+                    <div class="chips curve-actions"><button id="paintCurveApply" type="button">Apply</button><button id="paintCurveCancel" type="button">Cancel</button><button id="paintCurveRepaint" type="button" disabled>Repaint</button><button id="paintCurveDelete" type="button" class="danger" disabled>Delete</button></div>
+                    <div id="barrierApplyProgress" hidden>
+                        <p id="barrierApplyProgressText" class="note" role="status" aria-live="polite"></p>
+                        <progress id="barrierApplyMeter" class="wall-fit-meter" aria-label="Applying barrier" aria-describedby="barrierApplyProgressText"></progress>
+                    </div>
+                    <p id="cedarPlacementBlock" class="note wall-fit-status" role="status" hidden></p>
+                    <p id="dryStoneStatus" class="note wall-fit-status" role="status" hidden></p>
+                    <progress id="dryStoneProgress" class="wall-fit-meter" aria-label="Wall preview fitting in progress" hidden></progress>
+                    <fieldset id="palisadeConstructionField" aria-describedby="palisadeConstructionHint" hidden>
+                        <legend>Construction</legend>
+                        <div class="chips palisade-materials">
+                        <button id="palisadeMaterial-wood" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V8L5 4L7 8V21 M10 21V7L12 3L14 7V21 M17 21V9L19 5L21 9V21"/></svg><span>Wooden stakes</span></button>
+                        <button id="palisadeMaterial-tied" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V6 M12 20V5 M19 20V6 M3 10L21 13 M3 14L21 11"/></svg><span>Tied Picket</span></button>
+                        <button id="palisadeMaterial-stone" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21L4 9L6 6L8 8L9 21Z M10 21L11 5L14 4L16 21Z M17 21L17 11L20 8L22 21Z"/></svg><span>Standing stones</span></button>
+                        <button id="palisadeMaterial-crib" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7H21 M3 12H21 M3 17H21 M6 5V19 M18 5V19"/></svg><span>Crib-log</span></button>
+                        </div>
+                        <p id="palisadeConstructionHint" class="note"></p>
+                    </fieldset>
+                    <div id="barrierPrecisionField" class="range-row" hidden>
+                        <label for="barrierPrecision">Precision</label>
+                        <output id="barrierPrecisionValue" for="barrierPrecision" aria-live="off"></output>
+                        <input id="barrierPrecision" type="range" min="0" max="100" step="1" value="100" aria-describedby="barrierPrecisionHint">
+                        <span class="range-help" tabindex="0" aria-label="About Precision" aria-describedby="barrierPrecisionHint"><span aria-hidden="true">?</span><span id="barrierPrecisionHint" class="range-tip" role="tooltip"></span></span>
+                    </div>
+                    <div id="angularFenceHome"><div id="angularFenceFields" hidden>
+                        <label id="angularFenceToggleLabel"><input id="angularFenceEnabled" type="checkbox"> <span id="angularFenceLabel">Angular curve</span></label>
+                        <label id="angularFenceTurnField" hidden>Minimum turn (°) <input id="angularFenceTurn" type="number" min="5" max="120" step="1" value="45"></label>
+                        <label id="angularFenceLeadField" hidden>Lead-in length (m) <input id="angularFenceLead" type="number" min="0.625" step="any" aria-describedby="angularFenceLeadHint"><small id="angularFenceLeadHint"></small></label>
+                    </div>
+                    </div>
+                    <div id="curveShapeHome"><label id="paintCurveKindLabel"><span id="paintCurveKindText">New curve</span> <select id="paintCurveKind"><option value="road">Open spline</option><option value="freeform">Closed freeform</option><option value="rectangle">Rectangle</option><option value="ellipse">Ellipse</option></select></label></div>
+                    <div id="drawProfile" hidden>
+                        <div id="drawPalisade" hidden>
+                            <label id="placeableDrawStyleField">Placeable style <select id="placeableDrawStyle"><option value="wood">Wooden palisade</option><option value="stone">Standing stones</option></select></label>
+                            <div id="monolithCircleFields" hidden>
+                                <label id="monolithTemplateField">Stone circle template <select id="monolithTemplate" aria-describedby="monolithTemplateHint"><option value="">Custom spline</option></select></label>
+                                <p id="monolithTemplateHint" class="note" hidden>Templates need a closed outline. For a new circle, select its template before drawing.</p>
+                                <label>Stone type <select id="monolithCircleUpright" aria-describedby="monolithStoneTypeHint"><option id="monolithTemplateStone" value="" hidden disabled>Template defaults</option></select></label>
+                                <p id="monolithStoneTypeHint" class="note" hidden>Stonehenge keeps its altar and the fitted supports for raised lintels.</p>
+                                <label><input id="monolithLinkScale" type="checkbox"> Scale outline with stones</label>
+                                <div id="monolithTemplateOptions" hidden>
+                                    <label id="monolithFullField" hidden><input id="monolithFull" type="checkbox"> Complete stone setting</label>
+                                    <label id="monolithLintelField" hidden><input id="monolithLintels" type="checkbox"> Raised lintels</label>
+                                    <label>Seed <input id="monolithSeed" type="number" min="0" max="65535" step="1" value="0"></label>
+                                </div>
+                                <div id="monolithCustomOptions">
+                                    <label>Layout <select id="monolithLayout"><option value="spacing">Set spacing</option><option value="count">Set stone count</option></select></label>
+                                    <label id="monolithCountField" hidden>Stone count <input id="monolithCount" type="number" min="2" max="512" step="1" value="12"></label>
+                                </div>
+                                <div class="range-stack">
+                                    <div id="stonePrecisionSlot"></div>
+                                    <div class="range-row"><label for="monolithScale">Stone scale</label><output id="monolithScaleValue" for="monolithScale" aria-live="off">100%</output><input id="monolithScale" type="range" min="50" max="200" step="5" value="100" aria-describedby="monolithScaleHelp"><span class="range-help" tabindex="0" aria-label="About this control" aria-describedby="monolithScaleHelp"><span aria-hidden="true">?</span><span id="monolithScaleHelp" class="range-tip" role="tooltip">100% is the authored stone size.</span></span></div>
+                                    <div id="monolithGapField" class="range-row"><label for="monolithCircleGap">Target clear gap</label><output id="monolithGapValue" for="monolithCircleGap" aria-live="off">1.50 m</output><input id="monolithCircleGap" type="range" min="0.14" max="25" step="0.01" value="1.5"></div>
+                                    <div id="monolithConditionSliders" class="range-stack" hidden>
+                                        <div id="monolithAngularRow" class="range-row"><label for="monolithImperfection">Angular imperfection</label><output id="monolithImperfectionValue" for="monolithImperfection" aria-live="off">0%</output><input id="monolithImperfection" type="range" min="0" max="100" step="1" value="0" aria-describedby="monolithImperfectionHelp"><span class="range-help" tabindex="0" aria-label="About this control" aria-describedby="monolithImperfectionHelp"><span aria-hidden="true">?</span><span id="monolithImperfectionHelp" class="range-tip" role="tooltip">Variation in stone angles.</span></span></div>
+                                        <div class="range-row"><label for="monolithAge">Degradation</label><output id="monolithAgeValue" for="monolithAge" aria-live="off">0%</output><input id="monolithAge" type="range" min="0" max="100" step="1" value="0" aria-describedby="monolithAgeHelp"><span class="range-help" tabindex="0" aria-label="About this control" aria-describedby="monolithAgeHelp"><span aria-hidden="true">?</span><span id="monolithAgeHelp" class="range-tip" role="tooltip">Amount of visual stone degradation.</span></span></div>
+                                    </div>
+                                </div>
+                                <p id="monolithCircleStatus" class="note" role="status"></p>
+                            </div>
+                            <div id="modularBarrierControls" hidden>
+                                <label id="modularSpanField">Bay width <select id="modularSpan"></select></label>
+                                <div class="range-stack">
+                                    <div id="modularPrecisionSlot"></div>
+                                    <div id="modularHeightField" hidden class="range-row"><label for="modularHeight">Exposed height</label><output id="modularHeightValue" for="modularHeight" aria-live="off">Stock</output><input id="modularHeight" type="range" aria-describedby="modularHeightHint" min="36" max="63" step="1" value="63"><span class="range-help" tabindex="0" aria-label="About Exposed height" aria-describedby="modularHeightHint"><span aria-hidden="true">?</span><span id="modularHeightHint" class="range-tip" role="tooltip">Lowers panels, posts and connectors together; the weave keeps its proportions.</span></span></div>
+                                </div>
+                                <button type="button" id="modularHeightReset" hidden>Use stock height</button>
+                                <button type="button" id="modularBendMode" hidden>Add bends</button>
+                                <p id="modularBarrierStatus" class="note" role="status"></p>
+                            </div>
+                            <label id="modularCatwalkField" hidden><input id="modularCatwalk" type="checkbox" aria-describedby="palisadeConstructionHint"> Visual catwalk · straight runs</label>
+                            <div id="dryStoneControls" hidden>
+                                <details class="editor-box" id="wallSnapBox"><summary>Wall Snap</summary><div class="editor-box-body">
+                                    <label><input type="checkbox" id="wallSnapJoins"> Join open wall ends</label>
+                                    <label><input type="checkbox" id="wallSnapGrid"> Snap to grid</label>
+                                    <label>Spacing (m) <input type="number" id="wallSnapSpacing" min="0.1" max="30" step="any" value="2.4"></label>
+                                    <label>Grid origin X (m) <input type="number" id="wallSnapX" step="any" value="0"></label>
+                                    <label>Grid origin Y (m) <input type="number" id="wallSnapY" step="any" value="0"></label>
+                                    <button type="button" id="wallStraightBay" class="feature-button" aria-pressed="false" draggable="true">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11H21M3 14H21"/></svg><span>Straight bay</span>
+                                    </button>
+                                    <label>Bay length (m) <input id="wallBayLength" type="number" min="0.6" max="30" step="any" value="2.4"></label>
+                                    <button type="button" id="wallBayRotate" hidden>Rotate 90°</button>
+                                    <button type="button" id="wallBayCancel" hidden>Cancel bay</button>
+                                    <p class="note" id="wallSnapStatus" aria-live="off">Place points or drag a wall. Turn snapping off to place freely.</p>
+                                    <div class="note" id="wallJoinReview" aria-label="Saved wall joins"></div>
+                                </div></details>
+                                <details class="editor-box" id="wallShapesBox" open><summary>Start Wall<button type="button" class="pane-help-button" popovertarget="wallShapesBoxHelp" aria-label="Start Wall help" title="Start Wall help">?</button></summary><div class="editor-box-body">
+                                    <div id="wallOutlineTiles" class="feature-palette" role="group" aria-label="Wall outlines"></div>
+                                    <div id="wallShapeSlot"></div>
+                                </div></details><div id="wallShapesBoxHelp" class="pane-help" popover aria-label="Start Wall help"><p>Pick an outline, then click on the map to draw it. When the guide is ready, Edit Wall Shape opens automatically.</p></div>
+                                <details class="editor-box" id="wallShapeEditBox"><summary>Edit Wall Shape<button type="button" class="pane-help-button" popovertarget="wallShapeEditHelp" aria-label="Edit Wall Shape help" title="Edit Wall Shape help">?</button></summary><div class="editor-box-body">
+                                    <div id="wallFittingTiles" class="feature-palette" role="group" aria-label="Wall ends and junctions"></div>
+                                    <div id="wallTerminalActions" class="chips"></div>
+                                    <button type="button" id="dryStoneShapeCancel" hidden>Cancel placement</button>
+                                    <p id="dryStoneShapeHint" class="note" role="status"></p>
+                                </div></details><div id="wallShapeEditHelp" class="pane-help" popover aria-label="Edit Wall Shape help"><p>Drag a tile onto the wall, or click the tile and then the wall. Tapered end descends at a free tip. Clean end restores a full-height tip. A 90° or 45° corner adds a short leg to a free tip; approach from either side or press Space to flip it. T-junction joins a short editable branch to a straight section of a saved square or rectangle. Pick the side you want, away from gates. The join fits automatically; click Apply when ready.</p></div>
+                                <details class="editor-box" id="wallConstructionBox"><summary>Construction<button type="button" class="pane-help-button" popovertarget="wallConstructionBoxHelp" aria-label="Construction help" title="Construction help">?</button></summary><div class="editor-box-body">
+                                    <label>Exposed wall height <select id="dryStoneHeight"><option value="2">2 ft</option><option value="3">3 ft</option><option value="4">4 ft</option><option value="6">6 ft</option></select></label>
+                                    <label id="dryStoneAspectField"><input id="dryStoneAspect" type="checkbox"> Constrain aspect ratio</label>
+                                    <label id="dryStoneRoundedField"><input id="dryStoneRounded" type="checkbox"> Rounded corners</label>
+                                    <label>Corner radius (m) <input id="dryStoneCornerRadius" type="number" min="0" step="any" value="0"></label>
+                                    <label>Top stones <select id="dryStoneCoping"><option value="broad">Broad caps</option><option value="thin-pointed">Thin pointed caps</option></select></label>
+                                    <div class="range-stack"><div id="wallPrecisionSlot"></div></div>
+                                    <div class="range-stack">
+                                        <div class="range-row"><label for="dryStoneDamage">Degradation</label><output id="dryStoneWeatherNumber" for="dryStoneDamage" aria-live="off"></output><input id="dryStoneDamage" type="range" aria-describedby="dryStoneWeatherHint" min="0" max="100" step="1"><span class="range-help" tabindex="0" aria-label="About Degradation" aria-describedby="dryStoneWeatherHint"><span aria-hidden="true">?</span><span id="dryStoneWeatherHint" class="range-tip" role="tooltip">0–33%: dirt and moss. Above 33%: stones also start to deteriorate.</span></span></div>
+                                        <div class="range-row"><label for="dryStoneOvergrowth">Overgrowth</label><output id="dryStoneOvergrowthNumber" for="dryStoneOvergrowth" aria-live="off"></output><input id="dryStoneOvergrowth" type="range" aria-describedby="dryStoneOvergrowthHint" min="0" max="100" step="1"><span class="range-help" tabindex="0" aria-label="About Overgrowth" aria-describedby="dryStoneOvergrowthHint"><span aria-hidden="true">?</span><span id="dryStoneOvergrowthHint" class="range-tip" role="tooltip">Weeds at the foot of the wall, independent of its condition.</span></span></div>
+                                    </div>
+                                    <label>Seed <input id="dryStoneSeed" type="number" min="0" max="4294967295" step="1"></label>
+                                </div></details><div id="wallConstructionBoxHelp" class="pane-help" popover aria-label="Construction help"><p>Adjust the wall here. Enable Rounded corners to set a radius in metres. Add optional fixtures from Features.</p></div>
+                                <details class="editor-box" id="wallFeaturesBox"><summary>Features<button type="button" class="pane-help-button" popovertarget="wallFeaturesBoxHelp" aria-label="Features help" title="Features help">?</button></summary><div class="editor-box-body">
+
+                                    <div id="dryStoneAccessoryTiles" class="feature-palette" role="group" aria-label="Wall features"></div>
+                                    <p id="dryStoneAccessoryStatus" class="note" role="status"></p>
+                                    <p id="savedWallPreviewStatus" class="note" role="status" hidden></p>
+                                    <div id="dryStoneFeatureEdit" hidden>
+                                        <label>Attached features <select id="dryStoneAttachedFeatures" aria-label="Select attached feature"></select></label>
+                                        <label>Selected feature type <select id="dryStoneAttachedGate"><option value="">None</option></select></label>
+                                        <div class="range-row"><label for="dryStoneAttachedStation">Position along wall</label><output id="dryStoneAttachedStationOut" for="dryStoneAttachedStation" aria-live="off"></output><input type="range" id="dryStoneAttachedStation" min="0.01" max="99.99" step="any" value="50" aria-describedby="dryStoneAttachedStationHelp"><span class="range-help" tabindex="0" aria-label="About Position along wall" aria-describedby="dryStoneAttachedStationHelp"><span aria-hidden="true">?</span><span id="dryStoneAttachedStationHelp" class="range-tip" role="tooltip">Fraction of the wall from its first point. Fit checks still apply.</span></span></div>
+                                        <label id="dryStoneSwingRow" hidden><input type="checkbox" id="dryStoneFlipSwing"> Reverse gate swing</label>
+                                        <button type="button" id="dryStoneFeatureRemove">Remove selected feature</button>
+                                    </div>
+                                    <button type="button" id="dryStoneFeatureCancel" hidden>Cancel placement</button>
+                                    <p id="dryStoneGateHint" class="note" role="status"></p>
+                                </div></details><div id="wallFeaturesBoxHelp" class="pane-help" popover aria-label="Features help"><p>Choose a feature and then click in the viewport. Hover over a tile to see its model. Apply saves the preview. Select a marker or list entry to edit an attached feature. Gates, the open arch and the squeeze stile replace a section of this wall.</p></div>
+                            </div>
+                            <div id="cedarRailControls" hidden>
+                                <div id="cedarPrecisionSlot" class="range-stack"></div>
+                                <p id="cedarRailStatus" class="note" role="status"></p>
+                                <div id="cedarLegacyGuide" hidden>
+                                    <p id="cedarLegacyGuideStatus" class="note" role="status"></p>
+                                    <button id="cedarLegacyReplace" type="button" aria-describedby="cedarLegacyGuideStatus">Preview straight replacement</button>
+                                </div>
+                                <button type="button" id="cedarRailFitEnd">Fit straight end</button>
+                                <label><input type="checkbox" id="cedarGate"> Add an operable Cedar gate</label>
+                                <label id="cedarGateBayRow" hidden>Gate bay <input type="number" id="cedarGateBay" min="0" max="127" step="1" value="0" aria-describedby="cedarGateHint"></label>
+                                <p id="cedarGateHint" class="note" hidden>0 uses the middle bay. Leave one full 72-inch bay on each side. Use Fit straight end on level ground.</p>
+                            </div>
+                            <fieldset id="palisadeWoodControls" aria-describedby="palisadeConstructionHint">
+                            <label>Stake size / finish <select id="palisadeSize"><option value="all">Mixed sizes and finishes</option><option value="0.36">Narrow · Weathered grey (36 cm)</option><option value="0.49">Medium · Natural brown (49 cm)</option><option value="0.62">Wide · Dark bark (62 cm)</option><option value="custom">Custom sequence</option></select></label>
+                            <label>Top <select id="palisadeTop"><option value="all">Mixed tops</option><option value="pointed">Pointed</option><option value="squared">Squared</option></select></label>
+                            <label>Variation <select id="palisadeMode"><option value="cycle">Repeat</option><option value="seeded">Random (repeatable)</option></select></label>
+                            <div class="range-stack">
+                                <div id="woodPrecisionSlot"></div>
+                                <div class="range-row"><label for="palisadeGap">Gap / overlap</label><output id="palisadeGapValue" for="palisadeGap" aria-live="off">-2.5 cm</output><input id="palisadeGap" type="range" aria-describedby="palisadeSpacingHint" min="-10" max="100" step="0.1" value="-2.5"><span class="range-help" tabindex="0" aria-label="About Gap / overlap" aria-describedby="palisadeSpacingHint"><span aria-hidden="true">?</span><span id="palisadeSpacingHint" class="range-tip" role="tooltip">2.5 cm overlap</span></span></div>
+                                <div class="range-row"><label for="palisadeLean">Lean</label><output id="palisadeLeanValue" for="palisadeLean" aria-live="off">0°</output><input id="palisadeLean" type="range" aria-describedby="palisadeAnglesHint" min="-45" max="45" step="1" value="0" disabled><span class="range-help" tabindex="0" aria-label="About Lean" aria-describedby="palisadeAnglesHint"><span aria-hidden="true">?</span><span id="palisadeAnglesHint" class="range-tip" role="tooltip"></span></span></div>
+                                <div class="range-row"><label for="palisadeAngleImperfection">Angular imperfection</label><output id="palisadeAngleImperfectionValue" for="palisadeAngleImperfection" aria-live="off">0%</output><input id="palisadeAngleImperfection" type="range" aria-describedby="palisadeAngleImperfectionHelp" min="0" max="100" step="1" value="0" disabled><span class="range-help" tabindex="0" aria-label="About Angular imperfection" aria-describedby="palisadeAngleImperfectionHelp"><span aria-hidden="true">?</span><span id="palisadeAngleImperfectionHelp" class="range-tip" role="tooltip">Variation in the individual stake angles around the selected lean.</span></span></div>
+                            </div>
+                            <label>Exact gap / overlap (cm) <input id="palisadeGapExact" type="number" min="-10" max="100" step="0.1" value="-2.5" aria-describedby="palisadeSpacingHint"></label>
+                            <label>Berm <select id="palisadeBermMode"><option value="">Off</option><option value="existing">Use existing terrain</option><option value="fresh">Use fresh dirt</option></select></label>
+                            <div id="palisadeBermFields" hidden>
+                                <label>Height (m) <input id="palisadeBermHeight" type="number" step="0.1" max="5" value="0.8"></label>
+                                <label>Width at base (m) <input id="palisadeBermWidth" type="number" step="0.1" max="40" value="5"></label>
+                                <label>Crest width (m) <input id="palisadeBermCrestWidth" type="number" step="any"></label>
+                                <div class="range-stack">
+                                    <div class="range-row"><label for="palisadeBermBias">Slope bias</label><output id="palisadeBermBiasValue" for="palisadeBermBias" aria-live="off">Even</output><input id="palisadeBermBias" type="range" min="-100" max="100" step="1" value="0" aria-describedby="palisadeBermHint"><span class="range-help" tabindex="0" aria-label="About the berm" aria-describedby="palisadeBermHint"><span aria-hidden="true">?</span><span id="palisadeBermHint" class="range-tip" role="tooltip"></span></span></div>
+                                    <div class="range-row"><label for="palisadeBermShift">Crest position</label><output id="palisadeBermShiftValue" for="palisadeBermShift" aria-live="off">Centred</output><input id="palisadeBermShift" type="range" min="-100" max="100" step="1" value="0" aria-describedby="palisadeBermHint"></div>
+                                </div>
+                            </div>
+                            <p id="palisadeFit" class="note" role="status"></p>
+                            <button id="palisadeFitEnd" type="button" disabled title="Adjust only the end of a straight, ungated two-node spline to a nearby exact fit.">Fit straight end</button>
+                            <details>
+                                <summary>Advanced stake settings</summary>
+                                <p id="palisadeVariants" class="note"></p>
+                                <label>Ordered variants (041–046)<input id="palisadeSequence" type="text" maxlength="95"></label>
+                                <p class="note">041/042 narrow grey, 043/044 medium brown, 045/046 wide dark; odd pointed, even squared.</p>
+                                <label>Random seed <input id="palisadeSeed" type="number" min="0" max="4294967295" step="1"></label>
+                                <label>Maximum random lowering (m) <input id="palisadeLower" type="number" min="0" max="0.3" step="0.01"></label>
+                                <label>Individual lowering (stake:metres)<input id="palisadeOffsets" type="text" placeholder="1:-0.30,3:-0.10"></label>
+                            </details>
+                            <section class="palisade-gates" aria-labelledby="palisadeGatesHeading">
+                            <h4 id="palisadeGatesHeading">Gates</h4>
+                            <div class="chips palisade-gate-buttons">
+                                <button type="button" id="palisadeGateQuickFoot" aria-describedby="palisadeGateQuickHint"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 21V4 M19 21V4 M7 8H17V17H7Z M7 17L17 8"/></svg>Foot gate</button>
+                                <button type="button" id="palisadeGateQuickDouble" aria-describedby="palisadeGateQuickHint"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21V4 M21 21V4 M3 8H21V17H3Z M12 8V17 M3 17L12 8L21 17"/></svg>Double gate</button>
+                                <button type="button" id="palisadeGateQuickCart" aria-describedby="palisadeGateQuickHint"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20V5 M22 20V5 M2 7H22V17H2Z M2 17L22 7"/></svg>Cart gate</button>
+                            </div>
+                            <label id="palisadeGateBermRow" hidden><span id="palisadeGateBermLabel">New gate placement</span> <select id="palisadeGateBermMode" aria-describedby="palisadeGateBermHint"><option value="on">On berm</option><option value="through">Through berm</option></select></label>
+                            <p id="palisadeGateBermHint" class="note" hidden>On berm raises the sill. Through berm keeps the original ground. The sill and swing area must be level; check your approaches in game.</p>
+                            <p id="palisadeGateQuickHint" class="note"></p>
+                            <details>
+                                <summary>Gate details</summary>
+                            <label>Gate marker <select id="palisadeGateList"><option value="">New gate marker</option></select></label>
+                            <label>Gate kind <select id="palisadeGateKind"><option value="foot">Foot</option><option value="double">Double</option><option value="cart">Cart</option></select></label>
+                            <label>Centre distance from spline start (m) <input id="palisadeGateDistance" type="number" min="0" step="any"></label>
+                            <div class="chips"><button type="button" id="palisadeGateAnchor">Use selected anchor</button><button type="button" id="palisadeGateAdd">Add gate</button><button type="button" id="palisadeGateUpdate">Update gate</button><button type="button" id="palisadeGateRemove">Remove gate</button></div>
+                            <p class="note">Gate arrow points inward (left of the course). Both terminals must fit exactly; level sill and swing apron required. Closed courses run counterclockwise; keep gates clear of the seam.</p>
+                            </details>
+                            </section>
+                            </fieldset>
+                        </div>
+                        <label id="drawWidthField"><span id="drawWidthLabel">Width (m)</span> <input id="drawWidth" type="number" min="0.1" max="100" step="any"></label>
+                        <label id="drawHeightField"><span id="drawHeightLabel">Height (m)</span> <input id="drawHeight" type="number" min="0" max="100" step="any"></label>
+                        <label id="drawDensityField">Density (sparse → impassable; generation intent, 0–1) <input id="drawDensity" type="number" min="0" max="1" step="any"></label>
+                        <label id="drawSideField">Physical side <select id="drawSide"><option value="both">Both</option><option value="left">Left</option><option value="right">Right</option></select></label>
+                        <label id="drawLevelGroundField" hidden><input id="drawLevelGround" type="checkbox"> Level road ground with eased banks</label>
+                        <div id="drawCliffGeometryFields" hidden>
+                            <label><input id="drawCliffGeometry" type="checkbox"> Generate cliff / ridge relief</label>
+                            <label>Roughness (0–1) <input id="drawCliffRough" type="number" min="0" max="1" step="0.1" value="1"></label>
+                            <label>Falloff (m, blank = auto) <input id="drawCliffFalloff" type="number" min="0" max="100" step="any" placeholder="auto"></label>
+                        </div>
+                        <label id="drawBlockingField"><input id="drawBlocking" type="checkbox"> Blocking (design intent)</label>
+                        <label id="drawPlacementField">Paint placement <select id="drawPaintPlacement"><option value="centre">Paint centre on spline</option><option value="left">Paint left of spline</option><option value="right">Paint right of spline</option></select></label>
+                        <p id="drawPlacementHint" class="note" hidden>Paint placement and width are not used for a filled region.</p>
+                        <label id="drawMaterialField"><span id="drawMaterialLabel">Ground material</span> <select id="drawMaterial"><option value="">No paint</option></select></label>
+                        <label id="drawWaterModeField">Water <select id="drawWaterMode"><option value="dry">Dry bed (no source)</option><option value="source">Explicit water source</option></select></label>
+                        <button id="drawDirectionalFlow" type="button" hidden title="Preview slope-driven water, mud or lava; the editor will not export this as native water">Directional flow…</button>
+                        <fieldset id="drawDeltaPreview" hidden>
+                            <legend>River delta</legend>
+                            <button id="drawDeltaPreviewButton" type="button" disabled aria-describedby="drawDeltaPreviewStatus">Preview river delta</button>
+                            <p id="drawDeltaPreviewStatus" class="note" role="status"></p>
+                        </fieldset>
+                        <label id="drawWaterLevelField">Water source level (m) <input id="drawWaterLevel" type="number" min="-1000" max="1000" step="any"></label>
+                        <label id="drawBankWidthField"><span id="drawBankWidthLabel">Bank width (m)</span> <input id="drawBankWidth" type="number" min="0.1" max="100" step="any"></label>
+                        <label id="drawDepthPresetField">Depth profile <select id="drawDepthPreset">
+                            <option value="steep-bank-v1">Steep bank / deep flat bed</option>
+                            <option value="bell-v1">Smooth bell basin</option>
+                            <option value="capped-bell-v1">Capped bell / flat central floor</option>
+                            <optgroup label="Legacy profiles (unchanged)"><option value="bowl">Legacy smooth bowl</option><option value="shelf">Legacy shallow shelf</option><option value="flat">Legacy flat bottom</option></optgroup>
+                        </select></label>
+                        <label id="drawCapDepthField" hidden>Floor depth cap (m) <input id="drawCapDepth" type="number" min="0.25" max="10" step="any"></label>
+                        <label id="drawSeaSideField" hidden>Sea side (start → end) <select id="drawSeaSide"><option value="left">Sea to left</option><option value="right">Sea to right</option></select></label>
+                        <div id="drawDepthSection" hidden>
+                            <svg viewBox="0 0 280 93" width="100%" role="img" aria-label="Target depth cross-section in metres">
+                                <path d="M34 13 H260 M34 13 V75 H260" stroke="currentColor" stroke-width="0.6" fill="none"/>
+                                <path id="drawDepthArea" fill="#397bcc" opacity="0.25"/>
+                                <path id="drawDepthLine" stroke="#58b7ef" stroke-width="2" fill="none"/>
+                                <text x="31" y="12" text-anchor="end" font-size="9" fill="currentColor">0 m</text>
+                                <text id="drawDepthMax" x="31" y="76" text-anchor="end" font-size="9" fill="currentColor"></text>
+                                <text id="drawDepthSpan" x="147" y="89" text-anchor="middle" font-size="10" fill="currentColor"></text>
+                            </svg>
+                            <p id="drawDepthOrientation" class="note"></p>
+                            <p id="drawDepthNote" class="note"></p>
+                        </div>
+                    </div>
+
+                    <label>Saved curve <select id="paintCurveList"></select></label>
+                    <label id="paintCurveFillLabel" hidden><input id="paintCurveFill" type="checkbox" checked> Fill shape</label>
+                    <div id="curveNodeCountHome"><label id="paintCurveStartingNodesLabel" hidden>Starting nodes <input id="paintCurveStartingNodes" type="number" min="3" max="128" step="1" value="4" aria-describedby="paintCurveStartingNodesHint"></label>
+                    <p id="paintCurveStartingNodesHint" class="note" aria-live="polite" hidden></p></div>
+                    <label id="paintCurveWidthLabel">Road width (m) <input id="paintCurveWidth" type="number" step="any"></label>
+                    <label id="paintCurveMaterialLabel">Ground material <select id="paintCurveMaterial"></select></label>
+                    <div class="chips"><button id="paintCurveAddNode" type="button" aria-pressed="false" aria-describedby="paintCurveInsertHint">Add node</button><button id="paintCurveRemoveNode" type="button">Remove node</button><button id="paintCurveCull" type="button" aria-controls="paintCurveCullPreview" aria-expanded="false">Cull handles…</button><button id="paintCurveExtend" type="button" hidden aria-pressed="false">Extend from endpoint</button></div>
+                    <div id="paintCurveCullPreview" hidden>
+                        <p id="paintCurveCullSummary" class="note" role="status"></p>
+                        <div class="chips"><button id="paintCurveCullApply" type="button" class="primary">Apply cull</button><button id="paintCurveCullCancel" type="button">Cancel cull</button></div>
+                    </div>
+                    <p id="paintCurveInsertHint" class="note" hidden>Click the boundary at the orange preview point. Escape cancels insertion only.</p>
+
+                    <div id="paintCurveShapeActions" class="chips" hidden><button id="paintCurveMove" type="button" aria-pressed="false">Move whole shape</button><button id="paintCurveCorner" type="button">Corner</button><button id="paintCurveSmooth" type="button">Smooth</button></div>
+
+                    </div>
+                </section>
+<section id="openPanel" class="open-panel" hidden aria-label="The open piece on the canvas">
             <h3>On the canvas</h3>
             <canvas id="smallMap" width="1" height="1" title="Click a piece to open it"></canvas>
             <p class="note">Dimmed ground is the neighbours'. It is drawn as this area's edge scenery on export; sculpt it here or in their pieces.</p>
@@ -383,7 +1105,28 @@
             <div class="row-buttons"><button type="button" id="openCheck">Check paths</button></div>
             <p class="note" id="openCheckOut"></p>
         </section>
+            </div>
+            <aside id="canvasPanel" hidden>
+                <div class="shared-panel-heading"><strong id="canvasStatus" role="status"></strong><button type="button" id="canvasPanelClose" aria-label="Close Shared options">Close</button></div>
+                <div id="canvasPeople"></div>
+                <label class="canvas-view-choice">Camera view <select id="canvasViewFollow" aria-describedby="canvasViewStatus"><option value="">Independent</option></select></label>
+                <p id="canvasViewStatus" class="note">Your camera, tool, brush and selection stay yours.</p>
+                <details><summary>Objects and shared actions</summary>
+                    <label>Find named object <input id="canvasSearch" placeholder="Name, tag or stable identity"></label>
+                    <select id="canvasObjects" size="5" aria-label="Map objects"></select>
+                    <p id="canvasSelection">No selection</p>
+                    <button type="button" id="canvasSelect">Select</button> <button type="button" id="canvasFocus">Focus</button>
+                    <div class="canvas-coordinates"><label>East m <input id="canvasEast" type="number" step="0.1"></label><label>North m <input id="canvasNorth" type="number" step="0.1"></label><button type="button" id="canvasMove">Move</button></div>
+                    <p>Choose any editing tool, then click or drag the ground. Undo and Redo apply to your own edits. If a later edit prevents a safe undo or redo, the action is refused and the map stays unchanged. Place / Things: pick and drag an object.</p>
+                    <button type="button" id="canvasSave">Save through host</button> <button type="button" id="canvasCheckpoint">Checkpoint</button>
+                    <button type="button" id="canvasCheck">Check paths</button> <button type="button" id="canvasReconnect">Reconnect</button>
+                    <button type="button" id="canvasEnd">End session</button>
+                    <p id="canvasCheckStatus"></p>
+                </details>
+            </aside>
+        </div>
     </main>
+    <aside id="featurePreview" class="feature-preview" role="tooltip" hidden></aside>
 
     <section id="piecesMode" hidden aria-label="Pieces">
         <div id="piecesMapBox"><canvas id="piecesMap" width="1" height="1"></canvas></div>
@@ -440,8 +1183,18 @@
         </div>
     </section>
 
-    <aside id="report" hidden>
-        <button type="button" id="reportClose" title="Close">×</button>
+    <aside id="chatPanel" aria-labelledby="chatTitle" hidden>
+        <div class="pane-heading"><h3 id="chatTitle">Chat</h3><button type="button" id="chatPanelShade" class="pane-windowshade" aria-controls="chatPanelBody" aria-expanded="true" aria-label="Collapse Chat"></button><button type="button" class="panel-close" id="chatClose" title="Close (the status bar's Chat opens it again)">×</button></div>
+        <div id="chatPanelBody"><ol id="chatList" aria-live="polite"></ol>
+        <p class="note" id="chatNote"></p>
+        <div class="chat-say">
+            <input type="text" id="chatInput" maxlength="2000" placeholder="Say something to everyone here" aria-label="Your message">
+            <button type="button" id="chatSend">Send</button>
+        </div></div>
+    </aside>
+
+    <aside id="report" aria-label="Report" hidden>
+        <div class="pane-heading"><h3>Report</h3><button type="button" id="reportShade" class="pane-windowshade" aria-controls="reportBody" aria-expanded="true" aria-label="Collapse Report"></button><button type="button" id="reportClose" title="Close">×</button></div>
         <div id="reportBody"></div>
     </aside>
 
@@ -459,6 +1212,12 @@
         <button type="button" id="missingTexClose" title="Hide this" aria-label="Hide this">×</button>
     </div>
 
+    <div id="softGpu" role="status" hidden>
+        <b>No graphics card: software rendering.</b>
+        <span id="softGpuText"></span>
+        <button type="button" id="softGpuClose" title="Hide this" aria-label="Hide this">×</button>
+    </div>
+
     <div id="missingModels" role="status" hidden>
         <span id="missingModelsText"></span>
         <button type="button" id="missingModelsClose" title="Hide this for this area" aria-label="Hide this">×</button>
@@ -466,8 +1225,11 @@
 
     <footer id="status">
         <span id="statusPos">Left-drag to sculpt or paint · right-drag to turn · middle-drag to move · wheel to zoom · arrows move, Shift+arrows turn, +/- zoom, Home top-down, F frame</span>
+        <span id="shareWho" hidden></span>
+        <button type="button" id="chatOpen" hidden>Chat</button>
         <span id="who"></span>
         <span id="statusMsg"></span>
+        <button type="button" id="statusFolder" hidden>Show folder</button>
     </footer>
 
     <dialog id="scriptDialog" aria-labelledby="scriptTitle">
@@ -505,11 +1267,15 @@
         <form method="dialog">
             <h2 id="newTitle">New area</h2>
             <div class="name-row">
-                <label>Name <small>1–9 letters, digits or _ (prefixes every resref)</small>
-                    <input type="text" id="newName" required pattern="[a-z0-9_]{1,9}" maxlength="9" placeholder="a new name"></label>
+                <label>Area ID <small>1–9 lowercase letters (a–z), digits (0–9), or underscores (_). Prefixes every resref.</small>
+                    <input type="text" id="newName" required pattern="[a-z0-9_]{1,9}" maxlength="9" placeholder="e.g. north_01"></label>
                 <label>Module <small>its NWN module; another area's to link to it (a cave beside its surface). Empty: its own</small>
                     <input type="text" id="newModule" pattern="[a-z0-9_]{0,16}" maxlength="16" placeholder="same as the name"></label>
             </div>
+            <label>Area Label <small>optional name shown to players</small>
+                <input type="text" id="newAreaLabel" maxlength="60"></label>
+            <label>Note <small>optional area comments</small>
+                <input type="text" id="newAreaNote" maxlength="200"></label>
             <label>Size <small>NWN tiles of 10 m</small></label>
             <div class="size-choices" id="sizeChoices"></div>
             <div class="size-free"><label>Across <input id="newW" type="number" min="3" max="32" step="1" value="8"></label>
@@ -522,6 +1288,50 @@
             <div class="dialog-buttons">
                 <button type="submit" value="cancel" formnovalidate>Cancel</button>
                 <button type="submit" value="ok" class="primary" id="newCreate">Create</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="modelDialog" aria-labelledby="modelTitle">
+        <form method="dialog">
+            <h2 id="modelTitle">New area from a 3D model</h2>
+            <p class="note">A diorama of land as a GLB file: the engine makes its ground and paint, and the editor draws the roads, water, woods and buildings it finds as its own roads, lakes, streams, forests and map pins, each one undo step.</p>
+            <label>Model <small>a .glb file</small> <input type="file" id="modelFile" accept=".glb,model/gltf-binary"></label>
+            <div class="size-free">
+                <label>Tiles across <input id="modelTiles" type="number" min="3" max="32" step="1" value="16"></label>
+                <label>Heights × <input id="modelExaggerate" type="number" min="0.25" max="4" step="0.25" value="1"></label>
+                <label>Smoothing <select id="modelSmooth"><option value="off">Off</option><option value="light" selected>Light</option><option value="medium">Medium</option></select></label>
+                <button type="button" id="modelRead">Read the model</button>
+            </div>
+            <h3>Trees <small>what the tree patches plant</small></h3>
+            <p class="note" id="modelTreesNote"></p>
+            <div id="modelTreesPicked" class="model-picked"></div>
+            <input id="modelTreeSearch" type="search" placeholder="Search placeables… (trees when empty)" autocomplete="off">
+            <p class="note count" id="modelTreeCount"></p>
+            <div id="modelTrees" class="swatches model-trees"></div>
+            <div id="modelStep2" hidden>
+                <div class="model-preview">
+                    <figure><img id="modelTop" alt="The model from above" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><figcaption>From above</figcaption></figure>
+                    <figure><img id="modelHeight" alt="The model's heights, light high" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><figcaption>Heights</figcaption></figure>
+                </div>
+                <p class="note" id="modelSize"></p>
+                <h3>Colour groups <small>each a texture, and what it is</small></h3>
+                <div id="modelGroups" class="model-groups"></div>
+                <h3>Draw</h3>
+                <div class="model-draw">
+                    <label><input type="checkbox" id="modelDraw_roads" checked> Roads</label>
+                    <label><input type="checkbox" id="modelDraw_water" checked> Lakes and rivers</label>
+                    <label><input type="checkbox" id="modelDraw_trees" checked> Tree patches</label>
+                    <label><input type="checkbox" id="modelDraw_buildings" checked> Building pins</label>
+                    <label><input type="checkbox" id="modelDraw_boulders" checked> Boulders</label>
+                </div>
+                <label>Name <small>1–9 letters, digits or _ (prefixes every resref)</small>
+                    <input type="text" id="modelName" required pattern="[a-z0-9_]{1,9}" maxlength="9" placeholder="a new name"></label>
+            </div>
+            <p class="note" id="modelStatus" role="status"></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" formnovalidate id="modelCancel">Cancel</button>
+                <button type="button" class="primary" id="modelGo" disabled>Create</button>
             </div>
         </form>
     </dialog>
@@ -540,8 +1350,71 @@
         <form method="dialog">
             <h2 id="openTitle">Open an area</h2>
             <div id="openWho" class="open-who" hidden></div>
+            <div id="openShared" class="open-shared" hidden><h3>Shared with me</h3><div id="openSharedList" class="open-list"></div><h3>Mine</h3></div>
+            <div id="openListLoading" class="open-list-loading" hidden>
+                <p id="openListLoadingText" role="status">Loading saved areas…</p>
+                <progress aria-label="Loading saved areas"></progress>
+            </div>
             <div id="openList" class="open-list"></div>
             <div class="dialog-buttons"><button type="button" id="btnImport">Import an NWN area…</button><button type="submit" value="cancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="moduleAuthorityDialog" aria-labelledby="moduleAuthorityTitle">
+        <form method="dialog">
+            <h2 id="moduleAuthorityTitle">Choose map and revision</h2>
+            <p id="moduleAuthorityStatus" class="note" role="status"></p>
+            <div id="moduleAuthorityList" class="open-list"></div>
+            <div class="dialog-buttons"><button type="submit">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="moduleOverviewDialog" aria-labelledby="moduleOverviewTitle">
+        <form method="dialog">
+            <h2 id="moduleOverviewTitle">Module overview</h2>
+            <p class="note" id="moduleOverviewStatus" role="status"></p>
+            <label>Module <select id="moduleOverviewModule"></select></label>
+            <div id="moduleOverviewList" class="open-list"></div>
+            <div class="dialog-buttons"><button type="button" id="moduleOverviewRefresh">Refresh</button><button type="submit">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="inviteDialog" aria-labelledby="inviteTitle">
+        <form method="dialog">
+            <h2 id="inviteTitle">Invite to edit live</h2>
+            <p class="note" id="inviteNote"></p>
+            <div class="invite-add">
+                <label>Team user <input type="text" id="inviteUser" list="invitePeople" autocomplete="off" placeholder="their sign-in name" spellcheck="false"></label>
+                <datalist id="invitePeople"></datalist>
+                <label>For <select id="inviteFor"></select></label>
+                <button type="button" id="inviteGo">Invite</button>
+            </div>
+            <p class="note bad" id="inviteError" hidden></p>
+            <h3>Invited</h3>
+            <div id="inviteList" class="invite-list"></div>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Close</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="handoverDialog" aria-labelledby="handoverTitle">
+        <form method="dialog">
+            <h2 id="handoverTitle">Hand over</h2>
+            <p class="note" id="handoverNote"></p>
+            <div class="invite-add">
+                <label>Team user <input type="text" id="handoverUser" list="handoverPeople" autocomplete="off" placeholder="their sign-in name" spellcheck="false"></label>
+                <datalist id="handoverPeople"></datalist>
+                <button type="button" id="handoverGo">Next…</button>
+            </div>
+            <p class="note bad" id="handoverError" hidden></p>
+            <div class="dialog-buttons"><button type="submit" value="cancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="sharedEndDialog" aria-labelledby="sharedEndTitle">
+        <form method="dialog">
+            <h2 id="sharedEndTitle">No longer shared with you</h2>
+            <p id="sharedEndText"></p>
+            <div class="dialog-buttons"><button type="button" id="sharedEndBack">Back to my workspace</button><button type="submit" value="cancel">Stay on this page</button></div>
         </form>
     </dialog>
 
@@ -580,6 +1453,9 @@
         <form method="dialog">
             <h2 id="pubTitle">Publish to the team</h2>
             <p class="note" id="pubText"></p>
+            <p class="note pub-sub" id="pubSub"></p>
+            <ul class="findings" id="pubNotes" hidden></ul>
+            <p class="note pub-sub" id="pubSkipped"></p>
             <ul class="findings" id="pubFindings" hidden></ul>
             <details id="pubReviewBox" class="review-box" hidden><summary>What your reviewers will read</summary><pre id="pubReview"></pre></details>
             <div class="progress" id="pubBar" hidden><span></span></div>
@@ -597,7 +1473,7 @@
                 <p class="note" id="pubTrialLeft"></p>
                 <div class="trial-buttons"><button type="button" id="pubTrialKeep" title="Push the hour back, so dev keeps your areas">Keep it longer</button><button type="button" id="pubTrialRelease" title="Put dev's areas back to live and take your files off it">Release</button></div>
             </section>
-            <div class="dialog-buttons"><button type="button" id="pubTry" hidden title="Put what this would publish on the dev server, with no restart, to walk it in the game first">Try on dev</button><button type="button" id="pubGo">Open the pull requests</button><button type="submit" value="cancel" id="pubClose">Close</button></div>
+            <div class="dialog-buttons"><button type="button" id="pubTry" hidden title="Put what this would publish on the dev server, with no restart, to walk it in the game first">Try on dev</button><button type="button" id="pubGo">Send for review</button><button type="submit" value="cancel" id="pubClose">Close</button></div>
         </form>
     </dialog>
 
@@ -633,6 +1509,20 @@
         </form>
     </dialog>
 
+    <dialog id="appearanceDialog" aria-labelledby="appearanceTitle">
+        <form method="dialog">
+            <h2 id="appearanceTitle">Editor appearance</h2>
+            <p class="note">These preferences stay in this browser. They do not change the map.</p>
+            <label>UI scale (%) <input id="editorUiScale" type="number" required min="75" max="150" step="5" value="100"></label>
+            <label>Text size (%) <input id="editorTextSize" type="number" required min="75" max="150" step="5" value="100"></label>
+            <div class="dialog-buttons">
+                <button type="button" id="appearanceDefaults">Defaults</button>
+                <button type="submit" value="cancel" formnovalidate>Cancel</button>
+                <button type="submit" value="apply" class="primary">Apply</button>
+            </div>
+        </form>
+    </dialog>
+
     <dialog id="settingsDialog" aria-labelledby="settingsTitle">
         <form method="dialog">
             <h2 id="settingsTitle">Area settings</h2>
@@ -646,24 +1536,24 @@
             <h2 id="exportTitle">Export settings</h2>
             <p class="note" id="exportFor"></p>
             <div class="export-options">
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName1">
-                    <span class="export-name" id="exportName1">Ground where textures meet</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName1" id="exportGroundRow">
+                    <span class="export-name"><span id="exportName1">Ground where textures meet</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#ground-where-textures-meet" target="_blank" rel="noopener" title="Ground where textures meet in the handbook" aria-label="Ground where textures meet in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportGround" value="baked"> Baked</label>
                         <label><input type="radio" name="exportGround" value="blended"> Blended</label>
                     </div>
                     <p class="note" id="exportGroundNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName2">
-                    <span class="export-name" id="exportName2">Smaller download</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName2" id="exportDownloadRow">
+                    <span class="export-name"><span id="exportName2">Smaller download</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#a-smaller-download" target="_blank" rel="noopener" title="Smaller download in the handbook" aria-label="Smaller download in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportDownload" value="standard"> Off</label>
                         <label><input type="radio" name="exportDownload" value="smaller"> On</label>
                     </div>
                     <p class="note" id="exportDownloadNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName3">
-                    <span class="export-name" id="exportName3">Scenery past the edge</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName3" id="exportEdgeRow">
+                    <span class="export-name"><span id="exportName3">Scenery past the edge</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#scenery-past-the-edge" target="_blank" rel="noopener" title="Scenery past the edge in the handbook" aria-label="Scenery past the edge in the handbook">?</a></span>
                     <div class="export-choices">
                         <label id="exportEdgeOriginal"><input type="radio" name="exportEdge" value="original"> Keep the original border</label>
                         <label><input type="radio" name="exportEdge" value="build"> <span id="exportEdgeBuild">Build it</span></label>
@@ -672,15 +1562,15 @@
                     <p class="note" id="exportEdgeNote"></p>
                 </div>
                 <div class="export-option" role="radiogroup" aria-labelledby="exportName4" id="exportTilesRow">
-                    <span class="export-name" id="exportName4">Imported tiles</span>
+                    <span class="export-name"><span id="exportName4">Imported tiles</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#imported-tiles" target="_blank" rel="noopener" title="Imported tiles in the handbook" aria-label="Imported tiles in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportTiles" value="keep"> Keep untouched</label>
                         <label><input type="radio" name="exportTiles" value="rebuild"> Rebuild all</label>
                     </div>
                     <p class="note" id="exportTilesNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName5">
-                    <span class="export-name" id="exportName5">Ground picture size</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName5" id="exportPictureRow">
+                    <span class="export-name"><span id="exportName5">Ground picture size</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#ground-picture-size" target="_blank" rel="noopener" title="Ground picture size in the handbook" aria-label="Ground picture size in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportPicture" value="256"> 256 px</label>
                         <label><input type="radio" name="exportPicture" value="512"> 512 px</label>
@@ -688,13 +1578,43 @@
                     </div>
                     <p class="note" id="exportPictureNote"></p>
                 </div>
-                <div class="export-option" role="radiogroup" aria-labelledby="exportName6">
-                    <span class="export-name" id="exportName6">Trees as placeables</span>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName6" id="exportTreesRow">
+                    <span class="export-name"><span id="exportName6">Trees as placeables</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#trees-as-placeables" target="_blank" rel="noopener" title="Trees as placeables in the handbook" aria-label="Trees as placeables in the handbook">?</a></span>
                     <div class="export-choices">
                         <label><input type="radio" name="exportTrees" value="baked"> Off</label>
                         <label><input type="radio" name="exportTrees" value="placeables"> On</label>
                     </div>
                     <p class="note" id="exportTreesNote"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName7" id="exportDeepWaterOption">
+                    <span class="export-name"><span id="exportName7">Deep water</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/export/#walkable-deep-water" target="_blank" rel="noopener" title="Deep water in the handbook" aria-label="Deep water in the handbook">?</a></span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportDeepWater" value="blocked"> Closed</label>
+                        <label><input type="radio" name="exportDeepWater" value="walkable"> Walkable (lake bed)</label>
+                        <label><input type="radio" name="exportDeepWater" value="swim"> Swim depth</label>
+                        <label id="exportDeepWaterRow" title="The surfacemat.2da row walked deep water is written with: 17 (deep water) unless the module walks another">Surface row <input type="number" id="exportDeepWaterSurface" min="0" max="255" step="1"></label>
+                        <label id="exportDeepWaterShortRow" title="Another surfacemat.2da row for water only short creatures swim, its bed 0.6 to 1.2 m deep, so the module can let tall ones wade there; empty for none">Short swimmers' row <input type="number" id="exportDeepWaterShort" min="0" max="255" step="1" placeholder="none"></label>
+                    </div>
+                    <p class="note" id="exportDeepWaterNote"></p>
+                    <p class="note" id="exportDeepWaterModule"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName8" id="exportFallSoundsRow">
+                    <span class="export-name"><span id="exportName8">Waterfall sounds</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/draw/#waterfalls" target="_blank" rel="noopener" title="Waterfalls in the handbook" aria-label="Waterfalls in the handbook">?</a></span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportFallSounds" value="false"> Off</label>
+                        <label><input type="radio" name="exportFallSounds" value="true"> On</label>
+                    </div>
+                    <p class="note" id="exportFallSoundsNote"></p>
+                </div>
+                <div class="export-option" role="radiogroup" aria-labelledby="exportName9" id="exportCeilingRow">
+                    <span class="export-name"><span id="exportName9">Cave ceiling</span>&nbsp;<a class="export-help" href="https://landscaper.layonara.com/handbook/caves/#the-ceiling" target="_blank" rel="noopener" title="The ceiling in the handbook" aria-label="The ceiling in the handbook">?</a></span>
+                    <div class="export-choices">
+                        <label><input type="radio" name="exportCeiling" value="false"> Off</label>
+                        <label><input type="radio" name="exportCeiling" value="true"> On</label>
+                        <label id="exportCeilingReliefRow" title="How deep the ceiling's domes and hollows go, 0 to 4 m; 0 lays it flat under the roof">Relief <small>m</small> <input type="number" id="exportCeilingRelief" min="0" max="4" step="0.5"></label>
+                        <label id="exportCeilingTexturesRow" title="Up to three library textures the ceiling blends, comma-separated; empty: the walls' rock and rocks like it">Textures <input type="text" id="exportCeilingTextures" placeholder="automatic" spellcheck="false"></label>
+                    </div>
+                    <p class="note" id="exportCeilingNote"></p>
                 </div>
             </div>
             <p class="export-total" id="exportTotal" role="status" aria-live="polite"></p>
@@ -724,6 +1644,18 @@
         </form>
     </dialog>
 
+    <dialog id="keysDialog" aria-labelledby="keysTitle">
+        <h2 id="keysTitle">Keyboard shortcuts</h2>
+        <p class="note">Change a key in its box: Ctrl+Shift+Z, G, Left, F2. A comma between two keys; empty for none. Ctrl is ⌘ on a Mac. Your keys are kept in this browser.</p>
+        <div id="keysGroups" class="keys-groups"></div>
+        <details class="keys-fixed">
+            <summary>Fixed keys and the mouse</summary>
+            <table><tbody id="keysFixed"></tbody></table>
+        </details>
+        <p id="keysStatus" class="note" role="status" aria-live="polite"></p>
+        <div class="dialog-buttons"><button type="button" id="keysSave" class="primary">Save</button><button type="button" id="keysDefaults">Defaults</button><button type="button" data-close="keysDialog">Close</button></div>
+    </dialog>
+
     <dialog id="askDialog" aria-labelledby="askTitle">
         <form method="dialog">
             <h2 id="askTitle">Question</h2>
@@ -731,6 +1663,45 @@
             <label id="askLabel" hidden><span id="askLabelText"></span><input type="text" id="askInput" maxlength="200" autocomplete="off"></label>
             <p id="askError" class="note err" hidden></p>
             <div class="dialog-buttons"><button type="submit" value="ok" id="askOk">OK</button><button type="submit" value="cancel" id="askCancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="problemDialog" aria-labelledby="problemHead">
+        <form method="dialog">
+            <h2 id="problemHead">Report a problem</h2>
+            <p class="note" id="problemNote"></p>
+            <div id="problemForm">
+                <label for="problemTitle">Title</label>
+                <input type="text" id="problemTitle" maxlength="200" autocomplete="off" placeholder="What went wrong, in a few words">
+                <label for="problemText">Your report</label>
+                <textarea id="problemText" rows="9" maxlength="8000" autocomplete="off"></textarea>
+                <details id="problemMore">
+                    <summary>For the team only</summary>
+                    <ul id="problemFacts" class="note"></ul>
+                    <label class="check" id="problemErrorsLabel"><input type="checkbox" id="problemErrors" checked> <span id="problemErrorsText"></span></label>
+                    <pre id="problemErrorList"></pre>
+                </details>
+            </div>
+            <p id="problemError" class="note err" hidden></p>
+            <p id="problemSent" class="note good" hidden></p>
+            <div class="dialog-buttons"><button type="button" id="problemSend">Send</button><button type="submit" value="cancel" id="problemCancel">Cancel</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="purgeDialog" aria-labelledby="purgeTitle">
+        <form method="dialog">
+            <h2 id="purgeTitle">Clear the original tiles</h2>
+            <p class="note">For an imported outdoor area. Your paint, roads, streams, heights, water, doors, things and objects stay.</p>
+            <label class="check"><input type="checkbox" id="purgeGround" checked> Paint the original ground over with</label>
+            <select id="purgeGrass" aria-label="Grass texture"></select>
+            <label class="check"><input type="checkbox" id="purgeScenery" checked> Take out the objects cut from the tiles <small>(trees, rocks, walls and their ground patches)</small></label>
+            <div id="purgeReport" class="purge-report"></div>
+            <p id="purgeNote" class="note"></p>
+            <div class="dialog-buttons">
+                <button type="submit" value="cancel" formnovalidate>Cancel</button>
+                <button type="button" id="purgePreview">Preview</button>
+                <button type="button" id="purgeApply" class="primary" disabled>Apply</button>
+            </div>
         </form>
     </dialog>
 
@@ -786,6 +1757,77 @@
         </form>
     </dialog>
 
+    <dialog id="roundTripDialog" aria-labelledby="roundTripTitle">
+        <form method="dialog">
+            <h2 id="roundTripTitle">Back from the toolset</h2>
+            <p class="note" id="roundTripWhy"></p>
+            <ul id="roundTripChanges" class="note"></ul>
+            <h3 id="roundTripClashHead">Yours can come back</h3>
+            <ul id="roundTripClashes" class="round-trip-clashes"></ul>
+            <div class="dialog-buttons"><button type="submit" value="ok" class="primary">OK</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="editorSettingsDialog" aria-labelledby="editorSettingsTitle">
+        <h2 id="editorSettingsTitle">Editor settings</h2>
+        <p class="note">Personal preferences for this editor.</p>
+        <fieldset>
+            <legend>Appearance</legend>
+            <label>UI scale (%) <input id="editorPref-uiScale" type="number" min="75" max="150" step="5" value="100"></label>
+            <label>Text size (%) <input id="editorPref-textSize" type="number" min="75" max="150" step="5" value="100"></label>
+        </fieldset>
+        <fieldset>
+            <legend>Startup</legend>
+            <label>Open on startup <select id="editorPref-startup"><option value="editor">Landscaper editor</option><option value="overview">Procedural overview</option></select></label>
+            <label>Region package URL <input id="editorPref-overviewRegion" type="text" placeholder="/region-baseline.json" maxlength="2048"></label>
+        </fieldset>
+        <fieldset>
+            <legend>Camera</legend>
+            <label>Nearest zoom (m) <input id="editorPref-near" type="number" min="1" max="2999" step="any"></label>
+            <label>Farthest zoom (m; blank = map-relative) <input id="editorPref-far" type="number" min="1" max="3000" step="any" placeholder="Automatic"></label>
+            <label>Wheel sensitivity <input id="editorPref-wheel" type="number" min="0.1" max="5" step="any"></label>
+            <p class="note">Shift+right-drag keeps the camera angle fixed while moving. Zoom bounds apply to the wheel and zoom keys. The farthest setting leaves room inside the existing clipping plane.</p>
+        </fieldset>
+        <fieldset>
+            <legend>Brush</legend>
+            <label>Radius ceiling (m) <input id="editorPref-ceiling" type="number" min="0.5" max="50" step="0.5"></label>
+            <label>Current tool radius (m) <input id="editorBrushRadius" type="number" min="0.5" max="50" step="0.5"></label>
+            <div class="range-row"><label for="editorBrushStrength">Tool strength</label><output id="editorBrushStrengthOut" for="editorBrushStrength" aria-live="off"></output><input type="range" id="editorBrushStrength" min="0.05" max="1" step="0.05" value="0.5" aria-describedby="editorBrushStrengthHelp"><span class="range-help" tabindex="0" aria-label="About Tool strength" aria-describedby="editorBrushStrengthHelp"><span aria-hidden="true">?</span><span id="editorBrushStrengthHelp" class="range-tip" role="tooltip">Strength of the current brush.</span></span></div>
+            <p class="note">Size and strength are remembered per tool. The 50 m ceiling is a UI preference; road and stream tools may retain smaller limits. Immediate polygon fill is available in local Paint; persistent shapes use Draw.</p>
+            <button type="button" id="editorSettingsPresets">Go to current tool’s brush presets</button>
+        </fieldset>
+        <fieldset>
+            <legend>Selection defaults</legend>
+            <label>Shape <select id="editorPref-shape"><option value="lines">Lines and handles</option><option value="box">Box</option><option value="circle">Circle</option><option value="lasso">Lasso</option></select></label>
+            <label>Match <select id="editorPref-match"><option value="touching">Touching</option><option value="enclosed">Enclosed</option></select></label>
+            <label>Operation <select id="editorPref-operation"><option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
+            <label>Move axis <select id="editorPref-axis"><option value="free">Free</option><option value="east-west">East–West</option><option value="north-south">North–South</option></select></label>
+            <label><input id="editorPref-snap" type="checkbox"> Snap group reference to grid</label>
+            <label>Grid spacing (m) <input id="editorPref-spacing" type="number" min="0.1" max="100" step="any"></label>
+            <label>Nudge step (m) <input id="editorPref-nudge" type="number" min="0.1" max="100" step="any"></label>
+            <p class="note">Selection shapes select objects, not brush paint. Changes to defaults also set the contextual controls when applied. Contextual selection controls remain available. Joining curves is not supported.</p>
+        </fieldset>
+        <button type="button" id="editorSettingsKeys">Help / Keys</button>
+        <p id="editorSettingsStatus" role="status" aria-live="polite"></p>
+        <div class="dialog-buttons">
+            <button type="button" id="editorSettingsReset">Reset defaults</button>
+            <button type="button" id="editorSettingsApply" class="primary">Apply</button>
+            <button type="button" data-close="editorSettingsDialog">Close</button>
+        </div>
+    </dialog>
+
+    <dialog id="keybindingsDialog" aria-labelledby="keybindingsTitle">
+        <h2 id="keybindingsTitle">Help and keybindings</h2>
+        <p class="note">Settings belong to this user in this browser. Shortcuts apply with the map focused; text fields keep native editing shortcuts. Ctrl also means Cmd on macOS.</p>
+        <p class="note">Edit key names, optionally with Ctrl, Alt or Shift, separated by commas (for example Ctrl+Y, Ctrl+Shift+Z). Leave blank to disable. Context shortcuts override tool shortcuts only in their listed context.</p>
+        <p class="note">F1 and reload safeguards stay fixed. Browser navigation and clipboard shortcuts cannot be reassigned.</p>
+        <table class="keybindings-table"><thead><tr><th scope="col">Action</th><th scope="col">Shortcuts</th><th scope="col">Availability</th></tr></thead><tbody id="keybindingRows"></tbody></table>
+        <h3>Mouse and context controls (fixed)</h3>
+        <table class="keybindings-table"><thead><tr><th scope="col">Input</th><th scope="col">Action</th><th scope="col">Availability</th></tr></thead><tbody id="fixedBindingRows"></tbody></table>
+        <p id="keybindingMessage" class="note" role="status" aria-live="polite"></p>
+        <div class="dialog-buttons"><button type="button" id="keybindingsDefaults">Restore defaults</button><button type="button" id="keybindingsApply" class="primary">Apply</button><button type="button" data-close="keybindingsDialog">Close</button></div>
+    </dialog>
+
     <dialog id="packsDialog" aria-labelledby="packsTitle">
         <form method="dialog">
             <h2 id="packsTitle">Get more textures</h2>
@@ -815,10 +1857,13 @@
 
     <div id="nowebgl" hidden>
         <div id="nowebglBrowser">
-            <h2>This browser isn't giving the page 3D graphics (WebGL)</h2>
-            <p>Common on remote desktops without a GPU. Either turn on hardware acceleration
-            (<code>chrome://settings/system</code>, or <code>brave://settings/system</code> in Brave, then relaunch),
-            or start a separate window with software rendering:</p>
+            <h2>This browser isn't giving the page 3D graphics (WebGL 2)</h2>
+            <p>Common on remote desktops without a GPU, and in browsers that turn it off. Turn on hardware acceleration
+            (<code>chrome://settings/system</code>, or <code>brave://settings/system</code> in Brave, then relaunch). In Firefox
+            and browsers built on it: Settings › Performance, untick <i>Use recommended performance settings</i>, tick
+            <i>Use hardware acceleration when available</i> and restart; <code>about:support</code> says whether WebGL 2 is on,
+            and in <code>about:config</code> <code>webgl.enable-webgl2</code> and <code>webgl.disabled</code> should be
+            <code>true</code> and <code>false</code>. Or start a separate window with software rendering:</p>
             <pre>google-chrome --user-data-dir=/tmp/landscaper-browser --enable-unsafe-swiftshader --ignore-gpu-blocklist URL</pre>
         </div>
         <div id="nowebglApp" hidden>
@@ -829,6 +1874,59 @@
         </div>
     </div>
 
+    <dialog id="legacyPurgeDialog" aria-labelledby="legacyPurgeTitle">
+        <h2 id="legacyPurgeTitle">Outdoor legacy tile purge</h2>
+        <p>Only verified original tile ground and scenery are eligible. Current paint, road geometry, placed objects and groups are retained.</p>
+        <label><input id="legacyPurgeGround" type="checkbox"> Reset primary imported ground to grass</label>
+        <label>Grass <select id="legacyPurgeGrass"></select></label>
+        <label><input id="legacyPurgeScenery" type="checkbox"> Remove original tile scenery and ground patches</label>
+        <p id="legacyPurgeStatus" role="status">Choose scope and preview.</p>
+        <pre id="legacyPurgeReport" style="max-height: 35vh; overflow: auto; white-space: pre-wrap"></pre>
+        <button id="legacyPurgePreview" type="button">Dry-run preview</button>
+        <button id="legacyPurgeApply" type="button" disabled>Apply purge</button>
+        <button id="legacyPurgeClose" type="button">Close</button>
+    </dialog>
+<dialog id="canvasJoin">
+    <h2>Shared canvas</h2>
+    <p>One shared map. Your camera, tools, brush settings and selection stay yours. Follow a participant only when you choose.</p>
+    <label>Contributor name <input id="sharedCanvasName" maxlength="80" value="Builder"></label>
+    <p><button type="button" id="canvasStart">Host this map</button> <button type="button" id="canvasFind">Find sessions</button> <button type="button" id="canvasClose">Close</button></p>
+    <div id="canvasSessions"></div>
+</dialog>
+<section id="canvasChat" aria-label="Shared session chat" hidden>
+    <span id="canvasChatHint" role="status">Last 100 messages · this session only</span>
+    <div id="canvasChatLog" role="log" aria-label="Chat messages" aria-live="polite" aria-relevant="additions"></div>
+    <form id="canvasChatForm">
+        <label for="canvasChatText" class="chat-label">Message everyone</label>
+        <textarea id="canvasChatText" rows="1" maxlength="1000" placeholder="Message everyone… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <button type="submit" id="canvasChatSend" disabled>Send</button>
+    </form>
+    <div id="canvasChatAgent" role="status">AI bridge not connected</div>
+    <div id="canvasChatStatus" role="status"></div>
+</section>
+
     <script type="module" src="js/start.js"></script>
+    <dialog id="authoringLayerDialog" aria-labelledby="authoringLayersHeading">
+        <header class="authoring-layers-header">
+            <h2 id="authoringLayersHeading">Authoring layers</h2>
+            <button type="button" id="closeAuthoringLayers">Close</button>
+        </header>
+        <div class="authoring-layers-body">
+            <div id="mainLayerPanel"></div>
+            <div id="mainAuthoringTools"></div>
+        </div>
+    </dialog>
+    <dialog id="finuxToolView" aria-labelledby="finuxToolDescription">
+        <header class="finux-view-bar">
+            <select id="finuxToolViewPicker" aria-label="Switch tool view"></select>
+            <span id="finuxToolDescription" role="status"></span>
+            <button type="button" id="finuxToolReturn" title="Return to Landscaper" aria-label="Return to Landscaper">Return to Landscaper</button>
+        </header>
+        <div id="finuxToolContent" aria-live="polite"></div>
+    </dialog>
+    <dialog id="developmentExportDialog">
+        <div id="developmentExportPanel"></div>
+        <form method="dialog"><button type="submit">Close</button></form>
+    </dialog>
 </body>
 </html>

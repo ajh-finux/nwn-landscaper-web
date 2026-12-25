@@ -8,6 +8,8 @@
 
 import { IN_APP } from './desktop.js';
 import { web } from './web.js';
+import { scoped } from './guest.js';
+import { remember } from './problem.js';
 
 /** What api() answers when the engine can't be reached (stopped, or the network dropped); the app starts its own engine. */
 const NO_ANSWER = IN_APP
@@ -31,8 +33,18 @@ export const engine = { up: true };
  */
 export const viewing = { user: null };
 
-/** The requests other than GETs that change nothing in a workspace: going back to one's own, and checking paths. */
-const CHANGE_NOTHING = new Set(['/api/view-as', '/api/check', '/api/canvas-check']);
+/** The requests other than GETs that change nothing in a workspace: going back to one's own, checking paths, an admin
+ *  inviting others to the area on show (or revoking that), which changes the team's invites, not the workspace, and reporting a
+ *  problem. Also an admin handing the area on show over, which names its owner rather than going by the workspace on show. */
+const CHANGE_NOTHING = new Set([
+    '/api/view-as',
+    '/api/check',
+    '/api/canvas-check',
+    '/api/invites',
+    '/api/invites/revoke',
+    '/api/areas/handover',
+    '/api/report',
+]);
 
 /** What a tool that needs the engine says when it isn't there. */
 export const NEEDS_ENGINE = IN_APP
@@ -62,13 +74,26 @@ const ASK_AGAIN_MS = 5000;
  * fetch() for the engine: same-origin URLs only, with the `X-Landscaper` header. When the request can't reach the engine
  * at all, it resolves to a 503 answer whose JSON body is `{ error }`, so callers handle it like any refusal from the engine.
  * While the engine is down it sends nothing to `/api/` but /api/me (which finds out whether it is back), and answers the same way;
- * so too a request that could change something while the page shows someone else's workspace (`viewing`).
+ * so too a request that could change something while the page shows someone else's workspace (`viewing`). On a page that edits
+ * someone's area by invite, each engine request carries `in=<owner>` (guest.js `scoped`), unless `opts.own` says it is about
+ * one's own workspace. A request its
+ * caller cancels (`opts.signal`) rejects, as fetch() does.
  */
 export async function api(url, opts = {}) {
-    const where = new URL(url, location.href);
-    if (where.origin !== location.origin) throw new Error(`api(): ${url} is not on this server`);
+    // (A page editing someone's area by invite says whose workspace each request is for, but for the few that are about one's
+    // own, `opts.own`: Open's list of one's areas and of what is shared with one. guest.js)
+    const method = (opts.method ?? 'GET').toUpperCase();
+    const nativeLook = location.href === 'about:srcdoc' && document.documentElement.dataset.finuxNativeLook === 'read-only';
+    if (nativeLook && method !== 'GET') return refusal('The native reference renderer is read-only.');
+    // This fixed same-origin preview has an about:srcdoc URL, not a URL that can resolve /api paths.
+    // Accessing the parent's location itself fails if the frame is cross-origin.
+    const base = nativeLook ? window.parent.location.href : location.href;
+    const origin = nativeLook ? new URL(base).origin : location.origin;
+    if (!opts.own) url = scoped(url,origin);
+    const where = new URL(url, base);
+    if (where.origin !== origin) throw new Error(`api(): ${url} is not on this server`);
     const engineRoute = where.pathname.startsWith('/api/');
-    const reads = (opts.method ?? 'GET').toUpperCase() === 'GET' || CHANGE_NOTHING.has(where.pathname);
+    const reads = method === 'GET' || CHANGE_NOTHING.has(where.pathname);
     if (viewing.user && engineRoute && !reads) return refusal(`${viewing.user}'s workspace is read-only here: nothing was changed.`);
     if (!engine.up && engineRoute && where.pathname !== '/api/me' && !(await isBack())) return refusal(NEEDS_ENGINE);
     const headers = new Headers(opts.headers);
@@ -84,13 +109,18 @@ export async function api(url, opts = {}) {
         // Only a JSON answer is the engine's: a file server that answers every path with the page (a common single-page
         // setting) also answers 200, and isn't an engine coming back. (The engine's files, a package or a picture, leave
         // engine.up as it is.)
+        // (status and path only, for Report a problem: a body or a query can hold what a builder typed)
+        if (!res.ok && engineRoute) remember(`${method} ${where.pathname}: ${res.status}`);
         if (res.ok && engineRoute && (res.headers.get('Content-Type') ?? '').includes('json')) {
             engine.up = true; // (started again since)
             if (where.pathname !== '/api/me') answered = true;
         }
         return res;
-    } catch {
+    } catch (err) {
+        // (cancelled by the caller, such as a live session's event stream closed before its answer: the engine isn't down)
+        if (opts.signal?.aborted) throw err;
         engine.up = false;
+        if (engineRoute) remember(`${method} ${where.pathname}: no answer`);
         return refusal(NO_ANSWER);
     }
 }

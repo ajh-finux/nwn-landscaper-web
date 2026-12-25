@@ -2,20 +2,28 @@
 // SPDX-License-Identifier: MIT
 
 // The Scatter tool: a mix of placeables, picked in its panel, strewn under the brush at a density and a range of sizes (Shift
-// clears them). The stroke itself is strokes.js's; this file stamps it.
+// clears them). The stroke itself is strokes.js's; this file makes its edit, which commands.js applies.
 
-import { $, say } from './dom.js';
-import { QUICK, models, modelResults, fillSources, searchSoon, appearanceOf, groundUnder } from './place.js';
+import { $, el, say } from './dom.js';
+import { QUICK, models, modelResults, fillSources, searchSoon, appearanceOf } from './place.js';
 import { GROUPS } from './models.js';
-import { basePoints } from './footing.js';
+import { baseOf, firmUnder } from './footing.js';
+import { edit } from './edits.js';
 import { carryOutward, REACH } from './carry.js';
 import { saveSoon } from './save.js';
 
 /** What app.js gives this file (initScatter): `area()`, `readOnly()`, `busy()` (a stroke under way) and `view`. */
 let ctx = null;
 
-/** The models in the mix (their names). */
-export const scatterMix = new Set();
+/** The models in the mix: name → its share (how often it is picked against the others'; DEFAULT_SHARE when added). */
+export const scatterMix = new Map();
+export const DEFAULT_SHARE = 10;
+
+/** Each share as a whole percentage of the mix's total (0 when the total is 0), for the panel. */
+export function sharePercents(shares) {
+    const total = shares.reduce((a, b) => a + b, 0);
+    return shares.map(v => (total > 0 ? Math.round((100 * v) / total) : 0));
+}
 
 let scatterShown = null;
 /** Fills the Scatter panel with the models matching its search box (rocks when empty), unless they already show. */
@@ -26,7 +34,7 @@ export async function showScatterables() {
     scatterShown = { query, source };
     const pick = model => {
         if (scatterMix.has(model)) scatterMix.delete(model);
-        else scatterMix.add(model);
+        else scatterMix.set(model, DEFAULT_SHARE);
         markMix();
     };
     await modelResults($('scatterResults'), query, pick, { source, count: $('scatterCount'), shown: markMix, first: scatterMix });
@@ -35,60 +43,83 @@ export async function showScatterables() {
 }
 function markMix() {
     for (const b of $('scatterResults').children) b.classList.toggle('active', scatterMix.has(b.dataset.model));
+    showShares();
 }
 
-/** Whether the ground under object `o`'s base suits it: walkable and dry at every corner and the middle, not only under its
- *  origin (a bush at a lake's edge stood in the water). On the band, its own slopes and water. */
+/** The mix's list under the sliders: each model with its share, and the share as a percentage of them all. */
+function showShares() {
+    const list = $('scatterShares');
+    const names = [...scatterMix.keys()];
+    list.hidden = names.length < 2;
+    $('scatterSharesNote').hidden = names.length < 2;
+    const percents = sharePercents(names.map(n => scatterMix.get(n)));
+    list.replaceChildren(
+        ...names.map((name, k) => {
+            const box = el('input', { type: 'number', min: '0', max: '1000', step: '1', value: String(scatterMix.get(name)) });
+            box.setAttribute('aria-label', `${models.nameOf(name)}'s share`);
+            box.oninput = () => {
+                const v = Number(box.value);
+                if (!Number.isFinite(v) || v < 0 || v > 1000) {
+                    box.value = String(scatterMix.get(name));
+                    return;
+                }
+                scatterMix.set(name, v);
+                const now = sharePercents([...scatterMix.values()]);
+                for (const [j, out] of [...list.querySelectorAll('output')].entries()) out.textContent = `${now[j]}%`;
+            };
+            const remove = el('button', { type: 'button', className: 'share-remove', textContent: '×', title: 'Take it out of the mix' });
+            remove.onclick = () => {
+                scatterMix.delete(name);
+                markMix();
+            };
+            return el(
+                'div',
+                { className: 'share-row' },
+                el('span', { className: 'share-name', textContent: models.nameOf(name), title: `${models.nameOf(name)} (${name})` }),
+                box,
+                el('output', { textContent: `${percents[k]}%` }),
+                remove,
+            );
+        }),
+    );
+}
+
+/** Whether the ground under object `o`'s base suits it (footing.js firmUnder), from its model's `flat`. */
 export function groundSuits(area, o, flat) {
-    return basePoints(o, flat).every(([x, y]) => area.firmAt(x, y));
+    return firmUnder(area, o, baseOf(flat));
 }
 
-/** A few tries a frame at a random point in the brush; a try is kept when
- *  no object is nearer than the density's spacing and the ground suits.
- *  (Synchronous, with the mix's models loaded when the stroke began: each
- *  object is in before the next try checks the spacing.) */
-export function scatterStamp(p, radius, s) {
-    if (s.erase) {
-        const gone = new Set(ctx.area().objects.filter(o => Math.hypot(o.x - p.x, o.y - p.y) <= radius));
-        if (gone.size) {
-            ctx.area().objects = ctx.area().objects.filter(o => !gone.has(o));
-            ctx.view.removeObjects(gone);
-        }
-        return;
-    }
-    const mix = s.flats;
-    if (!mix?.length) return;
-    const spacing = Math.sqrt(100 / +$('scatterDensity').value);
-    const lo = Math.min(+$('scatterMin').value, +$('scatterMax').value),
-        hi = Math.max(+$('scatterMin').value, +$('scatterMax').value);
-    for (let k = 0; k < 4; k++) {
-        const a = Math.random() * Math.PI * 2,
-            d = radius * Math.sqrt(Math.random());
-        const x = p.x + Math.cos(a) * d,
-            y = p.y + Math.sin(a) * d;
-        // (On the band too, where it has one: scenery past the edge.)
-        if (!ctx.area().onGround(x, y, 0.5)) continue;
-        if (ctx.area().objects.some(o => Math.hypot(o.x - x, o.y - y) < spacing)) continue;
-        const [model, flat] = mix[Math.floor(Math.random() * mix.length)];
-        const bearing = Math.random() * Math.PI * 2,
-            scale = lo + Math.random() * (hi - lo);
-        if ($('scatterSteep').checked && !groundSuits(ctx.area(), { x, y, bearing, scale }, flat)) continue;
-        const o = {
-            id: ctx.area().nextObjectId++,
+/** The edit a scatter stroke makes (commands.js), from the panel: Shift's `erase`, or the mix's models (`flats`: [model, flat]
+ *  read when the stroke began, each object in before the next try checks the spacing), at the panel's density and sizes. */
+export function scatterCommand(erase, flats, radius) {
+    return {
+        type: 'stroke',
+        tool: 'scatter',
+        radius,
+        erase,
+        seed: newSeed(),
+        density: +$('scatterDensity').value,
+        min: +$('scatterMin').value,
+        max: +$('scatterMax').value,
+        steep: $('scatterSteep').checked,
+        solid: $('scatterSolid').checked,
+        models: flats.map(([model, flat]) => ({
             model,
             appearance: appearanceOf(model),
-            x,
-            y,
-            z: 0,
-            bearing,
-            scale,
-            solid: $('scatterSolid').checked,
-            baked: true,
-        };
-        o.z = groundUnder(o, flat);
-        ctx.area().objects.push(o);
-        ctx.view.addObject(o);
-    }
+            base: baseOf(flat),
+            share: scatterMix.get(model) ?? DEFAULT_SHARE,
+        })),
+        points: [],
+    };
+}
+
+/** A new command's seed for what it does at random. */
+export const newSeed = () => Math.floor(Math.random() * 2 ** 31);
+
+/** Draws what a scatter stroke's points changed (commands.js applyStrokePoints). */
+export function showScatter(r) {
+    for (const o of r?.added ?? []) ctx.view.addObject(o);
+    if (r?.removed.length) ctx.view.removeObjects(new Set(r.removed));
 }
 
 /** A group's chip makes the mix: a few of each kind of the group's plants (models.js groupMix), in place of the mix there was; they
@@ -97,7 +128,7 @@ function mixGroup(chip) {
     const mix = models.groupMix(GROUPS[chip], $('scatterFrom').value);
     if (!mix.length) return;
     scatterMix.clear();
-    for (const m of mix) scatterMix.add(m);
+    for (const m of mix) scatterMix.set(m, DEFAULT_SHARE);
     say(
         `The mix: ${mix.length} ${chip}, a few of each kind (no cacti or reeds: their own chip or a search finds them). Click one to take it out or add another.`,
     );
@@ -124,16 +155,15 @@ async function carryScenery() {
             )
         ).filter(Boolean),
     );
-    if (area !== ctx.area()) return;
+    if (area !== ctx.area() || ctx.readOnly() || ctx.busy()) return;
     const added = carryOutward(area, flats);
     if (!added.length) {
         say(`Nothing to carry: nothing stands within ${REACH} m of the area's edge, or the band there is steep or under water.`);
         return;
     }
-    area.beginStroke();
-    for (const o of added) o.id = area.nextObjectId++;
-    area.objects.push(...added);
-    ctx.view.addObjects(added);
+    let id = area.nextObjectId;
+    for (const o of added) o.id = id++;
+    ctx.view.addObjects(edit(area, { type: 'add', list: 'objects', values: added }).added);
     saveSoon();
     say(
         `${added.length} objects on the band, like those within ${REACH} m of the edge: the game shows them past the edge, never in the way. Undo takes them all back.`,
@@ -164,7 +194,7 @@ export function initScatter(c) {
     $('scatterSearch').oninput = () => searchSoon(showScatterables);
     $('scatterFrom').onchange = showScatterables;
     const showScatterSliders = () => {
-        $('scatterDensityOut').textContent = `${$('scatterDensity').value} per 100 m²`;
+        $('scatterDensityOut').textContent = $('scatterDensity').value;
         $('scatterMinOut').textContent = `${Math.round($('scatterMin').value * 100)}%`;
         $('scatterMaxOut').textContent = `${Math.round($('scatterMax').value * 100)}%`;
     };

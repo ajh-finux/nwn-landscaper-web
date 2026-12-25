@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: MIT */
+.pc-catalog { color:inherit; min-height:0; height:100%; }
+.pc-shell { display:grid;grid-template-columns:minmax(180px,230px) minmax(220px,1fr) minmax(230px,300px);gap:8px;min-height:0;height:100%;zoom:var(--suite-ui-zoom,1); }
+.pc-shell :is(h2,h3,p){margin:.4rem 0}.pc-shell h2{font-size:1rem}
+.pc-shell button,.pc-shell input,.pc-shell select{min-height:var(--suite-pane-button,30px);max-width:100%;font:inherit}
+.pc-shell button{cursor:pointer}.pc-shell button:disabled{cursor:default;opacity:.55}
+.pc-shell>aside,.pc-main {min-width:0;min-height:0;overflow:auto;padding:8px;background:#252b34;border:1px solid #47525f;border-radius:6px}
+.pc-field {display:grid;gap:4px;margin:.5rem 0}.pc-field input,.pc-field select{box-sizing:border-box;width:100%}
+.pc-controls>button{width:100%;margin:.2rem 0}
+.pc-status{font-size:.85rem;color:#d5dbe3}.pc-muted{font-size:.85rem;color:#abb3bd}
+.pc-proposal{padding:6px;border:1px solid #a08044;border-radius:5px;background:#8f602b28;font-size:.82rem}
+.pc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6px;}
+.pc-card {display:grid;grid-template-rows:96px auto auto auto;gap:4px;align-content:start;text-align:left;padding:6px;min-width:0;overflow:hidden;border:1px solid #53606e;border-radius:6px;background:#303946;color:inherit}
+.pc-card.pc-selected{border-color:#e7ad50;outline:1px solid #e7ad50}
+.pc-card small,.pc-card strong {overflow-wrap:anywhere}
+.pc-thumb,.pc-large-preview{width:100%;object-fit:contain;background:#1c222b;border-radius:3px;display:block}
+.pc-thumb{height:96px}.pc-large-preview{height:132px}.pc-decision{color:#efbc6b}
+.pc-paging,.pc-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.pc-metadata{display:grid;grid-template-columns:auto 1fr;gap:5px;font-size:.82rem;overflow-wrap:anywhere}
+.pc-metadata dd{margin:0}.pc-metadata dt{color:#adb8c5}
+.pc-shell:has(.pc-controls.suite-chrome-collapsed){grid-template-columns:54px minmax(220px,1fr) minmax(230px,300px)}
+.pc-shell:has(.pc-inspector.suite-chrome-collapsed){grid-template-columns:minmax(180px,230px) minmax(220px,1fr) 54px}
+.pc-shell:has(.pc-controls.suite-chrome-collapsed):has(.pc-inspector.suite-chrome-collapsed){grid-template-columns:54px minmax(220px,1fr) 54px}
+.pc-controls.suite-chrome-collapsed>:not(.suite-chrome-toggle),.pc-inspector.suite-chrome-collapsed>:not(.suite-chrome-toggle){display:none}
+@media(max-width:750px){.pc-shell{grid-template-columns:minmax(140px,1fr) minmax(220px,2fr);height:auto}.pc-inspector{grid-column:1/-1}}
+
+/* Boundary-mounted collapse, identical semantics to Atlas/GIS. Handles are
+   grid siblings rather than controls at the bottom of scrollable sidebars. */
+.pc-shell{position:relative;grid-template-rows:minmax(0,1fr)}
+.pc-shell>.pc-controls{grid-column:1;grid-row:1}.pc-shell>.pc-main{grid-column:2;grid-row:1}.pc-shell>.pc-inspector{grid-column:3;grid-row:1}
+.pc-shell>.suite-edge-start{grid-column:2;grid-row:1}.pc-shell>.suite-edge-end{grid-column:2;grid-row:1}
+@media(max-width:750px){.pc-shell,.pc-shell:has(.suite-chrome-collapsed){grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto minmax(100px,1fr) auto;height:auto}.pc-shell>.pc-controls{grid-column:1;grid-row:1}.pc-shell>.pc-main{grid-column:1;grid-row:2}.pc-shell>.pc-inspector{grid-column:1;grid-row:3}.pc-shell>.suite-edge-handle{grid-column:1;justify-self:center;width:46px;height:22px}.pc-shell>.suite-edge-start{grid-row:1;align-self:end;transform:translateY(50%)}.pc-shell>.suite-edge-end{grid-row:3;align-self:start;transform:translateY(-50%)}.pc-shell>.suite-edge-start svg{transform:rotate(-90deg)}.pc-shell>.suite-edge-end svg{transform:rotate(90deg)}.pc-shell>.suite-edge-start[aria-expanded=false] svg{transform:rotate(90deg)}.pc-shell>.suite-edge-end[aria-expanded=false] svg{transform:rotate(-90deg)}.pc-shell>aside.suite-chrome-collapsed{min-height:30px}}

@@ -4,7 +4,7 @@
 // The app's own question dialog (`#askDialog`): a title, some text, optionally one text box, and OK / Cancel. Used instead of the
 // browser's prompt/confirm/alert so it looks like the rest of the app.
 //
-// ask({ title, text, ok, cancel, danger, input: { label, value, placeholder }, submit })
+// ask({ title, text, ok, cancel, danger, input: { label, value, placeholder, maxLength }, submit })
 //   resolves to true (OK, no text box), the trimmed text (OK with a text box), or null (cancelled).
 //   `cancel`, when given, names the Cancel button as a second answer: it then resolves to false, and only Escape gives null.
 //   `submit(value)`, when given, runs on OK: it returns an error message to show in the dialog (which stays open for another
@@ -27,6 +27,7 @@ export function ask({ title, text, ok = 'OK', cancel = null, danger = false, inp
         $('askLabelText').textContent = input.label;
         $('askInput').value = input.value ?? '';
         $('askInput').placeholder = input.placeholder ?? '';
+        $('askInput').maxLength = input.maxLength ?? 200;
     }
     $('askError').hidden = true;
     $('askOk').textContent = ok;

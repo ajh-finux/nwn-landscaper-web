@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 // Autosave (each change, a moment later, to the engine's disk, or this browser when that fails), areas left in this browser
-// moved to disk at start or when opened, opening an area in turn with the saves, Save a version (into the team's history), and
-// Delete area.
+// moved to disk at start or when opened, opening an area in turn with the saves, Save a version (into the team's history),
+// Delete area, and forgetting an area handed over to another builder.
 
+import { shared } from './canvas-state.js';
+import { watchDraftExit, createDraftRevisions } from './draft-exit.js';
 import { Area } from './area.js';
 import { api, engine, failure, json } from './api.js';
 import { ask } from './ask.js';
-import { $, store, say } from './dom.js';
+import { $, session, store, say } from './dom.js';
 import { checkSoon } from './live.js';
 import { web } from './web.js';
 import { copyKeys, copyOf, dropCopyOf, keepCopy } from './copies.js';
@@ -17,8 +19,12 @@ import { keepCanvas, saveCanvas } from './canvassave.js';
 export { loadCopies } from './copies.js';
 
 /** What app.js gives this file (initSave): `area()`, `me()`, `readOnly()`, `open(name)`, which opens area `name` from the
- *  engine as Open does, and `blank()`, which shows a new blank area (the one the page starts with when none was open). */
+ *  engine as Open does, `blank()`, which shows a new blank area (the one the page starts with when none was open), and
+ *  `live(a)`, whether area `a` is shared live (its session saves it: no autosave). */
 let ctx = null;
+const exportDrafts = createDraftRevisions();
+export const mapExportReceipt = area => exportDrafts.receipt(area);
+export const mapExported = (area, receipt) => exportDrafts.exported(area, receipt);
 
 let saveTimer = null;
 // The area whose autosave is waiting for its timer (null when none is).
@@ -52,8 +58,18 @@ const refused = new WeakSet();
  *  waiting (an area opened or made within the moment), that one is written first. */
 export function saveSoon() {
     // Looking at someone else's workspace: nothing is saved (not into yours either).
-    if (ctx.readOnly()) return;
+    if (shared.active ? !shared.host || !shared.connected : ctx.readOnly()) return;
     const a = ctx.area();
+    exportDrafts.edit(a);
+    // Shared live: the session saves it (share.js).
+    if (ctx.live?.(a)) {
+        checkSoon();
+        return;
+    }
+    if (held !== null && a.name === held) {
+        heldChanged = true;
+        return;
+    }
     if (pending && pending !== a) flushSave();
     clearTimeout(saveTimer);
     pending = a;
@@ -82,14 +98,21 @@ export async function saveNew(a, replace) {
  * this page has made (an area reopened while its last change is on its way). `settle` false leaves the copy as it is (the
  * builder chose to keep it and open the engine's, or re-imported the area).
  */
-export async function loadArea(name, settle = true) {
+export async function loadArea(name, settle = true, catalog = null) {
     await flushSave();
-    if (settle && browserCopy(name) && !ctx.readOnly()) await settleCopy(name, { saved: engineSaved.get(name) ?? 0 });
-    const res = await inTurn(() => api(`/api/area?name=${encodeURIComponent(name)}`));
+    if (catalog && (shared.active ? shared.host : !ctx.readOnly()) && browserCopy(name))
+        throw new Error('Resolve the browser recovery copy through File Open before using the overview.');
+    if (!catalog && settle && browserCopy(name) && !ctx.readOnly()) await settleCopy(name, { saved: engineSaved.get(name) ?? 0 });
+    const route = catalog
+        ? `/api/catalog-area?${new URLSearchParams({ name, workspace: catalog.workspace, revision: catalog.revision })}`
+        : `/api/area?name=${encodeURIComponent(name)}`;
+    const res = await inTurn(() => api(route, catalog ? { cache: 'no-store' } : {}));
     if (!res.ok) throw new Error(await failure(res));
     const version = res.headers.get('X-Landscaper-Version');
+    const opened = Area.fromJSON(await res.json());
+    if (catalog?.guard && !catalog.guard()) throw new Error('The open area changed during navigation; it was kept open.');
     if (version) engineVersion.set(name, version);
-    return Area.fromJSON(await res.json());
+    return opened;
 }
 
 /**
@@ -123,14 +146,54 @@ export function openCopy(name) {
 
 /** Notes that area `name` is open, so the next start opens it (not while looking at someone else's workspace). */
 export function noteOpen(name) {
-    if (!ctx.readOnly()) store.set(currentKey(), name);
+    if (shared.active ? shared.host : !ctx.readOnly()) store.set(currentKey(), name);
+}
+
+/** Notes area `name` of one's own workspace as the one to open at the next start, from a page that can't save (one that
+ *  edits someone's area by invite, about to go back to one's own). */
+export function rememberOpen(name) {
+    store.set(currentKey(), name);
 }
 
 /** The area this user last had open in this browser (its name), or null. */
 export const lastOpen = () => store.get(currentKey());
 
+// sessionStorage keeps reloads local to this tab. A different tab can change the
+// default for new tabs, but cannot change which map this tab is reloading.
+export function rememberTabArea(name) {
+    if (name) session.set(currentKey(), name);
+    else session.remove(currentKey());
+}
+export const lastTabArea = () => session.get(currentKey());
+
 /** Whether area `a` has a change not yet answered by the engine: its save waiting for its moment, its turn, or the answer. */
 export const unsaved = a => pending === a || sending === a || queued.has(a);
+
+// The area whose autosaves wait while an import runs (its name; null when none do), and whether one was asked for meanwhile.
+let held = null;
+let heldChanged = false;
+
+/** Holds the autosaves of area `name` while an import runs: the engine may merge the toolset's changes into that area, and a
+ *  save sent meanwhile would be refused as older. */
+export function holdSaves(name) {
+    held = name;
+    heldChanged = false;
+}
+
+/** Ends holdSaves. `merged`: the engine wrote the held area (this page opens it again); else a change held back is saved now. */
+export function releaseSaves(merged) {
+    const changed = heldChanged;
+    held = null;
+    heldChanged = false;
+    if (changed && !merged) saveSoon();
+}
+
+/** Last base/read or save acknowledged by the engine for this page. */
+export const acknowledgedAreaVersion = name => engineVersion.get(name) ?? null;
+
+/** The last acknowledged engine revision, never an unsaved or recovery copy. */
+export const savedDevelopmentRevision = a =>
+    a && !a.canvas && !unsaved(a) && !browserCopy(a.name) && engineVersion.get(a.name) || null;
 
 /** Writes the waiting autosave now instead of after its moment: before another area opens, and before the page reloads.
  *  Resolves when it is saved (or kept in this browser), after any save before it. */
@@ -140,6 +203,17 @@ export function flushSave() {
     pending = null;
     if (a) saveArea(a);
     return saving;
+}
+
+/** Reloads a local editor after saving. A shared host must stay open to retain its document and AI connection. */
+export async function reloadEditor(reload = () => location.reload()) {
+    if (shared.active) {
+        say('Reload is disabled during a shared session. Keep this tab open for shared edits and the AI bridge.');
+        return false;
+    }
+    await flushSave();
+    reload();
+    return true;
 }
 
 /** Runs `f` (it returns a promise) after the saves before it; resolves or rejects as `f` does. */
@@ -237,6 +311,12 @@ async function writeArea(a, also = '') {
         }
     } catch (err) {
         if (err.status === 409 && also) throw err;
+        // (Someone shares it live: the session saves it. This tab's change stays in this browser.)
+        if (err.status === 409 && err.live) {
+            await keepInBrowser(a, json);
+            say(`${a.name} is being edited live: Share live to join, or open it again.`);
+            return;
+        }
         if (err.status === 409) return replaced(a, json, err.moved);
         if (await keepInBrowser(a, json))
             say(
@@ -332,18 +412,28 @@ async function replaced(a, json, moved) {
  */
 async function putArea(name, text, also = '', base = engineVersion.get(name)) {
     const since = base && !also.includes('new=1') ? `&base=${encodeURIComponent(base)}` : '';
+    if (shared.active && (!shared.host || !shared.connected)) throw new Error('only the connected shared host may save');
     const res = await api(`/api/save?name=${encodeURIComponent(name)}${also}${since}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(shared.active && shared.host ? { 'X-Canvas-Host': shared.token } : {}) },
         body: text,
     });
     if (!res.ok) {
         const body = await json(res.clone());
-        throw Object.assign(new Error(await failure(res)), { status: res.status, moved: body.moved ? { saved: body.saved } : undefined });
+        throw Object.assign(new Error(await failure(res)), {
+            status: res.status,
+            moved: body.moved ? { saved: body.saved } : undefined,
+            live: !!body.live,
+        });
     }
     const answer = await json(res);
     if (answer.saved) engineSaved.set(name, answer.saved);
     if (answer.version) engineVersion.set(name, answer.version);
+}
+
+/** The engine saved area `name` as `version` some other way (a live session's save, share.js): the next save starts from it. */
+export function noteVersion(name, version) {
+    if (version) engineVersion.set(name, version);
 }
 
 /** Areas kept in this browser (before landscaper saved to disk, or when a save failed) go to landscaper, then leave the
@@ -351,6 +441,10 @@ async function putArea(name, text, also = '', base = engineVersion.get(name)) {
  *  has been saved since (another tab, another computer), or the copy doesn't say what it started from, the builder picks.
  *  The engine's own times are compared, never this browser's clock. */
 export async function moveBrowserAreas() {
+    // Only recovery needs a full filesystem scan. Opening a saved area reads
+    // its own version directly, even when another tab saved it.
+    const names = browserCopies();
+    if (!names.length) return;
     let list = [];
     try {
         const res = await api('/api/areas');
@@ -361,7 +455,7 @@ export async function moveBrowserAreas() {
     }
     noteSaved(list);
     let moved = 0;
-    for (const name of browserCopies())
+    for (const name of names)
         if (
             await settleCopy(
                 name,
@@ -389,6 +483,9 @@ async function settleCopy(name, there) {
             dropCopy(name);
             return true;
         } catch (err) {
+            // (Shared live meanwhile, maybe from another tab of this browser: the session saves it, so the copy waits for the
+            // next start, unasked.)
+            if (err.live) return false;
             // (refused as another area of that name: asked below)
             if (err.status !== 409) {
                 console.warn(`couldn't move ${name} to disk`, err);
@@ -399,6 +496,11 @@ async function settleCopy(name, there) {
     // The same area as the engine's (its save got there, but the page closed before hearing so): nothing to move or ask.
     if (await sameAsEngine(name)) {
         dropCopy(name);
+        return false;
+    }
+    // (Shared live, maybe from another tab of this browser: neither copy can be saved over the session's meanwhile.)
+    if (await liveNow(name)) {
+        say(`${name} is being edited live: this browser's copy of it waits for the next start.`);
         return false;
     }
     const answer = await ask({
@@ -415,6 +517,16 @@ async function settleCopy(name, there) {
         return answer;
     } catch (err) {
         console.warn(`couldn't move ${name} to disk`, err);
+        return false;
+    }
+}
+
+/** Whether others edit area `name` live (its live session saves it). */
+async function liveNow(name) {
+    try {
+        const res = await api(`/api/session?area=${encodeURIComponent(name)}`);
+        return res.ok && !!(await json(res)).active;
+    } catch {
         return false;
     }
 }
@@ -465,42 +577,50 @@ export async function deleteArea(a) {
     if (lastOpen() === a.name) store.remove(currentKey());
 }
 
-/** Delete area: asks, naming the area open, deletes it (deleteArea), then opens the newest other area, or a blank one when
- *  there is none. */
-async function deleteOpenArea() {
-    const a = ctx.area();
-    if (ctx.readOnly() || !a) return;
+/** Asks whether to delete area `name`, as Delete area and Open's Delete both do: true when the builder agrees. */
+async function askDelete(name) {
     // (In the browser page the data folder is the browser's own storage, out of reach: nothing there brings it back.)
     const text = web.on
-        ? `${a.name} leaves this browser's storage, and its name is free again. Nothing on this page can bring it back: to keep it, cancel and use File, Download area first.`
-        : `${a.name} leaves your areas, with its export, and its name is free again. ${
+        ? `${name} leaves this browser's storage, and its name is free again. Nothing on this page can bring it back: to keep it, cancel and use File, Download area first.`
+        : `${name} leaves your areas, with its export, and its name is free again. ${
               ctx.me().team
                   ? 'The server keeps its last copy, which an admin can bring back.'
                   : "Its last copy is kept in the Landscaper's data folder (deleted/), from where you can bring it back."
           }\n\nThe module it was exported into, and its hak, stay as they are.`;
-    const yes = await ask({
-        title: `Delete ${a.name}?`,
-        text,
-        ok: `Delete ${a.name}`,
-        danger: true,
-    });
-    if (yes !== true) return;
+    return (await ask({ title: `Delete ${name}?`, text, ok: `Delete ${name}`, danger: true })) === true;
+}
+
+/** The status line for a delete of area `name` the engine refused with `err` (deleteArea). */
+const notDeleted = (name, err) =>
+    err.moved
+        ? `${name} wasn't deleted: another tab or computer saved it after this tab opened it. Open it again to see that copy first.`
+        : `Couldn't delete ${name}: ${err.message}`;
+
+/** Delete area: asks, naming the area open, deletes it (deleteArea), then opens the newest other area, or a blank one when
+ *  there is none. Resolves true once deleted. */
+async function deleteOpenArea() {
+    const a = ctx.area();
+    if (ctx.readOnly() || !a) return false;
+    if (!(await askDelete(a.name))) return false;
     say(`Deleting ${a.name}…`);
     try {
         await deleteArea(a);
     } catch (err) {
-        say(
-            err.moved
-                ? `${a.name} wasn't deleted: another tab or computer saved it after this tab opened it. Open it again to see that copy first.`
-                : `Couldn't delete ${a.name}: ${err.message}`,
-        );
-        return;
+        say(notDeleted(a.name, err));
+        return false;
     }
     // (another area opened meanwhile stays open)
     if (ctx.area() !== a) {
         say(`Deleted ${a.name}.`);
-        return;
+        return true;
     }
+    const next = await openAnother(a);
+    say(`Deleted ${a.name}${next ? `; opened ${next} in its place` : ''}.`);
+    return true;
+}
+
+/** Opens the newest area other than `a` in its place, or a blank one when there is none: the name opened, or null. */
+async function openAnother(a) {
     let next = null;
     try {
         const res = await api('/api/areas');
@@ -510,12 +630,61 @@ async function deleteOpenArea() {
     }
     if (next) await ctx.open(next.name);
     else ctx.blank();
-    say(`Deleted ${a.name}${next ? `; opened ${next.name}` : ''}.`);
+    return next?.name ?? null;
+}
+
+/** Area `a` left this workspace (handed over to another builder, handover.js): a change still waiting for its moment is
+ *  dropped, as are its copy in this browser and what this page knew of it, and when it is open another opens in its place. */
+export async function gone(a) {
+    if (pending === a) {
+        clearTimeout(saveTimer);
+        pending = null;
+    }
+    dropCopy(a.name);
+    engineVersion.delete(a.name);
+    engineSaved.delete(a.name);
+    if (lastOpen() === a.name) store.remove(currentKey());
+    if (ctx.area() === a) await openAnother(a);
+}
+
+/**
+ * Open's Delete on the row of area `row` (an entry of Open's list: its `name`, and `local` when it lives only in this browser).
+ * The area open goes as Delete area does it. Another one is asked about the same way and deleted with the version the engine
+ * has now (read as opening it does), and the area open stays; one only in this browser loses its copy here, and the engine
+ * isn't asked. Resolves true once deleted.
+ */
+export async function deleteListed(row) {
+    if (ctx.readOnly()) return false;
+    const { name } = row;
+    if (ctx.area()?.name === name) return deleteOpenArea();
+    if (!(await askDelete(name))) return false;
+    say(`Deleting ${name}…`);
+    try {
+        if (row.local) {
+            dropCopy(name);
+            engineVersion.delete(name);
+            if (lastOpen() === name) store.remove(currentKey());
+        } else {
+            // (after the saves before it: its version is the one the delete must name)
+            await flushSave();
+            const res = await inTurn(() => api(`/api/area?name=${encodeURIComponent(name)}`));
+            if (!res.ok && res.status !== 404) throw new Error(await failure(res));
+            const version = res.ok && res.headers.get('X-Landscaper-Version');
+            if (version) engineVersion.set(name, version);
+            await deleteArea({ name });
+        }
+    } catch (err) {
+        say(notDeleted(name, err));
+        return false;
+    }
+    say(`Deleted ${name}.`);
+    return true;
 }
 
 /** Sets up the Save a version and Delete area buttons, and keeping a waiting autosave when the page goes away. */
 export function initSave(c) {
     ctx = c;
+    watchDraftExit({label:'Landscaper map edits not exported',scope:'map',dirty:()=>exportDrafts.dirty() || !!(pending||sending||queued.size)});
     addEventListener('pagehide', leaving);
     document.addEventListener('visibilitychange', leaving);
     $('btnDelete').onclick = deleteOpenArea;

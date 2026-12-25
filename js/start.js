@@ -5,7 +5,11 @@
 // engine starts in this page first (try/page.js); then the editor. From `landscaper serve` or the desktop app there is no such
 // file (the engine answers 404), and the editor starts at once.
 
+import { editorLoading } from './editor-loading.js';
 import { web } from './web.js';
+import { rangeWheel } from './range-wheel.js';
+
+document.addEventListener('wheel', rangeWheel, { passive: false });
 
 async function site() {
     try {
@@ -18,16 +22,26 @@ async function site() {
     }
 }
 
-const inBrowser = await site();
-if (inBrowser) {
-    web.on = true;
-    const { startEngine } = await import('../try/page.js');
-    await startEngine(inBrowser);
-} else if (navigator.serviceWorker?.controller) {
-    // The browser page was served from this address before (a test of the site on this machine): its Service Worker would
-    // pass the engine's requests to a page that has no engine. It goes, and the page loads again without it.
-    await (await navigator.serviceWorker.getRegistration())?.unregister();
-    location.reload();
-    await new Promise(() => {});
+async function start() {
+    const inBrowser = await site();
+    if (inBrowser) {
+        web.on = true;
+        const { startEngine } = await import('../try/page.js');
+        await startEngine(inBrowser);
+    } else if (navigator.serviceWorker?.controller) {
+        // The browser page was served from this address before (a test of the site on this machine): its Service Worker would
+        // pass the engine's requests to a page that has no engine. It goes, and the page loads again without it.
+        await (await navigator.serviceWorker.getRegistration())?.unregister();
+        location.reload();
+        await new Promise(() => {});
+    }
+    await import('./app.js');
 }
-await import('./app.js');
+
+try {
+    await start();
+    editorLoading.finishStartup();
+} catch (error) {
+    editorLoading.failStartup();
+    throw error;
+}

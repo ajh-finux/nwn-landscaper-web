@@ -1,0 +1,98 @@
+/* Two equal columns, whatever the labels (a long one doesn't widen its column). */
+#toolButtons {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.tool {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    padding: 5px 4px 4px;
+    background: var(--panel-2);
+    border: 2px solid transparent;
+    border-radius: 12px;
+    font-size: 0.875rem;
+    line-height: 1.2;
+}
+.tool .icon {
+    width: calc(36px * var(--editor-ui-scale, 1));
+    height: calc(36px * var(--editor-ui-scale, 1));
+}
+.tool:hover {
+    background: #3a4452;
+}
+.tool.active {
+    border-color: var(--accent);
+    background: #3d3a30;
+    color: #fff;
+}
+#toolButtons .tool {
+    min-height: max(calc(68px * var(--editor-ui-scale, 1)), calc(36px * var(--editor-ui-scale, 1) + 1.7rem));
+    justify-content: center;
+}
+.tool .tool-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-width: 0;
+    gap: 2px;
+}
+.tool .tool-caption-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tool .tool-shortcut {
+    flex: none;
+    padding: 1px 2px;
+    border-radius: 3px;
+    background: #d8e2ed;
+    color: #000;
+    font:
+        700 0.6875rem / 1.15 system-ui,
+        sans-serif;
+}
+.tool.active .tool-shortcut {
+    background: #ffda91;
+}
+/* The key badge sits in the corner, so the name has the button's whole width. */
+body:not(.toolbar-condensed) #toolButtons .tool {
+    position: relative;
+    padding-top: 0.8rem;
+    padding-inline: 0;
+}
+#toolButtons .tool-caption {
+    justify-content: center;
+}
+#toolButtons .tool-shortcut {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+}
+#toolButtons .tool:focus-visible {
+    outline-offset: -3px;
+}
+
+.toolbar-condensed #toolButtons {
+    grid-template-columns: 1fr;
+    gap: 3px;
+}
+.toolbar-condensed #toolButtons .tool {
+    min-height: max(36px, calc(38px * var(--editor-ui-scale, 1)));
+    padding: 3px 0;
+}
+.toolbar-condensed #toolButtons .tool > span:not(.icon) {
+    display: none;
+}
+.toolbar-condensed #toolButtons .tool .icon {
+    width: calc(28px * var(--editor-ui-scale, 1));
+    height: calc(28px * var(--editor-ui-scale, 1));
+}
+

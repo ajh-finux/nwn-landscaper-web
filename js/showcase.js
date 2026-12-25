@@ -63,6 +63,7 @@ export async function copyShowcase(entry) {
         a.name = name;
         a.created = newIdentity();
         a.module = name;
+        a.origin = { kind: 'showcase', from: own };
         if (a.settings?.tag === own) a.settings.tag = name;
         if (await saveNew(a, false)) return a;
         taken.add(name);

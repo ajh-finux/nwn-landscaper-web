@@ -7,6 +7,8 @@
 
 import { SPACING } from './area.js';
 import { at as entranceAt } from './entrance.js';
+import { fallColumns } from './falls.js';
+import * as dm from './dmath.js';
 
 /** Past this many particles alive, by day or at night, an area may be heavy on slower machines (the design's guide, not
  *  measured on a GPU). A guide, not a limit: nothing stops there, and the engine bakes every placement. */
@@ -14,7 +16,7 @@ export const AREA_LIVE_HEAVY = 1500;
 
 /** The game's sun and moon shine from towards (4000, 4500) (view.js): the light shafts' tops lean that way, so the light falls
  *  away from it. */
-export const SUN_BEARING = Math.atan2(4500, 4000);
+export const SUN_BEARING = dm.atan2(4500, 4000);
 
 /** Where the wind can blow towards, for the kinds that blow along their model's +x (snow, sand): bearing in radians. */
 export const WINDS = [
@@ -29,8 +31,8 @@ export const WINDS = [
 ];
 
 /** The kinds the pack turns by a placement's bearing (its README, "Direction"): snow and sand blow along it, the shafts lean
- *  towards it. */
-export const TURNS = { snow: 'wind', sand: 'wind', shafts: 'sun' };
+ *  towards it, and the geese and crows fly along it. */
+export const TURNS = { snow: 'wind', sand: 'wind', shafts: 'sun', skein: 'wind', crows: 'wind' };
 
 /** Metres between placements of a kind at density 1 (Fill and the brush): about the reach of one placement's particles, so
  *  neighbours meet. A kind not listed takes DEFAULT_SPACING. */
@@ -46,6 +48,10 @@ export const SPACINGS = {
     embers: 2,
     shafts: 10,
     groundfog: 10,
+    murmuration: 60,
+    skein: 80,
+    crows: 50,
+    hawk: 60,
 };
 const DEFAULT_SPACING = 8;
 
@@ -98,7 +104,10 @@ export function kindsOf(pack) {
     return (pack?.kinds ?? [])
         .filter(k => typeof k?.id === 'string' && k.id)
         .map(k => {
-            const look = Object.values(k.emitters ?? {})[0] ?? {};
+            // A flock is birds, not particles: drawn in its birds' near-black.
+            const look = k.flock
+                ? { day: { colorStart: [0.13, 0.12, 0.12] }, night: { colorStart: [0.13, 0.12, 0.12] } }
+                : (Object.values(k.emitters ?? {})[0] ?? {});
             return {
                 id: k.id.toLowerCase(),
                 name: k.name || k.id,
@@ -147,7 +156,7 @@ const round = v => Math.round(v * 100) / 100;
 
 /** A placement of kind `id` at (x, y), with a seed for the editor's drawing and the bearing its kind turns by. */
 function placement(area, id, x, y, rand, { wind = 0, bearing = null } = {}) {
-    const p = { kind: id, x: round(x), y: round(y), z: round(surfaceAt(area, x, y)), scale: 1, seed: Math.floor(rand() * 2 ** 31) };
+    const p = { kind: id, x: round(x), y: round(y), z: round(surfaceAt(area, x, y)), scale: 1, seed: Math.floor(rand() * 2147483648) };
     const turn = TURNS[id];
     if (turn) p.bearing = round(bearing ?? (turn === 'wind' ? wind : SUN_BEARING));
     return p;
@@ -231,7 +240,7 @@ class Ground {
             const r = Math.max(t.crown, 0.5);
             for (let y = Math.max(0, Math.floor(t.y - r)); y <= Math.min(h - 1, Math.ceil(t.y + r)); y++)
                 for (let x = Math.max(0, Math.floor(t.x - r)); x <= Math.min(w - 1, Math.ceil(t.x + r)); x++)
-                    if (Math.hypot(x - t.x, y - t.y) <= r) cover[y * w + x] = 1;
+                    if (dm.hypot(x - t.x, y - t.y) <= r) cover[y * w + x] = 1;
         }
         // (distance() counts in grid steps; the grid is 1 m)
         const to = distance(w, h, k => cover[k] === 1, 1);
@@ -266,7 +275,8 @@ class Ground {
     }
 
     /** Whether the river bed at sample (i, j) falls faster than RAPID_DROP in RAPID_RUN metres: water no wider than twice
-     *  RIVER_HALF, the bed a sample away from its banks at both ends (so a lake's steep shore isn't rapids). */
+     *  RIVER_HALF there or within that of it (so the steep shore of a lake, or of a wide river, isn't rapids), the bed a sample
+     *  away from its banks at both ends. */
     steepBed(i, j) {
         const a = this.area,
             n = a.nx,
@@ -275,14 +285,49 @@ class Ground {
             run = RAPID_RUN / SPACING;
         if (!this.wet(i, j) || shore[k] > RIVER_HALF || shore[k] < 2 * SPACING) return false;
         for (let d = 0; d < 8; d++) {
-            const ii = Math.round(i + Math.cos((d * Math.PI) / 4) * run),
-                jj = Math.round(j + Math.sin((d * Math.PI) / 4) * run);
+            const ii = Math.round(i + dm.cos((d * Math.PI) / 4) * run),
+                jj = Math.round(j + dm.sin((d * Math.PI) / 4) * run);
             if (ii < 0 || jj < 0 || ii >= n || jj >= a.ny || !this.wet(ii, jj) || shore[jj * n + ii] < 2 * SPACING) continue;
             // (the same body's water: across a dam it is another's, and that is a fall or rapids between them)
             if (Math.abs(this.level(ii, jj) - this.level(i, j)) > 0.01) continue;
-            if (Math.abs(a.heights[k] - a.heights[jj * n + ii]) > RAPID_DROP) return true;
+            if (Math.abs(a.heights[k] - a.heights[jj * n + ii]) > RAPID_DROP) return this.narrow(i, j);
         }
         return false;
+    }
+
+    /** Whether no water joined to sample (i, j) within twice RIVER_HALF of it lies further than RIVER_HALF from its shore: a river
+     *  there, not the edge of wider water (a separate pool nearby, past dry ground, doesn't count). */
+    narrow(i, j) {
+        const a = this.area,
+            n = a.nx,
+            shore = this.toShore,
+            r = Math.round((2 * RIVER_HALF) / SPACING),
+            x0 = Math.max(0, i - r),
+            x1 = Math.min(n - 1, i + r),
+            y0 = Math.max(0, j - r),
+            y1 = Math.min(a.ny - 1, j + r),
+            w = x1 - x0 + 1,
+            seen = new Uint8Array(w * (y1 - y0 + 1)),
+            todo = [i, j];
+        seen[(j - y0) * w + (i - x0)] = 1;
+        while (todo.length) {
+            const y = todo.pop(),
+                x = todo.pop();
+            if (shore[y * n + x] > RIVER_HALF) return false;
+            for (const [dx, dy] of [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+            ]) {
+                const xx = x + dx,
+                    yy = y + dy;
+                if (xx < x0 || xx > x1 || yy < y0 || yy > y1 || seen[(yy - y0) * w + (xx - x0)] || !this.wet(xx, yy)) continue;
+                seen[(yy - y0) * w + (xx - x0)] = 1;
+                todo.push(xx, yy);
+            }
+        }
+        return true;
     }
 
     /** Whether (x, y) is lower than all ground within HOLLOW_REACH metres: none of it lower, and along each of 16 ways out it
@@ -292,13 +337,13 @@ class Ground {
             z = a.heightAt(x, y);
         // (most ground has lower ground within 2 m: a quick no before the 16 ways out)
         for (let d = 0; d < 8; d++) {
-            const px = x + Math.cos((d * Math.PI) / 4) * 2,
-                py = y + Math.sin((d * Math.PI) / 4) * 2;
+            const px = x + dm.cos((d * Math.PI) / 4) * 2,
+                py = y + dm.sin((d * Math.PI) / 4) * 2;
             if (px >= 0 && py >= 0 && px <= a.sizeX && py <= a.sizeY && a.heightAt(px, py) < z - HOLLOW_FLOOR) return false;
         }
         for (let d = 0; d < 16; d++) {
-            const c = Math.cos((d * Math.PI) / 8),
-                s = Math.sin((d * Math.PI) / 8);
+            const c = dm.cos((d * Math.PI) / 8),
+                s = dm.sin((d * Math.PI) / 8);
             let rises = false;
             for (let r = 1; r <= HOLLOW_REACH; r += 1) {
                 const px = x + c * r,
@@ -318,8 +363,8 @@ class Ground {
         const a = this.area,
             z = a.heightAt(x, y);
         for (let d = 0; d < 4; d++) {
-            const c = Math.cos((d * Math.PI) / 4) * run,
-                s = Math.sin((d * Math.PI) / 4) * run;
+            const c = dm.cos((d * Math.PI) / 4) * run,
+                s = dm.sin((d * Math.PI) / 4) * run;
             const inside = (px, py) => px >= 0 && py >= 0 && px <= a.sizeX && py <= a.sizeY;
             if (!inside(x + c, y + s) || !inside(x - c, y - s)) continue;
             if (a.heightAt(x + c, y + s) <= z - rise && a.heightAt(x - c, y - s) <= z - rise) return true;
@@ -344,8 +389,8 @@ class Ground {
                     if (!top) continue;
                     let shut = 0;
                     for (let r = 0; r < 8; r++) {
-                        const c = Math.cos((r * Math.PI) / 4),
-                            s = Math.sin((r * Math.PI) / 4);
+                        const c = dm.cos((r * Math.PI) / 4),
+                            s = dm.sin((r * Math.PI) / 4);
                         for (let t = 1; t <= 2 * d + 2; t++) {
                             const px = Math.round(x + c * t),
                                 py = Math.round(y + s * t);
@@ -420,7 +465,7 @@ function scan(area, test) {
 function thin(points, spacing, rand) {
     const order = points.map(p => [rand(), p]).sort((a, b) => a[0] - b[0]);
     const kept = [];
-    for (const [, p] of order) if (!kept.some(q => Math.hypot(q.x - p.x, q.y - p.y) < spacing)) kept.push(p);
+    for (const [, p] of order) if (!kept.some(q => dm.hypot(q.x - p.x, q.y - p.y) < spacing)) kept.push(p);
     return kept;
 }
 
@@ -440,12 +485,12 @@ const RULES = {
         return out;
     },
     // At the foot of a drop between two bodies of water.
+    // (and at the foot of each fall into water, which may land further out than MEET: a stream's mouth over a lake's bank)
     waterfall(g, spacing, rand) {
-        return thin(
-            g.steps.filter(s => s.drop >= FALL),
-            spacing,
-            rand,
-        );
+        const feet = fallColumns(g.area)
+            .filter(c => c.wet)
+            .map(c => ({ x: c.foot[0], y: c.foot[1] }));
+        return thin([...g.steps.filter(s => s.drop >= FALL), ...feet], spacing, rand);
     },
     // Smaller steps between bodies of water, and a river's bed falling faster than RAPID_DROP in RAPID_RUN metres.
     rapids(g, spacing, rand) {
@@ -475,7 +520,7 @@ const RULES = {
             .map(t => {
                 const a = rand() * Math.PI * 2,
                     r = rand() * t.crown * 0.3;
-                return { x: t.x + Math.cos(a) * r, y: t.y + Math.sin(a) * r };
+                return { x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r };
             });
     },
     // In the gaps of the tree cover, and before each cave entrance.
@@ -596,7 +641,7 @@ export function clearKinds(area, ids) {
 export function ambienceStamp(area, kind, x, y, radius, { erase = false, density = 1, wind = 0, rand = Math.random } = {}) {
     if (erase) {
         const was = area.ambience.length;
-        area.ambience = area.ambience.filter(p => p.kind !== kind.id || Math.hypot(p.x - x, p.y - y) > radius);
+        area.ambience = area.ambience.filter(p => p.kind !== kind.id || dm.hypot(p.x - x, p.y - y) > radius);
         return { added: 0, removed: was - area.ambience.length };
     }
     const spacing = (SPACINGS[kind.id] ?? DEFAULT_SPACING) / Math.sqrt(Math.max(density, 0.05));
@@ -604,12 +649,12 @@ export function ambienceStamp(area, kind, x, y, radius, { erase = false, density
     for (let t = 0; t < 3; t++) {
         const a = rand() * Math.PI * 2,
             d = radius * Math.sqrt(rand());
-        const px = x + Math.cos(a) * d,
-            py = y + Math.sin(a) * d;
+        const px = x + dm.cos(a) * d,
+            py = y + dm.sin(a) * d;
         if (px < 0.25 || py < 0.25 || px > area.sizeX - 0.25 || py > area.sizeY - 0.25) continue;
         const { i, j } = area.sampleAt(px, py);
         if (area.void(i, j) || area.isChasm(i, j)) continue;
-        if (area.ambience.some(p => p.kind === kind.id && Math.hypot(p.x - px, p.y - py) < spacing)) continue;
+        if (area.ambience.some(p => p.kind === kind.id && dm.hypot(p.x - px, p.y - py) < spacing)) continue;
         area.ambience.push(placement(area, kind.id, px, py, rand, { wind }));
         added++;
     }

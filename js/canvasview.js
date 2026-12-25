@@ -58,6 +58,7 @@ export class Coarse {
             for (let ci = 0; ci < this.nx; ci++, v++) pos.setXYZ(v, ci * QUARTER * SPACING, 0, a.sizeY - cj * QUARTER * SPACING);
         this.mesh = new THREE.Mesh(geo, view.mesh.material);
         this.mesh.receiveShadow = true;
+        this.mesh.renderOrder = view.mesh.renderOrder;
         // (its box is kept by hand: the ground moves under strokes)
         this.mesh.frustumCulled = false;
         // The drawn heights' lowest and highest, for picking (grown as the ground moves, as updateBounds does).
