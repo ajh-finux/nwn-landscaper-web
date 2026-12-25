@@ -111,6 +111,13 @@ Placeable chosen and checks it is baked all the same, then puts every one down a
 the area and copies the game folder it wrote to `OUT/buildings-export`.
 
 ```sh
+node tests/browser/thing-size.js [OUT]        # thing-size.png
+```
+
+`thing-size.js` sizes a creature and a placeable from the Size box in the Things tool's properties, checks the view draws each
+at its size and the other creature at its own, and that Ctrl+Z puts the size back.
+
+```sh
 node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
 ```
 

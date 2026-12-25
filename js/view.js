@@ -2640,7 +2640,7 @@ export class View {
             const state = this.thingState?.(t) ?? 'default',
                 effects = model.userData?.flat?.effects?.filter(e => runsIn(e, state));
             const lamp = this.thingLamp?.(t);
-            if (effects?.length || lamp) this.thingEffects.push({ effects: effects ?? [], lamp, p, turn: turned(t) });
+            if (effects?.length || lamp) this.thingEffects.push({ effects: effects ?? [], lamp, p, turn: turned(t), size: t.scale ?? 1 });
             if (!model.children.length) return false;
             const key = `${ghost ? 'o' : 't'}:${id}`;
             let copy = copies.get(key);
@@ -2660,6 +2660,7 @@ export class View {
             copy.position.copy(p);
             // (a creature is baked facing north; the others' bearing 0 is the model as made)
             stand(copy, (t.bearing ?? 0) - (name.startsWith('creature:') ? Math.PI / 2 : 0), t.kind === 'placeable' ? t : {});
+            copy.scale.setScalar(t.scale ?? 1);
             used.add(key);
             if (sel) selected = copy;
             return true;
@@ -2690,8 +2691,8 @@ export class View {
         this.effectsStale = false;
         const standing = [];
         const one = new THREE.Vector3(1, 1, 1);
-        for (const { effects, lamp, p, turn } of this.thingEffects ?? [])
-            standing.push({ effects, lamp, matrix: new THREE.Matrix4().compose(p, turn, one) });
+        for (const { effects, lamp, p, turn, size } of this.thingEffects ?? [])
+            standing.push({ effects, lamp, matrix: new THREE.Matrix4().compose(p, turn, one.clone().multiplyScalar(size)) });
         if (this.objectGroup?.visible)
             for (const c of this.objectGroup.children) {
                 if (c.userData.object?.baked !== false || !c.visible) continue;

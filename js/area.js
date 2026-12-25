@@ -1223,6 +1223,18 @@ export function setTilt(o, pitch, roll) {
     }
 }
 
+/** The kinds of thing that have a model the game draws at a size (thing `scale`, setScale). */
+export const SIZED_THINGS = new Set(['creature', 'door', 'placeable']);
+
+/** Sizes thing `t` to `scale`, within Place's 0.1 to 5 (transform.js SCALE_RANGE; the engine's heightmap.rs SCALE), to a
+ *  ten-thousandth. Left out of `t` at 1, so a save without it is as before. Only its look: the game moves and blocks it at its
+ *  own size. */
+export function setScale(t, scale) {
+    const r = Math.round(Math.min(5, Math.max(0.1, Number.isFinite(scale) && scale > 0 ? scale : 1)) * 10000) / 10000;
+    if (r !== 1) t.scale = r;
+    else delete t.scale;
+}
+
 /** Changes how baked object `o` has aged by `set`: any of `wear`, `moss`, `ivy` (0 to 1), `state` ('ruined', 'abandoned', 'burnt' or
  *  '' standing), `seed`, or `shuffle` (another seed than its own). `o.age` keeps what isn't none, and a seed of its own, so two alike
  *  don't age alike (the engine's ageing.rs); as new, it has no `age` at all. */
