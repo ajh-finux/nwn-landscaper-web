@@ -166,6 +166,7 @@ try {
     await page.setInputFiles('#ownFile', files);
     assert.match(await page.textContent('#ownStatus'), /notes\.txt/);
     await page.fill('#ownCategory', '');
+    await page.click('.own-pattern');
     await ed.settle(10);
     await ed.screenshot(join(out, 'own-files.png'));
     await page.click('#ownAdd');
@@ -178,6 +179,11 @@ try {
             ['ash', 'Ash', 'My textures', [256, 256], false],
             ['seaice', 'Sea ice', 'My textures', [256, 128], false],
         ],
+    );
+    assert.deepEqual(
+        own().map(t => t.edge),
+        ['broken', 'broken', 'crisp', 'crisp', 'crisp'],
+        'a regular pattern keeps its lines',
     );
 
     // A broken file stays in the list with why; the good one beside it goes in.
