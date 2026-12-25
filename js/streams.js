@@ -249,6 +249,7 @@ export function checkStream(area, spec) {
         throw new Error("a dry stream's sections hold no water: give the stream a water level first");
     if (spec.faces != null && !(finite(spec.faces) && spec.faces > 0 && spec.faces <= STREAM_DEPTH_MAX + CUT_BELOW_MAX))
         throw new Error('faces is how far ground stands over the water before the stream runs down it, in metres');
+    if (spec.fromFirst != null && typeof spec.fromFirst !== 'boolean') throw new Error('fromFirst is true or false');
     if (!(pathLength(curvePath(anchors)) > 0)) throw new Error('a stream runs between two different points');
     return anchors;
 }
@@ -1323,6 +1324,7 @@ export function validStream(c, samples, nx = 0) {
         return false;
     if (c.level !== undefined && !finite(c.level)) return false;
     if (c.faces !== undefined && !(finite(c.faces) && c.faces > 0)) return false;
+    if (c.fromFirst !== undefined && c.fromFirst !== true) return false;
     if (!Array.isArray(c.water) || !c.water.every(Number.isInteger)) return false;
     // (a coast or a stream on a canvas made from an area holds its sea or channel past the edge as bed too, and where that area
     // was: roads.js curvesOnto)

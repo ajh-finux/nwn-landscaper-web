@@ -5,12 +5,12 @@
 // water level under its own ground, so its trench stays shallow, and the water falls from one to the next.
 // The steps are sections as a builder makes by hand: they can be moved, changed or taken out after.
 //
-// Water never climbs: along the way it flows (from either end, whichever cuts less) a section's level is under the lowest ground
-// so far. Past the lowest ground the last section's water runs on level, cut through any rise as a canal. Where to step is the
-// split of least cost: how far the ground stands over each section's low end (to FACE), squared, along the line, how long it falls
-// down a face, squared, and STEP_COST for every step. So a gentle slope gets few, long sections and a steep one more, and less
-// than STEP_MIN of fall gets none. One that leaves other water (a lake's outlet) starts at that water's level, as far as its ground
-// holds it: a first section any lower was filled over its step.
+// Water never climbs: along the way it flows (from either end, whichever cuts less, or from its first point when asked) a
+// section's level is under the lowest ground so far. Past the lowest ground the last section's water runs on level, cut through
+// any rise as a canal. Where to step is the split of least cost: how far the ground stands over each section's low end (to
+// FACE), squared, along the line, how long it falls down a face, squared, and STEP_COST for every step. So a gentle slope gets
+// few, long sections and a steep one more, and less than STEP_MIN of fall gets none. One that leaves other water (a lake's
+// outlet) starts at that water's level, as far as its ground holds it: a first section any lower was filled over its step.
 
 import { SPACING, WET_DEPTH } from './area.js';
 import { ANCHORS_MAX, anchorsAlong, curvePath, curveProfile, handlesOf } from './roads.js';
@@ -334,8 +334,9 @@ function atLength([p0, p1, p2, p3], length) {
  * The steps a stream with water through `anchors` takes down its ground (`width` wide, its bed `depth` deep and its water
  * `water`; `own`: its record when it is cut again): `{ anchors, level, depth, faces, levels }` as its command takes them, `levels`
  * each section's along the line. Any levels its sections had are left out. Null where it runs level, as one body of water.
+ * `fromFirst`: its water flows from its first point whatever cuts less, through any rise past its lowest ground as a canal.
  */
-export function stepsOf(area, anchors, { width, depth, water }, own = null) {
+export function stepsOf(area, anchors, { width, depth, water, fromFirst = false }, own = null) {
     const bare = withoutSteps(anchors),
         { step, at, low } = groundAlong(area, bare, width, own),
         least = Math.max(SECTION_MIN, width),
@@ -345,13 +346,13 @@ export function stepsOf(area, anchors, { width, depth, water }, own = null) {
             const level = waterAt(area, p, width / 2, own);
             return level === null ? null : { level, ground: level - wetStream(0, depth, water).level };
         }),
-        [down, up] = [low, [...low].reverse()].map(
+        [down, up] = (fromFirst ? [low] : [low, [...low].reverse()]).map(
             (g, q) => (sources[q] && split(g, step, least, most, sources[q])) || split(g, step, least, most),
         );
-    if (!down || !up) return null;
+    if (!down || (!fromFirst && !up)) return null;
     // (between two waters, from the higher)
     const between = sources[0] && sources[1] ? sources[1].level - sources[0].level : 0,
-        back = Math.abs(between) >= STEP_MIN ? between > 0 : up.cost < down.cost - 1e-6,
+        back = !fromFirst && (Math.abs(between) >= STEP_MIN ? between > 0 : up.cost < down.cost - 1e-6),
         best = back ? up : down;
     if (!best.ends.length) return null;
     const falls = back ? best.falls.reverse() : best.falls,
@@ -370,9 +371,9 @@ export function stepsOf(area, anchors, { width, depth, water }, own = null) {
 /** Where the water a stream through `anchors` leaves (a lake's outlet) would run out down it, lower than its shore as far as the
  *  stream is wide and with no step to hold it: `{ x, y, ground, level }`, the highest place along its line before the ground falls
  *  away, its ground there and the water's level. Null when the ground holds it, or it leaves none. */
-export function outletLeak(area, anchors, { width, depth, water }, own = null) {
+export function outletLeak(area, anchors, { width, depth, water, fromFirst = false }, own = null) {
     const bare = withoutSteps(anchors),
-        plan = stepsOf(area, bare, { width, depth, water }, own);
+        plan = stepsOf(area, bare, { width, depth, water, fromFirst }, own);
     if (!plan) return null;
     const back = plan.levels[0] < plan.levels.at(-1),
         level = waterAt(area, back ? bare.at(-1) : bare[0], width / 2, own);
@@ -407,4 +408,14 @@ export function firstGround(area, anchors, width, own = null) {
     let l = Infinity;
     for (let s = 0; s < at.length; s++) if (climbs || at[s] <= end + LIP + 1e-6) l = Math.min(l, low[s]);
     return Number.isFinite(l) ? tenth(l) : null;
+}
+
+/** How deep (m) a canal cut past which applying a stream says so. */
+export const DEEP_CANAL = 6;
+
+/** The most any sample went down from `before` to `after` (heights in the same order), in metres. */
+export function deepestCut(before, after) {
+    let most = 0;
+    for (let k = 0; k < before.length; k++) most = Math.max(most, before[k] - after[k]);
+    return most;
 }

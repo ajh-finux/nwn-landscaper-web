@@ -598,7 +598,8 @@ const HANDLERS = {
      *  - `stream` (streams.js), `{ width, depth, level?, faces?, texture? | mix?, fade? }`: a bed `width` metres wide and `depth` deep
      *    cut along it, dry, or with `level` holding water to that height; with `texture` or `mix` its bed painted as a road is,
      *    its edge fading over `fade` metres. `faces`: how far (m) the ground below a step may stand over the water there before
-     *    the stream runs down it (streams.js facesOf). Refused, nothing changed, when it can't be made.
+     *    the stream runs down it (streams.js facesOf). `fromFirst`: Draw steps its water down from its first point only
+     *    (streamsteps.js stepsOf). Refused, nothing changed, when it can't be made.
      *  - `cliff` (cliffs.js), `{ closed?, side?, width, height, falloff?, rough?, texture? | mix? }`: the ground on its `side`
      *    (left, right or both) raised `height` metres (below zero, lowered) within `width` of it, easing back over `falloff`
      *    (none: cliffs.js backRun), its top edge as rough as `rough` (0 to 1, none: 1); with `closed`, the inside of the outline
@@ -1368,7 +1369,7 @@ function planBack(area, cmd, state) {
         if (cur || !cmd.b) return false;
         const rec = curveRecord(
             area,
-            { ...cmd.b, far: !!cmd.b.far, walk: !!cmd.b.walk, faces: cmd.b.faces ?? null, type: 'curve' },
+            { ...cmd.b, far: !!cmd.b.far, walk: !!cmd.b.walk, faces: cmd.b.faces ?? null, fromFirst: !!cmd.b.fromFirst, type: 'curve' },
             null,
             cmd.id,
         );
@@ -1402,7 +1403,7 @@ function planBack(area, cmd, state) {
     if (eq(back, now)) return false;
     HANDLERS.curve.check(
         area,
-        { ...back, far: !!back.far, walk: !!back.walk, faces: back.faces ?? null, type: 'curve', id: cmd.id },
+        { ...back, far: !!back.far, walk: !!back.walk, faces: back.faces ?? null, fromFirst: !!back.fromFirst, type: 'curve', id: cmd.id },
         state,
     );
     return true;
@@ -1460,6 +1461,8 @@ function curveRecord(area, cmd, old, id) {
         // (where Draw's own steps run down a face: streams.js facesOf. Cut anew by a command that says nothing of it, kept)
         const faces = cmd.faces === undefined ? old?.faces : cmd.faces;
         if (faces != null && cmd.level != null && !cmd.shape) curve.faces = faces;
+        // (which way Draw steps its water: kept the same way)
+        if ((cmd.fromFirst ?? old?.fromFirst) && !cmd.shape) curve.fromFirst = true;
         Object.assign(curve, { bed: [], water: [] });
         if (cmd.mix) curve.mix = cmd.mix;
         else if (cmd.texture != null) curve.texture = cmd.texture;
