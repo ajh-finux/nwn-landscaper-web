@@ -141,3 +141,36 @@ body:has(>main>.board>#canvas) .board>:is(.bar,.tip) {zoom:var(--suite-ui-zoom)}
 
 #finuxToolView .atlas-html5 .suite-tool-rail{grid-template-columns:repeat(2,var(--suite-tool-size));justify-content:start}
 #finuxToolView .atlas-html5.atlas-side-compact .suite-tool-rail{grid-template-columns:var(--suite-tool-folded)}
+
+/* Boundary chrome is a narrow visual tab inside a larger touch/focus target.
+ * It straddles the pane edge; track dimensions are not increased. */
+:is(.suite-edge-handle.suite-chrome-toggle,#toolButtonsCollapse){
+ background:transparent;border:0;isolation:isolate;padding:0;
+}
+:is(.suite-edge-handle.suite-chrome-toggle,#toolButtonsCollapse)::before{
+ content:"";position:absolute;inset:0 5px;background:#303844;border:1px solid #647184;border-radius:5px;z-index:-1;
+}
+#toolButtonsCollapse{position:relative;width:24px;min-width:24px;height:46px}
+.suite-edge-handle.suite-chrome-toggle{min-width:calc(24px * var(--suite-ui-zoom,1))}
+:is(.suite-edge-handle.suite-chrome-toggle,#toolButtonsCollapse)::before{inset:0 calc(5px * var(--suite-ui-zoom,1))}
+:is(.suite-edge-handle.suite-chrome-toggle,#toolButtonsCollapse):focus-visible{outline:2px solid var(--accent,#d8a24a);outline-offset:1px}
+@media(max-width:650px){
+ #finuxToolView .atlas-html5 > .suite-edge-handle.suite-chrome-toggle::before,#finuxToolView .finux-architect > .suite-edge-handle.suite-chrome-toggle::before{inset:calc(5px * var(--suite-ui-zoom,1)) 0}
+}
+@media(max-width:850px){
+ .suite-procedural-editor main > .suite-edge-handle.suite-chrome-toggle::before{inset:calc(5px * var(--suite-ui-zoom,1)) 0}
+}
+@media(pointer:coarse){
+ #toolButtonsCollapse{width:36px;min-width:36px}
+ #toolButtonsCollapse::before{inset:0 11px}
+ .suite-edge-handle.suite-chrome-toggle{min-width:calc(36px * var(--suite-ui-zoom,1))}
+ :is(.suite-edge-handle.suite-chrome-toggle,#toolButtonsCollapse)::before{inset:0 calc(11px * var(--suite-ui-zoom,1))}
+ @media(max-width:650px){
+  #finuxToolView .atlas-html5 > .suite-edge-handle.suite-chrome-toggle,#finuxToolView .finux-architect > .suite-edge-handle.suite-chrome-toggle{height:calc(36px * var(--suite-ui-zoom,1))}
+  #finuxToolView .atlas-html5 > .suite-edge-handle.suite-chrome-toggle::before,#finuxToolView .finux-architect > .suite-edge-handle.suite-chrome-toggle::before{inset:calc(11px * var(--suite-ui-zoom,1)) 0}
+ }
+ @media(max-width:850px){
+  .suite-procedural-editor main > .suite-edge-handle.suite-chrome-toggle{height:calc(36px * var(--suite-ui-zoom,1))}
+  .suite-procedural-editor main > .suite-edge-handle.suite-chrome-toggle::before{inset:calc(11px * var(--suite-ui-zoom,1)) 0}
+ }
+}

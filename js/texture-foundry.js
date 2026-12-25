@@ -75,7 +75,7 @@ function makeLibrary(signal){
  const hierarchy=mountCatalogHierarchy({onChange:()=>draw()});
  const hierarchyPane=foundryPane('Catalog hierarchy',hierarchy.root,'library-hierarchy');
  foundryDock(grid,list,[[hierarchyPane.pane,0],[detailsPane.pane,2]],'library',signal);root.append(filters,mountDraftTransfers({signal,read:()=>load()}),status,grid,packNote);
- let items=[],selected=null,chosen={},refs=[],catalogHash='',packs=[],ownedURLs=[];let tags=localAssetTags();const tagFor=i=>mergeTags(sourceAssetTags(i),i.derivative?.record.tags,tags['texture:'+i.key]);
+ let items=[],selected=null,chosen={},refs=[],catalogHash='',packs=[],ownedURLs=[];let tags=localAssetTags();const missingSwatches=new Set();let thumbnailEpoch=0,thumbnailId=0,runtimeError='',visibleCount=0;const tagFor=i=>mergeTags(sourceAssetTags(i),i.derivative?.record.tags,tags['texture:'+i.key]);
  signal.addEventListener('abort',()=>{for(const url of ownedURLs)URL.revokeObjectURL(url);ownedURLs=[]},{once:true});
  try{const d=JSON.parse(localStorage.getItem(draftKey));if(d?.format==='finux-texture-catalog-selection/v1'&&d.entries&&typeof d.entries==='object')chosen=d.entries}catch{}
  const note=(item)=>chosen[item.key]??'unreviewed';
@@ -83,28 +83,57 @@ function makeLibrary(signal){
  let exportedSelection=selectionSignature();watchDraftExit({label:'Texture catalog selection not exported',signal,dirty:()=>selectionSignature()!==exportedSelection});
  function persist(){try{localStorage.setItem(draftKey,JSON.stringify({format:'finux-texture-catalog-selection/v1',entries:chosen}))}catch{}}
  function choose(item,state){chosen[item.key]=state;persist();showDetails(item);draw()}
+ // A listed but unavailable thumbnail is not reference-only metadata, and
+ // neither proves whether the actual texture bytes are installed. Keep the
+ // existing card/selection/focus; retry a failed URL only on deliberate Reload.
+ function unavailable(i,card,reference=false){
+  const message=reference?'Reference metadata only; no thumbnail supplied.':'Thumbnail unavailable; actual texture not verified.';
+  const badge=el('span',{class:'texture-foundry-reference'+(reference?'':' texture-foundry-missing'),role:'img','aria-label':message,title:message,id:'foundry-thumbnail-status-'+(++thumbnailId)},reference?'REF':'MISSING');
+  if(card)card.setAttribute('aria-describedby',badge.id);
+  return badge
+ }
+ function missing(i){return !i.key.startsWith('reference:')&&(!i.swatch||missingSwatches.has(i.swatch))}
+ function thumbnail(i,card=null){
+  if(i.key.startsWith('reference:'))return unavailable(i,card,true);
+  if(missing(i))return unavailable(i,card);
+  const image=el('img',{alt:card?'':i.name,loading:card?'lazy':'eager','data-catalog-thumb':i.swatch});
+  const epoch=thumbnailEpoch;
+  image.addEventListener('error',()=>{
+   if(signal.aborted||epoch!==thumbnailEpoch)return;
+   missingSwatches.add(i.swatch);
+   for(const node of root.querySelectorAll('img[data-catalog-thumb]'))if(node.dataset.catalogThumb===i.swatch)
+    node.replaceWith(unavailable(i,node.closest('.texture-foundry-card')));
+   updateStatus()
+  },{once:true});
+  image.src=i.swatch;
+  return image
+ }
+ function updateStatus(){
+  const missingCount=items.filter(missing).length;
+  status.textContent=visibleCount+' / '+items.length+' assets · '+items.filter(i=>note(i)==='include').length+' included, '+items.filter(i=>note(i)==='exclude').length+' excluded · '+packs.length+' available packs (not installed by Foundry)'+(missingCount?' · '+missingCount+' thumbnail'+(missingCount===1?'':'s')+' unavailable':'')+(runtimeError?' · Runtime catalog unavailable: '+runtimeError:'');
+ }
  function showDetails(i){selected=i?.key??null;details.replaceChildren();if(!i){details.append(el('p',{},'Select a material to inspect provenance and curate.'));return;}
   details.append(el('h3',{},i.name),el('p',{},i.id+' · '+i.category),el('p',{},i.status));
-  if(i.swatch){const im=el('img',{src:i.swatch,alt:i.name});details.append(im)}
+  details.append(thumbnail(i));
   const dl=el('dl');for(const [k,v] of Object.entries(i.facts)){if(v==null||v==='')continue;dl.append(el('dt',{},k),el('dd',{},Array.isArray(v)?v.join(' × '):String(v)))}details.append(dl,mountTagEditor({source:sourceAssetTags(i),draft:mergeTags(i.derivative?.record.tags,tags['texture:'+i.key]),usage:observedUsage(i),save:value=>{const key='texture:'+i.key;if(Object.keys(value).length)tags[key]=value;else delete tags[key];writeAssetTags(tags,'texture:');draw()}}));
   const controls=el('div',{class:'texture-foundry-bar'}),incl=btn('Include in draft'),excl=btn('Exclude from draft'),clear=btn('Unreviewed');incl.onclick=()=>choose(i,'include');excl.onclick=()=>choose(i,'exclude');clear.onclick=()=>{delete chosen[i.key];persist();showDetails(i);draw()};controls.append(incl,excl,clear);details.append(controls,el('p',{class:'texture-foundry-note'},'Draft selection: '+note(i)));
   if(i.derivative){const row=i.derivative,r=row.record,parent=btn('Browse parent lineage');parent.onclick=()=>hierarchy.chooseLineage(r.parent.assetSHA256);const recipe=el('details'),sum=el('summary',{},'Saved recipe (JSON)'),pre=el('pre',{},pretty(r.recipe));recipe.append(sum,pre);details.append(parent,el('p',{class:'texture-foundry-note'},row.sourceStored?'Exact selected source bytes retained once in browser storage. Re-editing is not wired yet.':'Parent digest known; source bytes are not stored here. To re-edit supply the exact source.'),el('p',{class:'texture-foundry-note'},cleanupAdvice(row)),derivativeActions(row,{changed:()=>load()}),recipe);}
   if(i.link)details.append(el('a',{href:i.link,target:'_blank',rel:'noopener'},'Open source manifest'));
  }
  function draw(){const query=parseAssetQuery(search.value),q=query.text;liveLink.href=queryURL('texture',search.value);const base=items.filter(i=>(source.value==='all'||source.value===i.source)&&(category.value==='all'||category.value===i.category)&&matchesAssetTags(tagFor(i),query)&&(!q||[i.id,i.name,i.category,i.source,i.status,...Object.values(i.facts)].join(' ').toLowerCase().includes(q)));
-  hierarchy.update(base,tagFor);const filtered=base.filter(i=>hierarchy.matches(i));list.replaceChildren();for(const i of filtered){const b=btn('',i.name+' · '+i.source);b.className='texture-foundry-card';b.setAttribute('aria-pressed',String(i.key===selected));if(i.swatch)b.append(el('img',{src:i.swatch,alt:'',loading:'lazy'}));else b.append(el('span',{class:'texture-foundry-reference'},'REF'));b.append(el('strong',{},i.name),el('small',{},i.category+' · '+note(i)));b.onclick=()=>{showDetails(i);draw()};list.append(b)}
-  status.textContent=filtered.length+' / '+items.length+' assets · '+items.filter(i=>note(i)==='include').length+' included, '+items.filter(i=>note(i)==='exclude').length+' excluded · '+packs.length+' available packs (not installed by Foundry)';
+  hierarchy.update(base,tagFor);const filtered=base.filter(i=>hierarchy.matches(i));list.replaceChildren();for(const i of filtered){const b=btn('',i.name+' · '+i.source);b.className='texture-foundry-card';b.setAttribute('aria-pressed',String(i.key===selected));b.append(thumbnail(i,b));b.append(el('strong',{},i.name),el('small',{},i.category+' · '+note(i)));b.onclick=()=>{showDetails(i);for(const card of list.children)card.setAttribute('aria-pressed',String(card===b))};list.append(b)}
+  visibleCount=filtered.length;updateStatus();
  }
  function options(e,values){const old=e.value;e.replaceChildren(el('option',{value:'all'},'All'));for(const v of [...new Set(values)].sort())e.append(el('option',{value:v},v));e.value=[...e.options].some(o=>o.value===old)?old:'all'}
- async function load(){status.textContent='Loading source catalogs…';let merged=[];
-  try{const r=await api('textures/catalog.json',{signal});if(!r.ok)throw Error('Runtime catalog '+r.status);const raw=await r.blob();catalogHash=await digest(raw);const d=JSON.parse(await raw.text());for(const x of d.textures??[]){if(!x.id||!x.name)continue;merged.push({key:'runtime:'+x.id,id:x.id,name:x.name,category:x.category??'Other',classification:x.source==='Neverwinter Nights'&&String(x.original??'').startsWith('game:')?'core':'unknown',source:'Runtime catalog',swatch:safePath(x.swatch)?'textures/'+x.swatch:null,status:String(x.original??'').startsWith('synthetic:')?'Synthetic review fixture only; not installed or native-approved':'Installed/available in current editor catalog; not individual version proof',facts:{Classification:x.source==='Neverwinter Nights'&&String(x.original??'').startsWith('game:')?'Core (shipped game resource)':'Unknown',ExternalReferences:'Unknown',Source:x.source,Original:x.original,Pack:x.pack,Dimensions:x.size,Render:x.render,Normal:x.normal,RegistryDigest:catalogHash}})}}catch(e){if(!signal.aborted)status.textContent='Runtime catalog unavailable: '+e.message}
+ async function load(retry=false){if(retry){thumbnailEpoch++;missingSwatches.clear()}status.textContent='Loading source catalogs…';let merged=[];runtimeError='';
+  try{const r=await api('textures/catalog.json',{signal});if(!r.ok)throw Error('Runtime catalog '+r.status);const raw=await r.blob();catalogHash=await digest(raw);const d=JSON.parse(await raw.text());for(const x of d.textures??[]){if(!x.id||!x.name)continue;merged.push({key:'runtime:'+x.id,id:x.id,name:x.name,category:x.category??'Other',classification:x.source==='Neverwinter Nights'&&String(x.original??'').startsWith('game:')?'core':'unknown',source:'Runtime catalog',swatch:safePath(x.swatch)?'textures/'+x.swatch:null,status:String(x.original??'').startsWith('synthetic:')?'Synthetic review fixture only; not installed or native-approved':'Installed/available in current editor catalog; not individual version proof',facts:{Classification:x.source==='Neverwinter Nights'&&String(x.original??'').startsWith('game:')?'Core (shipped game resource)':'Unknown',ExternalReferences:'Unknown',Source:x.source,Original:x.original,Pack:x.pack,Dimensions:x.size,Render:x.render,Normal:x.normal,RegistryDigest:catalogHash}})}}catch(e){if(!signal.aborted){catalogHash='';runtimeError=String(e.message??e)}}
   try{const r=await fetch(new URL('../texture-foundry/references.json',import.meta.url),{signal,cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error('Reference metadata unavailable');const d=await r.json();refs=d.sources??[];for(const c of refs)for(const x of c.entries){const path=c.collection.includes('Building')?'buildings/2026-12-03/manifest.json':'ground-surfaces/v1/manifest.json';merged.push({key:'reference:'+c.collection+':'+c.version+':'+x.id,id:x.id,name:x.name,category:x.category,source:c.collection,status:'Reference metadata only; not installed or approved for runtime',facts:{Classification:'Unknown',ExternalReferences:'Unknown',Version:c.version,Blob:c.blob,Checksum:x.sha256,Dimensions:x.pixels,Orientation:x.orientation,RepeatMetres:x.repeat,Source:x.reference,Usage:x.usage}})}}catch{if(!signal.aborted)packNote.textContent+=' Reference catalog unavailable.'}
   try{const r=await api('/api/textures/packs',{signal});if(r.ok){const d=await r.json();packs=(d.available??[]).map(p=>({id:p.id,name:p.name,version:p.version,sha256:p.sha256,licence:p.licence,textures:p.textures,installed:p.installed??null}));const names=packs.map(p=>p.name+' '+p.version+' ('+p.textures+' assets)').join('; ');if(names)packNote.textContent+=' Discoverable packs: '+names+'.'}}
   catch{}
   try{const local=await readDerivatives();if(!signal.aborted){for(const url of ownedURLs)URL.revokeObjectURL(url);ownedURLs=[];for(const row of local){const r=row.record,url=URL.createObjectURL(row.png);ownedURLs.push(url);merged.push({key:'local:'+r.key,id:r.id,name:r.name,category:'Derived texture',classification:row.classification,source:'Local derivative drafts',swatch:url,status:'Local saved draft only; not canonical, installed or approved',derivative:row,facts:{Classification:row.classification,LocalReferences:row.localReferences+' direct digest matches (browser drafts only)',ExternalReferences:'Unknown',Version:r.version,Checksum:r.output.sha256,ParentSHA256:r.parent.assetSHA256,MasterSHA256:r.parent.sourceSHA256,Parent:r.parent.label,Dimensions:r.output.pixels,SourceBytes:row.sourceStored?'Selected source stored locally':'Unstored / external parent only',Rights:r.parent.usage,Review:r.review.issues.join(' · ')}})}}}catch(e){if(!signal.aborted)packNote.textContent+=' Local derivative storage unavailable: '+String(e.message??e);}
-  if(signal.aborted)return;items=merged;options(source,items.map(i=>i.source));options(category,items.map(i=>i.category));showDetails(items.find(i=>i.key===selected)??null);draw()
+  if(signal.aborted)return;items=merged;const currentSwatches=new Set(items.map(i=>i.swatch));for(const unavailableURL of missingSwatches)if(!currentSwatches.has(unavailableURL))missingSwatches.delete(unavailableURL);options(source,items.map(i=>i.source));options(category,items.map(i=>i.category));showDetails(items.find(i=>i.key===selected)??null);draw()
  }
- search.oninput=source.onchange=category.onchange=draw;reload.onclick=load;
+ search.oninput=source.onchange=category.onchange=draw;reload.onclick=()=>void load(true);
  save.onclick=()=>{const entries=items.filter(i=>['include','exclude'].includes(note(i))||tags['texture:'+i.key]).map(i=>({id:i.id,source:i.source,key:i.key,decision:note(i),provenance:i.facts,sourceTags:sourceAssetTags(i),draftTags:mergeTags(i.derivative?.record.tags,tags['texture:'+i.key]),usageEvidence:observedUsage(i)}));download(new Blob([pretty({format:'finux-texture-catalog-selection/v1',status:'draft_not_authoritative',runtimeCatalogDigest:catalogHash,referenceManifests:refs.map(({collection,version,blob})=>({collection,version,blob})),entries})+'\n'],{type:'application/json'}),'finux-texture-selection-draft.json');exportedSelection=selectionSignature()};
  void load();return root
 }

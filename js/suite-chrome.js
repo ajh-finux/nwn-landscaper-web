@@ -65,3 +65,46 @@ export function bindCompactTopbar(container, {brand, summary, key, toggleAfterSu
     if (toggleAfterSummary && collapse && summary?.parentElement===container) summary.after(collapse.button);
     return collapse;
 }
+
+/** Shared suite header presentation; all surfaces use one preference.
+ *  A single control cycles full -> compact -> line -> full. No tool state or
+ *  draft commands are touched, and the same button retains keyboard focus. */
+export function bindSuiteHeaderModes(surfaces, {storage=globalThis.localStorage,key='finux.suite.headerMode.v1'}={}) {
+    const modes=['full','compact','line'];
+    let mode='full';
+    try {
+        const saved=storage?.getItem(key);
+        if(modes.includes(saved))mode=saved;
+        else if(storage?.getItem('finux.suite.topCollapsed.v1')==='true'||
+                storage?.getItem('finux.landscaper.topCollapsed.v1')==='true')mode='compact';
+    }catch{}
+    const controls=[];
+    for(const {container,keep=[]} of surfaces){
+        if(!container)continue;
+        container.classList.add('suite-chrome','suite-three-state-header');
+        for(const node of keep)node?.classList.add('suite-chrome-keep');
+        const button=document.createElement('button');
+        button.type='button';button.className='suite-chrome-toggle suite-header-cycle';
+        if(!container.id)container.id='suite-header-'+controls.length;
+        button.setAttribute('aria-controls',container.id);
+        button.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10L8 5l5 5"/></svg>';
+        container.append(button);
+        controls.push({container,button});
+        button.onclick=()=>set(modes[(modes.indexOf(mode)+1)%modes.length]);
+    }
+    function set(value){
+        if(!modes.includes(value))return;
+        mode=value;
+        try{storage?.setItem(key,mode)}catch{}
+        for(const {container,button} of controls){
+            container.dataset.suiteHeaderMode=mode;
+            container.classList.toggle('suite-chrome-collapsed',mode!=='full');
+            button.setAttribute('aria-expanded',String(mode!=='line'));
+            const next=mode==='full'?'Use compact suite header':mode==='compact'?'Collapse suite header to line':'Expand suite header to full';
+            button.title=next;
+            button.setAttribute('aria-label',next);
+        }
+    }
+    set(mode);
+    return Object.freeze({set,get mode(){return mode},buttons:controls.map(x=>x.button)});
+}

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 import { toolRegistry, viewContext } from './finux-tool-registry.js';
-import { bindChromeCollapse } from './suite-chrome.js';
+import { bindSuiteHeaderModes } from './suite-chrome.js';
 import { draftExitLabels } from './draft-exit.js';
 import { ask } from './ask.js';
 import { ICONS } from './icons.js';
@@ -26,10 +26,12 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
     // One registry, two existing chrome surfaces. The native chooser remains
     // the responsive fallback, not an independent source of navigation state.
     const viewIcons = {
-        landscaper: 'suite-landscaper', atlas: 'suite-atlas', worldview: 'suite-worldview',
-        architect: 'room', 'texture-foundry': 'suite-texture-foundry', placeables: 'things',
+        atlas: 'suite-atlas', worldview: 'suite-worldview', landscaper: 'suite-landscaper',
+        architect: 'room', placeables: 'things', 'texture-foundry': 'suite-texture-foundry',
     };
     const preferredOrder = Object.keys(viewIcons);
+    const viewCaptions={atlas:'Atlas',worldview:'GIS',landscaper:'Landscaper',architect:'Architect',placeables:'Library','texture-foundry':'Foundry'};
+    const visibleLabel=view=>viewCaptions[view.id]??view.label;
     let iconRequest = 0;
     function switcher(select) {
         const wrapper = document.createElement('div');
@@ -40,7 +42,9 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
         strip.setAttribute('aria-label', suiteName + ' views');
         wrapper.title = suiteName;
         select.before(wrapper);
-        wrapper.append(select, strip);
+        const name=document.createElement('span');
+        name.className='suite-brand-name';name.textContent=suiteName;
+        wrapper.append(name, select, strip);
         const buttons = new Map();
         strip.addEventListener('keydown', event => {
             const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
@@ -54,13 +58,9 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
                 (at + items.length + (event.key === 'ArrowLeft' ? -1 : 1)) % items.length;
             items[i]?.focus();
         });
-        return { wrapper, strip, select, buttons };
+        return { wrapper, strip, select, buttons, name };
     }
     const surfaces = pickers.map(switcher);
-    const brandName = document.createElement('span');
-    brandName.className = 'suite-brand-name';
-    brandName.textContent = suiteName;
-    surfaces[0].wrapper.before(brandName);
     async function chooseIcon(id) {
         if (id === active) return;
         const request = ++iconRequest;
@@ -75,6 +75,7 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
         const button = surface.buttons.get(active);
         if (button?.getClientRects().length) button.focus({ preventScroll: true });
         else if (surface.select.getClientRects().length) surface.select.focus({ preventScroll: true });
+        else surface.wrapper.closest('.suite-three-state-header')?.querySelector('.suite-header-cycle')?.focus({preventScroll:true});
     }
     function updateSwitcher(surface, items) {
         const ids = new Set(items.map(v => v.id));
@@ -92,12 +93,14 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
                 glyph.setAttribute('aria-hidden', 'true');
                 glyph.className = 'suite-view-glyph';
                 glyph.innerHTML = ICONS[viewIcons[view.id]] ?? ICONS.open;
-                button.append(glyph);
+                const caption=document.createElement('span');caption.className='suite-view-caption';caption.setAttribute('aria-hidden','true');
+                button.append(glyph,caption);
                 button.addEventListener('click', () => void chooseIcon(view.id));
                 surface.buttons.set(view.id, button);
             }
             button.setAttribute('aria-label', view.label);
             button.title = view.label;
+            button.querySelector('.suite-view-caption').textContent=visibleLabel(view);
             button.setAttribute('aria-pressed', String(view.id === active));
             if (surface.strip.children[index] !== button)
                 surface.strip.insertBefore(button, surface.strip.children[index] ?? null);
@@ -126,18 +129,27 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
     }
 
     const viewBar = surfaces[1].wrapper.parentElement;
-    bindChromeCollapse(viewBar,{keep:[surfaces[1].wrapper,close,dialog.querySelector('.suite-chat-entry')],key:'finux.suite.topCollapsed.v1'});
+    const homeBar=entry.closest('#topbar');
+    const homeBrand=entry.closest('.brand'),homeSummary=homeBar?.querySelector('#areaInfo');
+    homeBar?.classList.add('suite-compact-topbar');
+    homeBrand?.classList.add('suite-topbar-brand');homeSummary?.classList.add('suite-topbar-summary');
+    bindSuiteHeaderModes([{container:homeBar,keep:[homeBrand,homeSummary]},
+        {container:viewBar,keep:[surfaces[1].wrapper,description,close,dialog.querySelector('.suite-chat-entry')]}]);
     function menu() {
         const rank = id => preferredOrder.includes(id) ? preferredOrder.indexOf(id) : preferredOrder.length;
         const items = [{ id: 'landscaper', label: 'NWN Landscaper' }, ...registry.list()]
             .sort((a,b) => rank(a.id)-rank(b.id));
         for (const el of pickers) {
-            el.replaceChildren(...items.map(v => new Option(v.label, v.id)));
+            el.replaceChildren(...items.map(v=>{
+                const option=new Option(visibleLabel(v),v.id);
+                option.title=v.label;option.setAttribute('aria-label',v.label);
+                return option;
+            }));
             el.value = active;
+            el.title = items.find(v=>v.id===active)?.label??suiteName;
         }
         for (const surface of surfaces) updateSwitcher(surface, items);
         entry.hidden = items.length === 1;
-        brandName.hidden = entry.hidden;
         for (const part of Array.isArray(label) ? label : [label]) part.hidden = !entry.hidden;
     }
     let leaveQuestion=null;
@@ -172,7 +184,7 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
         if (entering) { previous = document.activeElement; chat?.setTool(true); dialog.showModal(); }
         active = id; menu();
         if (entering) focusCurrentView();
-        description.textContent = [suiteName, view.label, document.querySelector('meta[name=finux-review-build]')?.content, id==='architect'?'Local drafts · linked areas read-only':id==='worldview'?'Regional drafts · source read-only':'Read-only', info.area].filter(Boolean).join(' · ');
+        description.textContent = [view.label, document.querySelector('meta[name=finux-review-build]')?.content, id==='architect'?'Local drafts · linked areas read-only':id==='worldview'?'Regional drafts · source read-only':'Read-only', info.area].filter(Boolean).join(' · ');
         description.title = description.textContent;
         content.textContent = 'Opening ' + view.label + '…';
         try {

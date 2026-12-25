@@ -44,7 +44,6 @@ import { createToolbox } from './toolbox.js';
 import { selectionPanel } from './selection-panel.js';
 import { editorLoading, nextLoadingPaint } from './editor-loading.js';
 import { paneWindowshade, toolbarWindowshade } from './editor-pane.js';
-import { bindCompactTopbar } from './suite-chrome.js';
 import { featurePalette } from './feature-palette.js';
 import { blueprintModel } from './preview.js';
 import { ICONS } from './icons.js';
@@ -324,7 +323,6 @@ paneWindowshade($('layerBox'), $('layerBoxBody'), $('layerBoxShade'));
 paneWindowshade($('chatPanel'), $('chatPanelBody'), $('chatPanelShade'));
 paneWindowshade($('report'), $('reportBody'), $('reportShade'));
 toolbarWindowshade(document.body, $('toolButtonsCollapse'));
-bindCompactTopbar($('topbar'),{brand:$('topbar').querySelector('.brand'),summary:$('areaInfo'),key:'finux.landscaper.topCollapsed.v1'});
 const toolbox = createToolbox({
     root: $('toolButtons'),
     panels: $('toolPanels'),

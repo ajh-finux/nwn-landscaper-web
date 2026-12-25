@@ -131,3 +131,12 @@
 .texture-derivative-save section[hidden],.texture-derivative-save[hidden]{display:none}
 .texture-derivative-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));gap:6px}
 .texture-derivative-save output,.texture-foundry-detail pre{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Pane boundary is the rail/content seam, not a separate 24px gutter. */
+.foundry-tool-shell{gap:calc(6px * var(--suite-ui-zoom,1))}
+#finuxToolView .foundry-tool-shell>.suite-edge-handle.suite-chrome-toggle{transform:translateX(calc(-50% - 5px * var(--suite-ui-zoom,1)));width:calc(24px * var(--suite-ui-zoom,1));min-width:calc(24px * var(--suite-ui-zoom,1))}
+@media(pointer:coarse){#finuxToolView .foundry-tool-shell>.suite-edge-handle.suite-chrome-toggle{transform:translateX(calc(-50% - 11px * var(--suite-ui-zoom,1)));width:calc(36px * var(--suite-ui-zoom,1));min-width:calc(36px * var(--suite-ui-zoom,1))}}
+
+/* A missing catalog thumbnail is distinct from a metadata-only reference. */
+.texture-foundry-missing{color:#f4c777;background:#3b4148;letter-spacing:.06em}
+.texture-foundry-detail .texture-foundry-reference{width:128px;max-width:100%;height:128px;box-sizing:border-box}
