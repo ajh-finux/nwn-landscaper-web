@@ -553,6 +553,15 @@ dialog div:where(.dialog-buttons) button.primary {
 .own-about select {
     width: 100%;
 }
+.own-about .own-pattern {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 8px;
+}
+.own-about .own-pattern input {
+    margin: 0;
+}
 .own-about input[type="number"] {
     width: 5.5em;
 }

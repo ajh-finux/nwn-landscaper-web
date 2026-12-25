@@ -46,7 +46,7 @@ import { barePlan, layEntrances, liftEntrances, waterOver, waterAgain } from './
 import { checkBridge, bridgeRecord, BRIDGES_MAX } from './bridges.js';
 import { checkWall, joinedTo, wallRecord, WALLS_MAX } from './walls.js';
 import { lightStamp, lightFill } from './lights.js';
-import { ambienceStamp, fill, clearKinds, seeded } from './ambience.js';
+import { ambienceStamp, envOf, fill, clearKinds, seeded, treesOf } from './ambience.js';
 import { standsAt, firmUnder, spansTile, standing, followFrom, addBases, cleanBases } from './footing.js';
 import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
@@ -60,6 +60,7 @@ import { checkLayerCommand, applyLayerCommand, tidy as tidyLayers, isLayerId, cu
 import { checkPictureCommand, applyPictureCommand, tidyPictures } from './pictures.js';
 import { stampGeomorph, stampLayout, checkStamp, slotEdited, slotSum } from './geomorph.js';
 import { roofProblem, setRoof } from './roof.js';
+import { pastePlan, pasteGround } from './groundcopy.js';
 import { applyTileSwap, checkTileSwap } from './tilefits.js';
 import * as dm from './dmath.js';
 
@@ -71,7 +72,18 @@ const MOVE_GROUND = new Set(['raise', 'lower', 'smooth', 'flatten', 'dig', 'chas
 const SETTABLE = new Set(UNDO_FIELDS.filter(f => f !== 'roof' && f !== 'rock'));
 /** The edits besides strokes (MOVE_GROUND) whose ground the objects standing on it follow (grounded). Draw's curves move theirs
  *  in their stack (stacked); undo, redo and a live session's revert put back the objects with the ground. */
-const MOVES_GROUND = new Set(['chasmEdge', 'room', 'ramp', 'descent', 'entranceAdd', 'entranceSet', 'entranceRemove', 'heights', 'rule']);
+const MOVES_GROUND = new Set([
+    'chasmEdge',
+    'room',
+    'ramp',
+    'descent',
+    'entranceAdd',
+    'entranceSet',
+    'entranceRemove',
+    'heights',
+    'rule',
+    'groundPaste',
+]);
 /** Whether `cmd` may move the ground under objects (grounded, stacked): what carries the wide objects' bases (footing.js
  *  widesOf) as `bases`. */
 export const movesGround = cmd =>
@@ -103,6 +115,10 @@ export function editBox(cmd) {
     if (cmd.type === 'tileSwap' && cmd.rect) {
         const { i0, i1, j0, j1 } = cmd.rect;
         return { x0: (i0 - 1) * SPACING, y0: (j0 - 1) * SPACING, x1: (i1 + 1) * SPACING, y1: (j1 + 1) * SPACING };
+    }
+    if (cmd.type === 'groundPaste' && Number.isInteger(cmd.i) && Number.isInteger(cmd.j) && cmd.patch) {
+        const side = Math.max(cmd.patch.w, cmd.patch.h) - 1;
+        return { x0: cmd.i * SPACING, y0: cmd.j * SPACING, x1: (cmd.i + side) * SPACING, y1: (cmd.j + side) * SPACING };
     }
     if (cmd.type === 'rule' && cmd.region) {
         const r = cmd.region;
@@ -304,7 +320,8 @@ export function takesStep(cmd) {
  * off, `only` leaving the texture as it is); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
  * (`keep`: the ids of the hidden objects it passes by), `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model,
  * appearance, base }]); `lean`, radians, leans each any way by up to it; or with `kind: 'creature'`, placed creatures in place
- * of models (`creatures`, `cap`: creaturescatter.js); ambience `kind`, `erase`, `density`, `wind` and `seed`.
+ * of models (`creatures`, `cap`: creaturescatter.js); ambience `kind`, `erase`, `density`, `wind` and `seed`, and for leaves the
+ * placeables' `names` and the trees' `crowns` (as ambienceFill's), whose crowns they keep under.
  */
 function strokeState(area, cmd, state) {
     if (cmd.tool === 'paint') {
@@ -345,11 +362,14 @@ function stampPoints(area, cmd, from, state) {
             creaturesAt(area, cmd, p, radius, state.rand, out, state, pickWeighted, keptBy(cmd));
         else if (cmd.tool === 'scatter') scatterAt(area, cmd, p, radius, state.rand, out);
         else if (cmd.tool === 'ambience') {
+            // (the trees whose crowns leaves keep under, by the stroke's `names` and `crowns`: read once a stroke)
+            state.trees ??= cmd.kind === 'leaves' && !cmd.erase ? treesOf(area, envOf(cmd)) : null;
             const r = ambienceStamp(area, { id: cmd.kind }, p.x, p.y, radius, {
                 erase: cmd.erase,
                 density: cmd.density,
                 wind: cmd.wind,
                 rand: state.rand,
+                trees: state.trees,
             });
             out.changed ||= r.added > 0 || r.removed > 0;
         } else if (cmd.tool === 'chasm') out.rect = union(out.rect, chasmStamp(area, p.x, p.y, radius, cmd.fill));
@@ -947,6 +967,22 @@ const HANDLERS = {
             return { rect: { i0: 0, i1: area.nx - 1, j0: 0, j1: area.ny - 1 }, wet: reflood(area, true) };
         },
     },
+    /** `{ patch, i, j, turn?, mirror?, mode?, fade? }`: a copied patch of heights (groundcopy.js patchJSON) put down with its
+     *  south-west sample at (i, j), mirrored and then turned `turn` × 90° anticlockwise; `mode` 'shape' (its rise over its own
+     *  edge, added to the ground there) or 'exact' (its heights), eased in over `fade` metres from its edge. Only the patch's
+     *  samples change. */
+    groundPaste: {
+        check(area, cmd, state) {
+            if (!Number.isInteger(cmd.i) || !Number.isInteger(cmd.j)) throw new Error('a ground paste starts at a sample');
+            state.plan = pastePlan(cmd);
+            const { w, h } = state.plan;
+            if (cmd.i + w <= 0 || cmd.j + h <= 0 || cmd.i >= area.nx || cmd.j >= area.ny) throw new Error('the patch lies off the area');
+        },
+        apply(area, cmd, state) {
+            const rect = pasteGround(area, state.plan, cmd.i, cmd.j);
+            return { rect, wet: reflood(area, true) };
+        },
+    },
     /** `{ action, where?, noise?, region?, shape?, ... }`: an edit by rule (rules.js): `paint` (`texture`, `strength?`), `replace`
      *  (`from`, `texture` or `mix`, `fade?`; the band past the edge too when it has no conditions), `raise` or `lower`
      *  (`amount` metres) or `scatter` (`models` as Scatter's, `density`, `min?`, `max?`, `seed`, `solid?`, `steep?`) wherever the
@@ -980,11 +1016,7 @@ const HANDLERS = {
      *  (model: metres), and the textures' `categories` (id: category). */
     ambienceFill: {
         apply(area, cmd) {
-            const env = {
-                nameOf: o => cmd.names?.[o.model] ?? o.model ?? '',
-                crownOf: o => (cmd.crowns && Object.hasOwn(cmd.crowns, o.model) ? cmd.crowns[o.model] * (o.scale ?? 1) : null),
-                categoryOf: id => cmd.categories?.[id] ?? '',
-            };
+            const env = envOf(cmd);
             const r = fill(
                 area,
                 cmd.known.map(id => ({ id })),

@@ -9,9 +9,8 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area, SPACING } = await import('../js/area.js');
-const { kindsOf, liveOf, propose, fill, clearKinds, ambienceStamp, seeded, surfaceAt, SUN_BEARING, AREA_LIVE_HEAVY } = await import(
-    '../js/ambience.js'
-);
+const { kindsOf, liveOf, propose, fill, clearKinds, ambienceStamp, seeded, surfaceAt, treesOf, areaWind, SUN_BEARING, AREA_LIVE_HEAVY } =
+    await import('../js/ambience.js');
 const { initExport, areaRequest } = await import('../js/export.js');
 
 /** Bytes of heights and paint an export of `a` sends before its JSON: its band's grids, with one (band.js). */
@@ -230,16 +229,76 @@ const named = names => ({ nameOf: o => names[o.model] ?? o.model });
 const tree = (x, y, model = 'oak') => ({ id: x * 100 + y, model, x, y, z: 5, bearing: 0, scale: 1, baked: true });
 const NAMES = { oak: 'Tree, Oak', stump: 'Tree stump', rock: 'Rock, Large', fire: 'Campfire' };
 
-test('leaves under each tree, one a tree, near its trunk; none under rocks or stumps', () => {
+test('leaves under each small tree, one a tree, near its trunk; none under rocks or stumps', () => {
     const a = area(4);
     a.objects = [tree(10, 10), tree(20, 25), tree(30, 12), tree(5, 30, 'rock'), tree(15, 35, 'stump')];
-    const leaves = propose(a, 'leaves', { rand: seeded(5), env: { ...named(NAMES), crownOf: () => 4 } });
+    const leaves = propose(a, 'leaves', { rand: seeded(5), env: { ...named(NAMES), crownOf: () => 2 } });
     assert.equal(leaves.length, 3);
-    for (const p of leaves) assert.ok(a.objects.slice(0, 3).some(t => Math.hypot(t.x - p.x, t.y - p.y) <= 1.2 + 1e-6));
+    for (const p of leaves) assert.ok(a.objects.slice(0, 3).some(t => Math.hypot(t.x - p.x, t.y - p.y) <= 0.6 + 1e-6));
     // At half density, about half the trees.
     a.objects = Array.from({ length: 40 }, (_, k) => tree(2 + (k % 8) * 4.5, 2 + Math.floor(k / 8) * 7));
     const half = propose(a, 'leaves', { density: 0.5, rand: seeded(5), env: named(NAMES) }).length;
     assert.ok(half > 10 && half < 30, `${half} of 40`);
+});
+
+test("a big crown's leaves spread over it, one for each 4 by 4 m of it, all under it", () => {
+    const a = area(4);
+    a.objects = [tree(30, 30), tree(8, 8)];
+    const crown = { 'tree:30': 8, 'tree:8': 2 };
+    const env = { ...named(NAMES), crownOf: o => crown[`tree:${o.x}`] };
+    const leaves = propose(a, 'leaves', { rand: seeded(6), env });
+    const big = leaves.filter(p => Math.hypot(p.x - 30, p.y - 30) < 9);
+    // (8 m across 16: pi * 64 / 16 m², about 13; the small crown's one)
+    assert.equal(big.length, 13);
+    assert.equal(leaves.length - big.length, 1);
+    // Each square of leaves stays under the crown, and they cover it: some near the trunk, some out near the edge, none on top
+    // of another.
+    const far = big.map(p => Math.hypot(p.x - 30, p.y - 30));
+    assert.ok(Math.max(...far) <= 6 + 1e-6 && Math.max(...far) > 5, `${Math.max(...far)}`);
+    assert.ok(Math.min(...far) < 1.5);
+    for (const p of big) for (const q of big) if (p !== q) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) > 1.8);
+    // The same model scaled to half: a crown 8 m across, about 3; at a quarter, 4 m across, one.
+    const env2 = { ...named(NAMES), crownOf: o => 8 * o.scale };
+    a.objects = [{ ...tree(30, 30), scale: 0.5 }];
+    assert.equal(propose(a, 'leaves', { rand: seeded(6), env: env2 }).length, 3);
+    a.objects = [{ ...tree(30, 30), scale: 0.25 }];
+    assert.equal(propose(a, 'leaves', { rand: seeded(6), env: env2 }).length, 1);
+});
+
+test('the leaves brush keeps under the crowns: none on open ground', () => {
+    const a = area(4);
+    a.objects = [tree(10, 10), tree(30, 30, 'rock')];
+    const env = { ...named(NAMES), crownOf: () => 3 },
+        rand = seeded(21);
+    // Open ground, and under a rock: none.
+    for (let k = 0; k < 40; k++) ambienceStamp(a, kind('leaves'), 25, 20, 4, { rand, env });
+    for (let k = 0; k < 40; k++) ambienceStamp(a, kind('leaves'), 30, 30, 3, { rand, env });
+    assert.equal(a.ambience.length, 0);
+    // Under the tree, with a brush wider than its crown: some, each under the crown.
+    for (let k = 0; k < 40; k++) ambienceStamp(a, kind('leaves'), 10, 10, 6, { rand, env });
+    assert.ok(a.ambience.length > 0);
+    for (const p of a.ambience) assert.ok(Math.hypot(p.x - 10, p.y - 10) <= 3 + 0.01, `${p.x}, ${p.y}`);
+    // The trees given (a stroke reads them once) are the ones it keeps under.
+    const trees = treesOf(a, env);
+    assert.deepEqual(
+        trees.map(t => [t.x, t.y, t.crown]),
+        [[10, 10, 3]],
+    );
+    a.ambience = [];
+    for (let k = 0; k < 40; k++) ambienceStamp(a, kind('leaves'), 25, 20, 4, { rand, trees: [{ x: 25, y: 20, crown: 3 }] });
+    assert.ok(a.ambience.length > 0);
+    // Other kinds go anywhere.
+    ambienceStamp(a, kind('motes'), 40, 40, 1, { rand, env });
+    assert.ok(a.ambience.some(p => p.kind === 'motes'));
+});
+
+test("the area's wind is its settings' 0 to 2", () => {
+    const a = area(2);
+    assert.equal(areaWind(a), 0);
+    a.settings = { weather: { wind: 2 } };
+    assert.equal(areaWind(a), 2);
+    a.settings.weather.wind = 7;
+    assert.equal(areaWind(a), 2);
 });
 
 test('motes and light shafts in a 4 to 12 m gap in the trees, the shafts leaning to the sun; none in the open', () => {
@@ -375,7 +434,7 @@ test('placements are one undo step, keep through a save, and export standing on 
     fill(a, KINDS, ['mist'], { rand: seeded(15) });
     const n = a.ambience.length;
     a.beginStroke();
-    ambienceStamp(a, kind('leaves'), 5, 5, 3, { rand: seeded(16) });
+    ambienceStamp(a, kind('motes'), 5, 5, 3, { rand: seeded(16) });
     assert.equal(a.ambience.length, n + 1);
     a.undo();
     assert.equal(a.ambience.length, n);

@@ -21,6 +21,21 @@ let packError = '';
 /** The brush's kind (an id), and the kinds Fill and Clear take. */
 let brushKind = null;
 const ticked = new Set();
+/** Fill's lookups (`names`, `crowns`) for the brush's leaves, which keep under the trees' crowns: read for `area` as the panel
+ *  shows, since a stroke can't wait for them. */
+let brushTrees = null;
+
+/** Reads brushTrees again for the open area. */
+function readBrushTrees() {
+    const a = ctx.area();
+    if (!a) return Promise.resolve();
+    return lookupsOf(a).then(
+        ({ names, crowns }) => {
+            if (ctx.area() === a) brushTrees = { area: a, names, crowns };
+        },
+        () => {},
+    );
+}
 
 /** The pack's kinds, once loaded (an empty list before). */
 export const ambienceKinds = () => kinds ?? [];
@@ -96,6 +111,7 @@ export function showAmbienceTool() {
         return;
     }
     $('ambienceNote').textContent = packError;
+    if (brushKind === 'leaves') readBrushTrees();
     const count = new Map();
     for (const p of a.ambience) count.set(p.kind, (count.get(p.kind) ?? 0) + 1);
     for (const k of kinds) {
@@ -147,6 +163,7 @@ async function lookupsOf(a) {
 /** The edit an ambience stroke makes (commands.js): the brush kind's placements added, or (Shift's `erase`) cleared, at the
  *  panel's density and wind. */
 export function ambienceCommand(erase, radius) {
+    strokeDone = erase;
     return {
         type: 'stroke',
         tool: 'ambience',
@@ -157,21 +174,37 @@ export function ambienceCommand(erase, radius) {
         wind: wind(),
         seed: Math.floor(Math.random() * 2 ** 31),
         points: [],
+        ...(brushKind === 'leaves' && brushTrees && { names: brushTrees.names, crowns: brushTrees.crowns }),
     };
 }
 
+/** Whether the stroke has changed anything yet (or erases): until it has, the brush says where leaves can go. */
+let strokeDone = false;
+
 /** Draws what a stroke's points changed (commands.js applyStrokePoints). */
 export function showAmbienceStroke(r) {
-    if (!r?.changed) return;
+    if (!r?.changed) {
+        if (brushKind === 'leaves' && !strokeDone) ctx.say("Leaves go only under a tree's crown, 4 m apart at full density.");
+        return;
+    }
+    strokeDone = true;
     ctx.view.updateAmbience();
     showAmbienceTool();
 }
 
 /** What the brush needs before a stroke: a kind from the pack. Says why not, and returns false, when there is none. */
 export function ambienceReady() {
-    if (ambienceKinds().some(k => k.id === brushKind)) return true;
-    ctx.say(packError || 'Pick a kind in the panel first.');
-    return false;
+    if (!ambienceKinds().some(k => k.id === brushKind)) {
+        ctx.say(packError || 'Pick a kind in the panel first.');
+        return false;
+    }
+    // (leaves keep under the trees' crowns: the brush waits until it knows them)
+    if (brushKind === 'leaves' && brushTrees?.area !== ctx.area()) {
+        ctx.say('Reading the trees the leaves fall from…');
+        readBrushTrees().then(() => brushTrees && ctx.say("Leaves go under the trees' crowns: brush again."));
+        return false;
+    }
+    return true;
 }
 
 /** Sets up the panel. `c`: see `ctx`. */

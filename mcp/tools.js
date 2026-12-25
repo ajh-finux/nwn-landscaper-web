@@ -186,6 +186,20 @@ async function particleKinds(ctx, ids) {
     if (not !== undefined) throw new Error(`no kind ${not}: there are ${kinds.map(k => k.id).join(', ')}`);
     return ids ? kinds.filter(k => ids.includes(k.id)) : kinds;
 }
+/** Fill's lookups for area `a` (js/ambience.js fillLookups): its placeables' names, its trees' crowns, its textures' categories. */
+async function ambienceLookups(ctx, a) {
+    const categories = new Map((await ctx.lib.textures()).map(t => [t.id, t.category]));
+    return fillLookups(a, {
+        placeables: await ctx.lib.placeableList(),
+        flat: m => ctx.lib.model(m),
+        categoryOf: id => categories.get(id),
+        modelOf: async blueprint => {
+            const r = await ctx.engine.get(`/api/blueprint-model?kind=placeable&resref=${encodeURIComponent(blueprint)}`);
+            return r.status === 200 ? r.body.model : null;
+        },
+    });
+}
+
 /** The area's ambience for an answer: placements by kind, the particles alive, and whether that may be heavy. */
 async function ambienceNow(ctx, a) {
     const count = {};
@@ -2938,7 +2952,7 @@ export const TOOLS = {
         title: 'Fill with ambience',
         description:
             'Puts particles where the area calls for them, as the Ambience tool’s Fill does, in place of those kinds’ earlier ones: ' +
-            '`mist` on water, `waterfall` and `rapids` spray where water drops, `leaves` under trees, `fireflies` on grass by water ' +
+            '`mist` on water, `waterfall` and `rapids` spray where water drops, `leaves` under trees (spread over a big crown), `fireflies` on grass by water ' +
             '(night only), `motes` and `shafts` of light in gaps between trees and at cave mouths (day only), `sand` on dune crests, ' +
             '`snow` on snowy ridges, `groundfog` in hollows, `embers` over fires. Fill last, once the ground, water and trees stand. ' +
             'Every draw_waterfall has its spray already. Pick the kinds that suit the place, not all. Birds: place_ambience. look_around ' +
@@ -2953,16 +2967,7 @@ export const TOOLS = {
             const a = areaOf(ctx);
             const ids = [...new Set(kinds)];
             const chosen = await particleKinds(ctx, ids);
-            const categories = new Map((await ctx.lib.textures()).map(t => [t.id, t.category]));
-            const lookups = await fillLookups(a, {
-                placeables: await ctx.lib.placeableList(),
-                flat: m => ctx.lib.model(m),
-                categoryOf: id => categories.get(id),
-                modelOf: async blueprint => {
-                    const r = await ctx.engine.get(`/api/blueprint-model?kind=placeable&resref=${encodeURIComponent(blueprint)}`);
-                    return r.status === 200 ? r.body.model : null;
-                },
-            });
+            const lookups = await ambienceLookups(ctx, a);
             const e = await ctx.p.edit({
                 type: 'ambienceFill',
                 kinds: ids,
@@ -2984,7 +2989,8 @@ export const TOOLS = {
     place_ambience: {
         title: 'Place ambience',
         description:
-            'Places one kind of particles, or birds, at `points`: one at each, or with a `radius` a few scattered round it. Birds are ' +
+            'Places one kind of particles, or birds, at `points`: one at each, or with a `radius` a few scattered round it; `leaves` ' +
+            'only under a tree’s crown. Birds are ' +
             'placed only so, and one is enough: `murmuration` (starlings, best at dusk), `skein` (geese in a V), `crows`, `hawk`. ' +
             'The game’s camera can’t look above level, so put them 50 to 80 m from where players stand, across a valley or a lake. ' +
             'None lands nearer another of its kind than the kind’s own spacing. `erase` takes away the kind’s within `radius`.',
@@ -3005,9 +3011,12 @@ export const TOOLS = {
             onArea(a, points);
             await particleKinds(ctx, [kind]);
             const had = a.ambience.length;
+            // (leaves keep under the trees' crowns, which the stroke carries as Fill does)
+            const trees = kind === 'leaves' && !erase ? await ambienceLookups(ctx, a) : null;
             const e = await ctx.p.edit({
                 type: 'stroke',
                 tool: 'ambience',
+                ...(trees && { names: trees.names, crowns: trees.crowns }),
                 radius: r,
                 kind,
                 erase: !!erase,
@@ -3020,7 +3029,11 @@ export const TOOLS = {
             return answer({
                 ...edited(a, e),
                 ...(erase ? { removed: -by } : { added: by }),
-                ...(!by && { note: erase ? `no ${kind} there` : `one is too near already, or it is rock or a chasm` }),
+                ...(!by && {
+                    note: erase
+                        ? `no ${kind} there`
+                        : `one is too near already, or it is rock or a chasm${kind === 'leaves' ? ', or no tree’s crown is over it' : ''}`,
+                }),
                 ...(await ambienceNow(ctx, a)),
             });
         },

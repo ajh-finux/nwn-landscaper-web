@@ -2,26 +2,29 @@
 // SPDX-License-Identifier: MIT
 
 // The Ambience tool's placements in the view (ambience.js): a few animated points each, in its kind's day or night colour, moving
-// about as its particles will (mist rising slowly, leaves falling, snow and sand blowing along the placement's bearing). A kind
+// about as its particles will (mist rising slowly, leaves falling and drifting on the area's wind, snow and sand blowing along
+// the placement's bearing). A kind
 // out of its hours (fireflies by day, motes at night) isn't drawn, as in the game; while the tool is open it shows as a grey dot,
 // so the brush can find it. A sketch of where particles go, not the game's look: the client draws the pack's emitters. Mist is
 // drawn as the export bakes it, in sheets (mistview.js); its points here are for a pack without them.
 
 import * as THREE from 'three';
-import { surfaceAt } from './ambience.js';
+import { AREA_WIND_BEARING, areaWind, surfaceAt } from './ambience.js';
 import { MistLayer } from './mistview.js';
 
 /** How each kind's points move: `n` points a placement, spread `spread` m round it, starting `lift` m up and rising `rise` m
  *  (falling when negative) over `period` s, `size` m across at `alpha`. `glow`: drawn adding light (fireflies, embers, motes);
  *  `wander`: drifting about; `blow`: carried that far along the placement's bearing; `lean`: along a light shaft leaning that
- *  way (the pack's shaft: 5.6 m over 12 m up). */
+ *  way (the pack's shaft: 5.6 m over 12 m up); `drift`: carried that far over its fall for each step of the area's wind (its
+ *  settings' Wind, 1 light and 2 strong), towards AREA_WIND_BEARING and swinging about it, as the game's wind carries the
+ *  particles it moves (the leaves' `affectedByWind`). A sketch: how far the game's wind takes a leaf wasn't measured. */
 const STYLES = {
     mist: { n: 6, spread: 3, lift: 0.2, rise: 1.2, period: 9, size: 2.6, alpha: 0.35 },
     waterfall: { n: 10, spread: 1.2, lift: 0, rise: 1.8, period: 1.6, size: 0.35, alpha: 0.8 },
     rapids: { n: 6, spread: 0.8, lift: 0, rise: 0.6, period: 1.2, size: 0.25, alpha: 0.8 },
     fireflies: { n: 8, spread: 4, lift: 0.4, rise: 1.4, period: 5, size: 0.18, alpha: 1, glow: true, wander: true },
     motes: { n: 10, spread: 2.5, lift: 0.5, rise: 2.5, period: 8, size: 0.12, alpha: 0.8, glow: true, wander: true },
-    leaves: { n: 4, spread: 2.5, lift: 4, rise: -4, period: 6, size: 0.22, alpha: 1, wander: true },
+    leaves: { n: 4, spread: 2.5, lift: 4, rise: -4, period: 6, size: 0.22, alpha: 1, wander: true, drift: 2 },
     snow: { n: 12, spread: 1.5, lift: 0.3, rise: 1.2, period: 2, size: 0.12, alpha: 0.9, blow: 6 },
     sand: { n: 8, spread: 1.5, lift: 0.05, rise: 0.5, period: 3, size: 0.5, alpha: 0.45, blow: 5 },
     embers: { n: 6, spread: 0.3, lift: 0.6, rise: 2.5, period: 2, size: 0.1, alpha: 1, glow: true },
@@ -131,6 +134,8 @@ export class AmbienceLayer {
             }
         }
         this.mist.set(area, sheets, night);
+        // (read as it draws: the area's settings change without the placements being built again)
+        this.area = area;
         this.sizeY = area?.sizeY ?? 0;
         for (const l of [this.soft, this.glow]) {
             const g = new THREE.BufferGeometry(),
@@ -162,6 +167,7 @@ export class AmbienceLayer {
     frame(t, px) {
         this.time = t;
         this.mist.frame(t);
+        const wind = areaWind(this.area);
         for (const l of [this.soft, this.glow]) {
             if (!l.list.length) continue;
             if (px) l.points.material.uniforms.uPx.value = px;
@@ -189,6 +195,12 @@ export class AmbienceLayer {
                         const b = s.blow * (f - 0.5);
                         x += Math.cos(q.bearing) * b;
                         y += Math.sin(q.bearing) * b;
+                    }
+                    if (s.drift && wind) {
+                        const b = AREA_WIND_BEARING + Math.sin(t * 0.3 + r3 * 6.3) * 0.6,
+                            d = s.drift * wind * f;
+                        x += Math.cos(b) * d;
+                        y += Math.sin(b) * d;
                     }
                     if (s.lean) {
                         x += Math.cos(q.bearing) * s.lean * s.rise * f;

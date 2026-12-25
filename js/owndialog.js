@@ -182,6 +182,7 @@ async function add() {
     }
     const category = $('ownCategory').value.trim() || 'My textures';
     const surface = $('ownSurface').value;
+    const pattern = $('ownPattern').checked;
     const haks = chosen.filter(c => c.resref),
         files = chosen.filter(c => c.file);
     const done = [],
@@ -201,6 +202,7 @@ async function add() {
                     category,
                     surface: surface === '' ? null : Number(surface),
                     metres,
+                    pattern,
                 }),
             });
             if (res.ok) {
@@ -215,7 +217,12 @@ async function add() {
         for (const [i, c] of files.entries()) {
             status(`Adding ${c.source} (${i + 1} of ${files.length})…`);
             try {
-                const r = await sendFile(c, { category, metres: String(metres), ...(surface === '' ? {} : { surface }) });
+                const r = await sendFile(c, {
+                    category,
+                    metres: String(metres),
+                    ...(pattern && { pattern: '1' }),
+                    ...(surface === '' ? {} : { surface }),
+                });
                 done.push(...r.textures);
                 problems.push(...r.problems);
             } catch (err) {
@@ -315,6 +322,7 @@ async function open() {
     if (!chosen.length) {
         $('ownMetres').value = 4;
         $('ownSurface').value = '';
+        $('ownPattern').checked = false;
     }
     showChosen();
     $('ownBody').hidden = $('ownAdd').hidden = true;
