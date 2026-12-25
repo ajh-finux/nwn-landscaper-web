@@ -60,3 +60,28 @@ test('a field the export would refuse is refused at once, naming those there are
     assert.match(r.error, /a creature has no Appearance to set here: Appearance_Type/);
     assert.equal(ctx.p.area.things.length, things);
 });
+
+test('scatter with creatures places looks along a stroke, at most 20 a call, and its erase takes only creatures', async () => {
+    const points = Array.from({ length: 12 }, (_, k) => ({ x: 2 + k * 2.3, y: 15 }));
+    const r = await call('scatter', {
+        points,
+        radius: 12,
+        seed: 4,
+        creature_density: 1,
+        creatures: [{ blueprint: 'nw_raven', name: 'Stag', fields: { Appearance_Type: 242 } }],
+    });
+    assert.equal(r.changed, true, r.error);
+    assert.ok(r.creatures_added.length >= 3 && r.creatures_added.length <= 20, `${r.creatures_added.length}`);
+    const added = ctx.p.area.things.filter(t => r.creatures_added.includes(t.id));
+    assert.ok(added.every(t => t.kind === 'creature' && t.name === 'Stag' && t.fields.Appearance_Type === 242));
+    const wrong = await call('scatter', { points, radius: 5, creatures: [{ blueprint: 'nw_cow', fields: { Appearance: 3 } }] });
+    assert.match(wrong.error, /a creature has no Appearance/);
+    await call('add_things', { things: [{ kind: 'waypoint', x: 15, y: 15 }] });
+    const herd = ctx.p.area.things.filter(t => t.kind === 'creature').length;
+    const gone = await call('scatter', { points: [{ x: 15, y: 15 }], radius: 30, erase: true, creatures: [] });
+    assert.equal(gone.creatures_removed, herd);
+    assert.deepEqual(
+        ctx.p.area.things.map(t => t.kind),
+        ['waypoint'],
+    );
+});

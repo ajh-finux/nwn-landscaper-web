@@ -388,6 +388,10 @@
         </section>
         <section id="scatterPanel" class="side-panel" hidden>
             <h3>Scatter</h3>
+            <div class="segmented" id="scatterMode">
+                <button type="button" data-mode="models" class="active" aria-pressed="true" title="Rocks, trees and bushes, baked into the tiles">Scenery</button>
+                <button type="button" data-mode="creatures" aria-pressed="false" title="Animals and other creatures, each a placed creature with its own AI">Creatures</button>
+            </div>
             <input id="scatterSearch" type="search" placeholder="Search placeables…" autocomplete="off">
             <select id="scatterFrom" class="from" aria-label="Where the placeables come from" hidden></select>
             <div class="chips" id="scatterChips"></div>
@@ -408,6 +412,16 @@
             <button type="button" id="scatterCarry" title="Fill the band past the edge with scenery like what stands near the area's edge (one undo step)">Carry the scenery outward</button>
             <p class="note count" id="scatterCount"></p>
             <div class="swatches" id="scatterResults"></div>
+            <div id="scatterCreatures" class="scatter-creatures" hidden>
+                <input id="scatterCreatureSearch" type="search" placeholder="Search creatures (deer, wolf…)" autocomplete="off">
+                <p class="note">Click creatures to add them to the mix (click again to take one out). Drag to scatter them, each facing its own way; Shift-drag erases creatures only. They keep off steep ground, rock, chasms and water.</p>
+                <div class="slider" title="Each is a creature with its own AI in the game: a few go a long way"><label for="scatterCreatureDensity">Density</label> <output id="scatterCreatureDensityOut"></output>
+                    <input type="range" id="scatterCreatureDensity" min="0.05" max="1" step="0.05" value="0.2"></div>
+                <p class="note">At most 20 a stroke. Each is a placed creature: select it with the Things tool to change it.</p>
+                <p class="note" id="scatterCreatureSharesNote" hidden>Each creature's share: how often it is picked against the others.</p>
+                <div id="scatterCreatureShares" class="shares" hidden></div>
+                <div id="scatterCreatureResults" class="bplist"></div>
+            </div>
         </section>
         <section id="ambiencePanel" class="side-panel" hidden>
             <h3>Ambience</h3>

@@ -181,3 +181,37 @@ dialog label.check[hidden] {
     border-radius: 6px;
     background: var(--panel-2);
 }
+
+/* Scatter's Creatures mode: the scenery mix's controls step aside for its own. */
+#scatterPanel.creatures > :not(h3, .panel-close, #scatterMode, .scatter-creatures) {
+    display: none;
+}
+#scatterCreatureResults {
+    max-height: 240px;
+    overflow: auto;
+    margin: 4px 0 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+#scatterCreatureResults .bp {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    padding: 5px 8px;
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 6px;
+}
+#scatterCreatureResults .bp .txt {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+#scatterCreatureResults .bp small {
+    color: var(--muted);
+    font-size: 0.6875rem;
+}
+#scatterCreatureResults .bp.active {
+    border-color: var(--accent);
+}

@@ -52,6 +52,7 @@ import { carryChange, revert } from './revert.js';
 import { checkPurge, applyPurge } from './legacy-purge.js';
 import { checkGroupCommand, applyGroupCommand, tidy as tidyGroups } from './groups.js';
 import { planStoneCircle } from './megalith.js';
+import { creaturesAt } from './creaturescatter.js';
 import { applyRule, checkRule } from './rules.js';
 import { CoverPaint, coverOk } from './cover.js';
 import { Band } from './band.js';
@@ -302,7 +303,8 @@ export function takesStep(cmd) {
  * weight }], patch, soft, seed }), and `cover` ({ kind, amount, only }, cover.js: the ground cover it paints too, 'none' taking it
  * off, `only` leaving the texture as it is); dig `texture` and `flattenTo` (its floor); chasm `fill`; light `pair`; scatter `erase`
  * (`keep`: the ids of the hidden objects it passes by), `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model,
- * appearance, base }]); `lean`, radians, leans each any way by up to it; ambience `kind`, `erase`, `density`, `wind` and `seed`.
+ * appearance, base }]); `lean`, radians, leans each any way by up to it; or with `kind: 'creature'`, placed creatures in place
+ * of models (`creatures`, `cap`: creaturescatter.js); ambience `kind`, `erase`, `density`, `wind` and `seed`.
  */
 function strokeState(area, cmd, state) {
     if (cmd.tool === 'paint') {
@@ -323,7 +325,8 @@ function strokeState(area, cmd, state) {
 }
 
 /** Applies stroke `cmd`'s points from `from` on, with the stroke's `state` (strokeState's). Returns what they changed: `rect`,
- *  `band`, the objects `added` and `removed` (scatter), and `changed` (light, ambience). */
+ *  `band`, the objects `added` and `removed` (scatter), the creatures `things` and `thingsRemoved` (its Creatures mode), and
+ *  `changed` (light, ambience). */
 export function applyStrokePoints(area, cmd, from, state) {
     // (the objects standing on the ground a brush moves move with it, point by point, so they never sink in the view)
     if (MOVE_GROUND.has(cmd.tool)) return grounded(area, () => stampPoints(area, cmd, from, state), state);
@@ -332,12 +335,14 @@ export function applyStrokePoints(area, cmd, from, state) {
 
 /** applyStrokePoints without the objects following the ground. */
 function stampPoints(area, cmd, from, state) {
-    const out = { rect: null, band: false, added: [], removed: [], changed: false };
+    const out = { rect: null, band: false, added: [], removed: [], changed: false, things: [], thingsRemoved: [] };
     for (let n = from; n < cmd.points.length; n++) {
         const p = cmd.points[n],
             radius = p.radius ?? cmd.radius,
             strength = p.strength ?? cmd.strength;
         if (cmd.tool === 'light') out.changed = lightStamp(area, p.x, p.y, radius, cmd.pair) || out.changed;
+        else if (cmd.tool === 'scatter' && cmd.kind === 'creature')
+            creaturesAt(area, cmd, p, radius, state.rand, out, state, pickWeighted, keptBy(cmd));
         else if (cmd.tool === 'scatter') scatterAt(area, cmd, p, radius, state.rand, out);
         else if (cmd.tool === 'ambience') {
             const r = ambienceStamp(area, { id: cmd.kind }, p.x, p.y, radius, {
