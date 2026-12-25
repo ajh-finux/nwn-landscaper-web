@@ -40,7 +40,7 @@ const AREA_NAME = /^[a-z0-9_]{1,9}$/;
 /** This repository: the editor's files the engine serves. */
 export const WEB = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-/** playwright-core: PLAYWRIGHT_CORE (its folder), else the agent machines' copy in ~/.local/lib/node_modules, else Node's own
+/** playwright-core: PLAYWRIGHT_CORE (its folder), else a copy in ~/.local/lib/node_modules, else Node's own
  *  lookup. The repository has no package.json, so it is never installed here. */
 function playwright() {
     const require = createRequire(import.meta.url);
@@ -96,7 +96,7 @@ export async function startEngine(opts = {}) {
     const user = opts.user ?? join(base, 'user');
     mkdirSync(user, { recursive: true });
     const port = opts.port ?? (await freePort());
-    // (LAYO_GAME first: on the agent machines NWN_ROOT is a copy whose models are empty files)
+    // (LAYO_GAME first: NWN_ROOT may be a copy whose models are empty files)
     const root = opts.root ?? process.env.LAYO_GAME ?? process.env.NWN_ROOT;
     const args = ['serve', '--port', String(port), '--web', WEB, '--user', user];
     if (root) args.push('--root', root);
