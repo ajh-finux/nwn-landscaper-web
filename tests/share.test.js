@@ -1586,3 +1586,16 @@ test('a size given to a thing reaches the other editors, and its undo too', asyn
     assert.ok(!('scale' in ann.area.things[0]));
     await stopAll(eds);
 });
+
+test('a size and tilt given to an original reach the other editors, and their undo too', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds;
+    const key = 'Placeable List:0:chest';
+    edit(ann, { type: 'set', changes: [{ path: ['originals', 'edited', key], value: { scale: 2.5, pitch: 0.3 } }] });
+    await converge(engine, eds);
+    assert.deepEqual(bob.area.originals.edited[key], { scale: 2.5, pitch: 0.3 });
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    assert.equal(bob.area.originals.edited[key], undefined);
+    await stopAll(eds);
+});

@@ -118,6 +118,14 @@ node tests/browser/thing-size.js [OUT]        # thing-size.png
 at its size and the other creature at its own, and that Ctrl+Z puts the size back.
 
 ```sh
+node tests/browser/original-looks.js MODULE.mod AREA [OUT]   # original-looks/*.png
+```
+
+`original-looks.js` imports AREA (one with a creature and a placeable; the haks in the module's user folder come along), sizes
+an original creature and sizes and tilts an original placeable from their properties, checks the area keeps only those changes
+in `originals.edited` and the view draws them so, and that Ctrl+Z takes the last one back.
+
+```sh
 node tests/browser/lost-view.js               # lost-view-*.png in tests/browser/out/
 ```
 
