@@ -134,6 +134,13 @@ Ctrl+Z puts them back, then sets out a village and a graveyard gone to ruin. Wit
 folder it wrote to `OUT/ageing-export`.
 
 ```sh
+node tests/browser/ageing-away.js [OUT]   # ageing-away.png, ageing-back.png
+```
+
+`ageing-away.js` ages a building while the engine is away (its requests refused), checks it stays drawn as new through a redraw,
+then that it is drawn aged once the engine answers again, with no reload.
+
+```sh
 node tests/browser/bridge-ageing.js [OUT]   # bridge-ageing-*.png
 ```
 

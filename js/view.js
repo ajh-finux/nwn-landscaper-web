@@ -2022,14 +2022,15 @@ export class View {
         this.objectsLoading = group;
         await Promise.all(
             this.area.objects.map(async o => {
-                let model;
+                let model, drawn;
                 try {
-                    model = await this.models.group(drawnModel(o));
+                    [model, drawn] = await this.drawnGroup(o);
                 } catch {
                     return;
                 }
                 if (group !== this.objectGroup) return; // rebuilt meanwhile
                 const inst = model.clone();
+                inst.userData.drawn = drawn;
                 this.place(inst, o);
                 inst.userData.object = o;
                 group.add(inst);
@@ -2039,6 +2040,18 @@ export class View {
         );
         if (this.objectsLoading === group) this.objectsLoading = null;
         if (group === this.objectGroup) this.updateObjectShadows();
+    }
+
+    /** Object `o`'s model to draw, `[group, its name]`: aged as `o` is, else as new while the aged one can't be had (asked for while
+     *  the engine was away), which syncObjects and dress swap for the aged one once it can. */
+    async drawnGroup(o) {
+        const want = drawnModel(o);
+        try {
+            return [await this.models.group(want), want];
+        } catch (err) {
+            if (want === o.model) throw err;
+            return [await this.models.group(o.model), o.model];
+        }
     }
 
     /** Draws the area's objects again after undo or redo, which gives the area new copies of them all: each one drawn is
@@ -2185,14 +2198,15 @@ export class View {
     async addObject(o) {
         const group = this.objectGroup;
         if (!group || !this.models) return;
-        let model;
+        let model, drawn;
         try {
-            model = await this.models.group(drawnModel(o));
+            [model, drawn] = await this.drawnGroup(o);
         } catch {
             return;
         }
         if (group !== this.objectGroup || !this.area.objects.includes(o)) return;
         const inst = model.clone();
+        inst.userData.drawn = drawn;
         this.place(inst, o);
         inst.userData.object = o;
         group.add(inst);
@@ -2207,17 +2221,18 @@ export class View {
         if (!group || !this.models) return;
         const loaded = await Promise.all(
             list.map(o =>
-                this.models.group(drawnModel(o)).then(
-                    m => [o, m],
+                this.drawnGroup(o).then(
+                    m => [o, ...m],
                     () => null,
                 ),
             ),
         );
         if (group !== this.objectGroup) return;
         const still = new Set(this.area.objects);
-        for (const [o, model] of loaded.filter(Boolean)) {
+        for (const [o, model, drawn] of loaded.filter(Boolean)) {
             if (!still.has(o)) continue;
             const inst = model.clone();
+            inst.userData.drawn = drawn;
             this.place(inst, o);
             inst.userData.object = o;
             group.add(inst);

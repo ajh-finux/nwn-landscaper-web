@@ -304,11 +304,11 @@ export class ModelLibrary {
                             this.missing.add(model);
                             this.onMissing?.(model.split('?age=')[0]);
                         }
-                        if (r.status !== 404) this.again(model);
+                        if (r.status !== 404) this.again(model, r.status);
                         return Promise.reject(new Error(`no model ${model}`));
                     },
                     err => {
-                        this.again(model);
+                        this.again(model, 0);
                         throw err;
                     },
                 ),
@@ -317,9 +317,14 @@ export class ModelLibrary {
         return this.flats.get(model);
     }
 
-    /** Lets a model whose answer failed otherwise than with a 404 (the engine busy, the network) be asked for once more. */
-    again(model) {
+    /** Lets a model whose answer failed otherwise than with a 404 be asked for again: always when the engine was away (stopped or
+     *  restarting: api()'s 503, a proxy's 502 or 504, no answer at all, `status` 0), else once more (the engine failing on it). */
+    again(model, status) {
         this.retried ??= new Set();
+        if (status === 0 || (status >= 502 && status <= 504)) {
+            this.flats.delete(model);
+            return;
+        }
         if (this.retried.has(model)) return;
         this.retried.add(model);
         this.flats.delete(model);
@@ -492,6 +497,8 @@ export class ModelLibrary {
                     },
                     err => {
                         if (this.missing.has(model)) return standIn(model);
+                        // (asked again next time, as flat() is: kept, an aged model asked for while the engine was away never drew)
+                        this.groups.delete(model);
                         throw err;
                     },
                 ),
