@@ -41,6 +41,8 @@ export const DRESSING = ['pillars', 'statues', 'runes', 'skulls', 'cobwebs', 'mo
 /** The kinds whose opening is cut square. */
 const SQUARE = new Set(['gate', 'adit', 'barrow', 'stairwell']);
 const square = e => SQUARE.has(e.kind);
+/** Whether kind `kind` is cut in natural rock, whose texture the panel's Rock row picks (a built kind's parts have their own). */
+export const natural = kind => !!KINDS[kind] && !SQUARE.has(kind);
 
 /** Entrance `e`'s options, its kind's defaults where it has none (an entrance saved before kinds is the cave it was), as
  *  landscaper reads them (entrance.rs `options`). */
@@ -1194,8 +1196,9 @@ export function facing(area, p, approach) {
     return dm.hypot(gx, gy) > 0.1 && approach !== 'spiral' && approach !== 'down' ? dm.atan2(gy, gx) : null;
 }
 
-/** Entrance `e` as `f` makes it ({ kind, width, height, depth, closure, approach, dressing, textures?, surface? }), for
- *  `entranceSet`: its place, link, rock and door kept; a change of approach finds its rise again where it stands. */
+/** Entrance `e` as `f` makes it ({ kind, width, height, depth, closure, approach, dressing, textures?, surface?, rock? }), for
+ *  `entranceSet`: its place, link and door kept, and its rock unless `f.rock` names another; a change of approach finds its
+ *  rise again where it stands. */
 export function reshaped(area, e, f) {
     const was = options(e);
     const { kind, width, height, depth, closure, approach, dressing } = f;
@@ -1204,6 +1207,7 @@ export function reshaped(area, e, f) {
     else delete next.textures;
     if (Number.isInteger(f.surface)) next.surface = f.surface;
     else delete next.surface;
+    if (f.rock) next.rock = f.rock;
     if (f.approach !== was.approach || f.height !== was.height) {
         const { entrance: p } = plan(area, { x: e.x, y: e.y }, e.dir, { ...f, fixed: true });
         next.floor = f.approach === 'level' ? Math.max(e.floor, p.floor) : p.floor;
@@ -1493,6 +1497,8 @@ export function checkEntrance(e) {
     if (e.rise !== undefined && !(finite(e.rise) && e.rise >= 0 && e.rise <= 20)) throw new Error("an entrance's rise is 0 to 20 m");
     if (e.surface !== undefined && e.surface !== null && !(Number.isInteger(e.surface) && e.surface >= 0 && e.surface <= 255))
         throw new Error("an entrance's footsteps are a surfacemat.2da row, 0 to 255");
+    if (e.rock != null && !(typeof e.rock === 'string' && e.rock.length > 0 && e.rock.length <= 64))
+        throw new Error("an entrance's rock is a texture's id");
     if (e.textures !== undefined) {
         if (!e.textures || typeof e.textures !== 'object' || Array.isArray(e.textures))
             throw new Error("an entrance's textures are { part: texture }");

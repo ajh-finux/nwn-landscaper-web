@@ -30,9 +30,23 @@ let picking = null;
 /** Closes the picker open now, if any. */
 export const closePicker = () => picking?.close();
 
-/** Opens the picker of part `part` under its row: the style's own first, then thumbnails of the game's and haks' textures its
- *  words find (as bridges.js TEXTURE_PARTS), and a search over them all; `cut`: only cut-out ones, for leaves. A click takes one; Escape or a click elsewhere closes it. */
-export function openPicker(row, input, [part, label, own, words, ownNote = "style's", cut = false]) {
+/** The game's and haks' textures as a picker lists them: `find(q)`, `[{ name, value, note }]` its words find (`q`: what is
+ *  typed), and `src(value)`, a thumbnail's picture. */
+const gameTextures = (words, cut) => ({
+    find: async q =>
+        (await findTextures(q ? [q] : words, cut)).map(t => ({
+            name: t.name,
+            value: t.name,
+            note: t.source === 'game' ? 'game' : `hak ${t.source}`,
+        })),
+    src: v => swatch(v, 64),
+});
+
+/** Opens the picker of part `part` under its row: the style's own first (none when `own` is null), then thumbnails of the
+ *  game's and haks' textures its words find (as bridges.js TEXTURE_PARTS), and a search over them all; `cut`: only cut-out
+ *  ones, for leaves. `source` (as gameTextures): other textures to list, such as the ground library's. A click takes one;
+ *  Escape or a click elsewhere closes it. */
+export function openPicker(row, input, [part, label, own, words, ownNote = "style's", cut = false], source = gameTextures(words, cut)) {
     const again = picking?.part === part;
     picking?.close();
     if (again) return;
@@ -46,11 +60,11 @@ export function openPicker(row, input, [part, label, own, words, ownNote = "styl
     });
     const grid = el('div', { className: 'bridge-picker-grid' });
     const pop = el('div', { className: 'bridge-picker', role: 'dialog', ariaLabel: `${label} texture` }, search, grid);
-    const tile = (name, note, value) => {
+    const tile = (name, note, value, src = source.src(value || name)) => {
         const b = el(
             'button',
             { type: 'button', className: 'bridge-picker-tile', title: `${name} (${note})` },
-            el('img', { loading: 'lazy', alt: '', src: swatch(name, 64) }),
+            el('img', { loading: 'lazy', alt: '', src }),
             el('span', { textContent: value ? name : `${name} (${ownNote})` }),
         );
         b.dataset.texture = value;
@@ -69,11 +83,11 @@ export function openPicker(row, input, [part, label, own, words, ownNote = "styl
     const fill = async () => {
         const mine = ++asked,
             q = search.value.trim().toLowerCase();
-        const list = await findTextures(q ? [q] : words, cut);
+        const list = await source.find(q);
         if (mine !== asked) return;
         grid.replaceChildren(
-            ...(q ? [] : [tile(own, `the ${ownNote.replace(/'s$/, '')}’s own`, '')]),
-            ...list.filter(t => t.name !== own || q).map(t => tile(t.name, t.source === 'game' ? 'game' : `hak ${t.source}`, t.name)),
+            ...(q || own == null ? [] : [tile(own, `the ${ownNote.replace(/'s$/, '')}’s own`, '', swatch(own, 64))]),
+            ...list.filter(t => t.value !== own || q).map(t => tile(t.name, t.note, t.value)),
         );
         if (!grid.children.length)
             grid.append(

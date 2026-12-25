@@ -13,6 +13,7 @@ import {
     plan,
     options as entranceOptions,
     partsOf,
+    natural,
     KINDS,
     CAVE_SIZES,
     CLOSURES,
@@ -169,9 +170,9 @@ export function entranceDown(e, p) {
     if (Number.isInteger(f.surface)) ent.surface = f.surface;
     // Its id is the counter's, which the edit moves past it (and undo leaves there), so the id is never given again.
     ent.id = a.entranceNextId;
-    // Rock that suits the slope: what's painted right behind the mouth.
+    // The rock the panel picked, else rock that suits the slope: what's painted right behind the mouth.
     const ground = groundBehind(a, ent);
-    ent.rock = rockFor(ctx.library.byId.get(ground)?.category, ground, id => ctx.library.byId.has(id));
+    ent.rock = (natural(f.kind) && f.rock) || rockFor(ctx.library.byId.get(ground)?.category, ground, id => ctx.library.byId.has(id));
     const r = edit(a, { type: 'entranceAdd', entrance: ent });
     shown(r);
     say(
@@ -213,9 +214,11 @@ function shown(r) {
 let openId = null;
 /** The textures the fields hold, by part (empty: the kind's). */
 let textures = {};
+/** The rock a natural kind is cut in (a texture library id), or null: the hill's, picked where it is cut. */
+let rock = null;
 const clamp = (v, [lo, hi], d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 
-/** What the fields say: `{ kind, width, height, depth, closure, approach, dressing, textures, surface }`. */
+/** What the fields say: `{ kind, width, height, depth, closure, approach, dressing, textures, surface, rock }`. */
 function fields() {
     const kind = KINDS[$('entKind').value] ? $('entKind').value : 'cave',
         d = KINDS[kind];
@@ -230,6 +233,7 @@ function fields() {
         dressing: DRESSING.filter(x => $(`entDress-${x}`)?.checked),
         textures: Object.keys(textures).length ? { ...textures } : undefined,
         surface: surface === '' ? null : Number(surface),
+        rock,
     };
 }
 
@@ -244,6 +248,7 @@ function fill(e) {
     $('entApproach').value = o.approach;
     for (const x of DRESSING) if ($(`entDress-${x}`)) $(`entDress-${x}`).checked = o.dressing.includes(x);
     textures = { ...(e.textures ?? {}) };
+    rock = e.rock ?? null;
     surfaceField(e.surface ?? null);
     textureRows();
     // (a cave's sizes for natural kinds only: a built one is cut to its door)
@@ -267,15 +272,16 @@ function surfaceField(keep) {
 }
 
 /** A Textures row for each part the fields' entrance has: its swatch and name, a click opening the bridge's picker, × back to
- *  the kind's own. */
+ *  the kind's own; and a natural kind's Rock row first. */
 function textureRows() {
     const box = $('entTextures');
     const f = { ...fields(), x: 0, y: 0 };
     const parts = partsOf(f);
     box.replaceChildren();
-    box.hidden = !parts.length;
-    if (!parts.length) return;
+    box.hidden = !parts.length && !natural(f.kind);
+    if (box.hidden) return;
     box.append(el('div', { className: 'bridge-textures-head', textContent: 'Textures' }));
+    if (natural(f.kind)) box.append(rockRow());
     for (const [part, label, stock, words] of parts) {
         const own = stock ?? 'rock';
         const input = el('input', { type: 'hidden', value: textures[part] ?? '' });
@@ -320,6 +326,63 @@ function textureRows() {
     }
 }
 
+/** The ground library's textures as the picker lists them: with nothing typed its rock and those whose names hold `words`. */
+function libraryTextures(words) {
+    const lib = ctx.library;
+    return {
+        find: async q => {
+            const holds = (t, w) => t.name.toLowerCase().includes(w) || t.id.toLowerCase().includes(w);
+            return lib.catalog
+                .filter(t => (q ? holds(t, q) : t.category === 'Rock' || words.some(w => holds(t, w))))
+                .map(t => ({ name: t.name, value: t.id, note: t.category }));
+        },
+        src: id => (lib.byId.has(id) ? lib.swatchUrl(id) : ''),
+    };
+}
+
+/** The Rock row: the texture the cave's rock (its arch, cut walls and the rock round it) is painted, a click opening the
+ *  library's textures; with no entrance open, × back to the hill's (picked where it is cut). */
+function rockRow() {
+    const lib = ctx.library;
+    const input = el('input', { type: 'hidden', value: rock ?? '' });
+    const img = el('img', { className: 'bridge-swatch', alt: '' });
+    img.onerror = () => img.classList.add('missing');
+    img.onload = () => img.classList.remove('missing');
+    const name = el('span', { className: 'bridge-texture-name' });
+    const pick = el(
+        'button',
+        { type: 'button', className: 'bridge-texture-pick', title: "The rock's texture: its arch, its cut walls and the rock round it" },
+        img,
+        name,
+    );
+    const reset = el('button', {
+        type: 'button',
+        className: 'small bridge-texture-reset',
+        textContent: '×',
+        title: "Back to the hill's: the rock that suits the ground it is cut into",
+    });
+    const row = el('div', { className: 'bridge-texture' }, el('span', { textContent: 'Rock' }), pick, reset, input);
+    if (rock && lib.byId.has(rock)) img.src = lib.swatchUrl(rock);
+    else img.removeAttribute('src');
+    name.textContent = rock ? (lib.byId.get(rock)?.name ?? rock) : "the hill's";
+    name.classList.toggle('own', !rock);
+    // (an open entrance's rock is always one: it was picked when it was cut)
+    reset.hidden = !rock || openId != null;
+    input.addEventListener('change', () => {
+        const v = input.value.trim();
+        rock = v || null;
+        textureRows();
+        if (rock) changed();
+    });
+    pick.onclick = () =>
+        openPicker(row, input, ['rock', 'Rock', null, ['rock', 'cliff', 'stone']], libraryTextures(['rock', 'cliff', 'stone']));
+    reset.onclick = () => {
+        input.value = '';
+        input.dispatchEvent(new Event('change'));
+    };
+    return row;
+}
+
 /** A field changed: the open entrance takes it at once (one Ctrl+Z), else it is kept for the next. */
 function changed() {
     if (openId == null) return;
@@ -332,6 +395,7 @@ function changed() {
     const next = reshaped(a, e, fields());
     const r = edit(a, { type: 'entranceSet', id: openId, entrance: next });
     shown(r);
+    if (next.rock !== e.rock && !r.painted) say(`Its rock isn't painted: this area has 255 textures, the most it can.`);
     saveSoon();
 }
 
@@ -400,7 +464,7 @@ function makeFields() {
         const kind = $('entKind').value,
             d = KINDS[kind];
         const keep = openId != null ? ctx.area().entrances.find(x => x.id === openId) : null;
-        fill({ kind, width: d.width ?? keep?.width ?? +ctx.sizeIn.value, depth: d.depth, textures: {} });
+        fill({ kind, width: d.width ?? keep?.width ?? +ctx.sizeIn.value, depth: d.depth, textures: {}, rock: keep ? keep.rock : rock });
         changed();
     };
     for (const id of ['entWidth', 'entHeight', 'entDepth', 'entClosure', 'entApproach', 'entSurface'])

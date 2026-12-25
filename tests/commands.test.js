@@ -731,6 +731,30 @@ test('an entrance changed is carved again from the ground it was carved from, an
     assert.throws(() => applyCommand(a, { type: 'entranceSet', id: 1, entrance: { ...a.entrances[0], width: 40 } }), /1 to 16 m in width/);
 });
 
+test("a natural entrance's rock changed paints its cut walls in the new rock, and undo brings back the first", async () => {
+    const { reshaped, natural } = await import('../js/entrance.js');
+    const a = flat();
+    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 5 + (Math.floor(k / a.nx) * 0.625 > 20 ? 6 : 0);
+    const e = { x: 20, y: 19, dir: Math.PI / 2, width: 4, depth: 4, floor: 5, id: 1, rock: 'rock', kind: 'cave' };
+    applyCommand(a, { type: 'entranceAdd', entrance: e });
+    // (a cut wall beside the floor, painted with the cave's rock)
+    const wall = Math.round(22 / 0.625) * a.nx + Math.round(22.3 / 0.625);
+    assert.equal(a.palette[a.materials[wall]], 'rock');
+    const was = json(a);
+    const f = { ...a.entrances[0], closure: 'open', approach: 'level', dressing: [], rock: 'swampRock' };
+    const r = applyCommand(a, { type: 'entranceSet', id: 1, entrance: reshaped(a, a.entrances[0], f) });
+    assert.equal(r.painted, true);
+    assert.equal(a.entrances[0].rock, 'swampRock');
+    assert.equal(a.palette[a.materials[wall]], 'swampRock');
+    // (another field changed keeps the rock)
+    assert.equal(reshaped(a, a.entrances[0], { ...f, rock: null, width: 3 }).rock, 'swampRock');
+    a.undo();
+    assert.equal(a.entrances[0].rock, 'rock');
+    assert.equal(json(a), was, 'undone');
+    assert.ok(natural('cave') && natural('sinkhole') && natural('waterfall') && !natural('gate') && !natural('adit'));
+    assert.throws(() => applyCommand(a, { type: 'entranceSet', id: 1, entrance: { ...a.entrances[0], rock: 7 } }), /rock is a texture/);
+});
+
 test('every command type is covered here', () => {
     assert.deepEqual(
         new Set(COMMAND_TYPES),
