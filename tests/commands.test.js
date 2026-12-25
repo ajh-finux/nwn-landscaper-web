@@ -315,6 +315,28 @@ test('scatter places the same objects for the same seed, on their ground, and Sh
     assert.equal(a.objects.length, 0);
 });
 
+test("ambience: the leaves brush keeps under the trees' crowns the stroke names, the same on every replica", () => {
+    const a = flat();
+    a.objects = [{ id: 1, model: 'oak_a', x: 10, y: 10, z: 5, bearing: 0, scale: 1, solid: true, baked: true }];
+    const cmd = stroke('ambience', line(4, 36, 10), {
+        radius: 4,
+        kind: 'leaves',
+        erase: false,
+        density: 1,
+        wind: 0,
+        seed: 3,
+        names: { oak_a: 'Tree, Oak' },
+        crowns: { oak_a: 3 },
+    });
+    applyCommand(a, cmd);
+    assert.ok(a.ambience.length > 0);
+    for (const p of a.ambience) assert.ok(Math.hypot(p.x - 10, p.y - 10) <= 3 + 0.01, `${p.x}, ${p.y}`);
+    const b = flat();
+    b.objects = a.objects.map(o => ({ ...o }));
+    applyCommand(b, cmd);
+    assert.deepEqual(b.ambience, a.ambience);
+});
+
 test('ambience: the brush adds the kind by its seed and clears it; Fill and Clear', () => {
     const a = flat();
     const cmd = stroke('ambience', line(10, 30, 20), { kind: 'motes', erase: false, density: 1, wind: 0, seed: 5 });
