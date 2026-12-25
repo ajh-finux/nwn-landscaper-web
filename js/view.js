@@ -1975,7 +1975,7 @@ export class View {
                 soil = map && f.soil?.slice(first * 3, (first + count) * 3),
                 plain = kind === 'wall' ? 0x8d8b86 : 0x8a6a4a,
                 backed =
-                    /leaves|ivy|grass3d|bush|plants/i.test(texture) ||
+                    /leaves|ivy|grass3d|bush|plants|ls_cover/i.test(texture) ||
                     (wallMaterial(item?.style) === 'leaves' && item.textures?.[0] === texture);
             // (a gate's leaf is cut out of its texture, as the library's models are; a hedge's leaves, ivy and the weeds come with their backs)
             const material = new THREE.MeshLambertMaterial({
