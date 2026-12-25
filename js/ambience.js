@@ -30,6 +30,13 @@ export const WINDS = [
     ['south-east', -Math.PI / 4],
 ];
 
+/** The bearing the area's own wind (its settings' Wind: Light or Strong) blows towards in the game: the client's two presets blow
+ *  towards the north-east, swinging widely about it. The kinds whose particles it carries drift that way (leaves). */
+export const AREA_WIND_BEARING = Math.PI / 4;
+
+/** The area's wind in its settings: 0 none, 1 light, 2 strong. */
+export const areaWind = area => Math.min(Math.max(Math.round(+area?.settings?.weather?.wind || 0), 0), 2);
+
 /** The kinds the pack turns by a placement's bearing (its README, "Direction"): snow and sand blow along it, the shafts lean
  *  towards it, and the geese and crows fly along it. */
 export const TURNS = { snow: 'wind', sand: 'wind', shafts: 'sun', skein: 'wind', crows: 'wind' };
@@ -568,15 +575,29 @@ const RULES = {
         }
         return out;
     },
-    // One under each tree's crown, near its trunk.
-    leaves(g, _spacing, rand, density) {
-        return g.trees
-            .filter(() => rand() < density)
-            .map(t => {
+    // Under each tree's crown, one for each square of the kind's spacing in it (a placement drops its leaves over a 4 by 4 m
+    // square): a small crown's one near its trunk, kept at the density; a big crown's spread over it.
+    leaves(g, spacing, rand, density) {
+        const out = [];
+        for (const t of g.trees) {
+            const n = Math.round((Math.PI * t.crown * t.crown) / (spacing * spacing));
+            if (n <= 1) {
+                if (rand() >= density) continue;
                 const a = rand() * Math.PI * 2,
                     r = rand() * t.crown * 0.3;
-                return { x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r };
-            });
+                out.push({ x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r });
+                continue;
+            }
+            // (a sunflower's spiral, evenly over the crown; each square's middle half the spacing inside its edge)
+            const reach = Math.max(t.crown - spacing / 2, 0),
+                turn = rand() * Math.PI * 2;
+            for (let k = 0; k < n; k++) {
+                const a = turn + k * GOLDEN,
+                    r = reach * Math.sqrt((k + 0.5) / n);
+                out.push({ x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r });
+            }
+        }
+        return out;
     },
     // In the gaps of the tree cover, and before each cave entrance.
     motes(g, spacing, rand, density) {
@@ -613,6 +634,25 @@ const RULES = {
         return [...g.area.objects, ...things].filter(o => isFireName(g.env.nameOf(o)) && rand() < density).map(o => ({ x: o.x, y: o.y }));
     },
 };
+
+/** The golden angle, radians: a spiral's points turned by it never line up. */
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+/** The kinds the brush keeps under a tree's crown, as Fill does. */
+const UNDER_CROWNS = new Set(['leaves']);
+
+/** The trees of `area` as Fill reads them (`env`: see NO_ENV), for the brush: `{ x, y, z, crown }`. */
+export const treesOf = (area, env) => new Ground(area, env).trees;
+
+/** What Fill reads besides the area (NO_ENV), from an edit's plain lists (commands.js): the placeables' `names` and the trees'
+ *  `crowns` (model: metres at scale 1), and the textures' `categories`. */
+export function envOf({ names, crowns, categories } = {}) {
+    return {
+        nameOf: o => names?.[o.model] ?? o.model ?? '',
+        crownOf: o => (crowns && Object.hasOwn(crowns, o.model) ? crowns[o.model] * (o.scale ?? 1) : null),
+        categoryOf: id => categories?.[id] ?? '',
+    };
+}
 
 /** One point `out` metres before the mouth of each cave entrance (inside it when negative), kept at `density`. */
 function openings(g, rand, density, out) {
@@ -722,15 +762,24 @@ export function clearKinds(area, ids) {
 }
 
 /** The brush at (x, y), `radius` metres: Shift (`erase`) clears kind `kind`'s placements under it; else a few tries at a random
- *  point under it, kept when no placement of the kind is nearer than its spacing at `density`, and the point isn't rock or chasm.
- *  Returns `{ added, removed }`. */
-export function ambienceStamp(area, kind, x, y, radius, { erase = false, density = 1, wind = 0, rand = Math.random } = {}) {
+ *  point under it, kept when no placement of the kind is nearer than its spacing at `density`, and the point isn't rock or chasm;
+ *  leaves only under a tree's crown, of `trees` (treesOf; the area's by `env`, see NO_ENV, when not given). Returns
+ *  `{ added, removed }`. */
+export function ambienceStamp(
+    area,
+    kind,
+    x,
+    y,
+    radius,
+    { erase = false, density = 1, wind = 0, rand = Math.random, env = {}, trees = null } = {},
+) {
     if (erase) {
         const was = area.ambience.length;
         area.ambience = area.ambience.filter(p => p.kind !== kind.id || dm.hypot(p.x - x, p.y - y) > radius);
         return { added: 0, removed: was - area.ambience.length };
     }
     const spacing = (SPACINGS[kind.id] ?? DEFAULT_SPACING) / Math.sqrt(Math.max(density, 0.05));
+    const crowns = UNDER_CROWNS.has(kind.id) ? (trees ?? treesOf(area, env)) : null;
     let added = 0;
     for (let t = 0; t < 3; t++) {
         const a = rand() * Math.PI * 2,
@@ -740,6 +789,7 @@ export function ambienceStamp(area, kind, x, y, radius, { erase = false, density
         if (px < 0.25 || py < 0.25 || px > area.sizeX - 0.25 || py > area.sizeY - 0.25) continue;
         const { i, j } = area.sampleAt(px, py);
         if (area.void(i, j) || area.isChasm(i, j)) continue;
+        if (crowns && !crowns.some(c => dm.hypot(c.x - px, c.y - py) <= c.crown)) continue;
         if (area.ambience.some(p => p.kind === kind.id && dm.hypot(p.x - px, p.y - py) < spacing)) continue;
         area.ambience.push(placement(area, kind.id, px, py, rand, { wind }));
         added++;
