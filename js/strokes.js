@@ -13,6 +13,7 @@ import { $, say } from './dom.js';
 import { models, transformer, selectObject, placeDown, placeDrag } from './place.js';
 
 import { scatterMix, scatterCommand, showScatter } from './scatter.js';
+import { creatureMix, creatureCommand, creaturesOn, creaturesPlaced } from './creaturemix.js';
 import { ambienceCommand, ambienceReady, showAmbienceStroke } from './ambiencetool.js';
 import { waterDown, waterDrag, showWater } from './water.js';
 import { entranceCursor, entranceDown } from './entrancetool.js';
@@ -397,6 +398,21 @@ export function initStrokes(c) {
             if (drawDown(e, p)) capture(e.pointerId);
             return;
         }
+        if (ctx.tool() === 'scatter' && creaturesOn()) {
+            if (!e.shiftKey && !creatureMix.size) {
+                say('Add creatures to the mix in the panel first.');
+                return;
+            }
+            // (Shift's erase passes by what the Show menu hides, as the scenery's does)
+            if (e.shiftKey && !ctx.thingsTool.shown.has('creature')) {
+                say('Creatures are hidden: tick them in the Show menu to erase them.');
+                return;
+            }
+            const radius = +ctx.sizeIn.value;
+            stroke = { tool: 'scatter', brush: true, radius, live: editLive(ctx.area(), creatureCommand(e.shiftKey, radius)) };
+            capture(e.pointerId);
+            return;
+        }
         if (ctx.tool() === 'scatter') {
             if (!e.shiftKey && !scatterMix.size) {
                 say('Add models to the mix in the panel first.');
@@ -743,8 +759,13 @@ export function initStrokes(c) {
                     ctx.view.updateLights();
                     showLightTool();
                 }
-            } else if (stroke.tool === 'scatter') showScatter(r);
-            else if (stroke.tool === 'ambience') showAmbienceStroke(r);
+            } else if (stroke.tool === 'scatter') {
+                showScatter(r);
+                if (r?.things.length || r?.thingsRemoved.length) {
+                    ctx.thingsTool.refresh();
+                    creaturesPlaced(stroke, r);
+                }
+            } else if (stroke.tool === 'ambience') showAmbienceStroke(r);
             else if (r) {
                 ctx.view.markDirty(r.rect, stroke.tool !== 'paint');
                 if (r.band) ctx.view.markBand();

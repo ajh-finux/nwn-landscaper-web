@@ -286,6 +286,32 @@ test('scatter and entrances, whose ids come from counters undo leaves alone, sti
     await stopAll(eds);
 });
 
+test('creatures scattered by two editors at once get ids of their own and end the same; undo takes back only your own', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds;
+    const herd = (x, seed) =>
+        stroke('scatter', x, 20, {
+            kind: 'creature',
+            radius: 6,
+            seed,
+            density: 1,
+            cap: 20,
+            creatures: [{ blueprint: 'nw_deer', label: 'Deer' }],
+        });
+    edit(ann, herd(4, 3));
+    edit(bob, herd(30, 9));
+    await converge(engine, eds);
+    const ids = ann.area.things.map(t => t.id);
+    assert.ok(ann.area.things.some(t => t.x < 18) && ann.area.things.some(t => t.x > 18), 'both scattered');
+    assert.equal(new Set(ids).size, ids.length, `ids stay unique: ${ids}`);
+    const bobs = bob.area.things.filter(t => t.x > 18).length;
+    assert.equal(undo(ann).done, true);
+    await converge(engine, eds);
+    assert.equal(ann.area.things.length, bobs, "Bob's stay");
+    assert.ok(ann.area.things.every(t => t.x > 18));
+    await stopAll(eds);
+});
+
 test("simultaneous drags: someone else's commands wait for the drag's end, then go under it", async () => {
     const { engine, eds } = await session('Ann', 'Bob', 'Cy');
     const [ann, bob, cy] = eds;

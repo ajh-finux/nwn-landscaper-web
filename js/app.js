@@ -91,6 +91,7 @@ import {
 import { initLayers, refreshLayers } from './layerpanel.js';
 import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables, models, footing } from './place.js';
 import { initScatter, showScatterables, scatterSetup, cleanScatterSetup, applyScatterSetup } from './scatter.js';
+import { initCreatureMix } from './creaturemix.js';
 import { initAmbienceTool, setAmbienceOpen, showAmbienceTool, loadParticles } from './ambiencetool.js';
 import { initWater } from './water.js';
 import { keyBelongsTo, keymap } from './keys.js';
@@ -882,6 +883,7 @@ async function goToArea(target) {
 }
 
 initScatter({ ...editor, busy: currentStroke });
+initCreatureMix();
 initAmbienceTool({ ...editor, models: () => models, library, saveSoon: () => saveSoon(), say });
 
 initSky({ ...editor, saveSoon });

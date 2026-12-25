@@ -12,6 +12,7 @@ import { ageCommand } from '../js/aged.js';
 import { ROOF_MAX, ROOF_MIN, digFloor } from '../js/roof.js';
 import { standsAt } from '../js/footing.js';
 import { recordChanges } from '../js/commands.js';
+import { CREATURE_CAP, CREATURE_DENSITY, CREATURE_DENSITY_MAX } from '../js/creaturescatter.js';
 import { fingerprint } from '../js/share.js';
 import { TERRAIN_STARTERS } from '../js/starters.js';
 import { makeArea, START_GROUPS, startOf, startPaints, startSize } from '../js/makearea.js';
@@ -359,6 +360,8 @@ function edited(a, r) {
     }
     if (out.added?.length) v.added = out.added.map(o => o.id);
     if (out.removed?.length) v.removed = out.removed.length;
+    if (out.things?.length) v.creatures_added = out.things.map(t => t.id);
+    if (out.thingsRemoved?.length) v.creatures_removed = out.thingsRemoved.length;
     if (out.plan?.eased) v.note = 'eased to stay walkable';
     if (out.plan?.error) v.error ??= out.plan.error;
     if (out.kept) v.kept = `${out.kept} part(s) others changed since stay as they left them`;
@@ -2406,11 +2409,26 @@ export const TOOLS = {
         description:
             'Scatters `models` along a stroke, as the Scatter brush does: about `density` objects per 100 m², sizes from `min_scale` ' +
             'to `max_scale`, only on walkable dry ground when `steep` is false (default true keeps them off steep ground), from ' +
-            '`seed` (the same seed scatters the same). `erase` takes the objects under the brush away instead.',
+            '`seed` (the same seed scatters the same). `erase` takes the objects under the brush away instead. With `creatures` ' +
+            `in place of \`models\`, it scatters placed creatures (each facing its own way, on walkable dry ground only, at most ` +
+            `${CREATURE_CAP} a call, \`creature_density\` per 100 m²: each is a creature ` +
+            'with its own AI in the game); with `erase` too, it takes only the creatures under the brush away.',
         input: {
             points: z.array(point).min(1).max(LIMITS.points),
             radius,
             models: z.array(z.string().min(1).max(32)).max(12).optional(),
+            creatures: z
+                .array(
+                    z.object({
+                        blueprint: z.string().regex(/^[a-z0-9_]{1,16}$/i),
+                        name: z.string().max(64).optional(),
+                        fields: thingFields.optional(),
+                        share: z.number().min(0).max(1000).optional(),
+                    }),
+                )
+                .max(12)
+                .optional()
+                .describe('Creature blueprints (list_blueprints kind creature; a look with its `thing`’s name and fields)'),
             seed: z
                 .number()
                 .int()
@@ -2418,6 +2436,12 @@ export const TOOLS = {
                 .max(2 ** 31 - 1)
                 .optional(),
             density: z.number().min(0.1).max(60).optional().describe('Per 100 m² (default 12): no two nearer than √(100 / density) m'),
+            creature_density: z
+                .number()
+                .min(0.01)
+                .max(CREATURE_DENSITY_MAX)
+                .optional()
+                .describe(`With \`creatures\`: creatures per 100 m² (default ${CREATURE_DENSITY})`),
             min_scale: z.number().min(0.4).max(2).optional(),
             max_scale: z.number().min(0.4).max(2).optional(),
             lean_deg: z.number().min(0).max(30).optional().describe('Each leans any way by up to this (old gravestones)'),
@@ -2428,6 +2452,31 @@ export const TOOLS = {
         async run(ctx, args) {
             const a = areaOf(ctx);
             onArea(a, args.points, args.radius + (a.band?.offset ?? 0));
+            if (args.creatures) {
+                if (args.models?.length) return answer({ error: 'scatter takes `models` or `creatures`, not both' });
+                if (!args.erase && !args.creatures.length) return answer({ error: 'scatter needs creatures (or erase)' });
+                const creatures = [];
+                for (const c of args.erase ? [] : args.creatures)
+                    creatures.push({
+                        blueprint: c.blueprint,
+                        label: c.name ?? c.blueprint,
+                        ...(c.name && { name: c.name }),
+                        ...(c.fields && { fields: await fieldsSet(ctx, 'creature', undefined, c.fields) }),
+                        ...(c.share != null && { share: c.share }),
+                    });
+                return editing(ctx, {
+                    type: 'stroke',
+                    tool: 'scatter',
+                    kind: 'creature',
+                    radius: args.radius,
+                    erase: !!args.erase,
+                    seed: args.seed ?? Math.floor(Math.random() * 2 ** 31),
+                    density: args.creature_density ?? CREATURE_DENSITY,
+                    cap: CREATURE_CAP,
+                    creatures,
+                    points: args.points.map(p => ({ x: p.x, y: p.y, dt: 0.1 })),
+                });
+            }
             if (!args.erase && !args.models?.length) return answer({ error: 'scatter needs models (or erase)' });
             const models = [];
             for (const m of args.erase ? [] : args.models) {
