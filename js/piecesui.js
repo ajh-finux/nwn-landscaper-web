@@ -78,6 +78,13 @@ export function initPieces(c) {
     map.addEventListener('pointerdown', down);
     map.addEventListener('pointermove', move);
     map.addEventListener('pointerup', up);
+    // Alt pressed or let go over the map shows at once which stretch of the cut a drag would move.
+    for (const type of ['keydown', 'keyup'])
+        window.addEventListener(type, e => {
+            if (e.key !== 'Alt' || st.mode !== 'pieces' || !st.hover || st.drag || st.hover.alt === (type === 'keydown')) return;
+            st.hover.alt = type === 'keydown';
+            draw();
+        });
     map.addEventListener('pointerleave', () => {
         st.hover = null;
         if (!st.drag) draw();
@@ -180,8 +187,8 @@ const hint = () =>
             ? `Join · click the piece to join to ${label(st.joinFrom)}`
             : 'Join · click a piece, then the one beside it to join them'
         : st.tool === 'move'
-          ? 'Move a cut · drag a cut line; it snaps to tiles · Esc puts it back'
-          : 'Pieces · drag to cut on tile lines · drag a cut to move it · double-click to open';
+          ? "Move a cut · drag a cut line; it snaps to tiles · Alt+drag moves one piece's stretch · Esc puts it back"
+          : "Pieces · drag to cut on tile lines · drag a cut to move it (Alt: one piece's stretch) · double-click to open";
 
 const label = name => {
     const p = canvasOf().pieces.find(q => q.name === name);
@@ -352,7 +359,8 @@ function down(e) {
         commit(r, `Joined into ${pieceLabel(r.made)}: ${r.made.w}×${r.made.h} tiles.`);
         return;
     }
-    const c = cutNear(pieces, tx, ty, Math.max(0.35, 8 / st.lay.s));
+    // Alt: only the stretch of the cut beside the piece clicked, and the pieces across from it (one piece's edge, no chaining).
+    const c = cutNear(pieces, tx, ty, Math.max(0.35, 8 / st.lay.s), e.altKey);
     $('piecesMap').setPointerCapture(e.pointerId);
     const from = [snap(tx, a.tiles), snap(ty, a.tilesY)];
     // On a cut with the Cut tool, the drag's direction decides: across the cut moves it, any other way cuts from here.
@@ -369,7 +377,7 @@ function down(e) {
 function move(e) {
     const a = area(),
         [tx, ty] = tileOf(e);
-    st.hover = { tx, ty };
+    st.hover = { tx, ty, alt: e.altKey };
     let d = st.drag;
     if (d?.kind === 'either') {
         const dx = e.clientX - d.at[0],
@@ -393,7 +401,10 @@ function move(e) {
             showDragPanel();
         }
     } else {
-        const c = canvasOf().pieces.length && st.tool !== 'join' ? cutNear(canvasOf().pieces, tx, ty, Math.max(0.35, 8 / st.lay.s)) : null;
+        const c =
+            canvasOf().pieces.length && st.tool !== 'join'
+                ? cutNear(canvasOf().pieces, tx, ty, Math.max(0.35, 8 / st.lay.s), e.altKey)
+                : null;
         $('piecesMap').style.cursor = c ? (c.axis === 'x' ? 'ew-resize' : 'ns-resize') : st.tool === 'join' ? 'pointer' : 'crosshair';
         const p = pieceAt(canvasOf().pieces, tx * TILE, ty * TILE);
         const inside = tx >= 0 && ty >= 0 && tx <= a.tiles && ty <= a.tilesY;
@@ -445,7 +456,8 @@ function up(e) {
         return say(`${d.result.error} The cut stays where it was.`);
     }
     const moves = whatMoves(a, canvasOf().pieces, d.result.pieces);
-    commit(d.result, `Moved the cut to ${d.cut.axis} = ${d.to}${moves.length ? `: ${movesShort(moves)} changed piece, tags kept` : ''}.`);
+    const what = d.cut.alone ? `${pieceLabel(d.cut.alone)}'s edge and the pieces across from it` : 'the cut';
+    commit(d.result, `Moved ${what} to ${d.cut.axis} = ${d.to}${moves.length ? `: ${movesShort(moves)} changed piece, tags kept` : ''}.`);
 }
 
 /** The ground as a picture, a pixel every QUARTER samples (2.5 m): the paint's colour shaded by the slope, water and chasms. */
@@ -575,7 +587,7 @@ function draw() {
         d?.kind === 'move'
             ? { ...d.cut, k: d.to }
             : st.hover && !d && st.tool !== 'join'
-              ? cutNear(canvasOf().pieces, st.hover.tx, st.hover.ty, Math.max(0.35, 8 / s))
+              ? cutNear(canvasOf().pieces, st.hover.tx, st.hover.ty, Math.max(0.35, 8 / s), st.hover.alt)
               : null;
     if (c) {
         g.strokeStyle = d?.result?.error ? '#ff6a55' : '#d8a24a';
@@ -589,6 +601,11 @@ function draw() {
             g.lineTo(...px(c.span[1], c.k));
         }
         g.stroke();
+        // Alt: the pieces that would move, since the line alone doesn't say which of the pieces beside it do.
+        if (c.alone && !d) {
+            g.fillStyle = 'rgba(216, 162, 74, 0.34)';
+            for (const m of c.members) g.fillRect(...rect(m.p));
+        }
     }
     for (const p of pieces) drawLabel(g, p, rect(p), was?.get(p));
     // A cut being drawn.

@@ -218,3 +218,43 @@ test('neighbours give each side and the tiles shared', () => {
     assert.equal(P.pieceAt(pieces, 279.9, 10).id, 1);
     assert.equal(P.pieceAt(pieces, 615, 10), null);
 });
+
+test('an Alt drag moves one stretch of a cut: the piece clicked and those across from it, no chaining', () => {
+    // A row of three pieces along y = 10, a row of two above it offset, so the whole cut chains across all five.
+    const pieces = [
+        piece(1, 0, 0, 10, 10),
+        piece(2, 10, 0, 10, 10),
+        piece(3, 20, 0, 10, 10),
+        piece(4, 0, 10, 15, 10),
+        piece(5, 15, 10, 15, 10),
+    ];
+    assert.equal(P.cutNear(pieces, 5, 10.1).members.length, 5);
+    // From inside rivl01: rivl01 and rivl04, the one piece across from it; not rivl02, rivl03 or rivl05.
+    const one = P.cutNear(pieces, 5, 9.9, 0.6, true);
+    assert.equal(one.alone.id, 1);
+    assert.deepEqual(one.members.map(m => [m.p.id, m.side]).sort(), [
+        [1, 1],
+        [4, -1],
+    ]);
+    // rivl04 is wider than rivl01: its whole edge moves. Up into rivl04 leaves a gap beside rivl02, under rivl04's east end.
+    const up = P.moveCut(S(pieces, 6), one, 12, 30, 20);
+    assert.equal(up.error, undefined);
+    assert.deepEqual(rects(up), [
+        ['rivl01', 0, 0, 10, 12],
+        ['rivl02', 10, 0, 10, 10],
+        ['rivl03', 20, 0, 10, 10],
+        ['rivl04', 0, 12, 15, 8],
+        ['rivl05', 15, 10, 15, 10],
+    ]);
+    assert.equal(P.gapTiles(up.pieces, 30, 20), 5 * 2);
+    // Down into rivl01, rivl04 would grow over rivl02: refused, both named.
+    assert.equal(P.moveCut(S(pieces, 6), one, 8, 30, 20).error, 'rivl02 would overlap rivl04.');
+    // From inside rivl02, under both rivl04 and rivl05: both move, and rivl01 and rivl03 stay.
+    const mid = P.cutNear(pieces, 12, 9.8, 0.6, true);
+    assert.deepEqual(mid.members.map(m => m.p.id).sort(), [2, 4, 5]);
+    // An edge with nothing across moves its piece alone, as without Alt.
+    assert.deepEqual(
+        P.cutNear(pieces, 29.9, 5, 0.6, true).members.map(m => m.p.id),
+        [3],
+    );
+});
