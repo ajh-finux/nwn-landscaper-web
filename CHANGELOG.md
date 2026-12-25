@@ -5,6 +5,225 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.30.0
+
+- Place and Select: **Age and growth** wears any baked object, a building or a headstone, with **Wear**, **Moss** and **Ivy**, and makes it
+  **Ruined**, **Abandoned** or **Burnt out**. **Reshuffle** ages it another way.
+- `age_objects` does the same for an AI, and `place_objects` takes `age`.
+- The AI's pictures (`look_around`, `review_area`) draw the creatures, doors and placeables placed in the area, name those they can't,
+  and wait for walls and bridges. A picture taken right after a wall was built used to miss it.
+- `review_area` also takes pictures of entrances, walls and hedges, and in a cave of its halls. It took a cave's from inside the rock.
+- The AI's pictures are taken from the height it asked for. Looking level or uphill, the camera was lifted, in a cave above its
+  ceiling; over deep water it stood on the bed.
+- The AI's pictures (`look_around`, `review_area`) no longer tint ground too steep to walk red, so cliffs look as they do in the game.
+- Draw > Bridge: **Age and growth**, the sliders a building has. **Wear** takes boards or slats out of the deck, rails off a wooden
+  bridge and stones off a stone one's parapets; **Moss** and **Ivy** grow over it. `draw_bridge` takes `age` too.
+- `draw_bridge` with `id` keeps a bridge's turned deck texture and its footsteps.
+- Place: a **building** button with 47 whole buildings (cottages, farms, inns, towers, temples, windmills, tents), cut from the tiles
+  of your own game. They are baked into the terrain, never placeables. `list_placeables` finds them and `place_objects` places
+  them.
+- **File → Resize canvas…** adds tiles to any side of a canvas, or takes them off. What is on the canvas stays where it is on the
+  ground, and new room carries on from the ground at the edge. A side can't be taken in through a piece; for anything else that
+  would be cut off, the editor says what goes and asks first. It needs an engine with `/api/canvas-resize`.
+- Bridges, walls, fences and hedges on a canvas are kept when it is saved, and go with an area made into one. They were gone when the
+  canvas was opened again.
+- Cutting a canvas lists the bridges and walls that change piece.
+- A stream, road or cliff drawn by a cave mouth goes over the ground as it is there now. Where the ground round the mouth had been
+  reshaped since the mouth was cut, it was planned over the old ground, and a stream could be refused for a pit no longer there.
+- The 3D view and the AI's pictures draw a cave's ceiling as low as the export builds it, under the rock's black tops. They showed as
+  a black gap between the walls and the ceiling; the game had none.
+- The 3D view draws a cave's hood as the export builds it: its top runs on over the carve's cut faces into the hill behind and
+  beside it, where it stopped at its rock with the cut open behind it, and it stays under low ground beside it (landscaper #440,
+  #482).
+- **Area → Roof height…** makes a cave's or an interior's roof 3 to 20 m high, at any time: the rock goes with it, and what you dug,
+  painted and placed stays. **New area** asks for it too, and Claude has `set_roof`. The camera sees as much of the floor as before.
+- **Ceiling height** says so when the roof is lower than it, and no longer draws the rock tops as grey ground then.
+- A geomorph saved into a set from a cave at another height joins the set's others at their floor and roof.
+- A cliff drawn on past the area's edge comes out whole. Where its line crossed the edge, thin fins of ground up to 10 m long stood out
+  in front of the wall, and past the edge too.
+- Select: **Picks: Ground heights** makes Box, Circle and Lasso pick a patch of the ground. **Copy** keeps its heights, also
+  while another area opens, and **Paste** shows the ground as it would be under the pointer, turned a quarter turn with `Q` and
+  `E`, mirrored, either its shape at the new spot's level (**Keep the shape**) or its heights **Exactly**, faded in over a soft
+  edge; a click puts it down as one change, and the trees and placeables on it follow the ground.
+- Pieces: **Alt+drag** a cut to move only the clicked piece's edge and the pieces directly across from it, not every piece along
+  the line. A piece across that is wider moves its whole edge; a gap may open, and a move that would make pieces overlap is
+  refused. With Alt held, the map tints the pieces that would move.
+- **Draw:** what you draw stays at the top of the panel as its settings scroll, as tiles with icons. A wall's gates are tiles too, its
+  wear, moss, soil, weeds and brightness have sliders beside their numbers, and **Apply** stands out from **Cancel**.
+- **Draw:** a road's textures follow its settings, without the empty space there was between them.
+- **Paint:** **Brush** or **Fill a shape**, and **One texture** or **Mix**, are tiles at the top of the panel, which stay there as the
+  textures scroll. Picking, replacing and adding textures are plain buttons under them, and **Turn** and **Mirror** share a line.
+- **Paint and Draw:** the texture search stays in view as the list scrolls, with a list beside it that shows one kind of texture or
+  those already in the area. **One texture** shows the texture you paint with. Clicking the lit tile in Draw goes back up to its settings.
+- **Fill** puts embers over a campfire or brazier added in Things too, not only over those of Place.
+- A stream with a cave cut into its bed or its fall can still be changed, moved and removed: the cave is carved again over it. It was
+  refused as ground changed by hand. Water the cave parts keeps both its parts.
+- Shift-click with the Entrance tool puts back the ground an entrance was cut from, its paint and its water, as the AI's
+  `remove_entrance` does. It left the hole behind.
+- The rock over a cave's mouth no longer pokes through the waterfall it is behind. The engine of the same version builds it so in the
+  game.
+- A narrow waterfall's sides no longer show a pale band in the 3D view.
+- A stream's waterfall keeps its whole width when a cave is cut behind it: it lands on the ground before the mouth. The part over the
+  dry floor used to go missing. The engine of the same version draws it so in the game.
+- A cave mouth cut behind a stream's waterfall leaves the whole fall as it was: it comes down in one sheet in front of the mouth,
+  thrown clear of the rock over it. Half of it used to vanish, and the rest broke over a ledge half way down. The mouth then has no
+  water of its own. The engine of the same version builds it so in the game.
+- The roof of a cave cut into a cliff is the cliff's own top and face, where it bulged up over the ground on the cliff.
+- **Share live** marks where each of the others works, with their name on the ground they last changed. **Follow**, beside a name
+  in the status bar, takes the camera along with them, an AI too, until you move the view.
+- **Draw > Wall:** a gate follows the slope it stands on. The status line asks for flatter ground only where it is steeper than 20 degrees.
+- **Paint:** Ground cover grows pebbles, grass, weeds, flowers or a mix of them out of the ground where you paint, as thick as you set
+  it, with the texture or alone. It is part of the ground in the game, not placeables. The AI's `stroke` and `fill_shape` take it
+  too.
+- The 3D view no longer draws dark and bright specks along the edges between ground textures.
+- **Hover:** the pointer shows what a click would do in Draw, Entrance, Place and Things: open, take hold, move, add a point, or can't
+  go here. A gate, a door or an entrance lights the place it would go in yellow before you click, or red where it doesn't fit.
+- **Doors:** a door goes into the doorway of an imported area's building, or onto a room's wall, facing the right way; dragged beside
+  one, it goes in. A door with no model shows as a box along its facing, not across it.
+- The brush's ring no longer shows with tools that have no brush.
+- **Draw > Wall has a wrought iron fence**, which rusts as it wears, painted black or white if you like, and may stand on a low stone
+  wall.
+- **Ivy %** grows ivy up any wall or fence. The AI's `draw_wall` tool can do all of it too.
+- **Draw:** a stream that steps down out of a lake or a pond starts at that water's level. Its first part was set by the ground alone, lower
+  than the lake, whose water then ran over the first step: the stream was refused. The AI's `draw_stream` with `water_depth` too.
+- **Clear day and Dark night have Layonara's own skies:** photographed clouds by day, and sharp stars by night. The engine
+  fetches them by itself the first time it starts; until then, or with an older engine, the looks pick the skies they did.
+  Areas keep the sky they have until you pick a look again.
+- The low-sun looks (Dusk, Dawn, Golden haze) get the same stars by night, where Preset skies isn't installed.
+- **MCP:** an AI that leaves an area always leaves it. A dropped connection could keep it in the list of people for a while, and
+  `new_area` then refused to replace the area.
+- Ambience: **Fill** spreads falling leaves over a big tree's crown, one for each 4 by 4 m of it, in place of one near its trunk.
+  The brush puts leaves only under a tree's crown, and the view drifts them on the area's wind (**Area settings**, **Wind**).
+- `new_area` with `replace` can start an area over while people are in it: it asks them in the chat, and once a person says yes
+  everyone in the session gets the new area. It was refused until they had all left.
+- A look changed by hand remembers which one it was: `set_look` and `list_looks` give it as `started_from`, where they only said
+  `custom`.
+- **The Dusk look is a natural warm evening:** a low sun, soft shade and a thin warm haze, in place of orange light
+  under a heavy pink-brown haze. With an engine that has the Landscaper's own evening sky, it has that sky by day too, with no sky pack.
+  Areas that have the look keep their colours until you pick it again.
+- `set_look` and `list_looks` say what the sky will be in the game, hour by hour, and when it doesn't go with the light. An AI asked
+  for a warm evening used to get evening light under a plain blue sky, unsaid.
+- An AI that places birds or mist is told why they count no particles: the game draws them otherwise, and they do show.
+- An AI in a live session can place particles and birds: `fill_ambience` puts them where the area calls for them, `place_ambience`
+  puts them at points, `clear_ambience` takes them away. Its pictures show them, as the editor's view does.
+- An AI may give `inspect_region` and `view_map` a rectangle's corners as they are, `{ x0, y0, x1, y1 }`, not only inside `region`.
+- **An AI that comes back to an area hears what was said there while it was away.** Each area has its own chat, and messages written
+  in one while the AI worked in another were lost. Its tools now say which area it hears.
+- **Creatures an AI adds have the look it picked.** `add_things` takes `fields`, so the looks `list_blueprints` offers can be placed,
+  and pictures (the AI's and the editor's) show a creature in its own look, no longer its blueprint's.
+- Names an AI gives to creatures and other things reach the game. They were kept in the editor only.
+- An AI in a live session can cut a whole descent with `draw_descent`: halls one below the other, joined by walkable ramps, as the
+  Descent tool cuts them. It takes as many floors as the box holds and says where each hall is and how deep.
+- An AI that names a texture the library doesn't have is told so. Before, the ground was painted grey and the export failed.
+- An AI is told which flames, smoke and glows its pictures leave out, and which of them the game won't show either because the object
+  is baked into the ground.
+- An AI in a live session can cut entrances with `draw_entrance`: every kind of the Entrance tool, changed or moved later, and linked
+  to another area's door. It says the door's tag, whether the link can work, whether a player can get to its mouth, and where near by
+  one fits when it is refused. `remove_entrance` takes one out and puts the ground back.
+- The AI's map marks entrances, and its pictures show their doorways as the game does, without the editor's orange mark.
+- An AI in a live session can export the area with `export_area`, once a person in the chat has asked for it or said yes. It reads
+  the chat itself, asks there when nobody has, and never publishes. A yes covers every area it names, for half an hour.
+- An AI's path check (`check_paths`) knows the area's drawn walls and bridges. They were left out, so it could call a way clear
+  that a wall blocks. It also names each gate that can't be used, and the walkable ground no way leads to.
+  It says why a route stops and at which tile, and that every gate can be used when it can.
+- An AI is told when something it places in a cave or an interior ends up inside the rock or on the wall's face, and where the nearest
+  floor is. `review_area` lists what stands there already.
+- An AI in a live session can light the tiles with `paint_lights`, as the Light tool does: one of its looks or two colours by name,
+  on the tiles it points at, in a rectangle, or everywhere.
+- An AI that draws a road, cliff, coast, lake, forest edge or waterfall is told its id, so it can change or remove it without asking
+  for all the area's.
+- An AI in a live session can set an area's light, sky, fog, water, grass, weather, music and ambient sound by name, all in one undo
+  step, with `set_look`. `list_looks` says which looks and skies there are, and finds music and sounds by a word.
+- The AI's pictures wait for the sky. The first pictures under a new sky showed the fog's plain colour in its place.
+- An AI's `view_map` shows walls, fences and hedges with their gates, and bridges. It left them all out.
+- An AI in a live session can make a new area: `new_area` takes any of New area's starts, a size, a start height and a module, and
+  the AI is in the area at once. An area with that name is replaced only when it is asked to, and never while someone is in it.
+  A cave's or interior's height is its floor's. A dig that opens nothing, up at the rock's top, says so.
+- An AI that takes away objects or things is told which of the ids aren't there. It used to hear that all went.
+- An AI can start a coast past the area's edge, as it can a road, and point `look_around` out past the edge.
+- An AI's `ramp` says where a player would be stopped on it, and why: too steep, too narrow up a cliff, or ending below the ground it
+  was to reach. It used to report every ramp as done.
+- An AI's review of an area is quicker: the path check, the game's check and the pictures are made at the same time.
+- An AI's review of an area names the gates nobody can walk through and the ground nobody can reach, as its path check does.
+- An AI sees how big a thing is before it places it: `list_placeables`, and `list_blueprints` for placeables and doors, give sizes in
+  metres.
+- An AI can cut a stream with `water_depth`: its levels are worked out from the ground and step down it, as Draw's **Step down slopes**
+  does. It had to guess each level.
+- An AI's `draw_stream` answers with the stream's water levels, and with the stretches that hold no water. It used to say nothing of them.
+- An AI's stream can start or end past the area's edge, as its road can.
+- **Fill** with water mist no longer misses a small pool: each still pool 4 m wide or more gets some.
+- The view draws water mist and ground fog as the game does, in drifting sheets, not round puffs.
+  They no longer count towards the particles alive, as they are none.
+- The 3D view shows the flames, smoke and glows of placeables, doors and objects not baked into the ground, and the star the game
+  draws at a lamp: a torch looks lit. What the game leaves dark is dark here: an object baked in, or a torch its blueprint starts
+  unlit.
+- An AI's `look_around` and `review_area` pictures show them too.
+- Draw, Wall: three more styles. Zigzag rail is split rails stacked crosswise with no posts, Buck and rail is poles on crossed legs,
+  and Dead hedge is cut branches between stakes. `draw_wall` has them as `zigzag`, `buck` and `deadhedge`.
+- The water over a cave mouth set **Behind a waterfall** falls as one sheet with an even foot. Where rock stood out beside the mouth,
+  its lines ran down up to 1.5 m apart and tore its lower edge into rags with holes.
+- The view draws the water over a cave mouth behind a waterfall as the game does, streaked and soft at its sides. It was a flat,
+  square-edged sheet.
+- **Paint → Add your own…** adds textures of your own to paint with: from your module's haks, picked by thumbnail, or from picture
+  files (PNG, TGA, DDS, JPG, WebP), dropped or chosen. A normal map named `<name>_n` goes with its picture. Those you added can be
+  removed there too.
+  A regular pattern, as tiles, bricks or planks, can be ticked as one: its lines then stay straight.
+- **Things > Starts** sets the state a placeable starts in: on, off, open or closed. **On** lights a torch or lantern its blueprint
+  leaves unlit, in the 3D view as in the game, and turns off Static, which would keep it dark. It needs the engine of the same
+  release.
+- Refilling the ground past the area's edge (`refill_band`, a rebuilt import) no longer paints loops of rock and road on the grass. A
+  cliff's rock goes only where the ground past the edge is steep, a lake's bed only under water, and a road or stream that meets the
+  edge runs straight on.
+- The AI's `draw_road` and `draw_stream` say where the edit left a road a player can't walk along, and why (`stops_players`): deep water
+  across it, say, or ground too steep.
+- Scatter: a **Creatures** mode strews placed creatures from the creature list (blueprints and looks) along a stroke, each facing
+  its own way, on walkable dry ground only, up to 1 per 100 m² (0.2 by default) and 20 a stroke, as each is a creature with its
+  own AI in the game. Shift-drag erases only creatures. One undo step a stroke, in a live session too.
+- `scatter` takes `creatures` (and `creature_density`) in place of `models` to do the same for an AI.
+- **Scatter** and **Draw > Forest edge** place trees on an imported area's tiles that still have a fixed part, such as rocks or a
+  building. They kept their spacing from the tile's middle, so at a low density nothing came (landscaper #479).
+- Scatter: a brush preset saved in Scatter keeps the whole panel, the models and their shares, **Density**, **Smallest**,
+  **Largest**, **Lean up to** and the two tick boxes, and loading it shows its models picked in the panel (landscaper #510).
+  Presets saved before keep their size and strength.
+- Scatter: **Density** goes down to 0.1 per 100 m², in tenths below 1, and says how far apart it keeps them: a large brush held
+  down filled sparse trees or ferns far too densely at 1 (landscaper #511). `scatter` takes `density` down to 0.1 too.
+- You are listed once in a live session. Pressing Share as the page joined by itself listed you twice, and the second you stayed until
+  the page was closed, for Follow to pick.
+- The editor tells the engine it is still there, so someone whose computer went to sleep or lost its network leaves the list (with an
+  engine that has `/api/session/here`).
+- A cliff redrawn, moved, removed or undone over ground that was smoothed or shaped since takes all of its height away again. It
+  left its lift in that ground: each redraw piled up on the last, into towers, and undo didn't bring them down.
+- A stream with water cut from a lake whose shore slopes up from it starts at the lake's level and steps down past its rim. It
+  took the shallows for a gap in the rim and started lower, and the lake ran out down it.
+- `draw_stream` refuses a stream out of a lake that nothing would hold back, and says where a sill does; when a cut lets other water
+  out, it says so.
+- `edit_by_rule`'s `replace` with no conditions repaints the band past the edge too, as it said.
+- `inspect_region` takes boxes under 5 m, or one point, as they are; it answered for the ground round them.
+- `review_area` looks at a walled ring from inside it, and doesn't count a cave's solid rock as bare land. `look_around` can stand in
+  the scenery past the edge. `ramp`, `draw_cliff`, `stroke` and `new_area` say their limits.
+- Soft paint edges stay soft from afar. Past some 30 m each drew as an even strip of half and half with a hard line on both sides.
+- A coast or a stream with a texture paints its bed past the area's edge too, as far as its water goes on. The sea bed changed colour
+  in a straight line at the edge. In the editor a deep sea no longer turns pale over its last metres.
+- A stream whose parts are given their water levels by hand, in Draw or by an AI, cuts its bed through a rise in the ground between two
+  steps. It took any rise higher than the bed is deep for a cliff, and left a dry, pebbled ledge with the water stopped at it.
+- The AI's `draw_stream` says where a stream's water falls out over its bank and where it lands (`spills`), as past a bend above a
+  lower part. It cut such a stream without a word.
+- Place: **Tip** and **Lean** tilt the selected object about its foot, baked or placeable, and a leaning one sinks enough to keep
+  its base in the ground. Things has the same for its placeables.
+- Scatter: **Lean up to** leans what it scatters, each its own way, for old gravestones, posts and wind-bent trees.
+- `place_objects`, `add_things` and `edit_thing` take `tilt_deg`, and `scatter` takes `lean_deg`.
+- While sharing, a waterfall or a forest edge can be undone in an area with a big coast or long streams.
+  So can a brush stroke over a sea bed, and paint over a road. All were refused as too big.
+- Draw, Wall: choose what a wall, fence or hedge is made of. There are six ready-made looks for each, such as slate, sandstone, dark
+  or silver timber, and an autumn or duller hedge, shown as pictures. Other picks any texture of the game's or a hak's; for a hedge
+  it offers only those with see-through gaps. Bright % makes it darker or lighter.
+- `draw_wall` takes `look`, `textures` and `brightness`, and `find_game_textures` takes `cut_out`.
+- A road, a stream or anything else drawn, moved or removed beside water that already couldn't stay in its bed (the ground beside it
+  lowered by hand, say) is no longer refused for it. One such place locked every curve round it.
+- A stream, lake or coast refused because its water would spill now says where, how high the ground is there, and the level that would hold.
+- Scenery past the edge that lies low on the sea's side of a coast is sea. After **Refill**, it could refuse the coast, and every
+  stream drawn near it, until the coast was drawn again.
+
 ## 0.29.0
 
 - A cave behind a waterfall: its water runs down the face of the rock beside the mouth, where its sides fell through that rock,

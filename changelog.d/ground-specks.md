@@ -1,1 +1,0 @@
-- The 3D view no longer draws dark and bright specks along the edges between ground textures.

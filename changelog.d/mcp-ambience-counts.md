@@ -1,1 +1,0 @@
-- An AI that places birds or mist is told why they count no particles: the game draws them otherwise, and they do show.
