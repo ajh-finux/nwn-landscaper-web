@@ -5,6 +5,10 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.30.1
+
+- Weeds along a wall look right in the view with the engine's new small modelled plants.
+
 ## 0.30.0
 
 - Place and Select: **Age and growth** wears any baked object, a building or a headstone, with **Wear**, **Moss** and **Ivy**, and makes it
