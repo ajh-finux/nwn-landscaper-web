@@ -2403,7 +2403,7 @@ export const TOOLS = {
                 .min(0)
                 .max(2 ** 31 - 1)
                 .optional(),
-            density: z.number().min(1).max(60).optional(),
+            density: z.number().min(0.1).max(60).optional().describe('Per 100 m² (default 12): no two nearer than √(100 / density) m'),
             min_scale: z.number().min(0.4).max(2).optional(),
             max_scale: z.number().min(0.4).max(2).optional(),
             lean_deg: z.number().min(0).max(30).optional().describe('Each leans any way by up to this (old gravestones)'),

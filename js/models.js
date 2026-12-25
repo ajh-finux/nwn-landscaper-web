@@ -260,8 +260,8 @@ export class ModelLibrary {
     /** Placeables (one a model) whose name, label or model has every word of `query`, from `source` alone when one is
      *  given: `{ results, total }`, `limit` of them from the `offset`th, and how many match in all. A group's chip name
      *  (`small plants`) gives that group's models ([`GROUPS`]; loadGroups first). The models in `first` (a Set) come first; whole
-     *  buildings lead the building chip's. */
-    search(query, { offset = 0, limit = PAGE, source = '', first = null } = {}) {
+     *  buildings lead the building chip's; those in `keep` (a Set) show whatever the query and source. */
+    search(query, { offset = 0, limit = PAGE, source = '', first = null, keep = null } = {}) {
         const group = GROUPS[query.trim().toLowerCase()];
         const whole = WHOLE[query.trim().toLowerCase()];
         const matches = whole ? e => isKind(e.kind, whole) : e => words.every(w => e.text.includes(w));
@@ -278,8 +278,10 @@ export class ModelLibrary {
         const order =
             first?.size || whole === WHOLE.building ? [...this.index.filter(leads), ...this.index.filter(e => !leads(e))] : this.index;
         for (const e of order) {
-            if (source && e.source !== source) continue;
-            if (group ? this.groupOf(e.p.model) !== group : !matches(e)) continue;
+            if (!keep?.has(e.p.model)) {
+                if (source && e.source !== source) continue;
+                if (group ? this.groupOf(e.p.model) !== group : !matches(e)) continue;
+            }
             if (total >= offset && results.length < limit) results.push(e.p);
             total++;
         }

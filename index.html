@@ -181,8 +181,8 @@
                 <input type="range" id="brushSoftness" min="0" max="1" step="0.05" value="0.5">
             </div>
             <div class="brush-presets">
-                <select id="brushPreset" aria-label="Brush presets for this tool" title="Brush size and strength you saved for this tool"></select>
-                <button type="button" id="brushPresetSave" title="Save this tool's brush size and strength as a preset">Save…</button>
+                <select id="brushPreset" aria-label="Brush presets for this tool" title="Brush size and strength you saved for this tool (for Scatter, its panel too)"></select>
+                <button type="button" id="brushPresetSave" title="Save this tool's brush size and strength as a preset (for Scatter, its panel too)">Save…</button>
                 <button type="button" id="brushPresetDelete" title="Delete the chosen preset" disabled>Delete</button>
                 <p id="brushPresetStatus" class="note" role="status"></p>
             </div>
@@ -392,8 +392,8 @@
             <select id="scatterFrom" class="from" aria-label="Where the placeables come from" hidden></select>
             <div class="chips" id="scatterChips"></div>
             <p class="note">Click models to add them to the mix (click again to take one out). Drag to scatter; Shift-drag to erase.</p>
-            <div class="slider"><label for="scatterDensity">Density</label> <output id="scatterDensityOut"></output>
-                <input type="range" id="scatterDensity" min="1" max="60" step="1" value="12"></div>
+            <div class="slider" title="How close they stand: no two nearer than the spacing shown, so a brush held down fills every gap that wide. 0.1 per 100 m² is about 32 m apart, 12 is 2.9 m"><label for="scatterDensity">Density</label> <output id="scatterDensityOut"></output>
+                <input type="range" id="scatterDensity" min="0" max="68" step="1" value="20"></div>
             <div class="slider"><label for="scatterMin">Smallest</label> <output id="scatterMinOut"></output>
                 <input type="range" id="scatterMin" min="0.4" max="2" step="0.05" value="0.8"></div>
             <div class="slider"><label for="scatterMax">Largest</label> <output id="scatterMaxOut"></output>

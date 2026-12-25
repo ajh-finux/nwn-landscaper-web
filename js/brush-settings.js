@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Each tool remembers its own brush size and strength, and a builder can save named presets of the two per tool. Personal: kept
+// Each tool remembers its own brush size and strength, and a builder can save named presets of the two per tool, with the tool's
+// panel where it has one worth keeping (Scatter's mix, density, sizes and tick boxes). Personal: kept
 // in this browser, one set for the local editor and one per signed-in user on a team server. No map command is involved, so
 // nothing here is shared in a live session. Written by ajh-finux (Finux contributors) for his fork; fitted to this editor.
 
@@ -22,12 +23,14 @@ export const presetNameError = name =>
         ? 'Use 1–40 characters for the preset name.'
         : undefined;
 
-/** The remembered size and strength of each tool, and its named presets: plain data, saved as one JSON text. */
+/** The remembered size and strength of each tool, and its named presets: plain data, saved as one JSON text. A preset of a tool in
+ *  `panels` (tool → a function cleaning its saved panel, null when nothing is left) keeps that panel too, as `panel`. */
 export class BrushSettings {
-    constructor({ tools, defaults = { size: 6, strength: 0.5 }, limits = { size: [0.5, 50], strength: [0.05, 1] } }) {
+    constructor({ tools, defaults = { size: 6, strength: 0.5 }, limits = { size: [0.5, 50], strength: [0.05, 1] }, panels = {} }) {
         this.tools = new Set(tools);
         this.defaults = defaults;
         this.limits = limits;
+        this.panels = panels;
         this.values = new Map();
         this.presets = new Map();
     }
@@ -63,7 +66,7 @@ export class BrushSettings {
     }
     preset(tool, name) {
         const value = this.presets.get(tool)?.get(name);
-        return value ? { ...value } : null;
+        return value ? structuredClone(value) : null;
     }
     /** Saves (or updates) the preset; returns its trimmed name. Throws on an unknown tool or a bad name. */
     save(tool, name, value) {
@@ -71,7 +74,9 @@ export class BrushSettings {
         if (presetNameError(name)) throw new Error(presetNameError(name));
         name = name.trim();
         const presets = this.presets.get(tool) || new Map();
-        presets.set(name, this.normalize(value));
+        // (a preset saved before its tool kept a panel has none: loading it leaves the panel as it is)
+        const panel = this.panels[tool]?.(value?.panel) ?? null;
+        presets.set(name, panel ? { ...this.normalize(value), panel: structuredClone(panel) } : this.normalize(value));
         this.presets.set(tool, presets);
         return name;
     }
@@ -110,15 +115,18 @@ export class BrushSettings {
 /**
  * Wires the model to the brush sliders and the preset row under them (`#brushPreset`, `#brushPresetSave`, `#brushPresetDelete`,
  * `#brushPresetStatus`). `tools` is TOOLS (id → { label }), `tool()` the current tool's id, `size` and `strength` the sliders,
- * `show()` redraws their read-outs, `store` is dom.js's `store`, `ask` the question dialog.
+ * `show()` redraws their read-outs, `store` is dom.js's `store`, `ask` the question dialog. `panels` (tool → { clean, read, apply,
+ * says }) are the panels a tool's presets keep: `read()` the panel now, `apply(panel)` sets it, `clean` as BrushSettings's, `says`
+ * what the save dialog names.
  * Returns `remember(id)` (keep the sliders' values for that tool), `select()` (show the current tool's), `load(me)` (switch to
  * this person's saved settings) and `current()`.
  */
-export function initBrushSettings({ tools, tool, size, strength, show, store, ask }) {
+export function initBrushSettings({ tools, tool, size, strength, show, store, ask, panels = {} }) {
     const model = new BrushSettings({
         tools: Object.keys(tools),
         defaults: { size: +size.defaultValue || 6, strength: +strength.defaultValue || 0.5 },
         limits: { size: [+size.min, +size.max], strength: [+strength.min, +strength.max] },
+        panels: Object.fromEntries(Object.entries(panels).map(([id, p]) => [id, p.clean])),
     });
     const picker = $('brushPreset'),
         remove = $('brushPresetDelete'),
@@ -152,14 +160,16 @@ export function initBrushSettings({ tools, tool, size, strength, show, store, as
         if (!value) return;
         model.set(tool(), value);
         apply(value);
+        if (value.panel) panels[tool()]?.apply(value.panel);
         status.textContent = persist() ? 'Preset loaded.' : 'Preset loaded for this page; browser storage is unavailable.';
     };
     $('brushPresetSave').onclick = async () => {
         const current = tool(),
-            value = read();
+            panel = panels[current],
+            value = { ...read(), ...(panel && { panel: panel.read() }) };
         const name = await ask({
             title: `Save ${label(current)} brush preset`,
-            text: 'Save brush size and strength for this tool. An existing name updates that preset.',
+            text: `Save brush size and strength${panel ? `, and ${panel.says},` : ''} for this tool. An existing name updates that preset.`,
             ok: 'Save',
             input: { label: 'Preset name', value: picker.value, maxLength: 40 },
             submit: presetNameError,
