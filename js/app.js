@@ -90,7 +90,7 @@ import {
 } from './underlay.js';
 import { initLayers, refreshLayers } from './layerpanel.js';
 import { initPlace, selectObject, removeObject, changeSelected, transformer, showPlaceables, models, footing } from './place.js';
-import { initScatter, showScatterables } from './scatter.js';
+import { initScatter, showScatterables, scatterSetup, cleanScatterSetup, applyScatterSetup } from './scatter.js';
 import { initAmbienceTool, setAmbienceOpen, showAmbienceTool, loadParticles } from './ambiencetool.js';
 import { initWater } from './water.js';
 import { keyBelongsTo, keymap } from './keys.js';
@@ -327,7 +327,23 @@ const showSliders = () => {
 };
 sizeIn.oninput = strengthIn.oninput = softnessIn.oninput = showSliders;
 showSliders();
-brushSettings = initBrushSettings({ tools: TOOLS, tool: () => tool, size: sizeIn, strength: strengthIn, show: showSliders, store, ask });
+brushSettings = initBrushSettings({
+    tools: TOOLS,
+    tool: () => tool,
+    size: sizeIn,
+    strength: strengthIn,
+    show: showSliders,
+    store,
+    ask,
+    panels: {
+        scatter: {
+            clean: cleanScatterSetup,
+            read: scatterSetup,
+            apply: applyScatterSetup,
+            says: 'the Scatter panel: its models and their shares, density, sizes, lean and tick boxes',
+        },
+    },
+});
 // (kept when the slider is let go, so a reload keeps them without waiting for a tool change)
 sizeIn.onchange = strengthIn.onchange = () => brushSettings.remember(tool);
 // Alt+wheel over the view sizes the brush, as [ and ] do; the wheel alone still zooms. (Taken before the camera's own listener.)

@@ -200,3 +200,72 @@ test('Alt+wheel sizes the brush a tenth a notch, a trackpad by its deltas added 
     assert.equal(wheelSize(49.5, -300).size, 50);
     assert.equal(wheelSize(0.5, 300).size, 0.5);
 });
+
+test('a Scatter preset keeps the Scatter panel and brings it back; one saved before keeps working and leaves the panel', async () => {
+    const clean = v => (v && typeof v === 'object' && Array.isArray(v.mix) ? { mix: v.mix, density: v.density } : null);
+    // A preset saved before presets kept a panel.
+    const old = JSON.stringify({ version: 1, tools: {}, presets: { scatter: { Wide: { size: 30, strength: 0.5 } } } });
+    const saved = new Map([['landscaper.brush.local', old]]);
+    const store = {
+        get: key => saved.get(key) ?? null,
+        set: (key, value) => {
+            saved.set(key, value);
+            return true;
+        },
+    };
+    const size = { value: 6, defaultValue: '6', min: '0.5', max: '50' },
+        strength = { value: 0.5, defaultValue: '0.5', min: '0.05', max: '1' };
+    let panel = { mix: [['tree_a', 5]], density: 12 };
+    const applied = [],
+        dialogs = [];
+    const settings = initBrushSettings({
+        tools: { scatter: { label: 'Scatter' }, raise: { label: 'Raise' } },
+        tool: () => 'scatter',
+        size,
+        strength,
+        show: () => {},
+        store,
+        ask: async q => {
+            dialogs.push(q.text);
+            return 'Ferns';
+        },
+        panels: { scatter: { clean, read: () => panel, apply: p => applied.push(p), says: 'the Scatter panel' } },
+    });
+    settings.load({ team: false, user: 'local' });
+    $('brushPreset').value = 'Wide';
+    $('brushPreset').onchange();
+    assert.equal(size.value, 30);
+    assert.deepEqual(applied, [], 'an old preset leaves the panel as it is');
+
+    panel = {
+        mix: [
+            ['fern_a', 10],
+            ['fern_b', 20],
+        ],
+        density: 0.2,
+    };
+    size.value = 45.5;
+    await $('brushPresetSave').onclick();
+    assert.match(dialogs[0], /and the Scatter panel/);
+    // (a later page, from what was stored)
+    const back = new BrushSettings({ tools: ['scatter', 'raise'], panels: { scatter: clean } });
+    assert.equal(back.load(saved.get('landscaper.brush.local')), true);
+    assert.deepEqual(back.preset('scatter', 'Ferns'), { size: 45.5, strength: 0.5, panel });
+    assert.deepEqual(back.preset('scatter', 'Wide'), { size: 30, strength: 0.5 });
+    panel = { mix: [], density: 12 };
+    $('brushPreset').value = 'Ferns';
+    $('brushPreset').onchange();
+    assert.equal(size.value, 45.5);
+    assert.deepEqual(applied, [
+        {
+            mix: [
+                ['fern_a', 10],
+                ['fern_b', 20],
+            ],
+            density: 0.2,
+        },
+    ]);
+    // (a tool without a panel keeps none, whatever it is given)
+    back.save('raise', 'Fine', { size: 2, strength: 1, panel: { mix: [] } });
+    assert.deepEqual(back.preset('raise', 'Fine'), { size: 2, strength: 1 });
+});

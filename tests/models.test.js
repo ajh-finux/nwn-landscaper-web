@@ -70,6 +70,24 @@ test('every word must match, in the name, the label or the model; an underscore 
     assert.equal(m.search('lost').total, 0);
 });
 
+test('the models in `keep` show whatever the search and the source: a brush preset’s mix in the Scatter panel', () => {
+    const m = library([
+        { row: 1, label: 'Fern', name: 'Fern, giant', model: 'plc_fern', source: 'my_plc' },
+        { row: 2, label: 'Rock', name: 'Rock', model: 'plc_rock', source: 'game' },
+        { row: 3, label: 'Rock2', name: 'Rock, grey', model: 'plc_rock2', source: 'game' },
+    ]);
+    const keep = new Set(['plc_fern']);
+    assert.deepEqual(
+        m.search('rock', { first: keep, keep }).results.map(p => p.model),
+        ['plc_fern', 'plc_rock', 'plc_rock2'],
+    );
+    assert.deepEqual(
+        m.search('rock', { source: 'game', keep }).results.map(p => p.model),
+        ['plc_fern', 'plc_rock', 'plc_rock2'],
+    );
+    assert.equal(m.search('rock', { first: keep }).total, 2);
+});
+
 test('a search from one source finds only its models; the sources are the game first, then the haks by size', () => {
     const m = library(big());
     const hd = m.search('bush', { source: 'my_plc_hd', limit: 1e6 });

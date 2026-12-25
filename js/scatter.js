@@ -25,19 +25,90 @@ export function sharePercents(shares) {
     return shares.map(v => (total > 0 ? Math.round((100 * v) / total) : 0));
 }
 
+/** Density's slider is a position: tenths from 0.1 to 0.9 per 100 m² (sparse trees on a large brush), then whole numbers to 60. */
+export const DENSITY_TOP = 68;
+/** The density (objects per 100 m²) at slider position `pos`. */
+export const densityAt = pos => {
+    const k = Math.round(Math.min(DENSITY_TOP, Math.max(0, pos)));
+    return k < 9 ? (k + 1) / 10 : k - 8;
+};
+/** The slider position nearest density `d`. */
+export const densityPos = d => (d < 0.95 ? Math.max(0, Math.round(d * 10) - 1) : Math.min(DENSITY_TOP, Math.round(d) + 8));
+/** The closest two scattered objects may stand at density `d` (m): a stroke keeps none nearer than this to another. */
+export const densitySpacing = d => Math.sqrt(100 / d);
+const scatterDensity = () => densityAt(+$('scatterDensity').value);
+
+const BOXES = { solid: 'scatterSolid', steep: 'scatterSteep' };
+const SIZES = { min: 'scatterMin', max: 'scatterMax', lean: 'scatterLean' };
+/** The Scatter panel as a brush preset keeps it: the mix ([model, share]), density, sizes, lean and its two tick boxes. */
+export function scatterSetup() {
+    return {
+        mix: [...scatterMix],
+        density: scatterDensity(),
+        ...Object.fromEntries(Object.entries(SIZES).map(([k, id]) => [k, +$(id).value])),
+        ...Object.fromEntries(Object.entries(BOXES).map(([k, id]) => [k, $(id).checked])),
+    };
+}
+const finite = v => typeof v === 'number' && Number.isFinite(v);
+/** `v` as scatterSetup() makes it, from saved text: what is missing or wrong is left out (the panel keeps its own); null when
+ *  nothing is left. */
+export function cleanScatterSetup(v) {
+    if (!v || typeof v !== 'object') return null;
+    const out = {};
+    if (Array.isArray(v.mix))
+        out.mix = v.mix
+            .filter(e => Array.isArray(e) && typeof e[0] === 'string' && e[0] && e[0].length <= 64 && finite(e[1]) && e[1] >= 0)
+            .slice(0, 200)
+            .map(([m, share]) => [m, Math.min(1000, share)]);
+    for (const k of ['density', ...Object.keys(SIZES)]) if (finite(v[k])) out[k] = v[k];
+    for (const k of Object.keys(BOXES)) if (typeof v[k] === 'boolean') out[k] = v[k];
+    return Object.keys(out).length ? out : null;
+}
+/** Sets the Scatter panel to `setup` (scatterSetup's) and shows its mix, its models leading the results. */
+export function applyScatterSetup(setup) {
+    if (setup.mix) {
+        scatterMix.clear();
+        for (const [m, share] of setup.mix) scatterMix.set(m, share);
+    }
+    if (finite(setup.density)) $('scatterDensity').value = String(densityPos(setup.density));
+    for (const [k, id] of Object.entries(SIZES)) if (finite(setup[k])) $(id).value = String(setup[k]);
+    for (const [k, id] of Object.entries(BOXES)) if (typeof setup[k] === 'boolean') $(id).checked = setup[k];
+    showScatterSliders();
+    // (its models show whatever the search box says, until the builder searches again)
+    presetMix = new Set(scatterMix.keys());
+    scatterShown = null;
+    markMix();
+    if (!$('scatterPanel').hidden) showScatterables();
+}
+
 let scatterShown = null;
+/** The mix a preset brought back: shown in the results until the next search. */
+let presetMix = null;
+/** A new search: a preset's mix no longer shows beside its results. */
+const searchAgain = () => {
+    if (!presetMix) return;
+    presetMix = null;
+    scatterShown = null;
+};
 /** Fills the Scatter panel with the models matching its search box (rocks when empty), unless they already show. */
 export async function showScatterables() {
     const query = $('scatterSearch').value.trim() || 'rock';
     const source = $('scatterFrom').value;
     if (scatterShown?.query === query && scatterShown.source === source) return;
     scatterShown = { query, source };
+    const keep = presetMix;
     const pick = model => {
         if (scatterMix.has(model)) scatterMix.delete(model);
         else scatterMix.set(model, DEFAULT_SHARE);
         markMix();
     };
-    await modelResults($('scatterResults'), query, pick, { source, count: $('scatterCount'), shown: markMix, first: scatterMix });
+    await modelResults($('scatterResults'), query, pick, {
+        source,
+        count: $('scatterCount'),
+        shown: markMix,
+        first: scatterMix,
+        keep,
+    });
     fillSources($('scatterFrom'));
     markMix();
 }
@@ -95,7 +166,7 @@ export function scatterCommand(erase, flats, radius) {
         radius,
         erase,
         seed: newSeed(),
-        density: +$('scatterDensity').value,
+        density: scatterDensity(),
         min: +$('scatterMin').value,
         max: +$('scatterMax').value,
         ...(+$('scatterLean').value && { lean: (+$('scatterLean').value * Math.PI) / 180 }),
@@ -168,6 +239,18 @@ async function carryScenery() {
     );
 }
 
+/** The read-outs beside the panel's sliders. */
+function showScatterSliders() {
+    const d = scatterDensity(),
+        apart = densitySpacing(d);
+    $('scatterDensityOut').textContent = `${d} per 100 m², ${apart < 10 ? apart.toFixed(1) : Math.round(apart)} m apart`;
+    // (the slider's value is a position on that scale)
+    $('scatterDensity').setAttribute('aria-valuetext', $('scatterDensityOut').textContent);
+    $('scatterMinOut').textContent = `${Math.round($('scatterMin').value * 100)}%`;
+    $('scatterMaxOut').textContent = `${Math.round($('scatterMax').value * 100)}%`;
+    $('scatterLeanOut').textContent = `${$('scatterLean').value}°`;
+}
+
 /** Sets up the Scatter panel. */
 export function initScatter(c) {
     ctx = c;
@@ -178,6 +261,7 @@ export function initScatter(c) {
         b.textContent = q;
         b.onclick = async () => {
             $('scatterSearch').value = q;
+            searchAgain();
             if (GROUPS[q]) {
                 // The mix first, so its models lead the results.
                 await models.load();
@@ -189,13 +273,13 @@ export function initScatter(c) {
         };
         $('scatterChips').appendChild(b);
     }
-    $('scatterSearch').oninput = () => searchSoon(showScatterables);
-    $('scatterFrom').onchange = showScatterables;
-    const showScatterSliders = () => {
-        $('scatterDensityOut').textContent = `${$('scatterDensity').value} per 100 m²`;
-        $('scatterMinOut').textContent = `${Math.round($('scatterMin').value * 100)}%`;
-        $('scatterMaxOut').textContent = `${Math.round($('scatterMax').value * 100)}%`;
-        $('scatterLeanOut').textContent = `${$('scatterLean').value}°`;
+    $('scatterSearch').oninput = () => {
+        searchAgain();
+        searchSoon(showScatterables);
+    };
+    $('scatterFrom').onchange = () => {
+        searchAgain();
+        showScatterables();
     };
     for (const id of ['scatterDensity', 'scatterMin', 'scatterMax', 'scatterLean']) $(id).oninput = showScatterSliders;
     showScatterSliders();

@@ -31,9 +31,9 @@ export const QUICK = ['rock', 'boulder', 'tree', 'bush', 'cactus', ...Object.key
 export const sourceName = source => (source === 'game' ? 'Game' : source === BUILDINGS ? 'Buildings' : source);
 
 /** Search results as big swatches in `box`, a page at a time ("Show more" adds the next), each calling `pick(model)`; from
- *  `source` alone when one is given, the models in `first` first. `count` (an element) says how many match; `shown()` runs
+ *  `source` alone when one is given, the models in `first` first and those in `keep` whatever the search. `count` (an element) says how many match; `shown()` runs
  *  after each later page is in. */
-export async function modelResults(box, query, pick, { source = '', count = null, shown = () => {}, first = null } = {}) {
+export async function modelResults(box, query, pick, { source = '', count = null, shown = () => {}, first = null, keep = null } = {}) {
     await models.load();
     box.textContent = '';
     if (count) count.textContent = '';
@@ -45,7 +45,7 @@ export async function modelResults(box, query, pick, { source = '', count = null
     if (GROUPS[query.trim().toLowerCase()]) await models.loadGroups();
     const several = models.sources().length > 1;
     const page = offset => {
-        const { results, total } = models.search(query, { offset, source, first });
+        const { results, total } = models.search(query, { offset, source, first, keep });
         if (count)
             count.textContent = total ? `${total} found${total > PAGE ? `, ${Math.min(offset + results.length, total)} shown` : ''}` : '';
         if (!total) box.textContent = `Nothing matches “${query}”${source ? ` in ${sourceName(source)}` : ''}.`;
