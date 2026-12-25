@@ -46,32 +46,86 @@ function eachDrawn(view, add) {
     }
 }
 
-const corners = box => {
-    const out = [];
-    for (const x of [box.min.x, box.max.x])
-        for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) out.push([x, y, z]);
+/** Directions spread evenly round a sphere (a Fibonacci spiral): a mesh's furthest point along each is on its convex hull. */
+const DIRECTIONS = (() => {
+    const n = 64,
+        out = [];
+    for (let i = 0; i < n; i++) {
+        const z = 1 - (2 * i + 1) / n,
+            r = Math.sqrt(1 - z * z),
+            a = i * Math.PI * (3 - Math.sqrt(5));
+        out.push([r * Math.cos(a), r * Math.sin(a), z]);
+    }
     return out;
-};
+})();
+
+/** Each position attribute's hull points, and the version they were found at. */
+const hullCache = new WeakMap();
+
+/** Points on `geometry`'s convex hull (its local frame), kept for it: the outline is their hull on screen, which hugs a tree's
+ *  canopy where its box's 8 corners drew a hexagon twice as wide. */
+export function hullPoints(geometry) {
+    const pos = geometry.attributes.position;
+    if (!pos?.count) return [];
+    const version = pos.isInterleavedBufferAttribute ? pos.data.version : pos.version,
+        cached = hullCache.get(pos);
+    if (cached?.version === version && cached.count === pos.count) return cached.points;
+    const best = DIRECTIONS.map(() => [-Infinity, -1]);
+    for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i),
+            y = pos.getY(i),
+            z = pos.getZ(i);
+        if (!Number.isFinite(x + y + z)) continue;
+        for (let d = 0; d < DIRECTIONS.length; d++) {
+            const [dx, dy, dz] = DIRECTIONS[d],
+                s = x * dx + y * dy + z * dz;
+            if (s > best[d][0]) best[d] = [s, i];
+        }
+    }
+    const points = [...new Set(best.map(b => b[1]).filter(i => i >= 0))].map(i => [pos.getX(i), pos.getY(i), pos.getZ(i)]);
+    hullCache.set(pos, { version, count: pos.count, points });
+    return points;
+}
 
 /**
- * Each drawn selectable's outline on screen (page pixels), as identity → points: the hull of its meshes' boxes, for those on
- * screen. `known`: the identities to look for. `move`: `{ dx, dy, angle, pivot }` draws them where a move would take them.
+ * Points in the camera's frame (`[x, y, z]`, looking down -z) cut at its near plane `z = -near`: those in front, and where
+ * the segments from them to those behind cross it. Their hull is what of the points' hull the camera sees; a point a hair in
+ * front of the camera, projected alone, threw the outline across the screen.
+ */
+export function nearClipped(points, near) {
+    const front = points.filter(p => p[2] <= -near),
+        behind = points.filter(p => p[2] > -near);
+    if (!front.length || !behind.length) return front;
+    const out = front.slice();
+    for (const a of front)
+        for (const b of behind) {
+            const t = (-near - a[2]) / (b[2] - a[2]);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, -near]);
+        }
+    return out;
+}
+
+/**
+ * Each drawn selectable's outline on screen (page pixels), as identity → points: the hull of its meshes' hull points, for those
+ * on screen. `known`: the identities to look for. `move`: `{ dx, dy, angle, pivot }` draws them where a move would take them.
  */
 export function projectedOutlines(view, known, move = null) {
     const rect = view.renderer.domElement.getBoundingClientRect(),
+        camera = view.camera,
         points = new Map(),
         sizeY = view.area.sizeY,
         v = new THREE.Vector3();
-    view.camera.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    const toCamera = camera.matrixWorldInverse,
+        near = camera.isOrthographicCamera ? -Infinity : camera.near;
     const cos = Math.cos(move?.angle ?? 0),
         sin = Math.sin(move?.angle ?? 0);
     eachDrawn(view, (node, id, matrix) => {
         if (!known.has(id)) return;
-        if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
-        const box = node.geometry.boundingBox;
-        if (!box || box.isEmpty()) return;
-        const out = points.get(id) ?? [];
-        for (const c of corners(box)) {
+        const local = hullPoints(node.geometry);
+        if (!local.length) return;
+        const seen = [];
+        for (const c of local) {
             v.set(...c).applyMatrix4(matrix);
             if (move) {
                 // (area metres: east is x, north is sizeY - z)
@@ -86,8 +140,13 @@ export function projectedOutlines(view, known, move = null) {
                 v.x = x + move.dx;
                 v.z = sizeY - (y + move.dy);
             }
-            v.project(view.camera);
-            if (Number.isFinite(v.x) && Number.isFinite(v.y) && v.z >= -1 && v.z <= 1)
+            v.applyMatrix4(toCamera);
+            if (Number.isFinite(v.x + v.y + v.z)) seen.push([v.x, v.y, v.z]);
+        }
+        const out = points.get(id) ?? [];
+        for (const c of nearClipped(seen, near)) {
+            v.set(...c).applyMatrix4(camera.projectionMatrix);
+            if (Number.isFinite(v.x) && Number.isFinite(v.y) && v.z <= 1)
                 out.push({ x: rect.left + ((1 + v.x) * rect.width) / 2, y: rect.top + ((1 - v.y) * rect.height) / 2 });
         }
         points.set(id, out);
