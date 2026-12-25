@@ -34,6 +34,7 @@ import {
 import { projectedOutlines, drawnIdentities, focusSelection, focusAt } from './selectview.js';
 import { ageCommand, agePanel } from './aged.js';
 import { initThingList } from './thinglist.js';
+import { initGroundSelect } from './groundselect.js';
 import { GROUP_NAME_MAX, groupName, groupOf, groupPivot, newGroupId, nextGroupName, partGroups, wholeGroup, withGroups } from './groups.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -78,6 +79,7 @@ export function initSelectTool(ctx) {
         grid: $('selectGrid'),
         groupName: $('selectGroupName'),
         groupList: $('selectGroupList'),
+        what: $('selectWhat'),
     };
     fields.groupName.maxLength = GROUP_NAME_MAX;
     // The choices are kept in this browser, as the brush settings are; the offsets aren't.
@@ -90,7 +92,8 @@ export function initSelectTool(ctx) {
             /* none kept */
         }
         if (['lines', 'box', 'circle', 'lasso'].includes(p?.shape)) shape = p.shape;
-        for (const k of ['operation', 'match', 'axis']) if (p && [...fields[k].options].some(o => o.value === p[k])) fields[k].value = p[k];
+        for (const k of ['operation', 'match', 'axis', 'what'])
+            if (p && [...fields[k].options].some(o => o.value === p[k])) fields[k].value = p[k];
         if (p?.snap !== undefined) fields.snap.checked = !!p.snap;
         for (const k of ['grid', 'nudge']) if (Number.isFinite(p?.[k])) fields[k].value = p[k];
         listDismissed = p?.list === false;
@@ -103,6 +106,7 @@ export function initSelectTool(ctx) {
                 operation: fields.operation.value,
                 match: fields.match.value,
                 axis: fields.axis.value,
+                what: fields.what.value,
                 snap: fields.snap.checked,
                 grid: +fields.grid.value,
                 nudge: +fields.nudge.value,
@@ -113,6 +117,16 @@ export function initSelectTool(ctx) {
 
     const editable = () => !ctx.readOnly();
     const lines = () => shape === 'lines';
+    /** Whether the shapes pick the ground's heights (groundselect.js) rather than objects. */
+    const ground = () => !lines() && fields.what.value === 'ground';
+    const groundSel = initGroundSelect({
+        view,
+        area: () => ctx.area(),
+        apply: cmd => ctx.apply(cmd),
+        editable,
+        on: () => on && ground(),
+        changed: () => refresh(),
+    });
 
     /** Everything there is to select, the selection kept to what is still there (undo, someone else's edit in a live session). */
     function state() {
@@ -569,8 +583,12 @@ export function initSelectTool(ctx) {
     /** Draws the outlines and sets the panel's buttons and lines. */
     function refresh() {
         const { all, chosen: list } = state();
-        $('selectObjects').hidden = lines();
+        $('selectObjects').hidden = lines() || ground();
         $('selectLines').hidden = !lines();
+        $('selectWhatRow').hidden = lines();
+        $('selectGround').hidden = !ground();
+        if (on && ground()) groundSel.refresh();
+        else groundSel.hide();
         for (const b of shapeButtons) {
             b.classList.toggle('active', b.dataset.shape === shape);
             b.setAttribute('aria-pressed', String(b.dataset.shape === shape));
@@ -582,6 +600,7 @@ export function initSelectTool(ctx) {
         svg?.replaceChildren();
         if (!on || !ctx.area()) return;
         if (!listDismissed) refreshList(all);
+        if (ground()) return;
         if (!svg) {
             svg = document.createElementNS(SVG, 'svg');
             svg.classList.add('select-overlay');
@@ -669,6 +688,15 @@ export function initSelectTool(ctx) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (pending) return;
+        if (ground()) {
+            groundSel.down(e, shape);
+            try {
+                canvas.setPointerCapture(e.pointerId);
+            } catch {
+                /* a pointer already up */
+            }
+            return;
+        }
         if (lines()) {
             const hit = nearestLine(e);
             chosen = hit ? { kind: hit.kind, id: hit.id } : null;
@@ -736,6 +764,7 @@ export function initSelectTool(ctx) {
         if (gesture && e.button === 0) up(e);
     });
     canvas.addEventListener('pointercancel', () => {
+        groundSel.cancel();
         if (!gesture) return;
         if (gesture.move) {
             fields.dx.value = String(gesture.dx);
@@ -755,6 +784,7 @@ export function initSelectTool(ctx) {
             const still = Math.hypot(e.clientX - rmb.x, e.clientY - rmb.y) <= 4 && performance.now() - rmb.t < 600;
             rmb = null;
             if (!still) return;
+            if (ground()) return;
             const items = menuAt(e);
             if (items === null) return;
             e.stopImmediatePropagation();
@@ -889,7 +919,7 @@ export function initSelectTool(ctx) {
     $('selectSouth').onclick = () => nudge(0, -1);
     $('selectNorth').onclick = () => nudge(0, 1);
     for (const f of [fields.dx, fields.dy, fields.turn]) f.oninput = refresh;
-    for (const f of [fields.action, fields.operation, fields.match, fields.axis, fields.snap, fields.grid, fields.nudge])
+    for (const f of [fields.action, fields.operation, fields.match, fields.axis, fields.snap, fields.grid, fields.nudge, fields.what])
         f.onchange = () => {
             remember();
             refresh();
@@ -943,6 +973,10 @@ export function initSelectTool(ctx) {
             listed.dirty = true;
             if (on) refresh();
         },
+        /** Ground's picked patch, copy and paste (for the browser check). */
+        get ground() {
+            return groundSel.state;
+        },
         /** The selection's identities (for tests and the browser check). */
         get selection() {
             return [...members];
@@ -960,6 +994,7 @@ export function initSelectTool(ctx) {
         /** Keys: true when used. */
         key(e) {
             if (!on) return false;
+            if (ground()) return groundSel.key(e);
             if (gesture) {
                 if (e.key === 'Escape') {
                     gesture = null;

@@ -31,7 +31,7 @@ export function keyBelongsTo(target, e) {
 export const SCOPES = {
     editor: 'Over the map',
     camera: 'Over the map, any tool',
-    selected: 'An object selected (Place, Things, Select), or a tile (Swap tiles)',
+    selected: 'An object selected (Place, Things, Select), a tile (Swap tiles), or ground being pasted (Select)',
 };
 
 const action = (id, label, keys, scope, group, extra = {}) => ({ id, label, keys, scope, group, ...extra });
@@ -68,8 +68,8 @@ export const ACTIONS = [
     action('selected.rotate', 'Turn it with the handle', ['r'], 'selected', 'Selected object'),
     action('selected.scale', 'Size it (Place)', ['s'], 'selected', 'Selected object'),
     action('selected.lift', 'Raise or sink it (Place)', ['h'], 'selected', 'Selected object'),
-    action('selected.left', 'Turn it 15° left', ['q'], 'selected', 'Selected object'),
-    action('selected.right', 'Turn it 15° right', ['e'], 'selected', 'Selected object'),
+    action('selected.left', 'Turn it 15° left (a ground paste a quarter turn)', ['q'], 'selected', 'Selected object'),
+    action('selected.right', 'Turn it 15° right (a ground paste a quarter turn)', ['e'], 'selected', 'Selected object'),
     action('selected.delete', 'Remove it', ['Delete', 'Backspace'], 'selected', 'Selected object'),
     action('selected.tileBack', 'The tile before that fits (Swap tiles)', ['['], 'selected', 'Selected object'),
     action('selected.tileNext', 'The next tile that fits (Swap tiles)', [']'], 'selected', 'Selected object'),
