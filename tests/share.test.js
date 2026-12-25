@@ -1567,3 +1567,22 @@ test('a turned or mirrored texture painted by one editor reaches the other as it
     }
     await stopAll(eds);
 });
+
+test('a size given to a thing reaches the other editors, and its undo too', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds;
+    edit(ann, {
+        type: 'add',
+        list: 'things',
+        values: [{ id: ann.area.nextThingId, kind: 'creature', blueprint: 'nw_goblina', x: 3, y: 3, bearing: 0 }],
+    });
+    await converge(engine, eds);
+    const id = ann.area.things[0].id;
+    edit(ann, { type: 'set', changes: [{ path: ['things', { id }, 'scale'], value: 0.4 }] });
+    await converge(engine, eds);
+    assert.equal(bob.area.things[0].scale, 0.4);
+    edit(bob, { type: 'set', changes: [{ path: ['things', { id }, 'scale'] }] });
+    await converge(engine, eds);
+    assert.ok(!('scale' in ann.area.things[0]));
+    await stopAll(eds);
+});

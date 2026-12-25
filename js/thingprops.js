@@ -15,7 +15,7 @@ import { scriptPicker } from './scripts.js';
 import { conversationPicker } from './dialogs.js';
 import { api, json } from './api.js';
 import { edit } from './edits.js';
-import { setTilt } from './area.js';
+import { setTilt, setScale, SIZED_THINGS } from './area.js';
 import { recordChanges } from './commands.js';
 import { goToButtons, linkedAreas } from './arealinks.js';
 import { el } from './dom.js';
@@ -417,6 +417,24 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                     t.bearing = round((+v * Math.PI) / 180, 3);
                 },
                 { step: 15 },
+            ),
+        );
+    if (SIZED_THINGS.has(t.kind) && !original)
+        row(
+            'Size (×)',
+            field(
+                'number',
+                t.scale ?? 1,
+                v => {
+                    setScale(t, +v);
+                },
+                {
+                    id: 'thingScale',
+                    step: 0.05,
+                    min: 0.1,
+                    max: 5,
+                    title: 'Only its look: in the game it still blocks and walks at its own size',
+                },
             ),
         );
     if (t.kind === 'placeable' && !original)

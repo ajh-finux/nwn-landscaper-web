@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { Area, toBase64 } = await import('../js/area.js');
+const area = await import('../js/area.js');
+const { Area, toBase64 } = area;
 const { applyCommand, pickWeighted, startCommand, extendStroke, updateCommand, endCommand, cancelCommand, recordChanges, COMMAND_TYPES } =
     await import('../js/commands.js');
 const { editsFor, edit, editLive, editLog, finishEdit, replayEdits } = await import('../js/edits.js');
@@ -885,4 +886,40 @@ test('scatter: a lean tilts each object within it and moves nothing else of an o
     assert.deepEqual([leaning[0].x, leaning[0].y, leaning[0].bearing], [plain[0].x, plain[0].y, plain[0].bearing]);
     const by = leaning.map(o => Math.hypot(o.pitch ?? 0, o.roll ?? 0));
     assert.ok(by.every(v => v <= 0.2001) && by.some(v => v > 0.01), `${by}`);
+});
+
+test('a thing’s size is one undo step, left out at 1 and kept within 0.1 to 5', () => {
+    const { setScale } = area;
+    const a = flat();
+    applyCommand(a, {
+        type: 'add',
+        list: 'things',
+        values: [{ id: 1, kind: 'creature', blueprint: 'nw_goblina', x: 4, y: 4, bearing: 0 }],
+    });
+    const sized = to => {
+        const next = structuredClone(a.things[0]);
+        setScale(next, to);
+        applyCommand(a, { type: 'set', changes: recordChanges(['things', { id: 1 }], a.things[0], next) });
+    };
+    sized(0.35);
+    assert.equal(a.things[0].scale, 0.35);
+    sized(1);
+    assert.ok(!('scale' in a.things[0]), 'its own size is no field');
+    a.undo();
+    assert.equal(a.things[0].scale, 0.35);
+    a.undo();
+    assert.ok(!('scale' in a.things[0]));
+    a.redo();
+    assert.equal(a.things[0].scale, 0.35);
+    for (const [v, want] of [
+        [0.01, 0.1],
+        [9, 5],
+        [Number.NaN, undefined],
+        [0.123456, 0.1235],
+    ]) {
+        const t = {};
+        setScale(t, v);
+        assert.equal(t.scale, want, `${v}`);
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(a.toJSON().things)), [{ ...a.things[0] }], 'saved as it is');
 });
