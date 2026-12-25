@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// Ground cover painted with the Paint panel: each kind, its plants drawn, undone, redone, taken off and read back.
+// Ground cover painted with the Paint panel: each kind, its plants drawn, undone, redone, taken off and read back; a texture
+// carrying its own cover sets the panel's.
 // Usage: node tests/browser/cover.js [folder for the pictures]
 
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openEditor } from './driver.js';
 
@@ -57,31 +59,31 @@ try {
     await ed.frameOn(20, 20, 34);
     assert.equal(await ed.eval(() => document.getElementById('coverAmountRow').hidden), true);
     await ed.setInput('#coverOnly', true);
-    let y = 6;
-    for (const kind of ['pebbles', 'grass', 'weeds', 'flowers', 'mixed']) {
+    const ROWS = [
+        ['pebbles', 5],
+        ['grass', 11],
+        ['weeds', 17],
+        ['flowers', 23],
+        ['mixed', 29],
+        ['dandelions', 35],
+    ];
+    for (const [kind, y] of ROWS) {
         await ed.clickElement(`#coverKinds [data-cover="${kind}"]`);
         await brush(y);
-        y += 7;
     }
     let r = await look();
-    assert.deepEqual(Object.keys(r.kinds), ['1', '2', '3', '4', '5']);
+    assert.deepEqual(Object.keys(r.kinds), ['1', '2', '3', '4', '5', '6']);
     const all = await grown(n => n > 0);
     await picture('panel');
     if (out)
-        for (const [name, y] of [
-            ['pebbles', 6],
-            ['grass', 13],
-            ['weeds', 20],
-            ['flowers', 27],
-            ['mixed', 34],
-        ]) {
+        for (const [name, y] of ROWS) {
             await ed.frameOn(20, y, 5);
             await grown(n => n > 0);
             await picture(name, { view: true });
         }
 
     await ed.press('Control+z');
-    assert.deepEqual(Object.keys((await look()).kinds), ['1', '2', '3', '4']);
+    assert.deepEqual(Object.keys((await look()).kinds), ['1', '2', '3', '4', '5']);
     await grown(n => n > 0 && n < all);
     await ed.press('Control+y');
     assert.deepEqual((await look()).kinds, r.kinds);
@@ -90,12 +92,12 @@ try {
     // Taken off with None; the rest is what the engine keeps.
     await ed.frameOn(20, 20, 34);
     await ed.clickElement('#coverKinds [data-cover="none"]');
-    await brush(13);
+    await brush(11);
     r = await look();
     assert.equal(
         await ed.eval(() => {
             const a = window.landscaper.area(),
-                { i, j } = a.sampleAt(20, 13);
+                { i, j } = a.sampleAt(20, 11);
             return a.cover[j * a.nx + i];
         }),
         0,
@@ -106,6 +108,30 @@ try {
     assert.deepEqual((await look()).kinds, r.kinds);
     await ed.frameOn(20, 20, 34);
     assert.equal(await grown(n => n > 0), left);
+
+    // A texture whose library entry carries cover sets the panel's; one without gives back what it had.
+    const file = join(ed.engine.data, 'textures', 'catalog.json'),
+        catalog = JSON.parse(readFileSync(file, 'utf8')),
+        grass = catalog.textures.find(t => t.category === 'Grass');
+    catalog.textures.push({ ...grass, id: 'grassDandel', name: 'Grass with dandelions', cover: { kind: 'dandelions', amount: 20 } });
+    writeFileSync(file, JSON.stringify(catalog));
+    await ed.reload();
+    await ed.tool('paint');
+    const row = () =>
+        ed.eval(() => ({
+            kind: document.querySelector('#coverKinds .active')?.dataset.cover,
+            amount: +document.getElementById('coverAmount').value,
+        }));
+    await ed.clickElement('#coverKinds [data-cover="pebbles"]');
+    await ed.setInput('#coverAmount', 7);
+    await ed.texture('Grass with dandelions');
+    assert.deepEqual(await row(), { kind: 'dandelions', amount: 20 });
+    await ed.texture(grass.name);
+    assert.deepEqual(await row(), { kind: 'pebbles', amount: 7 }, 'given back');
+    await ed.texture('Grass with dandelions');
+    await ed.clickElement('#coverKinds [data-cover="weeds"]');
+    await ed.texture(grass.name);
+    assert.deepEqual(await row(), { kind: 'weeds', amount: 20 }, 'changed since, so kept');
     process.stdout.write(`cover: ok, ${all} triangles\n`);
 } finally {
     await ed.close();

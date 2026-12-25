@@ -37,7 +37,7 @@ import { initSelectTool } from './selecttool.js';
 import { initTileSwap } from './tileswap.js';
 import { importName } from './tilefits.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged, mixFromGround } from './mixpanel.js';
-import { initCoverPanel } from './coverpanel.js';
+import { initCoverPanel, paintChosen } from './coverpanel.js';
 import { PICK_MIN_SHARE, groundShares, shares } from './mix.js';
 import { initPacks } from './packsdialog.js';
 import { initOwnTextures } from './owndialog.js';
@@ -438,7 +438,7 @@ function buildPalette() {
             b.append(el('img', { loading: 'lazy', alt: '', src: library.swatchUrl(t.id) }), el('span', { textContent: t.name }));
             // (With Mix on, or with Shift, a click puts it in the mix or takes it out: mixpanel.js.)
             b.onclick = e => {
-                if (!mixClick(t.id, e.shiftKey)) selectTexture(t.id, false);
+                if (!mixClick(t.id, e.shiftKey)) chooseTexture(t.id, false);
             };
             grid.appendChild(b);
         }
@@ -539,6 +539,12 @@ function selectTexture(id, reveal = true) {
     if (reveal) document.querySelector(`#paletteBody .swatch[data-texture="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
     // Start loading it now so the first dab shows at once.
     library.layerPixels(id).catch(() => {});
+}
+
+/** The builder chose texture `id` to paint with: as selectTexture, and its ground cover, when its library entry carries one. */
+function chooseTexture(id, reveal = true) {
+    selectTexture(id, reveal);
+    paintChosen(library.byId.get(id));
 }
 
 /** Marks the swatches the brush paints with: the mix's with Mix on, else the one texture. */
@@ -647,7 +653,7 @@ async function pickTexture(p, add = false) {
             return;
         }
         setMixOn(false);
-        selectTexture(id);
+        chooseTexture(id);
         say(`Picked ${name}.`);
     };
     if (!ground.startsWith('@import:')) {
@@ -699,7 +705,7 @@ initOwnTextures({
     categories: () => categoriesOf(library.catalog),
     use: id => {
         setMixOn(false);
-        selectTexture(id);
+        chooseTexture(id);
     },
 });
 

@@ -49,7 +49,7 @@ test('the same plants as the engine grows (its src/cover/tests.rs holds the same
         [2, -1, 1394, -186, 3, 107],
     ]);
     // Each kind's first eight plants on level ground: triangles, and the sums of their corners' places, colours and normals.
-    const sums = [1, 2, 3, 4].map(kind => {
+    const sums = [1, 2, 3, 4, 6].map(kind => {
         const m = newMesh();
         for (let i = 0, n = 0; n < 8; i++) {
             const s = spot(i, -3, () => (kind << 5) | 31);
@@ -64,17 +64,54 @@ test('the same plants as the engine grows (its src/cover/tests.rs holds the same
         [256, 2932.68, 400.61, 718.09],
         [342, 3910.25, 770.47, 968.48],
         [344, 4006.79, 1090.35, 1021.85],
+        [444, 5034.32, 883.22, 1007.78],
     ];
     engine.forEach((e, k) => {
         assert.equal(sums[k][0], e[0]);
-        for (let n = 1; n < 4; n++) assert.ok(Math.abs(sums[k][n] - e[n]) < 0.02, `kind ${k + 1}: ${sums[k]} against ${e}`);
+        for (let n = 1; n < 4; n++) assert.ok(Math.abs(sums[k][n] - e[n]) < 0.02, `plant ${k}: ${sums[k]} against ${e}`);
     });
 });
 
 test('the colours are a sheet of gradients, foot to tip', () => {
-    const s = sheet();
-    assert.deepEqual([s.width, s.height, s.data.length], [256, 64, 256 * 64 * 4]);
-    assert.ok(s.data[1] < s.data[63 * 256 * 4 + 1], 'grass is lighter at its tip');
+    const s = sheet(),
+        px = (x, y) => [...s.data.subarray((y * s.width + x) * 4, (y * s.width + x) * 4 + 3)];
+    assert.deepEqual([s.width, s.height, s.data.length], [512, 64, 512 * 64 * 4]);
+    assert.ok(s.data[1] < s.data[63 * 512 * 4 + 1], 'grass is lighter at its tip');
+    // The first sixteen columns keep their middles from the sheet of sixteen (u = (c + 0.5) / 16), so tiles exported before
+    // still find them: the buttercup's yellow, the dark stone's grey.
+    assert.deepEqual(px(Math.round(((9 + 0.5) / 16) * 512), 31), [235, 195, 44]);
+    assert.deepEqual(px(Math.round(((15 + 0.5) / 16) * 512) - 1, 31), [102, 101, 98]);
+    // The added ones go between: the dandelion's head at u = 4 / 16.
+    assert.deepEqual(px(4 * 32, 31), [246, 197, 28]);
+});
+
+test('a dandelion is toothed leaves low down and one to five stems, each with a yellow head or a bud', () => {
+    const counts = new Set();
+    for (let i = 0; i < 400; i++) {
+        const s = spot(i, 7, () => (6 << 5) | 31);
+        if (!s) continue;
+        assert.equal(s.kind, 6);
+        const m = newMesh();
+        grow(s, i, 7, [0, 0, 1], () => 0, m);
+        let high = 0,
+            yellow = 0;
+        for (let k = 0; k < m.positions.length; k += 3) high = Math.max(high, m.positions[k + 2]);
+        for (let k = 0; k < m.uvs.length; k += 6) if (Math.abs(m.uvs[k] - 8 / 32) < 1e-9) yellow++;
+        assert.ok(high > 0.05 && high < 0.42, `${high} m high`);
+        // (seven rays a head, each counted once a triangle; buds have none)
+        assert.equal(yellow % 7, 0);
+        counts.add(m.positions.length / 9);
+    }
+    assert.ok(counts.size > 10, 'no two alike');
+});
+
+test('a library texture may carry its ground cover', async () => {
+    const { carried } = await import('../js/coverpanel.js');
+    assert.deepEqual(carried({ cover: { kind: 'dandelions', amount: 12.2 } }), { kind: 'dandelions', amount: 12 });
+    assert.equal(carried({ cover: { kind: 'daisies', amount: 12 } }), null);
+    assert.equal(carried({ cover: { kind: 'grass', amount: 40 } }), null);
+    assert.equal(carried({ id: 'dirt' }), null);
+    assert.equal(carried(undefined), null);
 });
 
 test('a stroke takes each sample towards its amount once, however long it is held', () => {
@@ -161,5 +198,6 @@ test('a save with cover of the wrong size or no known kind opens without it', ()
     assert.equal(coverFrom(new Uint8Array(5).fill(GRASS | 1), 4), null);
     assert.equal(coverFrom(new Uint8Array(4), 4), null);
     assert.deepEqual([...coverFrom(Uint8Array.from([GRASS | 1, (7 << 5) | 3, GRASS, 0]), 4)], [GRASS | 1, 0, 0, 0]);
+    assert.deepEqual([...coverFrom(Uint8Array.from([(6 << 5) | 3]), 1)], [(6 << 5) | 3], 'dandelions');
     assert.equal(kindOf('none'), 0);
 });
