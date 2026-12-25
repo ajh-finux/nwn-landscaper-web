@@ -41,15 +41,14 @@ It works round what each first attempt ran into:
 ## You need
 
 - Node 24.
-- `playwright-core` 1.49 and its Chromium 1148. The agent machines have both (`~/.local/lib/node_modules/playwright-core` and
-  `~/.cache/ms-playwright`). Elsewhere: `npm i -g playwright-core@1.49.1 && npx playwright-core install chromium`, or set
+- `playwright-core` 1.49 and its Chromium 1148. The driver looks in `~/.local/lib/node_modules/playwright-core` and
+  `~/.cache/ms-playwright` first. Otherwise: `npm i -g playwright-core@1.49.1 && npx playwright-core install chromium`, or set
   `PLAYWRIGHT_CORE` to its folder.
 - The engine, `landscaper`, on `PATH` or named by `LANDSCAPER_BIN`. Without one, build it from
   [nwn-landscaper](https://github.com/plenarius/nwn-landscaper): `cargo build --release -p landscaper`, then
-  `LANDSCAPER_BIN=<checkout>/target/release/landscaper`. On xora, ilsare and the MacBook a nightly `landscaper` is on `PATH`; a
-  burst server has none, so build it there (1 minute on a burst server with the shared compiler cache).
-- The game, for the game's textures and models: `LAYO_GAME`, then `NWN_ROOT` (`/srv/layonara-forge/game` on the agent
-  machines). Without one the engine runs on its built-in fallbacks, which is enough for sculpting and drawing.
+  `LANDSCAPER_BIN=<checkout>/target/release/landscaper`.
+- The game, for the game's textures and models: `LAYO_GAME`, then `NWN_ROOT`. Without one the engine runs on its built-in
+  fallbacks, which is enough for sculpting and drawing.
 - `Xvfb` for the faster software GL (`apt install xvfb`). Without it the driver runs Chromium headless on SwiftShader.
 
 ## Run
