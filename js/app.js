@@ -57,11 +57,7 @@ import { initRoundTrip, showRoundTrip } from './roundtrip.js';
 import { initSky, showAreaSky, refreshSky, skyShowsNight } from './sky.js';
 import { initLightTool, showLightTool, lightPair } from './lighttool.js';
 import { initMenus } from './menus.js';
-import { initSuite, suiteRegistry } from './suite.js';
-import { atlasAdapter } from './atlas-companion.js';
-import { gisAdapter } from './gis-companion.js';
-import { architectAdapter } from './architect-companion.js';
-import { foundryAdapter } from './foundry-companion.js';
+import { initWorldBuilder } from './suite-entry.js';
 import { initDesktop } from './help.js';
 import { initWebDemo, linkedArea } from './webdemo.js';
 import { initAreaFile } from './areafile.js';
@@ -912,8 +908,7 @@ initLayers({
     prunePictures,
     madeBy: 'NWN Landscaper',
 });
-const suite = suiteRegistry([atlasAdapter, gisAdapter, architectAdapter, foundryAdapter]);
-initSuite($('menuSuite'), $('suiteDialog'), suite, () => currentStroke() || moving());
+initWorldBuilder($('menuSuite'), $('suiteDialog'), () => currentStroke() || moving());
 initMenus();
 
 // Show's sound: on or off and the volume, kept in this browser (sounds.js).

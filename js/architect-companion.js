@@ -11,11 +11,9 @@ function svg(tag, attrs) {
 
 // Adapt the public component tray to primitive records. IDs are local to this fixed sample.
 // A plan projects X and Z. The roof shows its footprint, and a dashed wall is above the door.
-function inspector({ sampleGreatRoom, partGeometry, deckLevels }) {
-    let serial = 0;
-    const parts = sampleGreatRoom(() => 'great-room-' + ++serial);
-    const levels = deckLevels(parts);
-    const roof = parts.find(p => p.metadata.floorRole === 'upper-roof');
+function inspector({ components, levels, resolveComponent }, selection, handoff) {
+    const initial = selection === undefined ? null : resolveComponent(selection).part;
+    const { part: roof } = components.find(c => c.part.metadata.floorRole === 'upper-roof');
     const floor = el('select');
     const picker = el('select');
     floor.setAttribute('aria-label', 'Building level');
@@ -50,13 +48,11 @@ function inspector({ sampleGreatRoom, partGeometry, deckLevels }) {
         const y = Number(floor.value);
         const ceiling = levels.find(level => level > y) ?? roof.pose[1];
         let area = 0;
-        for (const part of parts) {
+        for (const { part, shape, ref } of components) {
             const { floorRole, floorY, layoutDeck } = part.metadata;
             const base = part.pose[1];
             const onLevel = floorRole === 'wall' ? base >= y && base < ceiling : (floorY ?? base) === y;
             if (!onLevel) continue;
-            const shape = partGeometry(part);
-            if (!shape) throw new Error('Unsupported Architect component');
             const { center, half } = shape;
             const [w, , d] = half;
             const fill = layoutDeck ? '#346d72' : '#899baa';
@@ -66,7 +62,7 @@ function inspector({ sampleGreatRoom, partGeometry, deckLevels }) {
                 stroke: '#18212b', 'stroke-width': 0.04, 'data-part': part.id,
             });
             if (base > y) rect.setAttribute('stroke-dasharray', '0.12 0.08');
-            visible.set(part.id, { part, shape, fill, rect });
+            visible.set(part.id, { part, shape, ref, fill, rect });
             plan.append(rect);
             picker.append(el('option', { value: part.id, textContent: `${floorRole} · ${part.id}` }));
         }
@@ -84,20 +80,31 @@ function inspector({ sampleGreatRoom, partGeometry, deckLevels }) {
         picker.value = id;
         inspect();
     };
-    floor.value = String(levels[0]);
+    const y = initial ? initial.metadata.floorY ?? initial.pose[1] : levels[0];
+    floor.value = String([...levels, roof.pose[1]].findLast(level => level <= y));
     showFloor();
+    if (initial) {
+        picker.value = initial.id;
+        inspect();
+    }
+    const browse = el('button', { type: 'button', textContent: 'Inspect in Library' });
+    browse.onclick = () => {
+        const selected = visible.get(picker.value);
+        return selected && handoff(selected.ref);
+    };
     const root = el('section', {},
         el('p', { textContent: 'Synthetic Great Room · Read-only · No link to the open Landscaper area.' }),
         floor, summary, plan, el('label', {}, 'Inspect piece ', picker),
-        el('div', { role: 'status' }, identity, dimensions, ports));
-    return { root, focusTarget: floor, destroy() { floor.onchange = picker.onchange = plan.onclick = null; } };
+        el('div', { role: 'status' }, identity, dimensions, ports), handoff && browse);
+    return { root, focusTarget: floor, destroy() { floor.onchange = picker.onchange = plan.onclick = browse.onclick = null; } };
 }
 
 export const architectAdapter = {
     id: 'architect',
-    async open({ signal }) {
-        const sample = await import('./architect-sample.js');
+    /** @param {import('./great-room-catalog.js').SampleRequest} request */
+    async open({ signal, selection, handoff }) {
+        const catalog = await import('./great-room-catalog.js');
         signal.throwIfAborted();
-        return inspector(sample);
+        return inspector(catalog, selection, handoff);
     },
 };

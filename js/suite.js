@@ -33,14 +33,16 @@ export function suiteRegistry(adapters) {
  * A view with drafts must provide canLeave({to, signal}) and explicitly allow the transition.
  * The editor stays mounted behind the modal and never supplies a mutable document to a companion.
  */
-export function switcher(registry, publish) {
+export function switcher(registry, publish, navigate) {
     let active = home;
     let current;
     let pending;
 
-    async function select(id) {
+    async function select(id, selection) {
         const item = registry.get(id);
         if (!item?.available) return false;
+        const peer = id === 'architect' ? 'placeables' : id === 'placeables' ? 'architect' : null;
+        if (selection !== undefined && (active !== peer || !Object.isFrozen(selection))) return false;
         pending?.abort();
         const request = new AbortController();
         const { signal } = request;
@@ -54,7 +56,14 @@ export function switcher(registry, publish) {
                 const allowed = await current.view.canLeave({ to: id, signal });
                 if (signal.aborted || allowed !== true) return false;
             }
-            const view = id === home ? null : await item.open({ signal });
+            // Only the mounted sample view may send a reference to its installed counterpart.
+            const options = { signal };
+            if (peer && registry.get(peer)?.available) {
+                options.selection = selection;
+                options.handoff = ref => current?.request === request && !signal.aborted &&
+                    ref !== undefined && Object.isFrozen(ref) && (navigate ?? select)(peer, ref);
+            }
+            const view = id === home ? null : await item.open(options);
             if (signal.aborted) {
                 view?.destroy();
                 return false;
@@ -92,12 +101,13 @@ export function initSuite(menu, dialog, registry, busy) {
             dialog.close();
             trigger.focus();
         } else {
+            title.textContent = item.title;
             content.replaceChildren(view.root);
             (view.focusTarget ?? back).focus();
         }
-    });
+    }, choose);
 
-    async function choose(id) {
+    async function choose(id, selection) {
         const item = registry.get(id);
         if (!item?.available || (!dialog.open && busy())) return false;
         if (id !== home) {
@@ -107,8 +117,9 @@ export function initSuite(menu, dialog, registry, busy) {
             back.focus();
         }
         try {
-            return await controller.select(id);
+            return await controller.select(id, selection);
         } catch (error) {
+            title.textContent = registry.get(controller.active()).title;
             status.textContent = error.message;
             return false;
         }
