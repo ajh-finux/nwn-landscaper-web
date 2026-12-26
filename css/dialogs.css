@@ -981,3 +981,22 @@ dialog div:where(.dialog-buttons) button.primary {
 #appearanceDialog input {
     width: 7em;
 }
+
+.library-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-block: 0.6rem;
+}
+.library-tags button {
+    padding: 0.3rem 0.6rem;
+    border-radius: 1rem;
+}
+.library-tags button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--bg);
+}
+.library-tags button[data-fit="false"] {
+    color: var(--warn);
+}

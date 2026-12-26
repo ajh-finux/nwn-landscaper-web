@@ -48,3 +48,56 @@ export function queryComponents({ query = '', classKey = '', floorRole = '', fin
             (!finishRole || metadata.finishRole === finishRole) && words.every(word => text.includes(word));
     });
 }
+
+/**
+ * @typedef {'classKey'|'floorRole'|'finishRole'} Facet
+ * @typedef {`${Facet}:${string}`} TagId
+ */
+
+/** @type {Facet[]} */
+const facets = ['classKey', 'floorRole', 'finishRole'];
+const valueOfTag = (row, facet) => facet === 'classKey' ? row.classKey : row.part.metadata[facet];
+const tags = facets.flatMap(facet => {
+    const values = new Map();
+    for (const row of components) {
+        const value = valueOfTag(row, facet);
+        const label = facet === 'classKey' ? row.shape.label + ' v' + row.ref.version : value.replaceAll('-', ' ');
+        /** @type {TagId} */
+        const id = `${facet}:${value}`;
+        values.set(value, { id, facet, value, label });
+    }
+    return [...values.values()];
+});
+
+/**
+ * Resolve only the pinned sample. Implied means shared by every nonempty result,
+ * never an extra constraint. Within each facet, selected first, then most matches,
+ * with stable sample order for ties.
+ * @param {{query?:string, selected?:Iterable<TagId>}} options
+ */
+export function resolveTags({ query = '', selected = [] } = {}) {
+    const explicit = new Set(selected);
+    for (const id of explicit) {
+        if (!tags.some(tag => tag.id === id)) throw new Error('Unknown Great Room tag');
+    }
+    const filters = facets.map(facet => ({
+        facet,
+        values: tags.filter(tag => tag.facet === facet && explicit.has(tag.id)).map(tag => tag.value),
+    })).filter(filter => filter.values.length);
+    const searched = queryComponents({ query });
+    const matches = (row, except = null) => filters.every(({ facet, values }) =>
+        facet === except || values.includes(valueOfTag(row, facet)));
+    const rows = searched.filter(row => matches(row));
+    const groups = facets.map(facet => {
+        const candidates = searched.filter(row => matches(row, facet));
+        const options = tags.filter(tag => tag.facet === facet).map(tag => {
+            const hasTag = row => valueOfTag(row, facet) === tag.value;
+            const active = explicit.has(tag.id);
+            return { ...tag, count: candidates.filter(hasTag).length, active,
+                implied: !active && rows.length > 0 && rows.every(hasTag) };
+        });
+        options.sort((a, b) => Number(b.active) - Number(a.active) || b.count - a.count);
+        return { facet, options };
+    });
+    return { rows, groups };
+}

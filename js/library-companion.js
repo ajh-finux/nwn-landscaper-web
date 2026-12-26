@@ -3,14 +3,41 @@
 
 import { el } from './dom.js';
 
-function facet(label, values) {
-    const select = el('select');
-    select.setAttribute('aria-label', label);
-    select.append(el('option', { value: '', textContent: 'All' }));
-    for (const value of new Set(values.filter(Boolean)))
-        select.append(el('option', { value, textContent: value }));
-    select.value = '';
-    return select;
+const names = { classKey: 'Class', floorRole: 'Floor role', finishRole: 'Finish role' };
+
+function tagGroup(facet, toggle) {
+    const name = names[facet];
+    const root = el('div', { className: 'library-tags', role: 'group' });
+    root.setAttribute('aria-label', name);
+    const heading = el('strong', { textContent: name });
+    const buttons = new Map();
+
+    function render(options) {
+        const focused = document.activeElement;
+        const ordered = options.map(({ id, label, active, implied, count }) => {
+            if (!buttons.has(id)) {
+                const button = el('button', { type: 'button', id: 'library-' + encodeURIComponent(id), value: id });
+                button.onclick = () => toggle(id);
+                buttons.set(id, button);
+            }
+            const button = buttons.get(id);
+            const state = active ? 'Selected' : implied ? 'Implied' : '';
+            const fit = count ? String(count) : '0 · No fit';
+            button.textContent = [label, fit, state].filter(Boolean).join(' · ');
+            button.setAttribute('aria-label', name + ' ' + label);
+            button.setAttribute('aria-description', [fit, state].filter(Boolean).join(' · '));
+            button.setAttribute('aria-pressed', String(active));
+            button.dataset.fit = String(count > 0);
+            return button;
+        });
+        if (ordered.some((button, i) => root.children[i + 1] !== button)) {
+            root.replaceChildren(heading, ...ordered);
+            if (ordered.includes(focused)) focused.focus();
+        }
+    }
+    return { root, render, destroy() {
+        for (const button of buttons.values()) button.onclick = null;
+    } };
 }
 
 function footprint({ center, half, label, ports }) {
@@ -40,17 +67,21 @@ function footprint({ center, half, label, ports }) {
     return plan;
 }
 
-function library({ components, queryComponents, resolveComponent }, selection, handoff) {
+function library({ components, resolveTags, resolveComponent }, selection, handoff) {
     const initial = selection === undefined ? components[0] : resolveComponent(selection);
     const search = el('input', { type: 'search', value: '', placeholder: 'Search class, role or component ID' });
-    const classes = facet('Class', components.map(c => c.classKey));
-    const floor = facet('Floor role', components.map(c => c.part.metadata.floorRole));
-    const finish = facet('Finish role', components.map(c => c.part.metadata.finishRole));
+    const selected = new Set();
+    const clear = el('button', { type: 'button', textContent: 'Clear search and tags' });
+    const clouds = new Map();
     const picker = el('select');
     const count = el('p', { role: 'status' });
     const detail = el('div', { role: 'status' });
     const open = el('button', { type: 'button', textContent: 'Show in Architect' });
     let rows;
+    function toggle(id) {
+        if (!selected.delete(id)) selected.add(id);
+        filter();
+    }
     function inspect() {
         const row = rows.find(c => c.ref.id === picker.value);
         detail.replaceChildren();
@@ -72,15 +103,32 @@ function library({ components, queryComponents, resolveComponent }, selection, h
     }
     function filter() {
         const previous = rows ? picker.value : initial.ref.id;
-        rows = queryComponents({ query: search.value, classKey: classes.value, floorRole: floor.value, finishRole: finish.value });
+        const result = resolveTags({ query: search.value, selected });
+        rows = result.rows;
+        for (const { facet, options } of result.groups) {
+            if (!clouds.has(facet)) clouds.set(facet, tagGroup(facet, toggle));
+            clouds.get(facet).render(options);
+        }
         count.textContent = `${rows.length} of ${components.length} components`;
+        if (!rows.length) {
+            count.textContent += selected.size
+                ? ' · Conflict. Remove a selected tag or change the search.'
+                : ' · No search matches.';
+            count.textContent += ' No implications available.';
+        }
         picker.replaceChildren(...rows.map(({ part }) =>
             el('option', { value: part.id, textContent: part.id + ' · ' + part.metadata.floorRole })));
         picker.disabled = !rows.length;
         picker.value = rows.find(c => c.ref.id === previous)?.ref.id ?? rows[0]?.ref.id ?? '';
         inspect();
     }
-    search.oninput = classes.onchange = floor.onchange = finish.onchange = filter;
+    search.oninput = filter;
+    clear.onclick = () => {
+        selected.clear();
+        search.value = '';
+        filter();
+        search.focus();
+    };
     picker.onchange = inspect;
     open.onclick = () => {
         const row = rows.find(c => c.ref.id === picker.value);
@@ -89,11 +137,14 @@ function library({ components, queryComponents, resolveComponent }, selection, h
     filter();
     const root = el('section', {},
         el('p', { textContent: 'Synthetic Great Room · Read-only source data · No user tags or native inventory loaded.' }),
-        el('label', {}, 'Search ', search), el('label', {}, 'Class ', classes),
-        el('label', {}, 'Floor role ', floor), el('label', {}, 'Finish role ', finish),
+        el('div', {}, el('label', {}, 'Search ', search), clear,
+            el('p', { textContent: 'Match any choice within a group and all selected groups. ' +
+                'Counts exclude this group and keep search and other groups. Implied tags occur on every match in this sample.' })),
+        ...[...clouds.values()].map(group => group.root),
         count, el('label', {}, 'Component ', picker), handoff && open, detail);
     return { root, focusTarget: search, destroy() {
-        search.oninput = classes.onchange = floor.onchange = finish.onchange = picker.onchange = open.onclick = null;
+        for (const group of clouds.values()) group.destroy();
+        search.oninput = clear.onclick = picker.onchange = open.onclick = null;
     } };
 }
 
