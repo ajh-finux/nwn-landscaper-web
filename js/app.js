@@ -49,7 +49,7 @@ import { initBrushSettings, wheelSize } from './brush-settings.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
 import { soundPrefs, setSoundPrefs, onSound } from './sounds.js';
-import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
+import { api, engine, json, NEEDS_ENGINE, signIn, viewing } from './api.js';
 import { $, el, session, store, say } from './dom.js';
 import { showNoGame } from './nogame.js';
 import { initImport, reimport } from './import.js';
@@ -1165,6 +1165,11 @@ function showEngine() {
 }
 // (an aged building asked for while the engine was away is drawn as new until then)
 engine.onBack = () => view.syncObjects();
+// (a team server's sign-in ran out: the engine is there, the proxy in front of it refuses the page until it is reloaded)
+signIn.onChange = () => {
+    $('signedOut').hidden = !signIn.out;
+};
+$('signedOutReload').onclick = () => location.reload();
 $('noEngineClose').onclick = () => {
     $('noEngine').hidden = true;
 };
