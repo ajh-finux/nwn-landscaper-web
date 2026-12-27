@@ -9,6 +9,7 @@ import { engine } from './browser.js';
 
 const THREE = await import('three');
 const { SeatArrows, SeatBook, onTopOf, seatWords, sitterFaces } = await import('../js/seats.js');
+const { View } = await import('../js/view.js');
 const { ThingsTool } = await import('../js/things.js');
 const { blueprintModel } = await import('../js/preview.js');
 const { Area } = await import('../js/area.js');
@@ -50,11 +51,21 @@ test('with no use point, or one too far below the seat, every sitter faces east'
     assert.equal(sitterFaces(two, at(0, 0.7), flat).fixed, true);
 });
 
+test('a raised seat on a floor above the ground is measured from that floor', () => {
+    const view = { area: { floorAt: flat } },
+        on = (raise, level) => View.prototype.sitterOn.call(view, { seat: chair, ...at(0, 3 + raise), raise, level });
+    assert.equal(on(0, true).fixed, false);
+    assert.equal(on(0.5, true).fixed, false);
+    assert.equal(on(0.7, true).fixed, true);
+    assert.equal(on(0, false).fixed, true, 'three metres over the ground');
+});
+
 test('an arrow says the way it points', () => {
     assert.equal(seatWords({ bearing: -Math.PI / 2, fixed: false }), 'A sitter faces south');
     assert.equal(seatWords({ bearing: Math.PI, fixed: false }), 'A sitter faces west');
     assert.equal(seatWords({ bearing: -0.1, fixed: false }), 'A sitter faces east');
-    assert.match(seatWords({ bearing: 0, fixed: true }), /always faces east/);
+    assert.match(seatWords(sitterFaces({ use: [] }, at(0), flat)), /always faces east.*its model/);
+    assert.match(seatWords(sitterFaces(chair, at(0, 0.7), flat)), /always faces east.*too high/);
 });
 
 test('a seat is asked for once, and again only when the engine was away', async () => {

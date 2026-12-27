@@ -118,6 +118,14 @@ node tests/browser/thing-size.js [OUT]        # thing-size.png
 at its size and the other creature at its own, and that Ctrl+Z puts the size back.
 
 ```sh
+node tests/browser/thing-raise.js [OUT]       # thing-raise-*.png
+```
+
+`thing-raise.js` raises a door to a house's upper floor from its Raise box, and a creature and a chest up and down, checks the view
+draws each there and that Ctrl+Z puts one back; then it exports, reads the heights in the area's GIT, lifts the door in the module as
+a toolset would, and checks the import gives it that raise. It needs `nwn_erf` and `nwn_gff` as well.
+
+```sh
 node tests/browser/original-looks.js MODULE.mod AREA [OUT]   # original-looks/*.png
 ```
 
@@ -141,12 +149,12 @@ Ctrl+Z puts it back, then scatters headstones with **Lean up to**. With `--expor
 placeable at the same tilt in `OUT/tilt-export`, to compare.
 
 ```sh
-node tests/browser/seats.js [OUT]             # 1-arrows.png, 2-turned.png, 3-hundred.png
+node tests/browser/seats.js [OUT]             # 1-arrows.png, 2-turned.png, 3-raised-blue.png, 4-raised-east.png, 5-hundred.png
 ```
 
 `seats.js` puts down seats turned several ways, a barrel, a static chair and a baked bench, checks which get an arrow and which
-way it points, that it turns with its seat and with Ctrl+Z, what the pointer over it says and that **Show** hides the arrows,
-then prints what 102 of them cost to work out and to draw.
+way it points, that it turns with its seat and with Ctrl+Z and points east once its seat is raised too far, what the pointer
+over it says and that **Show** hides the arrows, then prints what 102 of them cost to work out and to draw.
 
 ```sh
 node tests/browser/ageing.js [OUT] [--export]   # ageing-*.png

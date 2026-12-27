@@ -57,7 +57,7 @@ function ownObjects(a) {
     const o = a.originals ?? { removed: [], moved: {} };
     return originals.list
         .filter(g => (g.kind === 'door' || g.kind === 'placeable') && g.model && !o.removed?.includes(g.key))
-        .map(g => ({ ...g, id: g.key, ...(o.moved?.[g.key] ?? {}), edited: o.edited?.[g.key] }));
+        .map(g => ({ ...g, id: g.key, ...(o.moved?.[g.key] ?? {}), edited: o.edited?.[g.key], raise: o.edited?.[g.key]?.raise }));
 }
 
 /** Shows area `text` (as a save holds it), unless it is the one shown: `key` names it (its session and edit number). */

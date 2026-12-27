@@ -1134,6 +1134,27 @@ test('the server over standard input and output joins the area it is given, and 
     await until(() => !human.share.people.some(p => p.by === 'Helper'));
 });
 
+test('things are raised as they are added and edited, and inspect_region says by how much', async () => {
+    const a = ctx.p.area;
+    const added = await call('add_things', {
+        things: [
+            { kind: 'waypoint', x: 5, y: 6, tag: 'up_high', raise_m: 3.5 },
+            { kind: 'waypoint', x: 6, y: 6, tag: 'as_it_was' },
+        ],
+    });
+    assert.equal(added.changed, true, JSON.stringify(added));
+    const of = tag => a.things.find(t => t.tag === tag);
+    assert.deepEqual([of('up_high').raise, 'raise' in of('as_it_was')], [3.5, false]);
+    const { id } = of('up_high');
+    assert.equal((await call('edit_thing', { id, raise_m: -0.5 })).changed, true);
+    assert.equal(of('up_high').raise, -0.5);
+    const seen = (await call('inspect_region', { x0: 4, y0: 5, x1: 7, y1: 7 })).things.listed;
+    assert.deepEqual([seen.find(t => t.tag === 'up_high').raise_m, 'raise_m' in seen.find(t => t.tag === 'as_it_was')], [-0.5, false]);
+    assert.equal((await call('edit_thing', { id, raise_m: 0 })).changed, true);
+    assert.ok(!('raise' in of('up_high')));
+    await call('remove_things', { ids: [id, of('as_it_was').id] });
+});
+
 test('taking away ids that are not there says which, and nothing at all is an error', async () => {
     const a = ctx.p.area;
     const added = await call('add_things', { things: [{ kind: 'waypoint', x: 5, y: 5, tag: 'gone_soon' }] });

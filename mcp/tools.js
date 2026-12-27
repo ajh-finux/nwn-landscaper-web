@@ -7,7 +7,7 @@
 // command once the engine took it) and a short summary of what changed.
 
 import * as z from 'zod';
-import { SPACING, VOID_BELOW, patchAge, setTilt, setScale, SIZED_THINGS } from '../js/area.js';
+import { SPACING, VOID_BELOW, patchAge, setTilt, setScale, setRaise, RAISE_MAX, SIZED_THINGS } from '../js/area.js';
 import { ageCommand } from '../js/aged.js';
 import { ROOF_MAX, ROOF_MIN, digFloor } from '../js/roof.js';
 import { standsAt } from '../js/footing.js';
@@ -266,6 +266,13 @@ const thingSize = z
     .min(0.1)
     .max(5)
     .describe('A creature’s, door’s or placeable’s size (1 its own): only its look, it still blocks and walks at its own size');
+const raise = z
+    .number()
+    .min(-RAISE_MAX)
+    .max(RAISE_MAX)
+    .describe(
+        'Metres above the height the export stands it at (the ground, a walkable top, an imported doorway’s sill), below it when negative',
+    );
 const ids = z.array(z.number().int().min(0)).min(1).max(LIMITS.records);
 const share = z.number().min(0).max(1).optional();
 /** What years do to a baked object (area.js patchAge). */
@@ -3272,6 +3279,7 @@ export const TOOLS = {
                         bearing_deg: bearing.optional(),
                         tilt_deg: tilt.optional(),
                         scale: thingSize.optional(),
+                        raise_m: raise.optional(),
                         outline: z
                             .array(z.tuple([metres, metres]))
                             .min(3)
@@ -3304,6 +3312,7 @@ export const TOOLS = {
                 };
                 if (t.tilt_deg && t.kind === 'placeable') setTilt(v, ...t.tilt_deg.map(rad));
                 if (t.scale !== undefined && SIZED_THINGS.has(t.kind)) setScale(v, t.scale);
+                setRaise(v, t.raise_m);
                 if (t.outline) v.outline = t.outline;
                 v.tag = t.tag ?? (k.blueprint ? undefined : `${t.kind === 'waypoint' ? 'WP' : 'TRG'}_${a.name}_${id}`.slice(0, 32));
                 if (v.tag === undefined) delete v.tag;
@@ -3318,7 +3327,7 @@ export const TOOLS = {
     edit_thing: {
         title: 'Edit a thing',
         description:
-            'Changes a thing’s tag, name (what players see), place, bearing, size or fields: a creature’s look is ' +
+            'Changes a thing’s tag, name (what players see), place, bearing, size, raise or fields: a creature’s look is ' +
             '{ "Appearance_Type": row } (list_blueprints gives the rows), and the pictures follow.',
         input: {
             id: z.number().int().min(0),
@@ -3329,6 +3338,7 @@ export const TOOLS = {
             bearing_deg: bearing.optional(),
             tilt_deg: tilt.optional(),
             scale: thingSize.optional(),
+            raise_m: raise.optional(),
             fields: thingFields.optional(),
         },
         async run(ctx, args) {
@@ -3346,6 +3356,7 @@ export const TOOLS = {
             if (args.tilt_deg) setTilt(next, ...args.tilt_deg.map(rad));
             if (args.scale !== undefined && !SIZED_THINGS.has(t.kind)) return answer({ error: `a ${t.kind} has no size` });
             if (args.scale !== undefined) setScale(next, args.scale);
+            if (args.raise_m !== undefined) setRaise(next, args.raise_m);
             if (args.fields) {
                 const fields = await fieldsSet(ctx, t.kind, t.fields, args.fields);
                 if (fields) next.fields = fields;

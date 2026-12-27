@@ -923,3 +923,45 @@ test('a thing’s size is one undo step, left out at 1 and kept within 0.1 to 5'
     }
     assert.deepEqual(JSON.parse(JSON.stringify(a.toJSON().things)), [{ ...a.things[0] }], 'saved as it is');
 });
+
+test('a thing’s raise is one undo step, left out at 0, and stays with it when it is moved among others', () => {
+    const { setRaise, RAISE_MAX } = area;
+    const a = flat();
+    const at = (id, x) => ({ id, kind: 'door', blueprint: 'nw_door_normal', x, y: 4, bearing: 0 });
+    applyCommand(a, { type: 'add', list: 'things', values: [at(1, 4), at(2, 8)] });
+    const raised = to => {
+        const next = structuredClone(a.things[0]);
+        setRaise(next, to);
+        applyCommand(a, { type: 'set', changes: recordChanges(['things', { id: 1 }], a.things[0], next) });
+    };
+    raised(1.25);
+    assert.equal(a.things[0].raise, 1.25);
+    raised(0);
+    assert.ok(!('raise' in a.things[0]), 'none is no field');
+    a.undo();
+    assert.equal(a.things[0].raise, 1.25);
+    a.undo();
+    assert.ok(!('raise' in a.things[0]));
+    a.redo();
+    applyCommand(a, {
+        type: 'moveMany',
+        things: [
+            { id: 1, x: 5, y: 5 },
+            { id: 2, x: 9, y: 5 },
+        ],
+    });
+    assert.deepEqual([a.things[0].x, a.things[0].raise, a.things[1].raise], [5, 1.25, undefined]);
+    for (const [v, want] of [
+        [-0.5, -0.5],
+        [1e6, RAISE_MAX],
+        [-1e6, -RAISE_MAX],
+        [Number.NaN, undefined],
+        [0.0004, undefined],
+        [0.12345, 0.123],
+    ]) {
+        const t = {};
+        setRaise(t, v);
+        assert.equal(t.raise, want, `${v}`);
+    }
+    assert.equal(Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON()))).things[0].raise, 1.25, 'saved and opened again');
+});

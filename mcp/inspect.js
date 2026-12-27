@@ -101,6 +101,7 @@ export function inspect(a, region, originals = [], pieces = new Map()) {
                 fields: t.fields,
                 x: round(t.x),
                 y: round(t.y),
+                ...(t.raise && { raise_m: t.raise }),
             })),
         },
         originals: { total: mine.length, listed: mine.slice(0, LISTED) },

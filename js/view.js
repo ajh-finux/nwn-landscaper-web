@@ -2323,7 +2323,9 @@ export class View {
         }
         const area = this.area,
             size = area.sizeY;
-        const at = (x, y, lift = 0) => new THREE.Vector3(x, area.floorAt(x, y) + lift, size - y);
+        // (`up`: the raise of the thing being drawn)
+        let up = 0;
+        const at = (x, y, lift = 0) => new THREE.Vector3(x, area.floorAt(x, y) + up + lift, size - y);
         const GREY = new THREE.Color(0x8a929b);
         // The colour a thing is drawn in: its kind's, or white when selected; an original's is the kind's washed toward grey.
         const tone = (kind, sel, ghost) => {
@@ -2491,6 +2493,7 @@ export class View {
 
         /** The whole of one thing, the editor's or an original's. */
         const draw = (t, id, sel, ghost) => {
+            up = t.raise ?? 0;
             const c = tone(t.kind, sel, ghost);
             const hasOutline = t.outline?.length >= 3;
             // (a door pushed into an interior's wall goes onto its line, as the engine places it)
@@ -2501,18 +2504,19 @@ export class View {
                   : at(t.x, t.y);
             // (one standing on a dock, a bridge or an upper floor, as the game keeps it: at its own height, not on the ground under it;
             // nearer the ground it follows the ground, which an export moves it with)
-            if (!hasOutline && Number.isFinite(t.z) && t.z > p.y + ABOVE_GROUND) p.y = t.z;
+            if (!hasOutline && Number.isFinite(t.z) && t.z + up > p.y + ABOVE_GROUND) p.y = t.z + up;
             // (a door in an imported doorway at the doorway's height, as the export hangs it)
             const sill = t.kind === 'door' ? this.doorSill?.(t) : null;
-            if (sill != null) p.y = sill;
+            if (sill != null) p.y = sill + up;
             // (a seat's arrow says which way its sitter faces: updateSeats)
             const seat = this.showSeats && !hasOutline ? this.thingSeat?.(t) : null;
-            if (seat) this.thingSeats.push({ id, seat, x: t.x, y: t.y, z: p.y, bearing: t.bearing ?? 0, level: p.y === t.z });
+            if (seat)
+                this.thingSeats.push({ id, seat, x: t.x, y: t.y, z: p.y, bearing: t.bearing ?? 0, raise: up, level: p.y === t.z + up });
             // A door or placeable as its model, once it is in (its marker until then, and when it has none).
             if (!hasOutline && models.put(t, id, p, sel, ghost)) return;
             marker(t.kind, p, c, sel, ghost, id, t.bearing);
             if (hasOutline) {
-                const key = `${this.groundVersion}|${id}|${sel}|${ghost}|${c.getHexString()}|${t.outline.join(';')}`;
+                const key = `${this.groundVersion}|${up}|${id}|${sel}|${ghost}|${c.getHexString()}|${t.outline.join(';')}`;
                 let meshes = before.get(key);
                 if (meshes) before.delete(key);
                 else
@@ -2548,6 +2552,7 @@ export class View {
         };
         for (const g of ghosts) draw(g, g.key, g.key === selectedKey, true);
         for (const t of things) draw(t, t.id, t.id === selectedId, false);
+        up = 0;
         models.end();
         // (the outlines that changed or went: their old meshes)
         for (const meshes of before.values()) for (const m of meshes) free(m);
@@ -2762,9 +2767,9 @@ export class View {
         this.redraw = true;
     }
 
-    /** Which way the sitter on `s`, a seat as updateSeats lists it, faces (sitterFaces). */
+    /** Which way the sitter on `s`, a seat as updateSeats lists it, faces (sitterFaces): a raised one's use points stay on the floor. */
     sitterOn(s) {
-        return sitterFaces(s.seat, s, s.level ? () => s.z : (x, y) => this.area.floorAt(x, y));
+        return sitterFaces(s.seat, s, s.level ? () => s.z - (s.raise ?? 0) : (x, y) => this.area.floorAt(x, y));
     }
 
     /** What the arrow on the thing `id` (an original's its key) says, or '' when it has none. */

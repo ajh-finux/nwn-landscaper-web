@@ -1235,6 +1235,17 @@ export function setScale(t, scale) {
     else delete t.scale;
 }
 
+/** How far (m) a thing may be raised over the height the export stands it at, or sunk under it (the engine's heightmap.rs RAISE). */
+export const RAISE_MAX = 100;
+
+/** Raises thing `t` by `raise` metres over the height the export works out for it (the ground, a walkable top, an imported
+ *  doorway's sill), below it when negative, to the millimetre. Left out of `t` at 0, so a save without it is as before. */
+export function setRaise(t, raise) {
+    const r = Math.round(Math.min(RAISE_MAX, Math.max(-RAISE_MAX, Number.isFinite(raise) ? raise : 0)) * 1000) / 1000;
+    if (r) t.raise = r;
+    else delete t.raise;
+}
+
 /** Changes how baked object `o` has aged by `set`: any of `wear`, `moss`, `ivy` (0 to 1), `state` ('ruined', 'abandoned', 'burnt' or
  *  '' standing), `seed`, or `shuffle` (another seed than its own). `o.age` keeps what isn't none, and a seed of its own, so two alike
  *  don't age alike (the engine's ageing.rs); as new, it has no `age` at all. */

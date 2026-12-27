@@ -15,7 +15,7 @@ import { scriptPicker } from './scripts.js';
 import { conversationPicker } from './dialogs.js';
 import { api, json } from './api.js';
 import { edit } from './edits.js';
-import { setTilt, setScale, SIZED_THINGS } from './area.js';
+import { setTilt, setScale, setRaise, RAISE_MAX, SIZED_THINGS } from './area.js';
 import { recordChanges } from './commands.js';
 import { goToButtons, linkedAreas } from './arealinks.js';
 import { el } from './dom.js';
@@ -420,6 +420,25 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
             ),
         );
     // (An original's too: what differs from its own is kept, things.js originalCommand.)
+    row(
+        'Raise (m)',
+        field(
+            'number',
+            t.raise ?? 0,
+            v => {
+                setRaise(t, +v);
+            },
+            {
+                id: 'thingRaise',
+                step: 0.1,
+                min: -RAISE_MAX,
+                max: RAISE_MAX,
+                title:
+                    'Metres above the height it would stand at; below it when negative' +
+                    (t.kind === 'creature' ? '. The game itself stands every creature on the ground' : ''),
+            },
+        ),
+    );
     if (SIZED_THINGS.has(t.kind))
         row(
             'Size (×)',

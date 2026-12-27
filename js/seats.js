@@ -19,7 +19,8 @@ const LIFT = 0.5;
 /**
  * Which way (radians from east, as a bearing) someone faces on `seat` (the engine's `{ use }`) standing at `x`, `y`, `z`, turned
  * to `bearing`: from its centre towards the nearer use point, as the game does it. With none it may use, `fixed`: east, whichever way it
- * is turned. `heightAt(x, y)`: the floor there. The seat's drawn size and tilt don't count: the game takes neither for its points.
+ * is turned (`high`: it has a use point, but too far below it). `heightAt(x, y)`: the floor there. The seat's drawn size and tilt
+ * don't count: the game takes neither for its points.
  */
 export function sitterFaces(seat, { x, y, z, bearing }, heightAt) {
     const c = Math.cos(bearing),
@@ -31,7 +32,7 @@ export function sitterFaces(seat, { x, y, z, bearing }, heightAt) {
             flat = Math.hypot(dx, dy);
         return Math.atan2(-dz, flat) > STEEPEST ? null : { dx, dy, far: Math.hypot(flat, dz) };
     });
-    if (!first) return { bearing: 0, fixed: true };
+    if (!first) return { bearing: 0, fixed: true, ...(seat.use.length && { high: true }) };
     const near = second && second.far <= first.far ? second : first;
     return { bearing: Math.atan2(near.dy, near.dx), fixed: false };
 }
@@ -57,8 +58,9 @@ export function onTopOf(area, o, models) {
 const WINDS = ['east', 'north-east', 'north', 'north-west', 'west', 'south-west', 'south', 'south-east'];
 
 /** What an arrow says, for its tooltip and the properties: `faces` from sitterFaces. */
-export function seatWords({ bearing, fixed }) {
-    if (fixed) return 'A sitter always faces east here, whichever way the seat is turned: its model gives the game no point to face.';
+export function seatWords({ bearing, fixed, high }) {
+    if (fixed)
+        return `A sitter always faces east here, whichever way the seat is turned: ${high ? 'it stands too high over the ground beside it' : 'its model gives the game no point to face'}.`;
     return `A sitter faces ${WINDS[((Math.round(bearing / (Math.PI / 4)) % 8) + 8) % 8]}`;
 }
 

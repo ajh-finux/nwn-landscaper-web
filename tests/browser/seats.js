@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The arrows on seats: chairs, a two-sided bench and a seat with no use point turned several ways as things and as placeables from
-// Place, one of them baked, one a barrel. Checks which have an arrow, that it turns with its seat and with undo, what the pointer
+// Place, one of them baked, one a barrel. Checks which have an arrow, that it turns with its seat, a raise too far and undo, what the pointer
 // over it says, that Show hides them, and what 100 of them cost a frame. Needs the game (README.md here).
 //
 //   node tests/browser/seats.js [OUT]
@@ -104,6 +104,28 @@ try {
     await ed.settle(3);
     assert.deepEqual((await arrows())[0], [10, 10, 270, false], 'undone');
 
+    // Raised from its properties: its arrow goes up with it, until its use point, left on the ground, is too far below it (60
+    // degrees: 0.61 m over a chair's). Then it is the broken one, always east, until undo.
+    const heights = () => L(() => window.landscaper.view.seatArrows.drawn.flat().map(s => s.position.y));
+    const ground = Math.max(...(await heights()));
+    const raised = async (m, faces, says, shot) => {
+        await ed.setInput('#thingRaise', String(m));
+        await ed.waitFor(w => new RegExp(w).test(document.getElementById('thingProps').textContent), { arg: says, what: says });
+        await ed.settle(3);
+        assert.deepEqual((await arrows())[0], [10, 10, ...faces], `raised ${m} m`);
+        assert.ok(Math.abs(Math.max(...(await heights())) - ground - m) < 1e-3, `drawn ${m} m up`);
+        await ed.screenshot(join(out, shot));
+    };
+    await ed.frameOn(12, 10, 8);
+    await raised(0.5, [270, false], 'A sitter faces south', '3-raised-blue.png');
+    await raised(0.7, [0, true], 'too high over the ground', '4-raised-east.png');
+    await ed.press('Control+z');
+    await ed.waitFor(() => /A sitter faces south/.test(document.getElementById('thingProps').textContent), { what: 'the words again' });
+    await ed.settle(3);
+    assert.deepEqual((await arrows())[0], [10, 10, 270, false], 'its raise undone');
+    await ed.press('Control+z');
+    await ed.settle(3);
+
     // Show hides them, and the browser remembers.
     await ed.clickElement('#showSeats');
     await ed.settle(3);
@@ -119,7 +141,7 @@ try {
     await ed.waitFor(() => window.landscaper.view.seatArrows.drawn.flat().length === 102, { what: '102 arrows', timeout: 60000 });
     await ed.frameAll();
     await ed.settle(6);
-    await ed.screenshot(join(out, '3-hundred.png'));
+    await ed.screenshot(join(out, '5-hundred.png'));
     const cost = await L(() => {
         const { view } = window.landscaper,
             gl = view.renderer.getContext(),
