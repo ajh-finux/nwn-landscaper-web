@@ -119,6 +119,27 @@ export function chasmFade(t) {
 
 /** An area being edited: its ground (heights and textures on a 0.625 m grid), and the objects, water, entrances, things and
  *  settings on it, with undo. Saved and sent to the engine as JSON (toJSON, fromJSON). */
+/**
+ * The counter after `list`'s ids, its later copies of an id given new ones past them all: a save whose counter fell behind its
+ * ids (one edited by hand) gave new records ids already taken, and two objects with one id are selected, moved and outlined
+ * as one. Every editor of a live session reads the save alike, so all give the same new ids. `next`: the save's counter.
+ */
+export function freshIds(list, next, notes, what) {
+    let top = Math.max(0, ...list.map(x => (Number.isInteger(x.id) ? x.id : 0)));
+    const seen = new Set();
+    let given = 0;
+    for (const x of list) {
+        if (!Number.isInteger(x.id)) continue;
+        if (seen.has(x.id)) {
+            x.id = ++top;
+            given++;
+        }
+        seen.add(x.id);
+    }
+    if (given) notes?.push(`${given} of its ${what} had an id another one had, and were given new ones.`);
+    return Math.max(Number.isInteger(next) ? next : 1, top + 1);
+}
+
 export class Area {
     /** `tiles` across (west to east), `tilesY` up (south to north). */
     constructor(name, tiles, heights, materials, palette, tilesY = tiles) {
@@ -1104,7 +1125,7 @@ export class Area {
         if (o.origin && typeof o.origin === 'object' && typeof o.origin.kind === 'string') area.origin = o.origin;
         if (o.roundTrip && typeof o.roundTrip === 'object' && !Array.isArray(o.roundTrip)) area.roundTrip = o.roundTrip;
         if (Array.isArray(o.things)) area.things = o.things;
-        area.nextThingId = o.nextThingId ?? Math.max(0, ...area.things.map(x => x.id ?? 0)) + 1;
+        area.nextThingId = freshIds(area.things, o.nextThingId, area.openNotes, 'things');
         // (a curve this editor can't keep is left out alone, and said so: never every curve for one; past CURVES_MAX, the first)
         const fits = c => validCurves([c], area.nx * area.ny, (area.nx + 2 * BAND) * (area.ny + 2 * BAND), area.nx);
         if (Array.isArray(o.curves)) {
@@ -1154,7 +1175,7 @@ export class Area {
         area.underlays = readPictures(o);
         if (o.originals)
             area.originals = { removed: o.originals.removed ?? [], moved: o.originals.moved ?? {}, edited: o.originals.edited ?? {} };
-        area.nextObjectId = o.nextObjectId ?? Math.max(0, ...area.objects.map(x => x.id ?? 0)) + 1;
+        area.nextObjectId = freshIds(area.objects, o.nextObjectId, area.openNotes, 'objects');
         area.groups = readGroups(o.groups);
         tidyGroups(area);
         area.layers = readLayers(o.layers);
