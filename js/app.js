@@ -299,6 +299,7 @@ const SCENERY_KEY = 'landscaper.showScenery';
 // Trees: unticked, hidden in every tool (to work on the ground in a forest). Remembered in this browser.
 const TREES_KEY = 'landscaper.showTrees';
 const RELIEF_KEY = 'landscaper.relief';
+const SEATS_KEY = 'landscaper.seats';
 let sceneryTicked = store.get(SCENERY_KEY) !== 'off';
 function showScenery() {
     view.setShowScenery(sceneryTicked || ['place', 'scatter', 'things', 'select'].includes(tool));
@@ -1017,6 +1018,14 @@ updatePanels();
     relief.onchange = () => {
         store.set(RELIEF_KEY, relief.checked ? 'on' : 'off');
         view.setRelief(relief.checked);
+    };
+    // The arrows on seats, the way a sitter faces. Remembered in this browser.
+    const seats = $('showSeats');
+    seats.checked = store.get(SEATS_KEY) !== 'off';
+    view.setShowSeats(seats.checked);
+    seats.onchange = () => {
+        store.set(SEATS_KEY, seats.checked ? 'on' : 'off');
+        view.setShowSeats(seats.checked);
     };
     showLabel = label;
     for (const cb of boxes) {

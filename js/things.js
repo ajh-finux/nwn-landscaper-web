@@ -101,6 +101,7 @@ export class ThingsTool {
         ctx.view.thingModel = t => this.modelOf(t);
         ctx.view.thingState = t => stateOf(t, blueprintState(t.kind, t.blueprint || t.resref), this.area().originals?.edited?.[t.key]);
         ctx.view.thingLamp = t => t.lamp ?? blueprintState(t.kind, t.blueprint || t.resref)?.lamp;
+        ctx.view.thingSeat = t => this.seatOf(t);
         ctx.view.doorSill = t => this.sill(t);
         this.transformer = new Transformer({
             view: ctx.view,
@@ -270,6 +271,21 @@ export class ThingsTool {
     hiddenTree(t) {
         const view = this.ctx.view;
         return view.showTrees === false && t.kind === 'placeable' && !!view.models?.isTree(this.modelOf(t));
+    }
+
+    /** The seat placeable `t` is (seats.js): null when nobody sits on it, a static one's too, undefined until the engine has said. */
+    seatOf(t) {
+        if (t.kind !== 'placeable') return null;
+        const model = this.modelOf(t),
+            // (an original has every field its own)
+            blueprint = t.key ? null : blueprintState(t.kind, t.blueprint || t.resref),
+            edited = t.key ? this.area().originals?.edited?.[t.key] : null,
+            look = t.key ? edited : t;
+        if (!model) return model;
+        // (the export writes one given a size or a tilt not static)
+        const drawn = (look?.scale ?? 1) !== 1 || look?.pitch || look?.roll;
+        if (Number(edited?.fields?.Static ?? (drawn ? 0 : (t.fields?.Static ?? blueprint?.static)))) return null;
+        return this.ctx.view.seatBook?.of(model, edited?.fields?.OnUsed ?? (t.fields?.OnUsed || blueprint?.used || ''));
     }
 
     /** The model thing `t` (a door or placeable) is drawn as: an original's own (the engine reads it from the area's file), else
