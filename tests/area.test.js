@@ -337,3 +337,34 @@ test('a walkable top is saved with its surface, and an object without one saves 
     setWalkTop(o, false);
     assert.deepEqual(a.toJSON().objects[0], { id: 1, model: 'plc_rock01', x: 5, y: 5, z: 0 });
 });
+
+test('a save whose object counter fell behind its ids gives the later copy of an id a new one, and the counter passes them all', () => {
+    const a = Area.create('aa', 3, 'flat');
+    const o = a.toJSON();
+    const obj = (id, x) => ({ id, model: 'plc_x', appearance: 1, x, y: 1, z: 0, bearing: 0 });
+    o.objects = [obj(5, 1), obj(9, 2), obj(5, 3), obj(9, 4)];
+    o.nextObjectId = 6;
+    o.things = [{ id: 2 }, { id: 2 }];
+    o.nextThingId = 3;
+    const b = Area.fromJSON(JSON.parse(JSON.stringify(o)));
+    assert.deepEqual(
+        b.objects.map(x => [x.id, x.x]),
+        [
+            [5, 1],
+            [9, 2],
+            [10, 3],
+            [11, 4],
+        ],
+    );
+    assert.equal(b.nextObjectId, 12);
+    assert.deepEqual(
+        b.things.map(x => x.id),
+        [2, 3],
+    );
+    assert.equal(b.nextThingId, 4);
+    assert.equal(b.openNotes.length, 2);
+    // (a sound save keeps its counter, ahead of its ids or not)
+    const c = Area.fromJSON(JSON.parse(JSON.stringify({ ...o, objects: [obj(5, 1)], nextObjectId: 40, things: [] })));
+    assert.equal(c.nextObjectId, 40);
+    assert.deepEqual(c.openNotes, []);
+});
