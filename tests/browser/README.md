@@ -445,6 +445,13 @@ node tests/browser/cover.js                   # cover-*.png in the folder given
 there again after a reload.
 
 ```sh
+node tests/browser/canvas-round-trip.js       # crt-*.png in tests/browser/out/
+```
+
+`canvas-round-trip.js` exports a canvas, changes its piece as the toolset would and imports it: the note, Keep mine, and the canvas
+put back as it was. It needs the game's files, and `nwn_erf` and `nwn_gff` on the PATH.
+
+```sh
 node tests/browser/cut-stretch.js             # cut-stretch-*.png in tests/browser/out/
 ```
 

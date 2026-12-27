@@ -9,6 +9,7 @@ import { CanvasArea, MAX_TILES, MIN_TILES, canvasNameOk } from './canvas.js';
 import { createCanvas, listCanvases, loadCanvas } from './canvassave.js';
 import { windowAt } from './canvasview.js';
 import { initCanvasResize } from './canvasresize.js';
+import { openPiece } from './piecesui.js';
 import { engine, NEEDS_ENGINE } from './api.js';
 import { $, el, say } from './dom.js';
 
@@ -109,8 +110,8 @@ async function show(mode) {
     }
 }
 
-/** Opens canvas `name` from the engine. */
-async function openCanvas(name) {
+/** Opens canvas `name` from the engine, at its piece `piece` (an id) when given. */
+export async function openCanvas(name, piece = null) {
     $('canvasMsg').textContent = `Opening ${name}…`;
     try {
         await ctx.flushSave();
@@ -118,6 +119,8 @@ async function openCanvas(name) {
         const { canvas, restored, stale } = await loadCanvas(name, ctx.me());
         $('canvasDialog').close();
         ctx.setArea(canvas);
+        const at = canvas.canvas.pieces.find(p => p.id === piece);
+        if (at) openPiece(at.name);
         const took = ((performance.now() - t0) / 1000).toFixed(1);
         say(
             restored
@@ -128,7 +131,9 @@ async function openCanvas(name) {
         );
         if (restored) ctx.saveSoon();
     } catch (err) {
-        $('canvasMsg').textContent = `Couldn't open ${name}: ${err.message}`;
+        const failed = `Couldn't open ${name}: ${err.message}`;
+        if ($('canvasDialog').open) $('canvasMsg').textContent = failed;
+        else say(failed);
     }
 }
 

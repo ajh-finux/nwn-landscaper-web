@@ -122,7 +122,7 @@ import { emptyText, originText } from './openlist.js';
 import { goRefusal, isTarget } from './arealinks.js';
 import { initHandover, showHandoverButton } from './handover.js';
 import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
-import { canvasShown, initCanvas } from './canvasui.js';
+import { canvasShown, initCanvas, openCanvas } from './canvasui.js';
 import { toolbarWindowshade } from './editor-pane.js';
 import { initAppearance } from './appearance.js';
 import { initPieces, piecesShown } from './piecesui.js';
@@ -713,8 +713,8 @@ initOwnTextures({
 initPlace(editor);
 initMissingModels({ area: () => area, models });
 
-initImport({ ...editor, openArea });
-initRoundTrip({ ...editor, saveSoon: () => saveSoon(), flush: flushSave, reopen: name => openArea({ name }) });
+initImport({ ...editor, openArea, openCanvas });
+initRoundTrip({ ...editor, saveSoon: () => saveSoon(), flush: flushSave, reopen: name => openArea({ name }), reopenCanvas: openCanvas });
 
 $('btnOpen').onclick = async () => {
     const list = $('openList');
