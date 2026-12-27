@@ -5,6 +5,16 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.0
+
+- **Seats:** an arrow on every bench, chair and other seat shows the way someone sitting on it faces in the game, and turns with it. A
+  broken orange one marks a seat whose sitters face east however it is turned; the pointer over an arrow, and a seat's
+  properties, say so in words. **Show > Seats: the way a sitter faces** hides them. Needs an engine with `/api/seat`.
+- Things: **Raise** in every thing's properties stands it so many metres above its usual height, or below it when negative: a door
+  in the opening of an upper floor, say. The view draws its model, marker, box and facing line there. An imported area's own
+  objects have it too.
+- `add_things` and `edit_thing` take `raise_m`, and `inspect_region` says it.
+
 ## 0.31.1
 
 - Draw > Wall: **Palisade**, round logs sharpened to a point and set side by side, among the fences. It can be up to 3 m high and
