@@ -5,6 +5,17 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.1
+
+- **Canvases:** a piece changed in the toolset opens back into its canvas from **Import an existing area**. **Back from the
+  toolset** lists what came in for that piece and what couldn't, with **Keep mine** on each clash and a button that puts the
+  canvas back as it was; **Pieces** opens the list again. What was placed in the toolset shows on the canvas. Needs an engine
+  that brings pieces back.
+- **Areas:** an area whose saved object counter fell behind its ids gives the later copy of a repeated id a new one when it
+  opens: selecting one of two objects with the same id outlined both as one long sliver.
+- **Team server:** when your sign-in runs out, the editor says so, with a button to reload and sign in, instead of saying the
+  engine isn't running and turning every tool but sculpting off.
+
 ## 0.32.0
 
 - **Seats:** an arrow on every bench, chair and other seat shows the way someone sitting on it faces in the game, and turns with it. A
