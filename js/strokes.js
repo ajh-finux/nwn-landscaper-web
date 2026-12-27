@@ -632,6 +632,8 @@ export function initStrokes(c) {
         // A marker you can click shows a pointer, whichever tool is on.
         // Over the ground, Draw, Entrance and Things show what a click there would do, and light where it goes.
         if (!stroke && !moving() && ctx.area() && !ctx.readOnly() && e.buttons === 0 && ctx.tool() !== 'select') hoverCursor(e);
+        // (a seat's arrow says which way its sitter faces)
+        if (e.buttons === 0) canvas.title = ctx.view.seatWordsAt(e.clientX, e.clientY);
         transformer.move(e);
         ctx.thingsTool.transformer.move(e);
         drawHandles()?.move(e);

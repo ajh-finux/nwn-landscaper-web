@@ -141,6 +141,14 @@ Ctrl+Z puts it back, then scatters headstones with **Lean up to**. With `--expor
 placeable at the same tilt in `OUT/tilt-export`, to compare.
 
 ```sh
+node tests/browser/seats.js [OUT]             # 1-arrows.png, 2-turned.png, 3-hundred.png
+```
+
+`seats.js` puts down seats turned several ways, a barrel, a static chair and a baked bench, checks which get an arrow and which
+way it points, that it turns with its seat and with Ctrl+Z, what the pointer over it says and that **Show** hides the arrows,
+then prints what 102 of them cost to work out and to draw.
+
+```sh
 node tests/browser/ageing.js [OUT] [--export]   # ageing-*.png
 ```
 

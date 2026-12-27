@@ -50,6 +50,7 @@ import { MOSS_TEXTURE, mossy } from './mossy.js';
 import { SOIL_DARK, soilMap } from './soil.js';
 import { wallMaterial, wallQuery } from './walls.js';
 import { runsIn } from './emitters.js';
+import { SeatArrows, SeatBook, onTopOf, seatWords, sitterFaces } from './seats.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
 import { caveCeiling, fitCeiling, texturesOf } from './ceiling.js';
@@ -496,6 +497,14 @@ export class View {
         this.effects = new EffectsLayer(this.scene);
         this.effectsStale = false;
         this.stillAt = null;
+        // The way sitters face, on every seat that shows (updateSeats): the editor turns them on.
+        this.showSeats = false;
+        this.seatArrows = new SeatArrows();
+        this.scene.add(this.seatArrows.group);
+        this.seatBook = new SeatBook(() => {
+            this.effectsStale = true;
+            this.redrawThings();
+        });
         this.cover = new CoverView(this);
         // The underlay's pictures by id (setPictures).
         this.pictures = new Map();
@@ -524,6 +533,7 @@ export class View {
             this.controls.update();
             this.updateFog();
             if (this.objectBatches.update(this.objectGroup)) this.redraw = this.effectsStale = true;
+            if (this.effectsStale) this.updateSeats();
             this.updateEffects();
             if (this.cover.frame()) this.redraw = true;
             const now = performance.now();
@@ -2284,6 +2294,7 @@ export class View {
     setThings(things, selectedId = null, draft = null, ghosts = [], selectedKey = null, inert = false) {
         this.lastThings = [things, selectedId, draft, ghosts, selectedKey, inert];
         this.effectsStale = true;
+        this.thingSeats = [];
         const models = this.beginThingModels();
         // An outline's fill and ribbon are kept while its shape, colour, selection and the ground stay the same: a drag
         // makes only the dragged one again (500 triggers took 72 ms a frame).
@@ -2494,6 +2505,9 @@ export class View {
             // (a door in an imported doorway at the doorway's height, as the export hangs it)
             const sill = t.kind === 'door' ? this.doorSill?.(t) : null;
             if (sill != null) p.y = sill;
+            // (a seat's arrow says which way its sitter faces: updateSeats)
+            const seat = this.showSeats && !hasOutline ? this.thingSeat?.(t) : null;
+            if (seat) this.thingSeats.push({ id, seat, x: t.x, y: t.y, z: p.y, bearing: t.bearing ?? 0, level: p.y === t.z });
             // A door or placeable as its model, once it is in (its marker until then, and when it has none).
             if (!hasOutline && models.put(t, id, p, sel, ghost)) return;
             marker(t.kind, p, c, sel, ghost, id, t.bearing);
@@ -2528,7 +2542,7 @@ export class View {
                     matrix.setPosition(q.x, q.y + (sel ? 0.6 : 0.4), q.z);
                     batch(shape(POST), ghost, matrix, c);
                 }
-            } else if (['creature', 'door', 'placeable', 'waypoint', 'store'].includes(t.kind)) {
+            } else if (!seat && ['creature', 'door', 'placeable', 'waypoint', 'store'].includes(t.kind)) {
                 facing(p, t.bearing, c, ghost);
             }
         };
@@ -2731,6 +2745,45 @@ export class View {
         if (!standing.length && !this.effects.group.children.length) return;
         this.effects.set(standing, name => this.models.particleTexture(name));
         this.redraw = true;
+    }
+
+    /** Draws the arrows again of the seats that show (seats.js): the things that are one and the objects placed as placeables. One baked
+     *  into the ground can't be sat on. */
+    updateSeats() {
+        const seats = this.showSeats && this.area ? [...(this.thingSeats ?? [])] : [];
+        if (this.showSeats && this.area && this.objectGroup?.visible)
+            for (const c of this.objectGroup.children) {
+                const o = c.userData.object;
+                if (o?.baked !== false || !c.visible || c.userData.decal) continue;
+                const seat = this.seatBook.of(o.model);
+                if (seat) seats.push({ seat, x: o.x, y: o.y, z: o.z, bearing: o.bearing, level: onTopOf(this.area, o, this.models) });
+            }
+        this.seatArrows.set(seats.map(s => ({ position: new THREE.Vector3(s.x, s.z, this.area.sizeY - s.y), faces: this.sitterOn(s) })));
+        this.redraw = true;
+    }
+
+    /** Which way the sitter on `s`, a seat as updateSeats lists it, faces (sitterFaces). */
+    sitterOn(s) {
+        return sitterFaces(s.seat, s, s.level ? () => s.z : (x, y) => this.area.floorAt(x, y));
+    }
+
+    /** What the arrow on the thing `id` (an original's its key) says, or '' when it has none. */
+    seatWordsOf(id) {
+        const s = this.thingSeats?.find(x => x.id === id);
+        return s ? seatWords(this.sitterOn(s)) : '';
+    }
+
+    /** Shows or hides the arrows on seats (Show > Seats). */
+    setShowSeats(on) {
+        this.showSeats = on;
+        this.effectsStale = true;
+        this.redrawThings();
+    }
+
+    /** What the seat's arrow under the pointer says, or ''. */
+    seatWordsAt(clientX, clientY) {
+        this.aim(clientX, clientY);
+        return this.seatArrows.says(this.raycaster);
     }
 
     /** Points the raycaster from the camera through the pointer at `clientX`, `clientY` (page pixels, as a pointer event gives

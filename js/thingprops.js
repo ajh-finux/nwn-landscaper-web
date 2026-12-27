@@ -455,6 +455,9 @@ ThingsTool.prototype.propsForm = function (box, t, k, original) {
                     { step: 5 },
                 ),
             );
+    // Which way someone sitting on it faces, as the arrow on it shows.
+    const sitter = this.ctx.view.seatWordsOf?.(original ? this.selectedKey : t.id);
+    if (sitter) box.appendChild(el('p', { className: 'note', textContent: sitter }));
     if (k.shape && !original) {
         const p = document.createElement('p');
         p.className = 'note';
