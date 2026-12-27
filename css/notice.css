@@ -5,6 +5,7 @@
 
 /* Without the engine: one line over the view saying what still works, with a link to how to start it. */
 #noEngine,
+#signedOut,
 #softGpu,
 #missingTex,
 #missingModels {
@@ -26,18 +27,25 @@
     z-index: 20;
 }
 #noEngine[hidden],
+#signedOut[hidden],
 #softGpu[hidden],
 #missingTex[hidden],
 #missingModels[hidden] {
     display: none;
 }
 #noEngine b,
+#signedOut b,
 #softGpu b {
     color: var(--warn);
 }
 /* Placeables whose models the engine lacks (missingmodels.js): above the textures' notice when both show. */
 #missingTex:not([hidden]) ~ #missingModels {
     bottom: 150px;
+}
+/* A team server's sign-in ran out (api.js signIn): it has no close button, as nothing works until the page is reloaded. */
+#signedOut {
+    padding-right: 14px;
+    z-index: 21;
 }
 /* Software rendering (gpu.js): above the engine's notice when both show. */
 #noEngine:not([hidden]) ~ #softGpu {
@@ -51,6 +59,7 @@
     color: var(--missing);
 }
 #noEngine span,
+#signedOut span,
 #softGpu span,
 #missingTex span,
 #missingModels span {

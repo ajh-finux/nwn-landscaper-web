@@ -26,6 +26,16 @@ const NO_ANSWER = IN_APP
 export const engine = { up: true, onBack: null };
 
 /**
+ * Whether a team server's sign-in has run out: `out` is true once an engine request was redirected (only the sign-in proxy in
+ * front of the engine redirects one; followed to the sign-in page on another site, it failed as if the engine were down), and
+ * false again after an engine request succeeds. `onChange()`, when set, is called each time it changes.
+ */
+export const signIn = { out: false, onChange: null };
+
+/** What api() answers for a request the sign-in proxy redirected. */
+export const SIGNED_OUT = 'Your sign-in ran out: reload the page to sign in again.';
+
+/**
  * Whose workspace the page shows: `user` is the builder an admin is looking at (read-only), null for one's own. The engine
  * reads that workspace for GETs only and does everything else in the admin's own, so while it is set api() sends no request
  * that could change something (anything but a GET, apart from CHANGE_NOTHING) and answers it as a refusal instead. app.js
@@ -99,7 +109,12 @@ export async function api(url, opts = {}) {
             web.request && engineRoute
                 ? await web.request(opts.method ?? 'GET', where.pathname + where.search, headers, opts.body)
                 : // biome-ignore lint/plugin: the one fetch() the page has; everything else calls api()
-                  await fetch(url, { ...opts, headers, credentials: 'same-origin' });
+                  await fetch(url, { ...opts, headers, credentials: 'same-origin', redirect: engineRoute ? 'manual' : opts.redirect });
+        if (res.type === 'opaqueredirect') {
+            remember(`${method} ${where.pathname}: signed out`);
+            setSession(true);
+            return refusal(SIGNED_OUT);
+        }
         // Only a JSON answer is the engine's: a file server that answers every path with the page (a common single-page
         // setting) also answers 200, and isn't an engine coming back. (The engine's files, a package or a picture, leave
         // engine.up as it is.)
@@ -109,6 +124,7 @@ export async function api(url, opts = {}) {
             // (started again since: what was asked for meanwhile is asked for again)
             if (!engine.up) setTimeout(() => engine.onBack?.());
             engine.up = true;
+            setSession(false);
             if (where.pathname !== '/api/me') answered = true;
         }
         return res;
@@ -119,6 +135,12 @@ export async function api(url, opts = {}) {
         if (engineRoute) remember(`${method} ${where.pathname}: no answer`);
         return refusal(NO_ANSWER);
     }
+}
+
+function setSession(out) {
+    if (signIn.out === out) return;
+    signIn.out = out;
+    signIn.onChange?.();
 }
 
 /** Whether an engine that answered on this page and then stopped is back: asks /api/me, at most once every 5 s. */

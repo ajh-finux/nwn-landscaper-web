@@ -63,3 +63,27 @@ test("a page editing someone's area by invite sends each request for their works
         'GET /api/areas',
     ]);
 });
+
+test('a request the sign-in proxy redirects says the sign-in ran out, and leaves the engine counted as up', async () => {
+    engine.reset();
+    const { engine: up, signIn } = await import('../js/api.js');
+    let changes = 0;
+    signIn.onChange = () => changes++;
+    // (as the browser does: followed, the redirect to the sign-in page on another site fails as no answer at all)
+    engine.routes.set('POST /api/script-save', (_, opts) => {
+        if (opts.redirect !== 'manual') throw new TypeError('Failed to fetch');
+        const r = new Response(null, { status: 200 });
+        Object.defineProperty(r, 'type', { value: 'opaqueredirect' });
+        return r;
+    });
+    const res = await api('/api/script-save?resref=a', { method: 'POST', body: '//' });
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /sign-in ran out/);
+    assert.equal(up.up, true);
+    assert.equal(signIn.out, true);
+    await api('/api/areas');
+    assert.equal(engine.log.at(-1), 'GET /api/areas', 'the next request is sent, not refused as "no engine"');
+    assert.equal(signIn.out, false, 'an answer from the engine means signed in again');
+    assert.equal(changes, 2);
+    signIn.onChange = null;
+});

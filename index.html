@@ -871,6 +871,12 @@
         <button type="button" id="noEngineClose" title="Hide this" aria-label="Hide this">×</button>
     </div>
 
+    <div id="signedOut" role="alert" hidden>
+        <b>Signed out.</b>
+        <span>Your sign-in to this team server ran out, so the server refuses the page's requests until you sign in again. The engine is still running, and what couldn't be saved meanwhile is kept in this browser until then.</span>
+        <button type="button" id="signedOutReload">Reload and sign in</button>
+    </div>
+
     <div id="missingTex" role="alert" hidden>
         <b>Textures missing from the library.</b>
         <span id="missingTexWhy"></span>
