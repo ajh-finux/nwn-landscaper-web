@@ -209,6 +209,7 @@
     <link rel="stylesheet" href="./css/rail-base.css">
     <link rel="stylesheet" href="./css/rail-detail.css">
     <link rel="stylesheet" href="./css/suite-scale.css">
+    <link rel="stylesheet" href="./css/gis-dock-zones.css">
     <script type="module" src="./js/procedural-viewer.js"></script>
 </head>
 <body>
@@ -222,6 +223,7 @@
             <button id="uiRoutes" type="button" aria-describedby="toolHint">Roads / Streams</button>
             <button id="uiChecks" type="button" aria-describedby="toolHint">Checks</button>
             <button id="uiExport" type="button" aria-describedby="toolHint">Export…</button>
+            <button id="uiLayers" type="button" aria-controls="gisLayersPane" aria-expanded="false">Layers</button>
             <output id="activeTool" aria-live="polite">Active tool: Select</output>
         </nav>
         <p id="toolHint" class="small editor-row" role="status">Click a feature to see what it is and what you can do.</p>
@@ -270,13 +272,18 @@
         <button id="contextZoomArea" type="button">Zoom in</button>
         <button id="contextZoomOut" type="button" hidden>Zoom out to region</button>
         <button id="contextOpenArea" type="button" disabled>Open in Landscaper</button>
+        <button id="generateAreaPreview" type="button">Generate area preview</button>
         <small id="contextAreaStatus" role="status" hidden></small>
     </div>
     <p id="regionEditNotice" class="warning-notice" role="status" hidden></p>
     <main>
         <section id="mapLayers" aria-label="Layers">
-            <details open>
-                <summary>Layers</summary>
+            <section id="gisLayersPane" class="suite-procedural-pane" aria-label="Layers" aria-labelledby="gisLayersHeading" hidden>
+                <div class="gis-layers-heading pane-heading">
+                    <h3 id="gisLayersHeading">Layers</h3>
+                    <button id="gisLayersClose" type="button" aria-label="Close Layers" title="Close Layers">×</button>
+                </div>
+                <div class="gis-layers-body">
                 <fieldset class="compact-area-reference"><legend>Compact area view</legend><label><input type="checkbox" id="showCompactArea"> Show registered native summary</label><label>Opacity <input type="range" id="compactAreaOpacity" min="0" max="100" value="70"></label><p id="compactAreaStatus" role="status">Reference only · no terrain edits.</p></fieldset>
                 <fieldset id="legacyAreaLayer" hidden>
                     <legend>Legacy map reference</legend>
@@ -327,13 +334,15 @@
                     </fieldset>
                     <p id="rawReferenceStatus" class="small" role="status"></p>
                 </div>
+                <label><input type="checkbox" id="showDraftPreviews" checked> Draft area previews (schematic)</label><p id="areaPreviewStatus" class="small" role="status">No generated draft area previews.</p>
                 <div id="layers"></div>
                 <div id="regionalLayerExtras" hidden>
                     <label>Active layer influence (preview weight) <input id="activeLayerWeight" type="number" min="0" max="1" step="0.05"></label>
                     <label>Reference layer name <input id="referenceLayerName" type="text" maxlength="256"></label>
                     <button id="addReferenceLayer" type="button">Add reference layer</button>
                 </div>
-            </details>
+                </div>
+            </section>
         </section>
         <div id="map" tabindex="0" aria-label="North-up map. Drag to pan, scroll to zoom. Arrow keys pan.">
             <canvas id="heightmap" aria-hidden="true"></canvas>

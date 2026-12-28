@@ -37,6 +37,7 @@ import { traceContours } from './procedural-contours.js';
 import { mountRouteProfile } from './regional-route-profile-panel.js';
 import { mountAreaEdgePanel } from './area-edge-panel.js';
 import { mountProceduralDock } from './procedural-dockview.js';
+import { mountGISDockZones } from './gis-dock-zones.js';
 import { bindChromeCollapse, bindCompactTopbar } from './suite-chrome.js';
 import { watchDraftExit } from './draft-exit.js';
 import { ICONS } from './icons.js';
@@ -45,6 +46,9 @@ import { bindings, bindingStorageKey } from './keybindings.js';
 import { store } from './dom.js';
 import { loadRegisteredCompactLayers } from './atlas-tiled-layer.js';
 import { loaderAreaLink, resolveLoaderArea } from './procedural-loader-link.js';
+import { parseAtlasHandoff, verifyAtlasArea, retainedAtlasSource } from './atlas-handoff.js';
+import { retainedNativeLink } from './retained-native-handoff.js';
+import { createAreaPreviewOverlay } from './area-preview-overlay.js';
 import { modulePullLink } from './module-authority-client.js';
 import { projectProceduralLayers } from './authoring-layers.js';
 import { routeSections, sectionProperties, sectionRoute, describeJoin, closestSplineLocation } from '../procedural/route-sections.js';
@@ -522,6 +526,8 @@ function mountViewer() {
     const viewerURL = embeddedParams ? document.baseURI : window.location.href;
     const viewerOrigin = new URL(viewerURL).origin;
     const initialRegion = launch.get('region');
+    let atlasBinding=null, atlasBindingError=null;
+    try { atlasBinding=parseAtlasHandoff(launch,viewerURL); } catch(error) { atlasBindingError=error; }
     const suiteView = launch.get('suiteView') === 'worldview';
     // Empty parameters still identify a trusted suite frame. Keep its heading
     // for accessibility, but the enclosing shell already displays the tool name.
@@ -655,6 +661,7 @@ function mountViewer() {
         legacyLayers=next;
         try {
             localStorage.setItem(brushKey+':legacy-map',JSON.stringify(serializeLegacyMap(legacyLayers)));
+            areaPreviewOverlay.refresh();
             legacyStorage = true;
         } catch { legacyStorage = false; }
         clearQuickInspection();
@@ -765,6 +772,7 @@ function mountViewer() {
             brushStorage = true;
         } catch { brushStorage = false; }
         brushNotice();
+        if(save)areaPreviewOverlay.refresh();
         refreshRegionEditHighlights();
         if (originalDoc?.region) document.dispatchEvent(new CustomEvent('procedural-elevation-commit', {
             detail: { grids: new Map(brushGrids), areaIds: changedAreas ?? [...new Set([...previousAreas, ...brushPending])] },
@@ -782,6 +790,7 @@ function mountViewer() {
             status('Route draft could not be saved here. Use Export edits JSON before closing.', true);
         }
         refreshCommandSurface();
+        areaPreviewOverlay.refresh();
     }
     function restoreRouteDraft(target) {
         if (!brushKey || !target) return '';
@@ -1563,6 +1572,24 @@ function mountViewer() {
     }
     window.addEventListener('pagehide',resetCompactArea);
     compactToggle?.addEventListener('change',loadCompactArea);compactOpacity?.addEventListener('input',schedule);
+    const areaPreviewOverlay=createAreaPreviewOverlay(({status:message})=>{
+        byId('areaPreviewStatus').textContent=message;schedule();
+    });
+    byId('showDraftPreviews').addEventListener('change',schedule);
+    byId('generateAreaPreview').addEventListener('click',async()=>{
+        const id=selectedRegionArea;areaActions.hidden=true;
+        byId('showDraftPreviews').checked=true;
+        try{await areaPreviewOverlay.enable(id);status(areaPreviewOverlay.status)}
+        catch(e){status('Cannot generate area preview: '+e.message,true)}
+    });
+    window.addEventListener('pagehide',()=>areaPreviewOverlay.close(),{once:true});
+    function drawDraftPreviews(visible){
+        if(!composite||!byId('showDraftPreviews').checked)return;
+        for(const t of areaPreviewOverlay.tiles.values()){
+            const b={west:t.bounds[0],south:t.bounds[1],east:t.bounds[2],north:t.bounds[3]};
+            if(intersects(b,visible))drawCachedGrid(t.image,b);
+        }
+    }
     function draw() {
         frame = null;
         applyDetailDisplay();
@@ -1633,6 +1660,7 @@ function mountViewer() {
             byId('range').replaceChildren(element('span', fmt(brushRange.min) + ' m'), element('span', fmt(brushRange.max) + ' m'));
         }
         drawCompactArea(visible);
+        drawDraftPreviews(visible);
         drawReferenceImages(visible);
         drawRawReference();
         drawContourLabels(contourLabels);
@@ -1737,6 +1765,7 @@ function mountViewer() {
                 compactRanges: true,
                 getState: () => history.authoringLayers,
                 getActive: () => activeLayer,
+                compactRanges: true,
                 onOperation: applyLayerEdit,
                 onExport: async id => {
                     const h = history,
@@ -2061,8 +2090,28 @@ function mountViewer() {
         exportLink.hidden = true;
         showElevationHandoff();
         contextOpenArea.disabled = true;
-        if (suiteView) return;
         message.hidden = !entry;
+        if(originalDoc?.region?.id===retainedAtlasSource.documentRegionId){
+            refreshCommandSurface();
+            if(!entry)return;
+            const binding={areaId:entry.areaId,areaResref:entry.resref,areaSha256:entry.sha256,
+                gridSha256:originalDoc.region.gridSha256,overviewSha256:retainedAtlasSource.overviewSha256,region:overviewPackage};
+            const menuStatus=byId('contextAreaStatus');
+            message.textContent=entry.name+' · Checking exact retained native area…';
+            menuStatus.textContent='Checking retained native area…';menuStatus.hidden=false;
+            try{
+                const url=await retainedNativeLink(binding,viewerURL);
+                if(request!==landscaperRequest)return;
+                link.href=url;link.hidden=false;contextOpenArea.disabled=false;
+                menuStatus.textContent='Retained native import, not live module.';
+                message.textContent=entry.name+' · Retained native import available.';
+            }catch(error){
+                if(request!==landscaperRequest)return;
+                menuStatus.textContent=error.message;message.textContent=entry.name+' · '+error.message;
+            }
+            refreshCommandSurface();return;
+        }
+        if (suiteView||atlasBinding) return;
         refreshCommandSurface();
         if (!entry) return;
         const menuStatus = byId('contextAreaStatus');
@@ -2257,6 +2306,7 @@ function mountViewer() {
         loadLegacyLayers();
         refreshLegacyArea();
         const routeRecovery = restoreRouteDraft(history);
+        areaPreviewOverlay.setDocument(originalDoc?.region?originalDoc:null);
         if (history) viability.routesChanged(history.routes);
         activeLayer = 'roads';
         selectedImage = '';
@@ -3577,13 +3627,18 @@ function mountViewer() {
         const generation = ++fileGeneration;
         try {
             status('Opening package overview…');
+            if(atlasBindingError)throw atlasBindingError;
+            if(atlasBinding&&new URL(value,viewerURL).href!==new URL(atlasBinding.region,viewerURL).href)throw Error('Atlas handoff pins this retained GIS document. Choose another tool session to change source.');
             const result = await openPackage(value, {
                 origin: viewerOrigin,
                 relativeTo: viewerURL,
                 signal: controller.signal,
+                ...(atlasBinding?{expectedSha256:atlasBinding.overviewSha256,fetcher:(url,opts)=>fetch(url,{...opts,cache:'no-store'})}:{}),
             });
             if (generation !== fileGeneration) return;
+            const selected=atlasBinding?verifyAtlasArea(result.document,atlasBinding):null;
             loadDocument(result.document, result.url, result.url);
+            if(selected){byId('focusArea').value=selected.areaId;selectLandscaperArea(selected);zoomRegionArea(selected);}
         } catch (error) {
             if (generation === fileGeneration) status('Cannot open package: ' + error.message, true);
         } finally {
@@ -3683,12 +3738,15 @@ function mountViewer() {
         areaActions.hidden = true;
         map.focus();
     });
-    let proceduralSideFold, proceduralInspectorFold, proceduralElevationShade, proceduralInspectShade, proceduralIssuesShade;
+    let proceduralSideFold, proceduralInspectorFold, proceduralElevationShade, proceduralInspectShade, proceduralIssuesShade, proceduralLayersReveal;
     function revealTool(label, fallback) {
         const button = [...byId('dockCommands').querySelectorAll('button')].find(item => item.getAttribute('aria-label') === label);
-        if (button && !byId('dockCommands').hidden) button.click();
+        if (button && !byId('dockCommands').hidden) {
+            button.click();
+            if (label === 'Show layers panel') proceduralLayersReveal?.();
+        }
         else {
-            if (label === 'Show layers panel') proceduralSideFold?.set(false);
+            if (label === 'Show layers panel') proceduralLayersReveal?.();
             if (label === 'Show elevation panel') {
                 proceduralInspectorFold?.set(false); proceduralElevationShade?.set(false);
             }
@@ -4205,13 +4263,13 @@ function mountViewer() {
         document.body.classList.add('suite-procedural-editor');
         const sidebar=byId('mapLayers'), rail=document.querySelector('.editor-actions');
         rail.classList.add('suite-tool-rail');
-        const names={uiSelect:'select',uiRaise:'raise',uiLower:'lower',uiRoutes:'draw-road',uiChecks:'check',uiExport:'exportNwn'};
+        const names={uiSelect:'select',uiRaise:'raise',uiLower:'lower',uiRoutes:'draw-road',uiChecks:'check',uiExport:'exportNwn',uiLayers:'layers'};
         // The exact same renderer as Landscaper; preserve existing GIS command nodes and listeners.
         for (const b of rail.querySelectorAll('button')) {
             const label=b.textContent;
             const caption=label.replace('Terrain: ','').replace('Roads / Streams','Routes').replace('Export…','Export');
             b.setAttribute('aria-label', label);
-            const view=railToolButton(names[b.id],caption,null,(icon,id)=>{icon.innerHTML=ICONS[id]??ICONS.select},b);
+            const view=railToolButton(names[b.id],caption,null,(icon,id)=>{icon.innerHTML=id==='layers'?'<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l20-11 20 11-20 11z M4 25l20 11 20-11 M4 33l20 11 20-11"/></svg>':ICONS[id]??ICONS.select},b);
             railViews.set(b.id,{...view,label});
             refreshRailHint(b.id);
         }
@@ -4237,24 +4295,86 @@ function mountViewer() {
         // Same actual state and handlers; context belongs beside the selected tool.
         inspect.prepend(hint,quick);
         proceduralSideFold=bindChromeCollapse(sidebar,{keep:[rail],label:'sidebar',collapsedClass:'suite-side-collapsed',key:'finux.procedural.sideCollapsed.v1',edgeHost:new URLSearchParams(location.search).get('dockview')==='1'&&innerWidth>850?null:document.querySelector('main'),
-            onChange:folded=>{document.querySelector('main').classList.toggle('suite-procedural-compact',folded);document.body.classList.toggle('toolbar-condensed',folded)}});if(proceduralSideFold.button.parentElement===sidebar)sidebar.prepend(proceduralSideFold.button);
+            onChange:folded=>{
+                document.querySelector('main').classList.toggle('suite-procedural-compact',folded);document.body.classList.toggle('toolbar-condensed',folded);
+                const pane=byId('gisLayersPane');
+                byId('uiLayers').setAttribute('aria-expanded',String(!pane.hidden&&!pane.classList.contains('suite-chrome-collapsed')));
+            }});if(proceduralSideFold.button.parentElement===sidebar)sidebar.prepend(proceduralSideFold.button);
+        // The one layer editor is a real pane below the tool rail. Closing or
+        // shading changes only presentation; the existing renderer/history
+        // and control nodes remain mounted in both normal and dockview layouts.
+        const layersPane=byId('gisLayersPane'), layersButton=byId('uiLayers');
+        const layersHeading=layersPane.querySelector('.gis-layers-heading');
+        const legacyDock=new URLSearchParams(location.search).get('dockview')==='1'&&innerWidth>850;
+        if(legacyDock)document.body.append(layersPane);
+        const layerShade=bindChromeCollapse(layersPane,{
+            keep:[layersHeading],label:'Layers',key:'finux.procedural.layersShaded.v1',
+            onChange:folded=>layersButton.setAttribute('aria-expanded',String(!folded&&!layersPane.hidden)),
+        });
+        layersHeading.insertBefore(layerShade.button,byId('gisLayersClose'));
+        proceduralLayersReveal=()=>{
+            if(legacyDock)proceduralSideFold?.set(false);
+            layersPane.hidden=false;
+            layerShade.set(false);
+            layersButton.setAttribute('aria-expanded','true');
+        };
+        layersButton.onclick=()=>{
+            if(!byId('dockCommands').hidden){
+                const show=[...byId('dockCommands').querySelectorAll('button')]
+                    .find(b=>b.getAttribute('aria-label')==='Show layers panel');
+                show?.click();
+            }
+            proceduralLayersReveal();
+            layersHeading.querySelector('.dock-grip, .suite-chrome-toggle')?.focus({preventScroll:true});
+            layersPane.scrollIntoView({block:'nearest'});
+        };
+        byId('gisLayersClose').onclick=()=>{
+            layersPane.hidden=true;
+            layersButton.setAttribute('aria-expanded','false');
+            layersButton.focus({preventScroll:true});
+        };
+        // Keep the display controls independent of the overall Layers pane.
+        // These fieldsets have real state already; windowshade does not mutate it.
+        for(const [group,title,key] of [
+            [layersPane.querySelector('.compact-area-reference'),'Compact area view','compact'],
+            [byId('legacyAreaLayer'),'Legacy map reference','legacy'],
+            [layersPane.querySelector('.map-display-layers'),'Terrain display','terrain'],
+        ]){
+            group.classList.add('gis-layer-subpane');
+            const head=group.querySelector('legend');
+            const subshade=bindChromeCollapse(group,{keep:[head],label:title,key:'finux.procedural.layers.'+key+'Shaded.v1'});
+            group.insertBefore(subshade.button,head.nextSibling);
+        }
+        const issues=inspect.querySelector('[aria-label="Regional geometry issues"]');
+        const shade=(pane,title,key)=>{
+            pane.classList.add('suite-procedural-pane');
+            const heading=pane.querySelector(':scope > h2');
+            const header=document.createElement('div');header.className='pane-heading';
+            const label=document.createElement('h3');label.textContent=heading?.textContent||title;
+            heading?.remove();header.append(label);pane.prepend(header);
+            const control=bindChromeCollapse(pane,{keep:[header],label:title,key});
+            header.append(control.button);return control;
+        };
+        issues.id='gisIssuesPane';
+        proceduralIssuesShade=shade(issues,'Issues','finux.procedural.issuesShaded.v1');
+        // Native details preserve their programmatic open/close contract for
+        // route commands and profile inspection, while sharing the windowshade look.
+        for(const detail of inspect.querySelectorAll('details'))detail.classList.add('gis-detail-pane');
         // Dockview already supplies roll-up controls; in the ordinary workspace
         // provide independent shades without changing tool state or DOM handlers.
         if(new URLSearchParams(location.search).get('dockview')!=='1'||innerWidth<=850){
-            const tools=byId('mapTools'),elevation=byId('mapElevation'),issues=inspect.querySelector('[aria-label="Regional geometry issues"]');
+            const tools=byId('mapTools'),elevation=byId('mapElevation');
             const heading=document.createElement('h2');heading.textContent='Map tools';inspect.prepend(heading);
-            const shade=(pane,title,key)=>{pane.classList.add('suite-procedural-pane');const header=pane.querySelector(':scope > h2');const control=bindChromeCollapse(pane,{keep:[header],label:title,key,windowshade:true});pane.prepend(control.button);return control};
             proceduralElevationShade=shade(elevation,'Elevation','finux.procedural.elevationShaded.v1');
             proceduralInspectShade=shade(inspect,'Map tools','finux.procedural.mapToolsShaded.v1');
-            proceduralIssuesShade=shade(issues,'Issues','finux.procedural.issuesShaded.v1');
-            proceduralInspectorFold=bindChromeCollapse(tools,{label:'inspector',collapsedClass:'suite-chrome-collapsed',key:'finux.procedural.inspectorCollapsed.v1',edgeHost:document.querySelector('main'),edge:'end',
-                onChange:folded=>document.querySelector('main').classList.toggle('suite-procedural-inspector-compact',folded)});
+            mountGISDockZones(document.querySelector('main'),map,layersPane,elevation,inspect,issues,tools);
 
         }
     }
     bindCompactTopbar(document.querySelector("body > header"),{brand:document.querySelector("body > header > h1"),summary:byId("workspaceSummary"),key:"finux.procedural.topCollapsed.v1",toggleAfterSummary:true});
     mountProceduralDock();
     refreshCommandSurface();
+    if(atlasBinding||atlasBindingError){byId('packageURL').readOnly=true;byId('openEditorHome').hidden=true;byId('openInLandscaper').hidden=true;byId('pullNativeModuleArea').hidden=true;}
     if (initialRegion) {
         byId('packageURL').value = initialRegion;
         byId('openPackage').click();

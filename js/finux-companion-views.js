@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 import { suiteTemplate } from './finux-suite-template.js';
 import { overviewPackagePath } from './procedural-loader-link.js';
+import { atlasHandoffParams } from './atlas-handoff.js';
 
 const ref = /^[a-z0-9_][a-z0-9_-]{0,63}$/i;
 const short = v => typeof v === 'string' ? v.trim().slice(0, 128) : '';
@@ -46,7 +47,8 @@ export function worldviewAdapter({ currentDocument, packagePath }) {
             const host=make('section'), tabs=make('div'), draftButton=make('button','Regional editor'), inspectButton=make('button','Inspect source');
             tabs.className='suite-procedural-notice';
             tabs.append(draftButton, inspectButton); host.append(tabs);
-            const configured=packagePath(), region=configured?overviewPackagePath(configured,location.href):null;
+            const atlas=object?.type==='atlas-gis-handoff/v1'?atlasHandoffParams(object,location.href):null;
+            const configured=packagePath(), region=atlas?.get('region')??(configured?overviewPackagePath(configured,location.href):null);
             const frames=new Map();
             let active=null;
             async function show(mode) {
@@ -57,9 +59,10 @@ export function worldviewAdapter({ currentDocument, packagePath }) {
                 if(frames.has(mode))return;
                 const page=new URL('procedural-viewer.html',location.href);
                 if(region)page.searchParams.set('region',region);
+                if(atlas)for(const [key,value] of atlas)page.searchParams.set(key,value);
                 if(mode==='inspect'){
                     page.searchParams.set('suiteView','worldview');
-                    if(context.area)page.searchParams.set('focusArea',context.area);
+                    if(context.area&&!atlas)page.searchParams.set('focusArea',context.area);
                 }
                 const frame=make('iframe');
                 frame.className='finux-suite-frame';
@@ -81,7 +84,7 @@ export function worldviewAdapter({ currentDocument, packagePath }) {
             }
             draftButton.addEventListener('click',()=>void show('edit'));
             inspectButton.addEventListener('click',()=>void show('inspect'));
-            await show(object?'inspect':'edit');
+            await show(object&&!atlas?'inspect':'edit');
             return host;
         },
     };

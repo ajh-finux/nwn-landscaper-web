@@ -1531,7 +1531,10 @@ const finuxToolViews = initFinuxToolShell({
     snapshot: () => Object.freeze({ width: area?.sizeX ?? 0, height: area?.sizeY ?? 0 }),
 });
 
-finuxToolViews.install(atlasAdapter());
+finuxToolViews.install(atlasAdapter({
+    packagePath: () => editorSettings?.suiteRegion?.() ?? '',
+    openGIS: binding => finuxToolViews.open('worldview', binding),
+}));
 finuxToolViews.install(textureFoundryAdapter());
 finuxToolViews.install(placeablesAdapter({models:()=>models}));
 

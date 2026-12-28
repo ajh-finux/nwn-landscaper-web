@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // The local mashup embeds the same read-only evidence viewer as Builder.
 // Sketch proposals are gel overlays only; no map command or save is called.
-export function atlasAdapter(){
+import { resolveAtlasHandoff } from './atlas-handoff.js';
+import { retainedNativeLink } from './retained-native-handoff.js';
+import { retainedAtlasSource } from './atlas-handoff.js';
+import { openPackage } from './region-loader.js';
+export function atlasAdapter({packagePath=()=>'',openGIS}={}){
+  let lastArea=null;
   return {id:'atlas',label:'Atlas Explorer',access:'read-only',objectTypes:['atlas-layer'],
     async open({signal}){
       // Lazy loading isolates companion failures from the editor startup. The engine serves .js as JavaScript.
@@ -19,9 +24,20 @@ export function atlasAdapter(){
       style.rel='stylesheet';style.href=new URL('../atlas/atlas-layer-viewer.css',import.meta.url).href;
       const panel=document.createElement('div');
       host.append(style,panel);
-      let viewer;
+      let viewer,previewDoc;
+      const getPreviewDoc=()=>previewDoc??=(openPackage(retainedAtlasSource.path,{origin:location.origin,relativeTo:location.href,signal,expectedSha256:retainedAtlasSource.overviewSha256,fetcher:(url,opts)=>fetch(url,{...opts,cache:'no-store'})}).then(r=>r.document));
       // The tool shell mounts the returned HTML after open resolves.
-      requestAnimationFrame(()=>{if(signal.aborted)return;viewer=mountAtlas(panel,data,{authoring:true,manifestURL:manifestURL.href,onProposal:()=>{}})});
+      requestAnimationFrame(()=>{if(signal.aborted)return;viewer=mountAtlas(panel,data,{authoring:true,manifestURL:manifestURL.href,onProposal:()=>{},getPreviewDoc,
+        ...(openGIS?{initialArea:lastArea,onSelectArea:selection=>{lastArea=selection},resolveNative:async selection=>{
+          const binding=await resolveAtlasHandoff({manifest:data,frame:selection.frame,selected:selection.areaId,configured:packagePath(),base:location.href,signal});
+          if(signal.aborted)throw Error('Atlas selection no longer active');
+          return retainedNativeLink(binding,location.href);
+        },onOpenArea:async selection=>{
+          const binding=await resolveAtlasHandoff({manifest:data,frame:selection.frame,selected:selection.areaId,configured:packagePath(),base:location.href,signal});
+          if(signal.aborted)throw Error('Atlas selection no longer active');
+          const opened=await openGIS(binding);
+          if(!opened&&!signal.aborted)throw Error('Stayed in Atlas; save or export pending work first');
+        }}:{})})});
       signal.addEventListener('abort',()=>viewer?.destroy(),{once:true});
       return host;
     }

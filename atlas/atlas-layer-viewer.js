@@ -1,8 +1,10 @@
+import { createAreaPreviewOverlay } from '../js/area-preview-overlay.js';
 import { watchDraftExit } from '../js/draft-exit.js';
 import { ICONS } from '../js/icons.js';
 import { validateTiledLayer,loadCompactTiles } from '../js/atlas-tiled-layer.js';
 import { bindChromeCollapse } from '../js/suite-chrome.js';
 import { mountDockZones } from '../js/dock-zones.js';
+import { atlasAreaAt } from '../js/atlas-handoff.js';
 // SPDX-License-Identifier: MIT
 // Shared HTML5 local-metre map viewer, with no Builder, Landscaper or Procedural dependencies.
 // Data is a read-only presentation of immutable source revisions, never an edit command.
@@ -80,6 +82,10 @@ export function importZoneProposals(manifest,document){
  check(document?.format===PROPOSAL_FORMAT,'Unsupported proposal format');
  return exportZoneProposals(manifest,document.proposals).proposals;
 }
+// The registered area-cut extent comes from actual polygon coordinates, not the
+// layer/frame metadata box (which includes decorative imagery).
+export function areaCutFeatures(manifest,frameId){const frame=manifest.frames.find(f=>f.id===frameId),layers=manifest.layers.filter(l=>l.id==='area-grid'&&l.frame===frameId&&l.type==='vector');if(frame?.units!=='metres'||layers.length!==1)return [];const fs=layers[0].features;const ids=new Set();if(!fs.length||fs.some(f=>{if(f.kind!=='area'||f.type!=='Polygon'||!safeId(f.id)||ids.has(f.id)||f.points.length!==4)return true;ids.add(f.id);const xs=f.points.map(p=>p[0]),ys=f.points.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);return !(x0<x1&&y0<y1&&new Set(f.points.map(p=>p.join(','))).size===4&&f.points.every(p=>(p[0]===x0||p[0]===x1)&&(p[1]===y0||p[1]===y1)))}))return [];return fs;}
+export function areaCutBounds(manifest,frameId){const fs=areaCutFeatures(manifest,frameId);if(!fs.length)return null;const b=[Infinity,Infinity,-Infinity,-Infinity];for(const f of fs)for(const [x,y] of f.points){b[0]=Math.min(b[0],x);b[1]=Math.min(b[1],y);b[2]=Math.max(b[2],x);b[3]=Math.max(b[3],y)}return b;}
 export function fitBounds(b,width,height,mode='all'){const sx=width/(b[2]-b[0]),sy=height/(b[3]-b[1]);const scale=mode==='width'?sx:mode==='height'?sy:Math.min(sx,sy);return {x:(b[0]+b[2])/2,y:(b[1]+b[3])/2,scale}}
 export const screenToWorld=(v,p,w,h)=>[v.x+(p[0]-w/2)/v.scale,v.y-(p[1]-h/2)/v.scale];
 export const worldToScreen=(v,p,w,h)=>[w/2+(p[0]-v.x)*v.scale,h/2-(p[1]-v.y)*v.scale];
@@ -87,6 +93,8 @@ export function zoomAt(v,p,w,h,factor,min,max){const q=screenToWorld(v,p,w,h);co
 const el=(tag,attrs={},content='')=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);e.textContent=content;return e};
 export function mountAtlas(root,input,opts={}){
  const manifest=validateManifest(input);
+ const cutsByFrame=new Map(manifest.frames.map(f=>[f.id,areaCutBounds(manifest,f.id)]));
+ const cellsByFrame=new Map(manifest.frames.map(f=>[f.id,areaCutFeatures(manifest,f.id)]));
  root.classList.add('atlas-html5');
  const toolbar=el('div',{class:'atlas-toolbar'}),sidebar=el('aside',{class:'atlas-layers'}),viewport=el('div',{class:'atlas-viewport'}),canvas=el('canvas',{tabindex:'0','aria-label':'Interactive atlas. Arrow keys pan, plus/minus zoom.'}),status=el('output',{class:'atlas-coords','aria-live':'polite'}),layerList=el('div',{class:'atlas-layer-list'});
  const selector=el('select',{'aria-label':'Map frame'});manifest.frames.forEach(f=>selector.append(el('option',{value:f.id},f.title??f.id)));
@@ -95,7 +103,34 @@ export function mountAtlas(root,input,opts={}){
  const dockRoot=el('div',{class:'atlas-dock-layout'}),dockAbort=new AbortController();
  const zones=['Upper Left','Lower Left','Upper Right','Lower Right'].map(n=>el('div',{id:'atlasDock'+n.replace(/ /g,''),class:'atlas-dock-zone'}));
  const leftDock=el('div',{class:'atlas-dock-column atlas-dock-left'}),rightDock=el('div',{class:'atlas-dock-column atlas-dock-right'});leftDock.append(zones[0],zones[1]);rightDock.append(zones[2],zones[3]);dockRoot.append(leftDock,rightDock);zones[2].append(layerPane);viewport.append(dockRoot);
- const g=canvas.getContext('2d');let frame=manifest.frames[0],view={x:0,y:0,scale:1},w=1,h=1,raf=0,fitMode='all';
+ const g=canvas.getContext('2d');let frame=manifest.frames[0],view={x:0,y:0,scale:1},w=1,h=1,raf=0,fitMode='cuts';
+ const areaSelect=el('select',{'aria-label':'Selected registered area'}),openArea=el('button',{type:'button'},'Open in NWN GIS'),openStatus=el('output',{'aria-live':'polite',class:'atlas-area-open-status'}),openNative=el('button',{type:'button'},'Open in Landscaper');
+ const areaControl=el('div',{class:'atlas-area-open'});areaControl.append(areaSelect,openArea);if(opts.resolveNative)areaControl.append(openNative);areaControl.append(openStatus);if(opts.onOpenArea)toolbar.append(areaControl);
+ let chosen=null,openingArea=false,areaGesture=null,nativeURL=null,nativeRequest=0;
+ const areaMenu=el('div',{class:'atlas-area-menu',role:'menu',hidden:'','aria-label':'Area actions'}),zoomArea=el('button',{type:'button',role:'menuitem'},'Zoom to Area'),contextOpen=el('button',{type:'button',role:'menuitem','aria-disabled':String(!opts.onOpenArea)},'Open in NWN GIS'),nativeOpen=el('button',{type:'button',role:'menuitem','aria-disabled':'true'},'Open in Landscaper');
+ const previewArea=el('button',{type:'button',role:'menuitem'},'Generate area preview');
+ areaMenu.append(zoomArea,contextOpen,nativeOpen);if(opts.getPreviewDoc)areaMenu.append(previewArea);viewport.append(areaMenu);
+ const draftStatus=el('output',{'aria-live':'polite'},'Draft previews');const previewToggle=el('input',{type:'checkbox','aria-label':'Show draft area previews',checked:''});const previewLabel=el('label',{},' Draft area previews (schematic)');previewLabel.prepend(previewToggle);if(opts.getPreviewDoc)layerPane.append(previewLabel,draftStatus);
+ const previewOverlay=opts.getPreviewDoc?createAreaPreviewOverlay(({status,pending})=>{draftStatus.textContent=status+' · '+pending.size+' area(s) with draft work';invalidate()}):null;
+ if(previewOverlay)void opts.getPreviewDoc().then(d=>previewOverlay.setDocument(d)).catch(e=>{draftStatus.textContent=e.message});
+ previewToggle.onchange=invalidate;previewArea.onclick=async()=>{if(!chosen||frame.id!=='region')return;const id=chosen;closeAreaMenu(false);previewToggle.checked=true;try{previewOverlay.setDocument(await opts.getPreviewDoc());await previewOverlay.enable(id)}catch(e){draftStatus.textContent=e.message}};
+ const cellBounds=f=>[Math.min(...f.points.map(p=>p[0])),Math.min(...f.points.map(p=>p[1])),Math.max(...f.points.map(p=>p[0])),Math.max(...f.points.map(p=>p[1]))];
+ const selectedCell=()=>cellsByFrame.get(frame.id)?.find(f=>f.id===chosen)??null;
+ function closeAreaMenu(focus=true){if(areaMenu.hidden)return;areaMenu.hidden=true;if(focus)canvas.focus({preventScroll:true})}
+ function showAreaMenu(x,y){if(!selectedCell())return;areaMenu.hidden=false;areaMenu.style.left=Math.max(0,Math.min(x,viewport.clientWidth-areaMenu.offsetWidth))+'px';areaMenu.style.top=Math.max(0,Math.min(y,viewport.clientHeight-areaMenu.offsetHeight))+'px';zoomArea.focus({preventScroll:true})}
+ zoomArea.onclick=()=>{const f=selectedCell();if(!f)return;fitMode=null;view=fitBounds(cellBounds(f),w,h);closeAreaMenu();invalidate()};
+ contextOpen.onclick=()=>{if(!opts.onOpenArea||!chosen||openingArea)return;closeAreaMenu(false);void openSelectedArea()};
+ function nativeClick(){if(!nativeURL)return;window.open(nativeURL,'_blank');closeAreaMenu(false)}
+ nativeOpen.onclick=nativeClick;openNative.onclick=nativeClick;
+ areaMenu.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeAreaMenu()}else if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const buttons=[...areaMenu.querySelectorAll('button')],i=buttons.indexOf(document.activeElement);buttons[(i+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length].focus()}});
+ const menuKey=e=>{if((e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey)&&selectedCell()){e.preventDefault();showAreaMenu(w/2,h/2)}};canvas.addEventListener('keydown',menuKey);areaSelect.addEventListener('keydown',menuKey);
+ function chooseArea(id){const found=(cellsByFrame.get(frame.id)??[]).filter(f=>f.id===id);chosen=found.length===1?id:null;areaSelect.value=chosen??'';openArea.disabled=!chosen||openingArea;const ticket=++nativeRequest;nativeURL=null;openNative.disabled=true;nativeOpen.setAttribute('aria-disabled','true');openStatus.textContent='Retained registered GIS source.';
+ if(chosen&&opts.resolveNative){openStatus.textContent='Checking retained native area…';void opts.resolveNative({frame:frame.id,areaId:chosen}).then(url=>{if(ticket!==nativeRequest)return;nativeURL=url;openNative.disabled=false;nativeOpen.setAttribute('aria-disabled','false');openStatus.textContent='Retained native import available (not live module).'}).catch(error=>{if(ticket===nativeRequest)openStatus.textContent=error.message});}
+ opts.onSelectArea?.({frame:frame.id,areaId:chosen});invalidate()}
+ function refreshAreaChoices(){areaSelect.replaceChildren(el('option',{value:''},'Choose area…'),...(cellsByFrame.get(frame.id)??[]).map(f=>el('option',{value:f.id},f.id)));areaSelect.disabled=!(cellsByFrame.get(frame.id)??[]).length;chooseArea(null);closeAreaMenu(false)}
+ areaSelect.onchange=()=>chooseArea(areaSelect.value);
+ async function openSelectedArea(){if(!chosen||openingArea||!opts.onOpenArea)return;openingArea=true;openArea.disabled=true;openStatus.textContent='Checking exact retained GIS source…';try{await opts.onOpenArea({frame:frame.id,areaId:chosen})}catch(e){openStatus.textContent=e.message}finally{openingArea=false;openArea.disabled=!chosen}}
+ openArea.onclick=openSelectedArea;
  const gelColors={forest:'#5bd184',meadow:'#f2d36d',wetland:'#46b6e2',district:'#d78de8',graveyard:'#c5b8a8'};
  let sketch=null, proposals=[], exportedProposals='[]';
  const proposalSignature=()=>JSON.stringify(proposals);
@@ -105,7 +140,7 @@ export function mountAtlas(root,input,opts={}){
  const saveProposal=el('button',{type:'button'},'Export proposals'),loadProposal=el('button',{type:'button'},'Import proposals'),file=el('input',{type:'file',accept:'.json,application/json',hidden:''});
  const rail=el('nav',{class:'suite-tool-rail','aria-label':'Atlas Explorer tools'}), pending=el('section',{id:'atlasSketchPane',class:'atlas-pending','aria-label':'Proposed zone',hidden:''});
  const railButton=(b,icon,label)=>{const i=el('span',{class:'suite-rail-icon'});i.innerHTML=ICONS[icon]??ICONS.select;const t=el('span',{class:'suite-rail-label'},label);b.replaceChildren(i,t);b.setAttribute('aria-label',label);b.title=label;rail.append(b)};
- railButton(fit,'select','Fit all');const fitWidth=el('button',{type:'button'}),fitHeight=el('button',{type:'button'});railButton(fitWidth,'select','Fit width');railButton(fitHeight,'select','Fit height');fitWidth.firstChild.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18M21 3v18M5 12h14M5 12l4 -4M5 12l4 4M19 12l-4 -4M19 12l-4 4"/></svg>';fitHeight.firstChild.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3h18M3 21h18M12 5v14M12 5l-4 4M12 5l4 4M12 19l-4 -4M12 19l4 -4"/></svg>';
+ railButton(fit,'select','Fit all');const fitCuts=el('button',{type:'button'});railButton(fitCuts,'select','Fit area cuts');const fitWidth=el('button',{type:'button'}),fitHeight=el('button',{type:'button'});railButton(fitWidth,'select','Fit width');railButton(fitHeight,'select','Fit height');fitWidth.firstChild.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18M21 3v18M5 12h14M5 12l4 -4M5 12l4 4M19 12l-4 -4M19 12l-4 4"/></svg>';fitHeight.firstChild.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3h18M3 21h18M12 5v14M12 5l-4 4M12 5l4 4M12 19l-4 -4M12 19l4 -4"/></svg>';
  const zoomLadder=el('div',{class:'atlas-zoom-ladder','aria-label':'Map zoom'}),zoomRange=el('input',{type:'range',min:'-3',max:'7',step:'.25',value:'0','aria-label':'Map zoom level'}),zoomTicks=el('div',{class:'atlas-zoom-ticks','aria-hidden':'true'});plus.textContent='+';minus.textContent='−';zoomLadder.append(plus,zoomTicks,zoomRange,minus);
  const layerButton=el('button',{type:'button'},'Layers');railButton(layerButton,'select','Layers');
  const layerShade=bindChromeCollapse(layerPane,{keep:[layerHeader],label:'Layers',key:'finux.atlas.layersShaded.v1'});layerHeader.append(layerShade.button);layerButton.onclick=()=>{layerShade.set(false)};
@@ -134,7 +169,7 @@ export function mountAtlas(root,input,opts={}){
  sketchFinish.onclick=()=>{if(!sketch||sketch.points.length<3)return;try{const draft=createZoneProposal(manifest,{...sketch,id:crypto.randomUUID()});proposals=exportZoneProposals(manifest,[...proposals,draft]).proposals;sketch=null;opts.onProposal?.(structuredClone(draft));sketchUI();invalidate()}catch(e){proposalStatus.textContent=e.message}};
  sketchCancel.onclick=()=>{sketch=null;sketchUI();invalidate()};
 
- bindChromeCollapse(toolbar,{keep:[selector,scopeLabel,proposalStatus],label:'Explorer controls',key:'finux.atlas.topCollapsed.v1'});
+ bindChromeCollapse(toolbar,{keep:[selector,scopeLabel,proposalStatus,areaControl],label:'Explorer controls',key:'finux.atlas.topCollapsed.v1'});
  const tiled=new Map(),tileAbort=new AbortController();
  const images=new Map(),states=new Map(manifest.layers.map(l=>[l.id,{visible:l.visible!==false,opacity:l.opacity??1,dx:0,dy:0,unlocked:false}])),pointers=new Map();
  const layerById=new Map(manifest.layers.map(l=>[l.id,l])),orderKey='finux.atlas.layerStack.v1';let savedOrder={};try{savedOrder=JSON.parse(localStorage.getItem(orderKey))??{}}catch{};let focusedLayer=null;
@@ -142,9 +177,10 @@ export function mountAtlas(root,input,opts={}){
  function orderedLayers(){const natural=manifest.layers.filter(l=>l.frame===frame.id).map(l=>l.id).reverse(),saved=savedOrder[frame.id];const ids=Array.isArray(saved)&&saved.length===natural.length&&new Set(saved).size===natural.length&&saved.every(id=>natural.includes(id))?saved:natural;return ids.map(id=>layerById.get(id));}
  function changedAlignment(){return manifest.layers.some(l=>l.frame===frame.id&&(states.get(l.id).dx!==0||states.get(l.id).dy!==0));}
  function reorder(id,target,after=false){const ids=orderedLayers().map(l=>l.id);if(id===target||!ids.includes(id)||!ids.includes(target))return;ids.splice(ids.indexOf(id),1);ids.splice(ids.indexOf(target)+(after?1:0),0,id);savedOrder[frame.id]=ids;try{localStorage.setItem(orderKey,JSON.stringify(savedOrder))}catch{};layers();layerList.querySelector('[data-layer-id="'+CSS.escape(id)+'"] .atlas-reorder')?.focus({preventScroll:true});invalidate();}
- function syncZoom(){const base=initialFit().scale;if(base>0&&Number.isFinite(view.scale)){zoomRange.value=String(Math.max(-3,Math.min(7,Math.log2(view.scale/base))));zoomRange.setAttribute('aria-valuetext',Math.round(view.scale/base*100)+'% of frame fit');}}
+ function syncZoom(){const base=initialFit().scale;if(base>0&&Number.isFinite(view.scale)){zoomRange.value=String(Math.max(-3,Math.min(7,Math.log2(view.scale/base))));zoomRange.setAttribute('aria-valuetext',Math.round(view.scale/base*100)+'% of '+(cutsByFrame.get(frame.id)?'area cut':'frame')+' fit');}}
 
- const initialFit=()=>fitBounds(frame.bounds,w,h);
+ const initialFit=()=>fitBounds(cutsByFrame.get(frame.id)??frame.bounds,w,h);
+ const refit=()=>view=fitMode==='cuts'?initialFit():fitBounds(frame.bounds,w,h,fitMode??'all');
  function invalidate(){syncZoom();syncScale();positionCamera();if(!raf)raf=requestAnimationFrame(draw)}
  function image(l){if(!images.has(l.id)){const im=new Image();im.onload=()=>{if(im.naturalWidth===l.imageSize[0]&&im.naturalHeight===l.imageSize[1])images.set(l.id,im);else images.set(l.id,null);invalidate()};im.onerror=()=>{images.set(l.id,null);invalidate()};images.set(l.id,null);im.src=l.url}return images.get(l.id)}
  function draw(){raf=0;const ratio=canvas.width/w;g.setTransform(ratio,0,0,ratio,0,0);g.fillStyle='#20262b';g.fillRect(0,0,w,h);for(const l of orderedLayers().slice().reverse()){
@@ -156,6 +192,11 @@ export function mountAtlas(root,input,opts={}){
   else for(const f of l.features){g.beginPath();f.points.forEach((p,i)=>{const q=worldToScreen(view,p,w,h);i?g.lineTo(...q):g.moveTo(...q)});const color={road:'#e2c38a',river:'#37b8e7','forest-edge':'#4ebd72',cliff:'#b18ac1',area:'#b4d4e7'}[f.kind]??'#f4da75';g.strokeStyle=color;g.lineWidth=Math.max(1.3,Math.min(12,(f.width??1)*view.scale));if(f.type==='Polygon'){g.closePath();g.fillStyle=color;g.globalAlpha=state.opacity*.14;g.fill();g.globalAlpha=state.opacity}g.stroke()}
   g.restore();
  }
+ if(frame.id==='region'&&previewOverlay){
+  if(previewToggle.checked)for(const t of previewOverlay.tiles.values()){const a=worldToScreen(view,[t.bounds[0],t.bounds[3]],w,h),b=worldToScreen(view,[t.bounds[2],t.bounds[1]],w,h);g.drawImage(t.image,a[0],a[1],b[0]-a[0],b[1]-a[1]);}
+  for(const f of cellsByFrame.get(frame.id)??[]){if(!previewOverlay.pending.has(f.id))continue;const b=cellBounds(f),a=worldToScreen(view,[b[0],b[3]],w,h),z=worldToScreen(view,[b[2],b[1]],w,h);g.save();g.strokeStyle='#e7a63b';g.lineWidth=3;g.strokeRect(a[0],a[1],z[0]-a[0],z[1]-a[1]);g.restore();}
+ }
+ if(chosen){const feature=selectedCell();if(feature){g.save();g.beginPath();feature.points.forEach((p,i)=>{const q=worldToScreen(view,p,w,h);i?g.lineTo(...q):g.moveTo(...q)});g.closePath();g.strokeStyle='#fff4aa';g.lineWidth=3;g.stroke();g.restore()}}
  // A lightbox gel is a proposal-only translucent backer. It survives view
  // changes but never mutates the map or the underlying evidence manifest.
  for(const p of [...proposals,...(sketch?[sketch]:[])].filter(p=>p.frame===frame.id)){
@@ -177,7 +218,7 @@ export function mountAtlas(root,input,opts={}){
  grip.onpointerdown=e=>{if(e.button!==0)return;start=[e.clientX,e.clientY];grip.setPointerCapture(e.pointerId);e.preventDefault()};
  grip.onpointermove=e=>{if(!start)return;if(!moving&&Math.hypot(e.clientX-start[0],e.clientY-start[1])<4)return;moving=true;const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-layer-id]');if(target)target.classList.remove('atlas-drop-before','atlas-drop-after');target=hit&&layerList.contains(hit)&&hit!==row?hit:null;if(target){const r=target.getBoundingClientRect();after=e.clientY>r.top+r.height/2;target.classList.add(after?'atlas-drop-after':'atlas-drop-before')}};
  const clearDrag=()=>{if(target)target.classList.remove('atlas-drop-before','atlas-drop-after');moving=false;target=null;start=null};grip.onpointerup=e=>{const dest=target?.dataset.layerId,placeAfter=after;clearDrag();if(grip.hasPointerCapture(e.pointerId))grip.releasePointerCapture(e.pointerId);if(dest)reorder(l.id,dest,placeAfter)};grip.onpointercancel=clearDrag;grip.onlostpointercapture=clearDrag;
- if(focusedLayer===l.id){const details=el('div',{class:'atlas-layer-detail'}),info=el('small',{},l.role+' · '+(l.status??l.sha256.slice(0,12))),fit=el('button',{type:'button','aria-label':'Fit '+l.title},'Fit layer');fit.onclick=()=>{const b=l.bounds.map((n,i)=>n+(i%2?st.dy:st.dx));fitMode=null;view=fitBounds(b,w,h);invalidate()};details.append(info,fit);
+ if(focusedLayer===l.id){const details=el('div',{class:'atlas-layer-detail'}),info=el('small',{},l.role+' · '+(l.status??l.sha256.slice(0,12))),fit=el('button',{type:'button','aria-label':'Fit '+l.title},'Fit layer');fit.onclick=()=>{const exact=l.id==='area-grid'?cutsByFrame.get(frame.id):null;if(l.id==='area-grid'&&!exact){status.textContent='Registered area cuts unavailable';return}fitMode=exact?'cuts':null;const b=exact??l.bounds.map((n,i)=>n+(i%2?st.dy:st.dx));view=fitBounds(b,w,h);invalidate()};details.append(info,fit);
  if(canAlign(l)){const offset=el('output',{class:'atlas-offset'},''),reset=el('button',{type:'button','aria-label':'Reset alignment '+l.title},'Reset');details.append(offset,reset);
  const step=frame.units==='metres'?.1:1,cap=Math.max(frame.bounds[2]-frame.bounds[0],frame.bounds[3]-frame.bounds[1]);let xi,yi;function updateOffset(){offset.textContent=(st.dx||st.dy?'Preview shift · ':'Original registration · ')+st.dx.toFixed(frame.units==='metres'?2:0)+', '+st.dy.toFixed(frame.units==='metres'?2:0)+(frame.units==='metres'?' m':' px');row.classList.toggle('atlas-shifted',!!(st.dx||st.dy));if(xi){xi.value=String(st.dx);yi.value=String(st.dy)}}
  function setOffset(x,y){if(sketch||!Number.isFinite(x)||!Number.isFinite(y))return;st.dx=Math.round(Math.max(-cap,Math.min(cap,x))*1000)/1000;st.dy=Math.round(Math.max(-cap,Math.min(cap,y))*1000)/1000;updateOffset();invalidate()};reset.disabled=!!sketch;reset.onclick=()=>setOffset(0,0);
@@ -186,21 +227,25 @@ export function mountAtlas(root,input,opts={}){
  let origin=null;move.onpointerdown=e=>{if(e.button!==0)return;origin=[e.clientX,e.clientY,st.dx,st.dy];move.setPointerCapture(e.pointerId);e.preventDefault()};move.onpointermove=e=>{if(origin)setOffset(origin[2]+(e.clientX-origin[0])/view.scale,origin[3]-(e.clientY-origin[1])/view.scale)};move.onpointerup=()=>{origin=null};move.onpointercancel=()=>{if(origin)setOffset(origin[2],origin[3]);origin=null};move.onlostpointercapture=()=>{origin=null};details.append(grid,el('small',{},'Preview only; reset before sketching. Native registration is unchanged.'));}updateOffset();}row.append(details);}
  }layerList.scrollTop=scroll}
 
- function resize(){const rect=viewport.getBoundingClientRect();const first=w<=1||h<=1||((w<300||h<200)&&rect.width>=300&&rect.height>=200);w=Math.max(1,rect.width);h=Math.max(1,rect.height);const d=Math.min(2,devicePixelRatio||1);canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);if(fitMode||first)view=fitBounds(frame.bounds,w,h,fitMode??'all');invalidate()}
- function setFrame(id){const found=manifest.frames.find(f=>f.id===id);if(!found)return;frame=found;selector.value=id;status.textContent='';sketch=null;fitMode='all';view=initialFit();layers();sketchUI();invalidate()}
+ function resize(){const rect=viewport.getBoundingClientRect();const first=w<=1||h<=1||((w<300||h<200)&&rect.width>=300&&rect.height>=200);w=Math.max(1,rect.width);h=Math.max(1,rect.height);const d=Math.min(2,devicePixelRatio||1);canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);if(fitMode||first)refit();invalidate()}
+ function setFrame(id){const found=manifest.frames.find(f=>f.id===id);if(!found)return;frame=found;selector.value=id;status.textContent='';sketch=null;fitMode=cutsByFrame.get(frame.id)?'cuts':'all';fitCuts.disabled=fitMode!=='cuts';refit();layers();sketchUI();refreshAreaChoices();invalidate()}
  function zoom(p,f){fitMode=null;const base=initialFit().scale;view=zoomAt(view,p,w,h,f,base/8,base*128);invalidate()}
  const pf=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
  canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(pf(e),Math.exp(-Math.max(-250,Math.min(250,e.deltaY))*.003))},{passive:false});
- canvas.addEventListener('pointerdown',e=>{if(sketch&&e.button===0){if(sketch.points.length<256)sketch.points.push(screenToWorld(view,pf(e),w,h).map(n=>Math.round(n*1000)/1000));sketchUI();invalidate();return}canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,pf(e));canvas.focus()});
+ canvas.addEventListener('pointerdown',e=>{closeAreaMenu(false);if(e.button===2)return;if(sketch&&e.button===0){if(sketch.points.length<256)sketch.points.push(screenToWorld(view,pf(e),w,h).map(n=>Math.round(n*1000)/1000));sketchUI();invalidate();return}if(e.button===0&&pointers.size===0)areaGesture={id:e.pointerId,start:pf(e),moved:false};else areaGesture=null;canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,pf(e));canvas.focus()});
  canvas.addEventListener('pointermove',e=>{const p=pf(e);const world=screenToWorld(view,p,w,h);status.textContent=frame.units==='metres'?world.map(n=>n.toFixed(1)).join(', ')+' m · '+view.scale.toFixed(2)+' px/m':world.map(n=>n.toFixed(0)).join(', ')+' image units';
+  if(areaGesture&&areaGesture.id===e.pointerId&&Math.hypot(p[0]-areaGesture.start[0],p[1]-areaGesture.start[1])>4)areaGesture.moved=true;
   if(!pointers.has(e.pointerId))return;const prior=pointers.get(e.pointerId),others=[...pointers].filter(([id])=>id!==e.pointerId);
   if(others.length){const q=others[0][1];const dist=Math.hypot(prior[0]-q[0],prior[1]-q[1]);if(dist>5){const mid=[(p[0]+q[0])/2,(p[1]+q[1])/2];zoom(mid,Math.hypot(p[0]-q[0],p[1]-q[1])/dist)}}
   else {fitMode=null;view.x-=(p[0]-prior[0])/view.scale;view.y+=(p[1]-prior[1])/view.scale}
   pointers.set(e.pointerId,p);invalidate()
  });
- for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>pointers.delete(e.pointerId));
+ canvas.addEventListener('pointerup',e=>{if(areaGesture?.id===e.pointerId&&!areaGesture.moved&&!sketch&&pointers.size===1&&Math.hypot(pf(e)[0]-areaGesture.start[0],pf(e)[1]-areaGesture.start[1])<=4)chooseArea(atlasAreaAt(cellsByFrame.get(frame.id)??[],screenToWorld(view,pf(e),w,h)));areaGesture=null;pointers.delete(e.pointerId)});
+ for(const ev of ['pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{areaGesture=null;pointers.delete(e.pointerId)});
+ canvas.addEventListener('contextmenu',e=>{if(sketch)return;const id=atlasAreaAt(cellsByFrame.get(frame.id)??[],screenToWorld(view,pf(e),w,h));if(!id)return;e.preventDefault();chooseArea(id);const [x,y]=pf(e);showAreaMenu(x,y)});
+ viewport.addEventListener('pointerdown',e=>{if(!areaMenu.hidden&&!areaMenu.contains(e.target))closeAreaMenu(false)});
  canvas.addEventListener('keydown',e=>{const moves={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]};if(moves[e.key]){fitMode=null;const [x,y]=moves[e.key];view.x+=x*60/view.scale;view.y+=y*60/view.scale;invalidate();e.preventDefault()}else if(['+','=','-'].includes(e.key)){zoom([w/2,h/2],e.key==='-'?0.8:1.25);e.preventDefault()}});
- selector.onchange=()=>setFrame(selector.value);const chooseFit=mode=>{fitMode=mode;view=fitBounds(frame.bounds,w,h,mode);invalidate()};fit.onclick=()=>chooseFit('all');fitWidth.onclick=()=>chooseFit('width');fitHeight.onclick=()=>chooseFit('height');plus.onclick=()=>zoom([w/2,h/2],2);minus.onclick=()=>zoom([w/2,h/2],.5);zoomRange.oninput=()=>zoom([w/2,h/2],initialFit().scale*2**(+zoomRange.value)/view.scale);
- const observer=new ResizeObserver(resize);observer.observe(viewport);resize();setFrame(opts.initialFrame??frame.id);
- return {getView:()=>({...view,frame:frame.id}),getProposals:()=>structuredClone(proposals),setFrame,screenToWorld:p=>screenToWorld(view,p,w,h),getLayers:()=>Object.fromEntries([...states].map(([k,v])=>[k,{...v}])),setLayer(id,change){const st=states.get(id);if(!st)throw Error('Unknown layer');if(typeof change.visible==='boolean')st.visible=change.visible;if(finite(change.opacity))st.opacity=Math.max(0,Math.min(1,change.opacity));layers();invalidate()},destroy(){dockAbort.abort();tileAbort.abort();for(const ts of tiled.values())for(const t of ts??[])t.bitmap.close();observer.disconnect();cameraObserver.disconnect();cancelAnimationFrame(raf);root.replaceChildren()}};
+ selector.onchange=()=>setFrame(selector.value);const chooseFit=mode=>{fitMode=mode;refit();invalidate()};fit.onclick=()=>chooseFit('all');fitCuts.onclick=()=>{if(cutsByFrame.get(frame.id))chooseFit('cuts')};fitWidth.onclick=()=>chooseFit('width');fitHeight.onclick=()=>chooseFit('height');plus.onclick=()=>zoom([w/2,h/2],2);minus.onclick=()=>zoom([w/2,h/2],.5);zoomRange.oninput=()=>zoom([w/2,h/2],initialFit().scale*2**(+zoomRange.value)/view.scale);
+ const observer=new ResizeObserver(resize);observer.observe(viewport);resize();setFrame(opts.initialArea?.frame??opts.initialFrame??frame.id);if(opts.onOpenArea&&opts.initialArea?.areaId)chooseArea(opts.initialArea.areaId);
+ return {getView:()=>({...view,frame:frame.id}),getProposals:()=>structuredClone(proposals),setFrame,screenToWorld:p=>screenToWorld(view,p,w,h),getLayers:()=>Object.fromEntries([...states].map(([k,v])=>[k,{...v}])),setLayer(id,change){const st=states.get(id);if(!st)throw Error('Unknown layer');if(typeof change.visible==='boolean')st.visible=change.visible;if(finite(change.opacity))st.opacity=Math.max(0,Math.min(1,change.opacity));layers();invalidate()},destroy(){previewOverlay?.close();dockAbort.abort();tileAbort.abort();for(const ts of tiled.values())for(const t of ts??[])t.bitmap.close();observer.disconnect();cameraObserver.disconnect();cancelAnimationFrame(raf);root.replaceChildren()}};
 }

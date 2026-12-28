@@ -130,3 +130,8 @@
 .atlas-opacity-edit-value input{width:6ch;min-width:6ch;font:inherit;font-variant-numeric:tabular-nums;text-align:right;color:#e6e9ee;background:#303844;border:1px solid #647184;border-radius:4px;padding:3px}
 .atlas-align-controls label{flex-direction:column;align-items:stretch}
 .atlas-align-controls input{min-width:10ch;width:100%;font-variant-numeric:tabular-nums}
+
+/* The selected geographic ID is a navigation affordance, not an edit. */
+.atlas-area-open{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}.atlas-area-open select{width:12rem;max-width:13rem}.atlas-area-open-status{font-size:.8em;max-width:32rem}
+
+.atlas-area-menu{position:absolute;z-index:20;display:grid;gap:3px;padding:5px;background:#25313c;border:1px solid #8795a2;box-shadow:0 3px 12px #0008;border-radius:4px;min-width:9rem}.atlas-area-menu[hidden]{display:none}.atlas-area-menu button{text-align:left;padding:.45rem .6rem;background:#394956;color:#fff;border:1px solid #647584;border-radius:3px}.atlas-area-menu button[aria-disabled=true]{opacity:.5;cursor:not-allowed}

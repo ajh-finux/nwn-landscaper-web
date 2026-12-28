@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: MIT */
+body.suite-procedural-editor main.gis-dock-main:not(.procedural-docked) {
+    display:grid;grid-template-columns:calc(var(--suite-rail)*var(--suite-ui-zoom)) minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+}
+body.suite-procedural-editor main.gis-dock-main.suite-procedural-compact:not(.procedural-docked) {
+    grid-template-columns:calc(var(--suite-rail-folded)*var(--suite-ui-zoom)) minmax(0,1fr);
+}
+.gis-dock-main > #mapTools[hidden] {display:none!important}
+.gis-dock-main > #gisDockWorkspace {grid-column:2;grid-row:1}
+#gisDockWorkspace {
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);
+    min-width:0;min-height:0;position:relative;overflow:hidden;
+    --gis-dock-width:min(32vw,calc(350px * var(--suite-ui-zoom)));
+}
+#gisDockWorkspace > #map {grid-column:2;grid-row:1;min-width:0;min-height:0}
+#gisDockWorkspace > .gis-dock-column {
+    display:flex;flex-direction:column;justify-content:space-between;gap:0;min-width:0;min-height:0;width:0;overflow:hidden;
+}
+#gisDockWorkspace > .gis-dock-column:has([data-dock-pane]:not([hidden])),
+#gisDockWorkspace.docking > .gis-dock-column {width:var(--gis-dock-width)}
+#gisDockWorkspace > .gis-dock-column[data-side=left] {grid-column:1;grid-row:1}
+#gisDockWorkspace > .gis-dock-column[data-side=right] {grid-column:3;grid-row:1}
+#gisDockWorkspace .gis-dock-zone {position:relative;display:flex;flex-direction:column;gap:6px;min-height:0;flex:0 1 auto;overflow:auto;scrollbar-width:thin}
+#gisDockWorkspace .gis-dock-zone:has([data-dock-pane]:not([hidden])) {padding:4px}
+#gisDockWorkspace.docking .gis-dock-zone {min-height:min(75px,35%);outline:2px dashed #79b4cf;outline-offset:-2px;background:#22324080}
+#gisDockWorkspace.docking .gis-dock-zone::before {content:attr(data-dock-zone);padding:3px 6px;flex:none;background:#223240;color:white;font-size:.85rem}
+#gisDockWorkspace [data-dock-pane] {box-sizing:border-box;min-width:0;max-width:100%;margin:0;flex:none;overflow:hidden;background:#262c34;color:var(--ink)}
+#gisDockWorkspace [data-dock-pane][hidden] {display:none!important}
+#gisDockWorkspace [data-dock-pane] .pane-heading {display:flex;align-items:center;gap:4px;min-width:0;margin:0 0 5px}
+#gisDockWorkspace [data-dock-pane] .pane-heading h3 {flex:1;min-width:0;margin:0;font-size:1rem}
+#gisDockWorkspace [data-dock-pane] .pane-heading .dock-grip {border:0;background:transparent;color:#acc0d1;padding:2px 4px;cursor:grab;touch-action:none;flex:none}
+#gisDockWorkspace [data-dock-pane] .pane-heading .dock-grip:focus-visible {outline:2px solid #d8a24a}
+#gisDockWorkspace .dock-move-hint:not(:empty) {position:absolute;top:0;left:50%;transform:translateX(-50%);z-index:5;padding:4px 8px;background:#223240;color:white;pointer-events:none}
+#gisDockWorkspace .dock-move-hint:empty {display:none}
+#gisDockWorkspace:not(.docking) .dock-move-hint:not(:empty) {width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}
+#gisDockWorkspace .dock-line {position:absolute;left:0;right:0;height:3px;z-index:2;background:#55ddff;pointer-events:none}
+/* Layers is now a dock pane outside its former dialog; the same live editor scrolls with its zone. */
+#gisDockWorkspace #gisLayersPane:not([hidden]) {display:flex;flex-direction:column;position:relative;inset:auto;width:100%;max-height:none;box-shadow:none;padding:0}
+#gisDockWorkspace #gisLayersPane .gis-layers-heading {padding:6px;margin:0}
+#gisDockWorkspace #gisLayersPane .gis-layers-heading h3 {margin:0}
+#gisDockWorkspace #gisLayersPane .gis-layers-body {overflow:visible;min-width:0}
+#gisDockWorkspace #gisLayersPane .range-row {grid-template-columns:minmax(0,1fr) 4ch minmax(0,1fr) 16px;gap:4px}
+#gisDockWorkspace #gisLayersPane .range-stack {min-width:0}
+#gisDockWorkspace [data-dock-pane] :is(input,select) {max-width:100%;min-width:0}
+#gisDockWorkspace [data-dock-pane].suite-chrome-collapsed .pane-heading {margin:0}
+@media(max-width:1100px){
+    body.suite-procedural-editor:has(main.gis-dock-main) {height:auto;min-height:100dvh}
+    body.suite-procedural-editor main.gis-dock-main:not(.procedural-docked) {display:flex;flex-direction:column;min-height:0;height:auto}
+    .gis-dock-main > #mapLayers {order:0;padding:4px}
+    .gis-dock-main > #mapLayers .suite-tool-rail {display:flex!important;flex-wrap:wrap;gap:4px}
+    .gis-dock-main > #mapLayers .suite-tool-rail #activeTool {flex-basis:100%}
+    #gisDockWorkspace {order:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto;overflow:visible}
+    #gisDockWorkspace > #map {grid-column:1/-1;grid-row:1;min-height:360px;height:64dvh}
+    #gisDockWorkspace > .gis-dock-column[data-side=left] {grid-column:1;grid-row:2}
+    #gisDockWorkspace > .gis-dock-column[data-side=right] {grid-column:2;grid-row:2}
+    #gisDockWorkspace > .gis-dock-column,#gisDockWorkspace > .gis-dock-column:has([data-dock-pane]:not([hidden])),#gisDockWorkspace.docking > .gis-dock-column {width:auto;overflow:visible}
+    #gisDockWorkspace .gis-dock-zone {min-height:0;overflow:visible}
+    #gisDockWorkspace.docking .gis-dock-zone {min-height:75px}
+    .gis-dock-main > .suite-edge-handle {position:relative;align-self:center;transform:none;order:0}
+}
+@media(max-width:600px){
+    #gisDockWorkspace {grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
+    #gisDockWorkspace > #map {grid-column:1;grid-row:1}
+    #gisDockWorkspace > .gis-dock-column[data-side=left] {grid-column:1;grid-row:2}
+    #gisDockWorkspace > .gis-dock-column[data-side=right] {grid-column:1;grid-row:3}
+    #gisDockWorkspace > .gis-dock-column:not(:has([data-dock-pane]:not([hidden]))) {display:none}
+    #gisDockWorkspace.docking > .gis-dock-column {display:flex}
+}
+/* Optional legacy Dockview still keeps one layer pane as a nonmodal fallback. */
+body.suite-procedural-editor > #gisLayersPane:not([hidden]) {position:fixed;z-index:30;inset:clamp(8px,15vh,115px) 8px auto auto;display:flex;flex-direction:column;box-sizing:border-box;width:min(390px,calc(100vw - 16px));max-height:calc(100dvh - clamp(8px,15vh,115px) - 8px);background:#262c34;color:var(--ink);overflow:hidden;padding:0}
+body.suite-procedural-editor > #gisLayersPane[hidden] {display:none!important}
+/* Two occupied zones share the available vertical lane rather than letting the
+   taller lower pane shrink the upper panel to an unusable sliver. */
+@media(min-width:1101px) {
+    #gisDockWorkspace .gis-dock-column:has(> .gis-dock-zone:first-child [data-dock-pane]:not([hidden])):has(> .gis-dock-zone:last-child [data-dock-pane]:not([hidden])) > .gis-dock-zone {flex:1 1 0}
+    #gisDockWorkspace.docking .dock-move-hint:not(:empty) {max-width:calc(100% - 2 * var(--gis-dock-width) - 12px);box-sizing:border-box}
+}
+@media(max-width:1100px){
+    #gisDockWorkspace.docking .dock-move-hint:not(:empty) {max-width:90%;box-sizing:border-box}
+}

@@ -2,109 +2,191 @@
   "format": "finux-atlas-layers/v1",
   "frames": [
     {
-      "id": "demo",
+      "id": "region",
       "title": "Synthetic review area",
       "units": "metres",
-      "regionId": "demo",
+      "regionId": "perf-4",
       "bounds": [
         0,
         0,
         40,
         20
-      ]
+      ],
+      "authoringBase": {
+        "kind": "retained-procedural-document",
+        "regionId": "perf-4",
+        "sha256": "1293c54c2917215c20507aedb0bad29fca0ac21632481765d89e9b0c2d482c77"
+      }
     }
   ],
   "layers": [
     {
-      "id": "demo-layout",
-      "frame": "demo",
-      "title": "Synthetic area grid and route",
+      "id": "area-grid",
+      "frame": "region",
+      "title": "Synthetic area grid",
       "role": "draft",
       "type": "vector",
-      "features": [
-        {
-          "kind": "area",
-          "type": "Polygon",
-          "points": [
-            [
-              0,
-              0
-            ],
-            [
-              20,
-              0
-            ],
-            [
-              20,
-              20
-            ],
-            [
-              0,
-              20
-            ]
-          ],
-          "id": "demo-west",
-          "width": 1
-        },
-        {
-          "kind": "area",
-          "type": "Polygon",
-          "points": [
-            [
-              20,
-              0
-            ],
-            [
-              40,
-              0
-            ],
-            [
-              40,
-              20
-            ],
-            [
-              20,
-              20
-            ]
-          ],
-          "id": "demo-east",
-          "width": 1
-        },
-        {
-          "kind": "road",
-          "type": "LineString",
-          "points": [
-            [
-              0,
-              3
-            ],
-            [
-              10,
-              12
-            ],
-            [
-              24,
-              10
-            ],
-            [
-              40,
-              14
-            ]
-          ],
-          "id": "demo-road",
-          "width": 2
-        }
-      ],
       "bounds": [
         0,
         0,
         40,
         20
       ],
-      "sha256": "b8a3937e65cd468633733289ea3f31640aa5fad4758a034daa72342ac975ddae",
-      "opacity": 1,
-      "visible": true,
-      "status": "Illustrative only; not native survey"
+      "sha256": "bcee8a7e4eff2ae5e63bb56693d972ebfb74584d867adfa83fb9a323d078b8dd",
+      "features": [
+        {
+          "id": "wide-west",
+          "kind": "area",
+          "type": "Polygon",
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              20,
+              0
+            ],
+            [
+              20,
+              20
+            ],
+            [
+              0,
+              20
+            ]
+          ],
+          "width": 1
+        },
+        {
+          "id": "short-east",
+          "kind": "area",
+          "type": "Polygon",
+          "points": [
+            [
+              20,
+              0
+            ],
+            [
+              40,
+              0
+            ],
+            [
+              40,
+              15
+            ],
+            [
+              20,
+              15
+            ]
+          ],
+          "width": 1
+        }
+      ]
+    },
+    {
+      "id": "authored-routes",
+      "frame": "region",
+      "title": "Synthetic procedural routes",
+      "role": "draft",
+      "type": "vector",
+      "bounds": [
+        0,
+        0,
+        40,
+        20
+      ],
+      "sha256": "4237367e9a4c07d68823320b1c6c2d8d8f83dcffd2c6086412d9269d6bdfd7c6",
+      "features": [
+        {
+          "id": "profile-road",
+          "kind": "road",
+          "type": "LineString",
+          "points": [
+            [
+              4,
+              5
+            ],
+            [
+              36,
+              5
+            ]
+          ],
+          "width": 2
+        },
+        {
+          "id": "profile-stream",
+          "kind": "river",
+          "type": "LineString",
+          "points": [
+            [
+              4,
+              10
+            ],
+            [
+              18,
+              10
+            ]
+          ],
+          "width": 2
+        },
+        {
+          "id": "qa-route-0000",
+          "kind": "road",
+          "type": "LineString",
+          "points": [
+            [
+              1.0,
+              1.0
+            ],
+            [
+              9.0,
+              1.1
+            ],
+            [
+              17.0,
+              0.95
+            ],
+            [
+              25.0,
+              1.1
+            ],
+            [
+              37.0,
+              1.0
+            ]
+          ],
+          "width": 2
+        },
+        {
+          "id": "qa-route-0001",
+          "kind": "road",
+          "type": "LineString",
+          "points": [
+            [
+              1.0,
+              1.07
+            ],
+            [
+              9.0,
+              1.1700000000000002
+            ],
+            [
+              17.0,
+              1.02
+            ],
+            [
+              25.0,
+              1.1700000000000002
+            ],
+            [
+              37.0,
+              1.07
+            ]
+          ],
+          "width": 2
+        }
+      ]
     }
   ]
 }

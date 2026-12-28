@@ -137,3 +137,31 @@ html.gis-in-suite .suite-procedural-editor > header > h1 {position:absolute;widt
 .suite-procedural-editor #toolButtons .icon svg {display:block;width:100%;height:100%}
 
 .suite-procedural-editor > .suite-compact-topbar.suite-chrome-collapsed > #workspaceSummary {flex:1 1 0;max-width:none}
+/* GIS layers use the common movable-pane header and keep one editor instance. */
+.suite-procedural-editor #gisLayersPane[hidden] {display:none!important}
+.suite-procedural-editor #gisLayersPane .gis-layers-body {padding:8px;min-height:0;overflow:auto}
+.suite-procedural-editor #gisLayersPane .gis-layers-heading {flex:none;padding:8px;border-bottom:1px solid var(--line)}
+.suite-procedural-editor #gisLayersPane .gis-layers-body :is(input,select) {max-width:100%}
+.suite-procedural-editor #gisLayersPane.suite-chrome-collapsed .gis-layers-heading {border-bottom:0}
+.suite-procedural-editor #gisLayersPane .gis-layers-heading {display:flex;align-items:center;gap:4px}
+.suite-procedural-editor #gisLayersPane .gis-layers-heading h2 {font-size:1rem;margin:0;flex:1;min-width:0}
+.suite-procedural-editor #gisLayersPane .gis-layers-heading button {min-width:25px;height:25px;padding:0 4px}
+.suite-procedural-editor #gisLayersPane .authoring-layer-panel > h3 {display:none}
+
+.suite-procedural-editor .gis-layer-subpane > .suite-chrome-toggle {float:right;min-width:25px;height:25px;padding:0 4px;margin:0 0 4px 4px}
+.suite-procedural-editor .gis-layer-subpane.suite-chrome-collapsed {min-height:34px}
+.suite-procedural-editor .gis-detail-pane {padding:6px;border:1px solid var(--line);border-radius:5px;margin-bottom:6px}
+.suite-procedural-editor .gis-detail-pane > summary {display:flex;align-items:center;gap:4px;justify-content:space-between;cursor:pointer;list-style:none}
+.suite-procedural-editor .gis-detail-pane > summary::-webkit-details-marker {display:none}
+.suite-procedural-editor .gis-detail-pane > summary::after {content:"⌄";display:inline-grid;place-items:center;flex:none;width:25px;height:25px;border:1px solid #647184;border-radius:5px;color:inherit;background:#303844}
+.suite-procedural-editor .gis-detail-pane[open] > summary::after {content:"⌃"}
+.suite-procedural-editor .gis-detail-pane > summary:focus-visible {outline:2px solid #d8a24a;outline-offset:2px}
+/* Reuse the suite compact-range geometry without importing all Landscaper pane styles. */
+.suite-procedural-editor #gisLayersPane .range-stack {display:grid;gap:4px}
+.suite-procedural-editor #gisLayersPane .range-row {display:grid;grid-template-columns:minmax(0,1fr) 4ch minmax(0,1fr) 16px;gap:6px;align-items:center}
+.suite-procedural-editor #gisLayersPane .range-row > output {text-align:right;font-variant-numeric:tabular-nums}
+.suite-procedural-editor #gisLayersPane .range-row > input[type=range] {width:100%;min-width:0;margin:0}
+.suite-procedural-editor #gisLayersPane .range-help {position:relative;display:grid;place-items:center;border:1px solid var(--muted);border-radius:50%;font-size:11px;line-height:14px;cursor:help}
+.suite-procedural-editor #gisLayersPane .range-tip {display:none;position:absolute;z-index:4;right:0;bottom:100%;width:max-content;max-width:160px;padding:6px 8px;border:1px solid var(--muted);border-radius:4px;background:#202a36;color:var(--ink);white-space:normal}
+.suite-procedural-editor #gisLayersPane .range-help:hover .range-tip,.suite-procedural-editor #gisLayersPane .range-help:focus .range-tip {display:block}
+.suite-procedural-editor #gisLayersPane .gis-layer-subpane > .suite-chrome-toggle {justify-self:end;width:25px}
