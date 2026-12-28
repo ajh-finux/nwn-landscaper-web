@@ -5,6 +5,10 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.4
+
+- **No change to the editor.** Released with the engine's 0.32.4: a script can dim water mist and ground fog for one player.
+
 ## 0.32.3
 
 - **No change to the editor.** Released with the engine's 0.32.3: a builder importing an area the Landscaper exported to the module
