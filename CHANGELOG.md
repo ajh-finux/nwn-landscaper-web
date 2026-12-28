@@ -5,6 +5,10 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.2
+
+- **No change to the editor.** Released with the engine's 0.32.2: rain stays out of placed sheds, tents and other shelters.
+
 ## 0.32.1
 
 - **Canvases:** a piece changed in the toolset opens back into its canvas from **Import an existing area**. **Back from the
