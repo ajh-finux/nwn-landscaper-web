@@ -5,6 +5,17 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.6
+
+- Place: **Level the ground under it**, for a building or other object baked into the terrain. The ground under it is laid
+  flat at the height of the ground at its door (a building's door is then flush with the ground; without one, the average of
+  the ground under it) and banks back to the ground around it, with no cliff. **How level** lays it part of the way, but the
+  doorstep always all the way. Moving, turning, sizing or removing the object, or turning it off, gives the ground back; undo,
+  redo, saving and live sessions keep it. An engine older than this release doesn't send buildings' doors: with one, a
+  building is levelled at the average too.
+- `place_objects` takes `level_pct` for each object, and the new `level_objects` turns it on, changes it or turns it off on
+  placed objects.
+
 ## 0.32.5
 
 - **No change to the editor.** Released with the engine's 0.32.5: exporting works again in the browser version, a deck meets its bank,
