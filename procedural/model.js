@@ -3,6 +3,7 @@
 
 // Read-only interchange for saved Landscaper areas. No editor or engine dependency.
 import { createAuthoringLayers, projectProceduralLayers, validateAuthoringLayers } from '../js/authoring-layers.js';
+import * as dm from '../js/dmath.js';
 
 const LIMIT = 1048576;
 
@@ -355,6 +356,58 @@ function curveLine(curve, width, height) {
     return coords;
 }
 
+// The modern Draw editor stores typed native records in curves[], not
+// paintCurves[]. Its absolute anchor coordinates and in/out offset handles
+// differ from legacy paint's incoming/outgoing names. Match roads.js
+// handlesOf/piece/curvePath at 0.25m sampling without importing the editor.
+// This adapter describes source linework, never owns terrain or water.
+function nativeDrawLine(anchors) {
+    requireThat(Array.isArray(anchors) && anchors.length >= 2 && anchors.length <= 64, 'Invalid native Draw anchor count');
+    for (const p of anchors) {
+        requireThat(object(p) && Number.isFinite(p.x) && Number.isFinite(p.y), 'Invalid native Draw anchor');
+        for (const h of ['in', 'out'])
+            requireThat(p[h] == null || (object(p[h]) && Number.isFinite(p[h].x) && Number.isFinite(p[h].y)), 'Invalid native Draw handle');
+    }
+    function handle(k, h) {
+        const p = anchors[k], prev = anchors[Math.max(0, k-1)], next = anchors[Math.min(anchors.length-1, k+1)];
+        const a = Math.sqrt(dm.hypot(p.x-prev.x,p.y-prev.y)), b = Math.sqrt(dm.hypot(next.x-p.x,next.y-p.y));
+        let tx=0,ty=0;
+        if (a) { const s=b ? b/(a*(a+b)) : 1/a; tx+=(p.x-prev.x)*s; ty+=(p.y-prev.y)*s; }
+        if (b) { const s=a ? a/(b*(a+b)) : 1/b; tx+=(next.x-p.x)*s; ty+=(next.y-p.y)*s; }
+        const scale=h==='in' ? -a/3 : b/3;
+        return p[h] ? {x:p.x+p[h].x,y:p.y+p[h].y} : {x:p.x+tx*scale,y:p.y+ty*scale};
+    }
+    const coords=[[anchors[0].x,anchors[0].y]];
+    let length=0;
+    for (let k=0;k+1<anchors.length;k++) {
+        const p0=anchors[k],p1=handle(k,'out'),p2=handle(k+1,'in'),p3=anchors[k+1];
+        const reach=dm.hypot(p1.x-p0.x,p1.y-p0.y)+dm.hypot(p2.x-p1.x,p2.y-p1.y)+dm.hypot(p3.x-p2.x,p3.y-p2.y);
+        const n=Math.max(1,Math.ceil(reach/0.25));
+        requireThat(Number.isSafeInteger(n) && coords.length+n<=16384,'Native Draw display exceeds sample limit');
+        for(let i=1;i<=n;i++) {
+            const t=i/n,u=1-t,a=u*u*u,b=3*u*u*t,c=3*u*t*t,d=t*t*t;
+            const point=[a*p0.x+b*p1.x+c*p2.x+d*p3.x,a*p0.y+b*p1.y+c*p2.y+d*p3.y];
+            requireThat(point.every(Number.isFinite),'Non-finite native Draw sample');
+            const prev=coords.at(-1); length+=dm.hypot(point[0]-prev[0],point[1]-prev[1]); coords.push(point);
+        }
+    }
+    requireThat(Number.isFinite(length) && length>0,'Native Draw stream has no line length');
+    return coords;
+}
+const nativeStreamLine = c => object(c) && c.featureKind === 'stream' && c.shape == null && c.closed !== true && c.fill !== true && c.authoringOnly !== true;
+const savedPositive = n => Number.isFinite(n) && n>0;
+// Only an exact, explicit typed, same-ID and same-anchor/profile duplicate
+// is coalesced. Separate collections may coincidentally reuse IDs. Never
+// absorb untyped paint, an authoring-only proposal, or an ambiguous match.
+function sameNativePaint(c,p) {
+    if (!object(p) || !['stream','river'].includes(p.featureKind) || p.id !== c.id || p.shape != null || p.closed === true || p.fill === true || p.authoringOnly === true) return false;
+    const width=p.width ?? (savedPositive(p.radius) ? 2*p.radius : undefined);
+    if (!savedPositive(c.width) || !savedPositive(c.depth) || width!==c.width || p.depth!==c.depth || (p.level??null)!==(c.level??null)) return false;
+    if (!Array.isArray(p.anchors) || p.anchors.length!==c.anchors.length) return false;
+    const samePoint=(a,b)=>a==null && b==null || object(a) && object(b) && a.x===b.x && a.y===b.y;
+    return c.anchors.every((a,i)=>{const b=p.anchors[i]; return samePoint(a,b) && samePoint(a.in,b?.incoming) && samePoint(a.out,b?.outgoing) && a.section==null && b?.section==null;});
+}
+
 export function convertArea(input, options) {
     finiteJSON(input);
     requireThat(object(input) && label(input.name), 'Area: missing name');
@@ -546,6 +599,44 @@ export function convertArea(input, options) {
                 kind === 'stream' || kind === 'river' ? 'water' : kind === 'road' || (!kind && !c.authoringOnly) ? 'roads' : 'base',
             ),
         );
+    }
+    // Retain the complete original curves[] in sourceMetadata, as before.
+    // Project only explicitly typed modern open streams. Native roads,
+    // lakes/coasts, unknown kinds and unsupported records stay opaque.
+    if (Array.isArray(input.curves) && input.curves.length<=LIMIT) {
+        const counts=new Map(), paintById=new Map();
+        for(const f of features) if(f.provenance.collection==='paintCurves' && f.kind==='river' && f.layerId==='water') {
+            const id=f.properties.curve?.id, candidates=paintById.get(id)??[];
+            candidates.push(f);paintById.set(id,candidates);
+        }
+        const validId=id => Number.isSafeInteger(id)&&id>=0 || label(id);
+        for(const c of input.curves) if (object(c) && validId(c.id)) {
+            const id=identity('native-draw-curve',c,0); counts.set(id,(counts.get(id)??0)+1);
+        }
+        for (const [i,c] of input.curves.entries()) {
+            if (!nativeStreamLine(c)) continue;
+            if (!validId(c.id)) {warnings.push(`Native Draw stream ${i}: no stable ID; retained as source metadata only`);continue;}
+            const id=identity('native-draw-curve',c,i);
+            if (counts.get(id)!==1) {warnings.push(`Native Draw stream ${id}: ambiguous saved ID; retained as source metadata only`);continue;}
+            let coordinates;
+            try { coordinates=nativeDrawLine(c.anchors); }
+            catch(error) {warnings.push(`Native Draw stream ${id}: ${error.message}; retained as source metadata only`);continue;}
+            const semantics={featureKind:'stream',...(savedPositive(c.width)?{width:c.width}:{}),...(savedPositive(c.depth)?{depth:c.depth}:{}),...(Number.isFinite(c.level)?{level:c.level}:{})};
+            const duplicates=(paintById.get(c.id)??[]).filter(f=>sameNativePaint(c,f.properties.curve));
+            if(duplicates.length===1) {
+                const f=duplicates[0];
+                // Keep existing paint feature ID and exact original record;
+                // use native sampled geometry and mark it source-only.
+                f.geometry={type:'LineString',coordinates};
+                f.properties={...f.properties,...semantics};
+                f.provenance={...f.provenance,nativeDrawCurve:true,nativeDrawIndex:i,nativeDrawId:c.id};
+                warnings.push(`Exact duplicate native Draw stream ${id} and typed paint line ${f.id}: shown once as source evidence`);
+            } else if(duplicates.length>1) {
+                warnings.push(`Native Draw stream ${id}: ambiguous duplicate paint lines; native source metadata retained without extra display`);
+            } else {
+                feature(id,'river',semantics,{type:'LineString',coordinates},{collection:'curves',index:i,displayOnly:true,nativeDrawCurve:true,originalId:c.id},'water');
+            }
+        }
     }
     const overrides = input.originals ?? {};
     requireThat(object(overrides), 'Invalid originals overrides');

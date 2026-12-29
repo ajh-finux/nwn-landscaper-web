@@ -234,6 +234,10 @@ function lift(area, entry, routes, warnings) {
             'Reserved regional feature property already present: ' + originalId,
         );
         f.properties.originalFeatureId = originalId;
+        // Modern Draw streams are already reflected in the saved source
+        // terrain/water. Their sampled linework is evidence, not a new
+        // enabled regional route or a request to carve the bed again.
+        if (f.provenance.displayOnly === true && f.provenance.nativeDrawCurve === true) continue;
         // Converter road lines are explicit saved open paint curves. Never use
         // painted raster evidence, polygons or closed outlines as route intent.
         const curve = f.properties.curve;
