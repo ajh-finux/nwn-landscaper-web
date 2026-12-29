@@ -34,7 +34,29 @@ export function validateManifest(m){
    for(const f of l.features){check(['LineString','Polygon'].includes(f.type)&&Array.isArray(f.points)&&f.points.length<=16384&&f.points.length>=2&&f.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(finite)), 'Invalid vector geometry');}
   }else throw Error('Invalid layer type');
  }
+ atlasDisplayLayers(m);
  return m;
+}
+// Presentation-only partition: preserve original evidence IDs/hashes and proposal basis.
+// No inferred or historical course is a certified native route.
+export function atlasDisplayLayers(manifest){
+ const p=manifest.routePresentation;if(p===undefined)return manifest.layers;
+ check(p?.version===1&&p.sourceLayerId==='procedural-routes'&&sha(p.sourceLayerSha256)&&sha(p.sourceOverviewSha256),'Invalid route presentation provenance');
+ const source=manifest.layers.find(l=>l.id===p.sourceLayerId);
+ check(source?.type==='vector'&&source.sha256===p.sourceLayerSha256&&!manifest.layers.some(l=>l.id==='procedural-plan-routes'),'Route presentation source mismatch');
+ const members=new Map();for(const f of source.features){check(safeId(f.id)&&!members.has(f.id)&&f.kind==='road','Invalid historical route member');members.set(f.id,f)}
+ const seen=new Set();const select=ids=>{check(Array.isArray(ids)&&ids.length>0&&ids.length<=members.size,'Invalid route presentation group');return ids.map(id=>{check(members.has(id)&&!seen.has(id),'Unknown or duplicate route presentation member');seen.add(id);return members.get(id)})};
+ const historical=select(p.historicalIds),planning=select(p.planningIds);check(seen.size===members.size,'Incomplete route presentation partition');
+ return manifest.layers.flatMap(l=>l!==source?[l]:[
+  {...source,title:'Historic road courses',role:'historical',status:'Recovered recorded courses ('+historical.length+' roads); not a native survey or certification.',visible:false,features:historical},
+  {...source,id:'procedural-plan-routes',title:'Proposed roads',role:'proposal',status:'Inferred historic schematic routes ('+planning.length+' roads); not current edits or native evidence. Dashed when shown.',visible:false,features:planning,routeLineDash:true}
+ ]);
+}
+export function atlasPresentationOrder(natural,saved){
+ if(!Array.isArray(saved)||new Set(saved).size!==saved.length)return natural;
+ let ids=saved;
+ if(natural.includes('procedural-plan-routes')&&!saved.includes('procedural-plan-routes')&&saved.includes('procedural-routes')&&saved.length+1===natural.length){ids=[...saved];ids.splice(ids.indexOf('procedural-routes'),0,'procedural-plan-routes')}
+ return ids.length===natural.length&&ids.every(id=>natural.includes(id))?ids:natural;
 }
 // Exported sketch is evidence-bound, never an authority write. Binding to an
 // actual region document is a separate explicit precondition.
@@ -94,13 +116,13 @@ export const worldToScreen=(v,p,w,h)=>[w/2+(p[0]-v.x)*v.scale,h/2-(p[1]-v.y)*v.s
 export function zoomAt(v,p,w,h,factor,min,max){const q=screenToWorld(v,p,w,h);const s=Math.max(min,Math.min(max,v.scale*factor));return {x:q[0]-(p[0]-w/2)/s,y:q[1]+(p[1]-h/2)/s,scale:s}}
 const el=(tag,attrs={},content='')=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);e.textContent=content;return e};
 export function mountAtlas(root,input,opts={}){
- const manifest=validateManifest(input);
+ const manifest=validateManifest(input),displayLayers=atlasDisplayLayers(manifest);
  const cutsByFrame=new Map(manifest.frames.map(f=>[f.id,areaCutBounds(manifest,f.id)]));
  const cellsByFrame=new Map(manifest.frames.map(f=>[f.id,areaCutFeatures(manifest,f.id)]));
  root.classList.add('atlas-html5');
  const toolbar=el('div',{class:'atlas-toolbar'}),sidebar=el('aside',{class:'atlas-layers'}),viewport=el('div',{class:'atlas-viewport'}),canvas=el('canvas',{tabindex:'0','aria-label':'Interactive atlas. Arrow keys pan, plus/minus zoom.'}),status=el('output',{class:'atlas-coords','aria-live':'polite'}),layerList=el('div',{class:'atlas-layer-list'});
  const selector=el('select',{'aria-label':'Map frame'});manifest.frames.forEach(f=>selector.append(el('option',{value:f.id},f.title??f.id)));
- const fit=el('button',{type:'button'},'Fit'),plus=el('button',{type:'button','aria-label':'Zoom in'},'+'),minus=el('button',{type:'button','aria-label':'Zoom out'},'−'),legend=el('div',{class:'atlas-legend'},'Independent evidence layers · opacity does not alter source');
+ const fit=el('button',{type:'button'},'Fit'),plus=el('button',{type:'button','aria-label':'Zoom in'},'+'),minus=el('button',{type:'button','aria-label':'Zoom out'},'−'),legend=el('div',{class:'atlas-legend'},manifest.routePresentation?'Independent evidence layers · historic roads off by default':'Independent evidence layers · opacity does not alter source');
  const layerPane=el('section',{id:'atlasLayersPane',class:'atlas-layer-pane','aria-label':'Layers'}),layerHeading=el('h3',{},'Layers'),layerHeader=el('div',{class:'pane-heading'});layerHeader.append(layerHeading);layerPane.append(layerHeader,legend,layerList);toolbar.append(selector,fit,plus,minus);viewport.append(canvas,status);root.replaceChildren(toolbar,sidebar,viewport);
  const dockRoot=el('div',{class:'atlas-dock-layout'}),dockAbort=new AbortController();
  const zones=['Upper Left','Lower Left','Upper Right','Lower Right'].map(n=>el('div',{id:'atlasDock'+n.replace(/ /g,''),class:'atlas-dock-zone'}));
@@ -191,11 +213,11 @@ export function mountAtlas(root,input,opts={}){
 
  bindChromeCollapse(toolbar,{keep:[selector,scopeLabel,proposalStatus,areaControl],label:'Explorer controls',key:'finux.atlas.topCollapsed.v1'});
  const tiled=new Map(),tileAbort=new AbortController();
- const images=new Map(),states=new Map(manifest.layers.map(l=>[l.id,{visible:l.visible!==false,opacity:l.opacity??1,dx:0,dy:0,unlocked:false}])),pointers=new Map();
- const layerById=new Map(manifest.layers.map(l=>[l.id,l])),orderKey='finux.atlas.layerStack.v1';let savedOrder={};try{savedOrder=JSON.parse(localStorage.getItem(orderKey))??{}}catch{};let focusedLayer=null;
+ const images=new Map(),states=new Map(displayLayers.map(l=>[l.id,{visible:l.visible!==false,opacity:l.opacity??1,dx:0,dy:0,unlocked:false}])),pointers=new Map();
+ const layerById=new Map(displayLayers.map(l=>[l.id,l])),orderKey='finux.atlas.layerStack.v1';let savedOrder={};try{savedOrder=JSON.parse(localStorage.getItem(orderKey))??{}}catch{};let focusedLayer=null;
  const canAlign=l=>opts.authoring&&l.type==='raster'&&!l.tiles&&['concept','reference'].includes(l.role);
- function orderedLayers(){const natural=manifest.layers.filter(l=>l.frame===frame.id).map(l=>l.id).reverse(),saved=savedOrder[frame.id];const ids=Array.isArray(saved)&&saved.length===natural.length&&new Set(saved).size===natural.length&&saved.every(id=>natural.includes(id))?saved:natural;return ids.map(id=>layerById.get(id));}
- function changedAlignment(){return manifest.layers.some(l=>l.frame===frame.id&&(states.get(l.id).dx!==0||states.get(l.id).dy!==0));}
+ function orderedLayers(){const natural=displayLayers.filter(l=>l.frame===frame.id).map(l=>l.id).reverse(),saved=savedOrder[frame.id];return atlasPresentationOrder(natural,saved).map(id=>layerById.get(id));}
+ function changedAlignment(){return displayLayers.some(l=>l.frame===frame.id&&(states.get(l.id).dx!==0||states.get(l.id).dy!==0));}
  function reorder(id,target,after=false){const ids=orderedLayers().map(l=>l.id);if(id===target||!ids.includes(id)||!ids.includes(target))return;ids.splice(ids.indexOf(id),1);ids.splice(ids.indexOf(target)+(after?1:0),0,id);savedOrder[frame.id]=ids;try{localStorage.setItem(orderKey,JSON.stringify(savedOrder))}catch{};layers();layerList.querySelector('[data-layer-id="'+CSS.escape(id)+'"] .atlas-reorder')?.focus({preventScroll:true});invalidate();}
  function syncZoom(){const base=initialFit().scale;if(base>0&&Number.isFinite(view.scale)){zoomRange.value=String(Math.max(-3,Math.min(7,Math.log2(view.scale/base))));zoomRange.setAttribute('aria-valuetext',Math.round(view.scale/base*100)+'% of '+(cutsByFrame.get(frame.id)?'area cut':'frame')+' fit');}}
 
@@ -209,7 +231,7 @@ export function mountAtlas(root,input,opts={}){
    if(!tiled.has(l.id)){tiled.set(l.id,null);loadCompactTiles(l,opts.manifestURL,tileAbort.signal,opts.tileURL).then(ts=>{if(tileAbort.signal.aborted){ts.forEach(t=>t.bitmap.close());return}tiled.set(l.id,ts);invalidate()}).catch(e=>{if(!tileAbort.signal.aborted)status.textContent='Compact view unavailable: '+e.message})}
    for(const t of tiled.get(l.id)??[]){const a=worldToScreen(view,[t.bounds[0],t.bounds[3]],w,h),b=worldToScreen(view,[t.bounds[2],t.bounds[1]],w,h);g.drawImage(t.bitmap,a[0],a[1],b[0]-a[0],b[1]-a[1])}
   }else if(l.type==='raster'){const im=image(l);if(im){const a=worldToScreen(view,[l.bounds[0],l.bounds[3]],w,h),b=worldToScreen(view,[l.bounds[2],l.bounds[1]],w,h),c=l.crop??[0,0,...l.imageSize];g.drawImage(im,c[0],c[1],c[2]-c[0],c[3]-c[1],a[0],a[1],b[0]-a[0],b[1]-a[1])}}
-  else for(const f of l.features){g.beginPath();f.points.forEach((p,i)=>{const q=worldToScreen(view,p,w,h);i?g.lineTo(...q):g.moveTo(...q)});const color={road:'#e2c38a',river:'#37b8e7','forest-edge':'#4ebd72',cliff:'#b18ac1',area:'#b4d4e7'}[f.kind]??'#f4da75';g.strokeStyle=color;g.lineWidth=Math.max(1.3,Math.min(12,(f.width??1)*view.scale));if(f.type==='Polygon'){g.closePath();g.fillStyle=color;g.globalAlpha=state.opacity*.14;g.fill();g.globalAlpha=state.opacity}g.stroke()}
+  else for(const f of l.features){if(l.routeLineDash)g.setLineDash([6,4]);g.beginPath();f.points.forEach((p,i)=>{const q=worldToScreen(view,p,w,h);i?g.lineTo(...q):g.moveTo(...q)});const color={road:'#e2c38a',river:'#37b8e7','forest-edge':'#4ebd72',cliff:'#b18ac1',area:'#b4d4e7'}[f.kind]??'#f4da75';g.strokeStyle=color;g.lineWidth=Math.max(1.3,Math.min(12,(f.width??1)*view.scale));if(f.type==='Polygon'){g.closePath();g.fillStyle=color;g.globalAlpha=state.opacity*.14;g.fill();g.globalAlpha=state.opacity}g.stroke()}
   g.restore();
  }
  if(frame.id==='region'&&previewOverlay){
@@ -223,7 +245,7 @@ export function mountAtlas(root,input,opts={}){
   if(!p.points.length)continue;g.save();g.beginPath();p.points.forEach((pt,i)=>{const q=worldToScreen(view,pt,w,h);i?g.lineTo(...q):g.moveTo(...q)});const color=gelColors[p.kind]??'#eff';if(p.points.length>2){g.closePath();g.globalAlpha=.27;g.fillStyle=color;g.fill()}g.globalAlpha=1;g.strokeStyle=color;g.lineWidth=2;g.setLineDash(p===sketch?[5,5]:[]);g.stroke();for(const pt of p.points){const q=worldToScreen(view,pt,w,h);g.fillStyle=color;g.fillRect(q[0]-2,q[1]-2,4,4)}g.restore()
  }
  }
- function shortLayerTitle(l){return l.id==='procedural-routes'?'Procedural routes':l.id==='archived-regional-paint'?'Regional concept':l.id==='area-grid'?'Area grid':l.title}
+ function shortLayerTitle(l){return l.id==='procedural-routes'&&l.role!=='historical'?'Procedural routes':l.id==='archived-regional-paint'?'Regional concept':l.id==='area-grid'?'Area grid':l.title}
  function layers(){const scroll=layerList.scrollTop;layerList.replaceChildren();for(const l of orderedLayers()){
  const st=states.get(l.id),row=el('section',{class:'atlas-layer atlas-compact-row','data-layer-id':l.id}),line=el('div',{class:'atlas-layer-line'}),checkBox=el('input',{type:'checkbox',role:'switch','aria-label':'Show '+l.title}),title=el('button',{type:'button',class:'atlas-layer-title','aria-label':l.title,title:l.title+' · '+l.role+' · '+(l.status??l.sha256.slice(0,12)),'aria-expanded':String(focusedLayer===l.id)},shortLayerTitle(l)),opacity=el('input',{type:'number',min:'0',max:'100',step:'1',value:String(Math.round(st.opacity*100)),'aria-label':'Opacity '+l.title}),opacityToggle=el('button',{type:'button',class:'atlas-opacity-value','aria-label':'Adjust opacity '+l.title,'aria-expanded':'false',title:'Adjust opacity (0–100%)'},Math.round(st.opacity*100)+'%'),opacityRange=el('input',{type:'range',min:'0',max:'100',step:'1',value:String(Math.round(st.opacity*100)),'aria-label':'Opacity slider '+l.title}),opacityEditor=el('div',{class:'atlas-opacity-editor',hidden:''}),grip=el('button',{type:'button',class:'atlas-reorder','aria-label':'Reorder '+l.title,title:'Drag or use Up/Down to reorder'},'⠿'),lock=el('button',{type:'button',class:'atlas-align-lock','aria-label':(canAlign(l)?(st.unlocked?'Lock alignment ':'Unlock alignment '):'Registration locked ')+l.title,title:canAlign(l)?'Toggle preview alignment (source registration does not change)':'Native, vector or other source registration is fixed'},'');lock.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1"/><path d="'+(st.unlocked?'M6 7V4a3 3 0 0 1 6 0':'M5 7V4a3 3 0 0 1 6 0v3')+'"/></svg>';
  checkBox.checked=st.visible;checkBox.onchange=()=>{st.visible=checkBox.checked;invalidate()};const setOpacity=n=>{if(!Number.isFinite(n))return;st.opacity=Math.round(Math.max(0,Math.min(100,n)))/100;const v=String(Math.round(st.opacity*100));opacityRange.value=v;opacityToggle.textContent=v+'%';invalidate()};opacity.oninput=()=>{if(opacity.value!==''&&opacity.validity.valid)setOpacity(opacity.valueAsNumber)};opacity.onchange=()=>{if(opacity.value!==''&&Number.isFinite(opacity.valueAsNumber))setOpacity(opacity.valueAsNumber);opacity.value=String(Math.round(st.opacity*100))};opacityRange.oninput=()=>{setOpacity(opacityRange.valueAsNumber);opacity.value=String(Math.round(st.opacity*100))};
@@ -247,7 +269,7 @@ export function mountAtlas(root,input,opts={}){
  let origin=null;move.onpointerdown=e=>{if(e.button!==0)return;origin=[e.clientX,e.clientY,st.dx,st.dy];move.setPointerCapture(e.pointerId);e.preventDefault()};move.onpointermove=e=>{if(origin)setOffset(origin[2]+(e.clientX-origin[0])/view.scale,origin[3]-(e.clientY-origin[1])/view.scale)};move.onpointerup=()=>{origin=null};move.onpointercancel=()=>{if(origin)setOffset(origin[2],origin[3]);origin=null};move.onlostpointercapture=()=>{origin=null};details.append(grid,el('small',{},'Preview only; reset before sketching. Native registration is unchanged.'));}updateOffset();}row.append(details);}
  }layerList.scrollTop=scroll}
 
- function resize(){const rect=viewport.getBoundingClientRect();const first=w<=1||h<=1||((w<300||h<200)&&rect.width>=300&&rect.height>=200);w=Math.max(1,rect.width);h=Math.max(1,rect.height);const d=Math.min(2,devicePixelRatio||1);canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);if(fitMode||first)refit();invalidate()}
+ function resize(){const rect=viewport.getBoundingClientRect();if(rect.width<=1||rect.height<=1)return;const first=w<=1||h<=1||((w<300||h<200)&&rect.width>=300&&rect.height>=200);w=Math.max(1,rect.width);h=Math.max(1,rect.height);const d=Math.min(2,devicePixelRatio||1);canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);if(fitMode||first)refit();invalidate()}
  function setFrame(id){const found=manifest.frames.find(f=>f.id===id);if(!found)return;frame=found;selector.value=id;status.textContent='';sketch=null;fitMode=cutsByFrame.get(frame.id)?'cuts':'all';fitCuts.disabled=fitMode!=='cuts';refit();layers();sketchUI();refreshAreaChoices();invalidate()}
  function zoom(p,f){fitMode=null;const base=initialFit().scale;view=zoomAt(view,p,w,h,f,base/8,base*128);invalidate()}
  const pf=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};

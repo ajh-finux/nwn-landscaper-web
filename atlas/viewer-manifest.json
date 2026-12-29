@@ -187,6 +187,80 @@
           "width": 2
         }
       ]
+    },
+    {
+      "id": "procedural-routes",
+      "frame": "region",
+      "title": "Synthetic historical route evidence",
+      "role": "draft",
+      "type": "vector",
+      "bounds": [
+        0,
+        0,
+        40,
+        20
+      ],
+      "sha256": "1a4516fdbc810a6bf01bc06b4028c5103b211ad768e14a73739ca2bb74845865",
+      "status": "Imaginary historical and proposed courses; not native or current GIS edits",
+      "visible": false,
+      "features": [
+        {
+          "id": "demo-historic-road",
+          "kind": "road",
+          "type": "LineString",
+          "points": [
+            [
+              3,
+              15
+            ],
+            [
+              16,
+              16
+            ],
+            [
+              28,
+              13
+            ],
+            [
+              37,
+              14
+            ]
+          ],
+          "width": 1.6
+        },
+        {
+          "id": "demo-proposed-road",
+          "kind": "road",
+          "type": "LineString",
+          "points": [
+            [
+              3,
+              17
+            ],
+            [
+              18,
+              18
+            ],
+            [
+              37,
+              17
+            ]
+          ],
+          "width": 1.6
+        }
+      ]
     }
-  ]
+  ],
+  "routePresentation": {
+    "version": 1,
+    "sourceLayerId": "procedural-routes",
+    "sourceLayerSha256": "1a4516fdbc810a6bf01bc06b4028c5103b211ad768e14a73739ca2bb74845865",
+    "sourceOverviewSha256": "1a4516fdbc810a6bf01bc06b4028c5103b211ad768e14a73739ca2bb74845865",
+    "historicalIds": [
+      "demo-historic-road"
+    ],
+    "planningIds": [
+      "demo-proposed-road"
+    ]
+  }
 }
