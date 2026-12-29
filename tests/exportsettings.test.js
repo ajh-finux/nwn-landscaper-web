@@ -278,6 +278,8 @@ test('deep water is closed unless the area chose walkable, and the note says wha
     assert.equal(S.settingsOf(a).deep_water, 'walkable');
     a.export = { deep_water: 'swim' };
     assert.equal(S.settingsOf(a).deep_water, 'swim');
+    a.export = { deep_water: 'dive' };
+    assert.equal(S.settingsOf(a).deep_water, 'dive');
     // The surface row: a whole number from 0 to 255, else deep water's own; the note names it.
     assert.equal(S.settingsOf(a).deep_water_surface, 17);
     assert.deepEqual([24, 0, 255, 256, -1, 2.5, '24'].map(S.surfaceRow), [24, 0, 255, 17, 17, 17, 17]);
@@ -293,6 +295,7 @@ test('deep water is closed unless the area chose walkable, and the note says wha
     assert.equal(c.deep_water, 'Creatures swim 0.9 m under the surface, or on the bed.');
     assert.equal(c.deep_water_module, 'The module must set Walk = 1 on surfacemat.2da row 24.');
     assert.equal(S.costs(f, { ...S.DEFAULTS, deep_water: 'walkable' }).deep_water, 'Creatures walk the lake bed.');
+    assert.match(S.costs(f, { ...S.DEFAULTS, deep_water: 'dive' }).deep_water, /smooth floor/);
     const closed = S.costs(f, S.DEFAULTS);
     assert.equal(closed.deep_water, 'Creatures stay out of water deeper than they wade.');
     assert.equal(closed.deep_water_module, null, 'closed: nothing for the module to do');
@@ -302,6 +305,7 @@ test("deep water walked on a row the game doesn't walk is the depth Walkability 
     const walked = new Set([1, 3, 6, 24]);
     const s = v => ({ ...S.DEFAULTS, ...v });
     assert.equal(S.unwalkedDepth(s({ deep_water: 'swim', deep_water_surface: 17 }), walked), 0.9 - 0.1, 'swum: from swim depth');
+    assert.equal(S.unwalkedDepth(s({ deep_water: 'dive', deep_water_surface: 17 }), walked), 0.9 - 0.1, 'dived in: from swim depth');
     assert.equal(S.unwalkedDepth(s({ deep_water: 'walkable', deep_water_surface: 17 }), walked), 0.5, 'walked: past wading');
     assert.equal(S.unwalkedDepth(s({ deep_water: 'swim', deep_water_surface: 24 }), walked), null, 'a row the game walks');
     assert.equal(S.unwalkedDepth(s({ deep_water: 'blocked' }), walked), null, 'closed: kept out on purpose');
