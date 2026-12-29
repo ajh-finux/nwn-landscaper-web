@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // A retained import is a verified historical area, not the current live module.
-import { loaderAreaLink } from './procedural-loader-link.js';
+import { loaderAreaLink, parseLoaderArea } from './procedural-loader-link.js';
 import { retainedAtlasSource } from './atlas-handoff.js';
 const manifestSha = retainedAtlasSource.nativeBindingSha256;
 const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
@@ -40,10 +40,56 @@ export function nativeTarget(registry,binding,catalog) {
     check(row.name===n.alias&&hex(row.revision)&&hex(row.documentSha256)&&snap.recordSha256===n.recordSha256&&snap.areSha256===n.areSha256&&snap.gitSha256===n.gitSha256,'Native source revision differs from the retained GIS import');
     return row;
 }
-export async function retainedNativeLink(binding,base,{region}={}) {
-    const [registry,catalog]=await Promise.all([manifest(),catalogue()]);
+export async function retainedNativeLink(binding,base,{region,sourceTool}={}) {
+    const registry=await manifest(),catalog=await catalogue();
     const row=nativeTarget(registry,binding,catalog);
     const url=new URL(loaderAreaLink(row,catalog.workspace,base,{region:region??binding.region,areaId:binding.areaId}));
     url.searchParams.set('finuxTool','landscaper');
+    if(sourceTool==='atlas'||sourceTool==='worldview')url.searchParams.set('returnSuite',sourceTool);
     return url.href;
+}
+
+/** A retained suite handoff may focus only the original same-origin suite
+ * window, never a different browser, external page, or mutable map source. */
+export function suiteReturnTool(params) {
+    const values=params.getAll('returnSuite');
+    return values.length===1&&['atlas','worldview'].includes(values[0])?values[0]:null;
+}
+export function originalSuiteWindow(current,tool) {
+    if(!['atlas','worldview'].includes(tool))return null;
+    try {
+        const opener=current.opener,source=opener?.top;
+        if(!source||source===current||source.closed||opener.closed||source.location.origin!==current.location.origin||
+            source.location.pathname!==new URL('./',current.location.href).pathname)return null;
+        const doc=source.document,marker=doc.querySelectorAll('meta[name="finux-review-build"]');
+        if(marker.length!==1||!/^suite-[a-z0-9][a-z0-9-]{1,110}$/.test(marker[0].content)||!doc.querySelector('#finuxToolView')||!doc.querySelector('#topbar'))return null;
+        return source;
+    }catch{return null}
+}
+export function openRetainedSuiteWindow(url,source=window) {
+    try {
+        const target=new URL(url,source.document.baseURI);
+        if(target.origin!==new URL(source.document.baseURI).origin||target.searchParams.get('finuxTool')!=='landscaper'||!suiteReturnTool(target.searchParams)||!target.searchParams.get('loadArea')||!hex(target.searchParams.get('revision')))return false;
+        const child=source.open(target.href,'_blank');
+        if(!child)return false;
+        try{child.focus()}catch{}
+        return true;
+    }catch{return false}
+}
+
+/** Independently revalidate a trusted suite frame's exact target against the
+ * pinned registry/catalogue. A URL/name alone cannot grant native navigation. */
+export async function validateRetainedSuiteLink(url,base,tool){
+    const target=new URL(url,base),home=new URL('./',base),params=target.searchParams;
+    const keys=['loadArea','workspace','revision','returnRegion','focusArea','finuxTool','returnSuite'];
+    check(target.origin===home.origin&&target.pathname===home.pathname&&!target.username&&!target.password&&!target.hash&&
+        [...params.keys()].length===keys.length&&keys.every(k=>params.getAll(k).length===1)&&
+        suiteReturnTool(params)===tool&&params.get('finuxTool')==='landscaper','Invalid retained suite navigation');
+    check(new URL(params.get('returnRegion'),base).href===new URL(retainedAtlasSource.path,base).href,'Retained region differs from pinned overview');
+    const areaId=params.get('focusArea'),registry=await manifest(),catalog=await catalogue(),n=registry.areas?.[areaId];
+    check(n,'No exact retained native area for this selection');
+    const row=nativeTarget(registry,{areaId,areaResref:n.resref,areaSha256:n.convertedSha256,gridSha256:registry.gridSha256,overviewSha256:registry.overviewSha256},catalog);
+    const requested=parseLoaderArea(params);
+    check(requested.name===row.name&&requested.workspace===catalog.workspace&&requested.revision===row.revision,'Retained native revision changed; reselect the area');
+    return {...requested,areaId};
 }

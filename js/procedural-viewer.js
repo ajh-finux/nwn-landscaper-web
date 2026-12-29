@@ -1,3 +1,5 @@
+import { apertureRange, selectElevationScale } from './elevation-aperture.js';
+import { previewRequestClock, previewScope, bindPreviewVisibility } from './preview-request-clock.js';
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
 // SPDX-License-Identifier: MIT
 // Procedural map display and isolated regional authoring, independent of the engine.
@@ -38,6 +40,7 @@ import { mountRouteProfile } from './regional-route-profile-panel.js';
 import { mountAreaEdgePanel } from './area-edge-panel.js';
 import { mountProceduralDock } from './procedural-dockview.js';
 import { mountGISDockZones } from './gis-dock-zones.js';
+import { revealPane,setPaneClosed,togglePane } from './suite-pane.js';
 import { bindChromeCollapse, bindCompactTopbar } from './suite-chrome.js';
 import { watchDraftExit } from './draft-exit.js';
 import { ICONS } from './icons.js';
@@ -237,7 +240,9 @@ export function elevationPixels(grid, range = elevationRange(grid.values), datum
     for (let row = 0; row < grid.height; row++) {
         for (let col = 0; col < grid.width; col++) {
             const index = ((grid.height - 1 - row) * grid.width + col) * 4;
-            const colour = elevationColour(grid.values[row * grid.width + col] + datum, range);
+            const v=grid.values[row * grid.width + col];
+            if(!finite(v)||!finite(datum)||!range)continue;
+            const colour = elevationColour(v + datum, range);
             pixels[index] = colour[0];
             pixels[index + 1] = colour[1];
             pixels[index + 2] = colour[2];
@@ -596,6 +601,12 @@ function mountViewer() {
     let composite = false;
     let tiles = [];
     let regionalRange = null;
+    let elevationScaleMode='aperture',lockedElevationRange=null,displayElevationScale=null,scaleTimer=null,scaleKey=null,scalePending=null;
+    const scaleTiles=new WeakMap();
+    function resetElevationScale(){
+        clearTimeout(scaleTimer);scaleTimer=null;scaleKey=null;scalePending=null;displayElevationScale=null;lockedElevationRange=null;elevationScaleMode='aperture';
+        byId('elevationScaleMode').value=elevationScaleMode;delete byId('range').dataset.message;
+    }
     let history = null;
     let displayedElevation = null;
     let elevationPanel = null;
@@ -833,7 +844,67 @@ function mountViewer() {
         rebuildBrush(false);
     }
 
+    function effectiveTile(tile){
+        const g=(!preview?brushGrids.get(tile.areaId):null)??tile.elevation;
+        return g===tile.elevation?tile:{...tile,elevation:g,imageBounds:translatedGridBounds(g,tile.placement)};
+    }
+    function sameScaleKey(a,b){
+        return a&&b&&a.tiles===b.tiles&&a.grids===b.grids&&a.preview===b.preview&&a.mode===b.mode&&a.lock===b.lock&&a.bounds===b.bounds;
+    }
+    function currentScaleKey(visible){
+        return {tiles,grids:brushGrids,preview,mode:elevationScaleMode,lock:lockedElevationRange,
+            bounds:[visible.west,visible.east,visible.south,visible.north].join('|')};
+    }
+    function computeDisplayScale(visible){
+        const display=tiles.map(effectiveTile);
+        const aperture=apertureRange(display,visible);
+        const next=selectElevationScale(elevationScaleMode,aperture,(!preview&&brushRange)||regionalRange,lockedElevationRange);
+        const old=displayElevationScale?.range;if(old&&next.range&&old.min===next.range.min&&old.max===next.range.max)next.range=old;
+        displayElevationScale=next;
+        scaleKey=currentScaleKey(visible);scalePending=null;
+    }
+    function queueElevationScale(visible){
+        if(!composite)return;
+        const next=currentScaleKey(visible);
+        if(sameScaleKey(scaleKey,next)||sameScaleKey(scalePending,next))return;
+        clearTimeout(scaleTimer);scalePending=next;
+        if(!displayElevationScale){computeDisplayScale(visible);return;}
+        scaleTimer=setTimeout(()=>{
+            scalePending=null;if(!composite)return;
+            computeDisplayScale(visibleBounds());schedule();
+        },125);
+    }
+    function updateElevationScaleLegend(){
+        const scale=displayElevationScale,range=scale?.range,heat=byId('showElevation').checked;
+        const ramp=byId('legendRamp'),node=byId('range'),mode=byId('elevationScaleMode');
+        const message=range?fmt(range.min)+' m · '+fmt(range.max)+' m':'No visible assigned elevation';
+        if(node.dataset.message!==message){node.dataset.message=message;node.replaceChildren(element('span',range?fmt(range.min)+' m':message),...(range?[element('span',fmt(range.max)+' m')]:[]))}
+        ramp.hidden=node.hidden=!heat||!range;
+        if(range)ramp.style.background='linear-gradient(to right, '+(range.min===range.max?[PALETTE[2],PALETTE[2]]:PALETTE).map(rgb=>'rgb('+rgb.join(',')+')').join(',')+')';
+        mode.disabled=false;mode.querySelector('[value="locked"]').disabled=!range&&elevationScaleMode!=='locked';
+        const spacing=scale?.spacing, pitch=spacing?(spacing.min===spacing.max?fmt(spacing.min):fmt(spacing.min)+'–'+fmt(spacing.max))+' m samples':'';
+        byId('elevationNote').textContent=[scale?.label??'Shared physical metres',pitch,scale?.approximate?'Approximate overview, not native detail':'',scale?scale.visibleSamples+' visible samples':'',
+            scale?.mode==='global'&&brushRange?'Recorded global envelope includes draft extrema':'',scale?.clipping,scalePending?'Updating aperture…':'','Unknown datum is unpainted'].filter(Boolean).join(' · ');
+    }
+    byId('elevationScaleMode').addEventListener('change',()=>{
+        if(!composite)return;
+        const mode=byId('elevationScaleMode').value;
+        if(mode==='locked'){
+            if(!displayElevationScale?.range){byId('elevationScaleMode').value=elevationScaleMode;return}
+            lockedElevationRange={...displayElevationScale.range};
+        }else lockedElevationRange=null;
+        elevationScaleMode=mode;clearTimeout(scaleTimer);computeDisplayScale(visibleBounds());schedule();
+    });
     function paintTile(tile) {
+        if(composite){
+            const a=effectiveTile(tile),g=a.elevation,range=displayElevationScale?.range;
+            if(!g||!range||!finite(a.placement.z))return {...a,image:null};
+            let last=scaleTiles.get(g);
+            if(!last||last.range!==range||last.datum!==a.placement.z){
+                last={range,datum:a.placement.z,image:bitmap(g,elevationPixels(g,range,a.placement.z))};scaleTiles.set(g,last);
+            }
+            return {...a,image:last.image};
+        }
         if (preview || !brushRange || !tile.elevation) return tile;
         const g = brushGrids.get(tile.areaId) ?? tile.elevation;
         if (tile.placement.z === null) return tile;
@@ -1054,6 +1125,7 @@ function mountViewer() {
     let routeOperationMode = null;
     let joinPreview = null;
     let draft = [];
+    let draftRouteMode='select';
     let preview = false;
     let previewRequest = 0;
     let loadedBounds = null;
@@ -1575,14 +1647,15 @@ function mountViewer() {
     const areaPreviewOverlay=createAreaPreviewOverlay(({status:message})=>{
         byId('areaPreviewStatus').textContent=message;schedule();
     });
-    byId('showDraftPreviews').addEventListener('change',schedule);
-    byId('generateAreaPreview').addEventListener('click',async()=>{
+    const previewClock=previewRequestClock(byId('generateSelectedPreview').parentElement);
+    const previewVisibility=bindPreviewVisibility(byId('showDraftPreviews'),schedule);
+    async function generateSelectedPreview(){
         const id=selectedRegionArea;areaActions.hidden=true;
-        byId('showDraftPreviews').checked=true;
-        try{await areaPreviewOverlay.enable(id);status(areaPreviewOverlay.status)}
-        catch(e){status('Cannot generate area preview: '+e.message,true)}
-    });
-    window.addEventListener('pagehide',()=>areaPreviewOverlay.close(),{once:true});
+        previewVisibility.set(true);
+        await previewClock.run(id,async()=>{await areaPreviewOverlay.enable(id);status(areaPreviewOverlay.status);return {preview:areaPreviewOverlay.tiles.has(id),error:areaPreviewOverlay.status.startsWith('Draft previews unavailable:')?areaPreviewOverlay.status:null}})
+    }
+    for(const id of ['generateAreaPreview','generateSelectedPreview'])byId(id).addEventListener('click',generateSelectedPreview);
+    window.addEventListener('pagehide',()=>{areaPreviewOverlay.close();previewClock.close();previewVisibility.close()},{once:true});
     function drawDraftPreviews(visible){
         if(!composite||!byId('showDraftPreviews').checked)return;
         for(const t of areaPreviewOverlay.tiles.values()){
@@ -1605,6 +1678,7 @@ function mountViewer() {
         context.clearRect(0, 0, width, height);
         if (!area) return;
         const visible = visibleBounds();
+        if(composite)queueElevationScale(visible);
         const contours = byId('showContours').checked;
         const requested = byId('contourInterval').value;
         const contourStep = requested === 'auto' ? niceInterval(4 / view.scale) : Number(requested);
@@ -1654,7 +1728,8 @@ function mountViewer() {
                 waters: waterRasters, elevation: area.elevation, placement: { x: 0, y: 0, z: p?.z ?? 0 } });
             drawTile(bounds, tile.image, tile.imageBounds, tile.waters, tile.elevation, { x: 0, y: 0, z: brushRange ? p?.z ?? 0 : 0 }, area.id);
         }
-        if (!preview && brushRange) {
+        if(composite)updateElevationScaleLegend();
+        else if (!preview && brushRange) {
             const ramp = byId('legendRamp');
             ramp.style.background = 'linear-gradient(to right, ' + PALETTE.map(rgb => 'rgb(' + rgb.join(',') + ')').join(',') + ')';
             byId('range').replaceChildren(element('span', fmt(brushRange.min) + ' m'), element('span', fmt(brushRange.max) + ' m'));
@@ -1952,6 +2027,7 @@ function mountViewer() {
     function buildElevation() {
         raster = null;
         rasterBounds = null;
+        byId('elevationScaleMode').disabled=true;
         const ramp = byId('legendRamp');
         const rangeNode = byId('range');
         rangeNode.replaceChildren();
@@ -1979,15 +2055,7 @@ function mountViewer() {
         const heatVisible = byId('showElevation').checked;
         const hasHeat = composite ? !!regionalRange : !!area?.elevation;
         byId('legendRamp').hidden = byId('range').hidden = !heatVisible || !hasHeat;
-        if (composite) {
-            byId('elevationNote').textContent =
-                (heatVisible ? '' : 'Heat map hidden · ') +
-                (regionalRange
-                    ? 'Shared physical metres (native + recorded datum). Provisional frame; not native acceptance.'
-                    : 'No assigned physical elevation.') +
-                ' Unknown datums have no heatmap.';
-            return;
-        }
+        if (composite) { updateElevationScaleLegend(); return; }
         const elevation = area?.elevation;
         if (!elevation) return;
         const range = elevationRange(elevation.values);
@@ -2076,6 +2144,7 @@ function mountViewer() {
     async function selectLandscaperArea(entry) {
         linkedWorkspace = null;
         selectedRegionArea = entry?.areaId ?? null;
+        previewClock.select(selectedRegionArea);byId('generateSelectedPreview').disabled=!entry||entry.availability!=='loaded';
         if(selectedRegionArea!==legacyConfirmArea) legacyConfirmArea=null;
         refreshLegacyArea();
         const request = ++landscaperRequest;
@@ -2100,9 +2169,9 @@ function mountViewer() {
             message.textContent=entry.name+' · Checking exact retained native area…';
             menuStatus.textContent='Checking retained native area…';menuStatus.hidden=false;
             try{
-                const url=await retainedNativeLink(binding,viewerURL);
+                const url=await retainedNativeLink(binding,viewerURL,{sourceTool:embeddedParams?'worldview':undefined});
                 if(request!==landscaperRequest)return;
-                link.href=url;link.hidden=false;contextOpenArea.disabled=false;
+                link.href=url;if(embeddedParams)link.target='_self';link.hidden=false;contextOpenArea.disabled=false;
                 menuStatus.textContent='Retained native import, not live module.';
                 message.textContent=entry.name+' · Retained native import available.';
             }catch(error){
@@ -2294,6 +2363,7 @@ function mountViewer() {
         previewAreas = [];
         detailRefreshPending = false;
         resetCompactArea();
+        resetElevationScale();
         originalDoc = validated;
         areaEdgePanel.reset();
         overviewPackage = baseURL;
@@ -2306,7 +2376,7 @@ function mountViewer() {
         loadLegacyLayers();
         refreshLegacyArea();
         const routeRecovery = restoreRouteDraft(history);
-        areaPreviewOverlay.setDocument(originalDoc?.region?originalDoc:null);
+        areaPreviewOverlay.setDocument(originalDoc?.region?originalDoc:null);previewClock.setScope(previewScope(originalDoc));previewVisibility.setScope(previewScope(originalDoc));
         if (history) viability.routesChanged(history.routes);
         activeLayer = 'roads';
         selectedImage = '';
@@ -2398,7 +2468,7 @@ function mountViewer() {
         if (!regionCache || regionCache.document !== doc) {
             const range = region.physicalElevationRange;
             regionalRange =
-                loader && !preview && range && finite(range.min) && finite(range.max) && range.min <= range.max
+                !preview && range && finite(range.min) && finite(range.max) && range.min <= range.max
                     ? range
                     : physicalRange(doc);
             tiles = [];
@@ -2430,7 +2500,7 @@ function mountViewer() {
                         properties: { ...f.properties, viewerSourceArea: a.id, viewerNativeGeometry: f.geometry },
                     });
                 }
-                const image = g && p.z !== null && regionalRange ? bitmap(g, elevationPixels(g, regionalRange, p.z)) : null;
+                const image = null; // Colour only visible tiles against the one committed shared display range.
                 const waters = a.rasters
                     .filter(r => r?.kind === 'water' && r.values !== null)
                     .map(r => ({
@@ -2439,7 +2509,7 @@ function mountViewer() {
                         layerId: r.layerId, source: r,
                     }))
                     .sort((a, b) => displayLayers.get(a.layerId).order - displayLayers.get(b.layerId).order);
-                tiles.push({ areaId: e.areaId, bounds: placementBounds(e), image, imageBounds: g ? translatedGridBounds(g, p) : null, waters, elevation: g, placement: p });
+                tiles.push({ areaId: e.areaId, bounds: placementBounds(e), image, imageBounds: g ? translatedGridBounds(g, p) : null, waters, elevation: g, placement: p, approximate:a.extensions?.proceduralDetail?.approximate===true });
             }
             regionCache = { document: doc, tiles, features, range: regionalRange, seams, warnings };
         }
@@ -2490,19 +2560,7 @@ function mountViewer() {
             warnings: doc.warnings,
             datumWarnings: warnings,
         });
-        const ramp = byId('legendRamp'),
-            range = byId('range');
-        range.replaceChildren();
-        ramp.hidden = !regionalRange;
-        if (regionalRange) {
-            ramp.style.background =
-                'linear-gradient(to right, ' +
-                (regionalRange.min === regionalRange.max ? [PALETTE[2], PALETTE[2]] : PALETTE)
-                    .map(rgb => 'rgb(' + rgb.join(',') + ')')
-                    .join(',') +
-                ')';
-            range.append(element('span', fmt(regionalRange.min) + ' m'), element('span', fmt(regionalRange.max) + ' m'));
-        }
+        // Display legend and rasters commit together on the next draw.
         showRegionHint();
         for (const id of ['fit', 'zoomIn', 'zoomOut']) byId(id).disabled = !allBounds;
         byId('fitRegion').hidden = false;
@@ -3301,7 +3359,9 @@ function mountViewer() {
             status('Cannot convert route: ' + error.message, true);
         }
     });
-    byId('routeMode').addEventListener('change', () => {
+    byId('routeMode').addEventListener('change', event => {
+        if(event.isTrusted&&draft.length&&!window.confirm('Discard the unfinished route before changing tools?')){byId('routeMode').value=draftRouteMode;return;}
+        if(brushMode)brushToggle(0);
         cancelGesture();
         draft = [];
         routeOperationMode = null;
@@ -3610,6 +3670,23 @@ function mountViewer() {
             if (generation === fileGeneration) status('Cannot open ' + file.name + ': ' + error.message, true);
         }
     });
+    let nativeRequestId=null;
+    async function openNativeHere(event){
+        if(!embeddedParams||event.currentTarget.hidden)return;
+        const url=new URL(event.currentTarget.href);
+        if(url.searchParams.get('returnSuite')!=='worldview')return;
+        event.preventDefault();if(nativeRequestId)return;
+        const requestId=nativeRequestId=crypto.randomUUID(),text=value=>{byId('landscaperSelection').textContent=value;byId('contextAreaStatus').textContent=value};
+        text('Opening retained native area in this World Builder window…');
+        const reply=await new Promise(resolve=>{
+            const receive=e=>{if(e.origin===viewerOrigin&&e.source===window.parent&&e.data?.type==='finux-open-retained-native-result/v1'&&e.data.requestId===requestId)finish(e.data)};
+            const timer=setTimeout(()=>finish({opened:false,detail:'Native handoff response unavailable; check the original tool before trying again.'}),30000);
+            function finish(v){clearTimeout(timer);window.removeEventListener('message',receive);resolve(v)}
+            window.addEventListener('message',receive);window.parent.postMessage({type:'finux-open-retained-native/v1',requestId,url:url.href},viewerOrigin);
+        });
+        if(nativeRequestId===requestId){nativeRequestId=null;text(reply.detail)}
+    }
+    byId('openInLandscaper').addEventListener('click',openNativeHere);
     for (const id of ['openEditorHome', 'openInLandscaper']) {
         byId(id).addEventListener('click', event => {
             if (event.currentTarget.target === '_blank') return;
@@ -3739,6 +3816,32 @@ function mountViewer() {
         map.focus();
     });
     let proceduralSideFold, proceduralInspectorFold, proceduralElevationShade, proceduralInspectShade, proceduralIssuesShade, proceduralLayersReveal;
+    const paneOpen=p=>p&&!p.hidden&&!p.hasAttribute('data-suite-pane-closed');
+    const toggles=new Map();
+    function toggleGISPane(id){
+        const state=toggles.get(id);
+        if(!state)return false;
+        return togglePane(state.pane,{focus:false});
+    }
+    function safeCloseElevation(){if(brushMode){brushToggle(0);byId('toolHint').textContent='Terrain tool returned to Pan / Select. Saved elevation strokes are kept.'}return true;}
+    function safeCloseMapTools(){if(draft.length){byId('toolHint').textContent='Finish or Cancel the unfinished route in Map tools before closing or shading it. Draft kept.';return false;}if(routeMode()!=='select'||routeOperationMode){cancelGesture();routeOperationMode=null;byId('routeMode').value='select';refreshRoutes();refreshCommandSurface();byId('toolHint').textContent='Route tool returned to Select. Saved route drafts are kept.'}return true;}
+    function bindGISPaneVisibility(id,pane,defaultOpen){
+        const button=byId(id),key='finux.gis.paneVisible.v1:'+pane.id;
+        let initial=defaultOpen;
+        try{const saved=localStorage.getItem(key);if(saved!==null)initial=saved==='true'}catch{}
+        if(initial){if(pane.hidden&&id==='uiLayers')proceduralLayersReveal();setPaneClosed(pane,false)}
+        else setPaneClosed(pane,true);
+        const sync=()=>{
+            const open=paneOpen(pane);
+            button.setAttribute('aria-pressed',String(open));
+            button.setAttribute('aria-expanded',String(open&&!pane.classList.contains('suite-chrome-collapsed')));
+            button.setAttribute('aria-controls',pane.id);
+            try{localStorage.setItem(key,String(open))}catch{}
+        };
+        const observer=new MutationObserver(sync);observer.observe(pane,{attributes:true,attributeFilter:['hidden','data-suite-pane-closed','class']});
+        window.addEventListener('pagehide',()=>observer.disconnect(),{once:true});
+        toggles.set(id,{pane});sync();
+    }
     function revealTool(label, fallback) {
         const button = [...byId('dockCommands').querySelectorAll('button')].find(item => item.getAttribute('aria-label') === label);
         if (button && !byId('dockCommands').hidden) {
@@ -3746,6 +3849,10 @@ function mountViewer() {
             if (label === 'Show layers panel') proceduralLayersReveal?.();
         }
         else {
+            if(label==='Show layers panel'&&toggles.has('uiLayers'))revealPane(toggles.get('uiLayers').pane,{focus:false});
+            if(label==='Show elevation panel'&&toggles.has('uiElevationPane'))revealPane(toggles.get('uiElevationPane').pane,{focus:false});
+            if(label==='Show map tools panel'&&toggles.has('uiMapToolsPane'))revealPane(toggles.get('uiMapToolsPane').pane,{focus:false});
+            if(fallback===byId('viabilityIssues')&&toggles.has('uiChecks'))revealPane(toggles.get('uiChecks').pane,{focus:false});
             if (label === 'Show layers panel') proceduralLayersReveal?.();
             if (label === 'Show elevation panel') {
                 proceduralInspectorFold?.set(false); proceduralElevationShade?.set(false);
@@ -3811,7 +3918,7 @@ function mountViewer() {
         setCommandReason('uiRaise', brushReason);
         setCommandReason('uiLower', brushReason);
         setCommandReason('uiRoutes', suiteView ? 'Read-only GIS source; choose Regional editor to draft changes.' : !originalDoc?.region ? 'Open a regional map to edit roads and streams.' : '');
-        setCommandReason('uiChecks', !originalDoc?.region ? 'Open a regional map to run geometry checks.' : '');
+        setCommandReason('uiChecks', toggles.has('uiChecks')?'':!originalDoc?.region ? 'Open a regional map to run geometry checks.' : '');
         setCommandReason('uiExport', suiteView ? 'Read-only GIS source; choose Regional editor to export drafts.' : !originalDoc?.region ? 'Open a regional map to see export options.' : '');
     }
 
@@ -3897,7 +4004,7 @@ function mountViewer() {
         if (!route) return;
         clearQuickInspection();
         const locked = history.layer(route)?.locked;
-        const actions = [['Roads / Streams', () => byId('uiRoutes').click()]];
+        const actions = [['Roads / Streams', () => revealTool('Show map tools panel', byId('routeTools'))]];
         if (!locked && !byId('convertSpline').disabled) actions.push(['Make editable spline', () => {
             byId('convertSpline').click(); inspectRoute();
         }]);
@@ -3918,6 +4025,7 @@ function mountViewer() {
             byId('toolHint').textContent = 'Select an existing course on the map, or choose Add road spline / Add stream spline.';
         }],
         ['uiChecks', () => {
+            if(toggles.has('uiChecks')){toggleGISPane('uiChecks');return;}
             revealTool('Show map tools panel', byId('viabilityIssues'));
             byId('viabilityCheck').click();
             byId('toolHint').textContent = 'See Issues in Map tools. These are map geometry checks, not in-game acceptance.';
@@ -3938,7 +4046,7 @@ function mountViewer() {
     byId('brushLift').addEventListener('input', refreshCommandSurface);
 
     for (const [id, mode] of [['raiseElevation', 1], ['lowerElevation', -1], ['stopElevation', 0]])
-        byId(id).addEventListener('click', () => brushToggle(mode));
+        byId(id).addEventListener('click', () => {if(commandMode('select'))brushToggle(mode);});
     byId('brushFuzz').addEventListener('input', () => {
         const n = byId('brushFuzz').valueAsNumber;
         byId('brushFuzzValue').value = n + (n ? '% · soft edge' : '% · hard edge');
@@ -4122,7 +4230,7 @@ function mountViewer() {
                 }
             } else if (composite && routeMode() !== 'select') {
                 if (!drawingLayer()) status('Choose an unlocked active vector/design layer before drawing', true);
-                else draft.push(screenToWorld(view, ...localPosition(event)));
+                else {if(!draft.length)draftRouteMode=routeMode();draft.push(screenToWorld(view, ...localPosition(event)));}
                 refreshRoutes();
             } else if (composite && pointer.routeId) {
                 selectedRoute = pointer.routeId;
@@ -4263,9 +4371,8 @@ function mountViewer() {
         document.body.classList.add('suite-procedural-editor');
         const sidebar=byId('mapLayers'), rail=document.querySelector('.editor-actions');
         rail.classList.add('suite-tool-rail');
-        const names={uiSelect:'select',uiRaise:'raise',uiLower:'lower',uiRoutes:'draw-road',uiChecks:'check',uiExport:'exportNwn',uiLayers:'layers'};
-        // The exact same renderer as Landscaper; preserve existing GIS command nodes and listeners.
-        for (const b of rail.querySelectorAll('button')) {
+        const names={uiSelect:'select',uiRaise:'raise',uiLower:'lower',uiRoutes:'draw-road',uiChecks:'select',uiElevationPane:'raise',uiMapToolsPane:'draw-road',uiExport:'exportNwn',uiLayers:'layers'};
+        for(const b of rail.querySelectorAll('button')){
             const label=b.textContent;
             const caption=label.replace('Terrain: ','').replace('Roads / Streams','Routes').replace('Export…','Export');
             b.setAttribute('aria-label', label);
@@ -4319,6 +4426,7 @@ function mountViewer() {
             layersButton.setAttribute('aria-expanded','true');
         };
         layersButton.onclick=()=>{
+            if(toggles.has('uiLayers')){toggleGISPane('uiLayers');return;}
             if(!byId('dockCommands').hidden){
                 const show=[...byId('dockCommands').querySelectorAll('button')]
                     .find(b=>b.getAttribute('aria-label')==='Show layers panel');
@@ -4367,7 +4475,19 @@ function mountViewer() {
             const heading=document.createElement('h2');heading.textContent='Map tools';inspect.prepend(heading);
             proceduralElevationShade=shade(elevation,'Elevation','finux.procedural.elevationShaded.v1');
             proceduralInspectShade=shade(inspect,'Map tools','finux.procedural.mapToolsShaded.v1');
-            mountGISDockZones(document.querySelector('main'),map,layersPane,elevation,inspect,issues,tools);
+            mountGISDockZones(document.querySelector('main'),map,layersPane,elevation,inspect,issues,tools,proceduralLayersReveal,{mapElevation:safeCloseElevation,mapInspect:safeCloseMapTools});
+            // Ordinary GIS rail now toggles presentation; editing controls live inside panes.
+            for(const id of ['uiRaise','uiLower','uiRoutes'])byId(id).hidden=true;
+            const exportOptions=byId('uiExport');exportOptions.textContent='Export options…';exportOptions.setAttribute('aria-label','Export options');byId('exportLandscaperArea').after(exportOptions);
+            byId('uiElevationPane').setAttribute('aria-label','Elevation panel');
+            // Keep result/status in the toolbar, but make running the check an explicit Issues-pane action.
+            const check=byId('viabilityCheck');issues.querySelector('.pane-heading').after(check);
+            bindGISPaneVisibility('uiLayers',layersPane,false);
+            bindGISPaneVisibility('uiElevationPane',elevation,true);
+            bindGISPaneVisibility('uiMapToolsPane',inspect,false);
+            bindGISPaneVisibility('uiChecks',issues,false);
+            byId('uiElevationPane').onclick=()=>toggleGISPane('uiElevationPane');
+            byId('uiMapToolsPane').onclick=()=>toggleGISPane('uiMapToolsPane');
 
         }
     }

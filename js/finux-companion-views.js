@@ -40,7 +40,7 @@ export function worldviewDocument(input) {
         }] };
 }
 
-export function worldviewAdapter({ currentDocument, packagePath }) {
+export function worldviewAdapter({ currentDocument, packagePath, openNative }) {
     return {
         id:'worldview',label:'NWN GIS',access:'read-only',objectTypes:['world-region'],
         async open({context,signal,object}) {
@@ -51,6 +51,16 @@ export function worldviewAdapter({ currentDocument, packagePath }) {
             const configured=packagePath(), region=atlas?.get('region')??(configured?overviewPackagePath(configured,location.href):null);
             const frames=new Map();
             let active=null;
+            const receive=async event=>{
+                const frame=frames.get('edit'),msg=event.data;
+                if(signal.aborted||active!=='edit'||!frame||frame.hidden||event.origin!==location.origin||event.source!==frame.contentWindow||
+                    msg?.type!=='finux-open-retained-native/v1'||typeof msg.requestId!=='string'||!/^[-0-9a-f]{36}$/.test(msg.requestId)||typeof msg.url!=='string'||msg.url.length>2048)return;
+                let opened=false,detail='Native area not opened; GIS draft retained.';
+                try{if(!openNative)throw Error('Same-window native handoff unavailable');opened=await openNative(msg.url);if(opened)detail='Opened retained native area in this window. GIS drafts remain here.'}
+                catch(e){detail=e.message??detail}
+                if(!signal.aborted&&event.source===frame.contentWindow)event.source.postMessage({type:'finux-open-retained-native-result/v1',requestId:msg.requestId,opened,detail},location.origin);
+            };
+            window.addEventListener('message',receive);signal.addEventListener('abort',()=>window.removeEventListener('message',receive),{once:true});
             async function show(mode) {
                 active=mode;
                 draftButton.setAttribute('aria-pressed',String(mode==='edit'));

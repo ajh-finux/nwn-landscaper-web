@@ -5,7 +5,7 @@ import { changedRouteAreaIds, corridorAreas, sha256 } from './region-loader.js';
 import { supportsGeneration } from '../procedural/terrain-sections.js';
 import { sampleRoute } from '../procedural/route-spline.js';
 
-const VERSION = 'area-preview/v1';
+const VERSION = 'area-preview/v2';
 const HASH = /^[a-f0-9]{64}$/;
 const EPS = 1e-7;
 const allowed = new Set(['road', 'river', 'stream']);
@@ -123,7 +123,7 @@ function terrainBackdrop(snapshot, qualified, width, height) {
 export async function renderAreaPreview(snapshot, { qualified = null } = {}) {
     const {key, bounds:[west,south,east,north], relevant, mode} = snapshot;
     const width=east-west, height=north-south;
-    const label=mode==='terrain'?'Generated terrain draft · not native':'Draft roads and streams · schematic';
+    const label=mode==='terrain'?'Generated terrain draft · not native':'Draft roads and streams · schematic overlay';
     const background=mode==='terrain'?terrainBackdrop(snapshot,qualified,width,height):'';
     const paths=[];
     let samples=0;
@@ -138,8 +138,15 @@ export async function renderAreaPreview(snapshot, { qualified = null } = {}) {
         const weightM=Number.isFinite(route.width)?Math.max(route.width,width/256):width/256;
         if(path) paths.push(`<path d="${path}" fill="none" stroke="${stroke}" stroke-width="${num(weightM)}" stroke-linecap="round" stroke-linejoin="round"/>`);
     }
-    const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}"><title>${label}</title><defs><clipPath id="area"><rect width="${width}" height="${height}"/></clipPath></defs><rect width="${width}" height="${height}" fill="#1d2a30"/><g clip-path="url(#area)">${background}${paths.join('')}</g></svg>`;
-    return {key, mode, bounds:snapshot.bounds, label, svg, sha256:await sha256(encoder.encode(svg))};
+    // Linework is an overlay, never a replacement for the actual Atlas/GIS map.
+    // Keep a narrow dashed boundary even when no route intersects this tile.
+    // The separate qualified terrain mode retains its existing opaque backdrop.
+    const inset=Math.min(width,height)/256;
+    const frame=mode==='linework'
+        ? `<rect x="${num(inset)}" y="${num(inset)}" width="${num(width-2*inset)}" height="${num(height-2*inset)}" fill="none" stroke="#efd9a5" stroke-opacity="0.9" stroke-width="${num(inset)}" stroke-dasharray="${num(5*inset)} ${num(3*inset)}"/>`
+        : `<rect width="${width}" height="${height}" fill="#1d2a30"/>`;
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}"><title>${label}</title><defs><clipPath id="area"><rect width="${width}" height="${height}"/></clipPath></defs>${frame}<g clip-path="url(#area)">${background}${paths.join('')}</g></svg>`;
+    return {key, mode, bounds:snapshot.bounds, label, pathCount:paths.length, svg, sha256:await sha256(encoder.encode(svg))};
 }
 
 /** Shared by same-origin GIS and Atlas; no changeable 'latest' pointer can go stale. */

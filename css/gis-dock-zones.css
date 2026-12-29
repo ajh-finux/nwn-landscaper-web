@@ -78,3 +78,26 @@ body.suite-procedural-editor > #gisLayersPane[hidden] {display:none!important}
 @media(max-width:1100px){
     #gisDockWorkspace.docking .dock-move-hint:not(:empty) {max-width:90%;box-sizing:border-box}
 }
+/* Size requests apply only to opted-in ordinary GIS panes; native/Atlas unchanged. */
+@media(min-width:1101px){
+ #gisDockWorkspace > .gis-dock-column:has([data-dock-pane]:not([hidden],[data-suite-pane-closed])){width:var(--dock-column-effective-width,var(--gis-dock-width))}
+ #gisDockWorkspace [data-dock-resizable]:not([hidden]){inline-size:var(--dock-pane-width,100%)}
+ #gisDockWorkspace #gisLayersPane[data-dock-resizable]:not([hidden]){inline-size:var(--dock-pane-width,100%)}
+}
+#gisDockWorkspace [data-dock-resizable]:not([hidden]):not(.suite-chrome-collapsed,.windowshaded){
+ block-size:var(--dock-pane-height,auto);max-block-size:var(--dock-pane-max-height,100%);overflow:auto;
+}
+#gisDockWorkspace [data-dock-resizable]:not([hidden])>.pane-heading{position:sticky;top:0;z-index:2;background:#262c34}
+#gisDockWorkspace .dock-resize-grip{padding:2px 4px;min-width:24px;flex:none;touch-action:none;cursor:ew-resize}
+#gisDockWorkspace .dock-resize-grip[data-axis=height]{cursor:ns-resize}
+#gisDockWorkspace .dock-resize-grip:focus-visible{outline:2px solid #d8a24a}
+#gisDockWorkspace .dock-resize-grip:disabled{opacity:.4;cursor:default}
+#gisDockWorkspace [data-dock-resizable].suite-chrome-collapsed .dock-resize-grip,#gisDockWorkspace [data-dock-resizable].windowshaded .dock-resize-grip{display:none}
+body.suite-procedural-editor .suite-tool-rail button[hidden]{display:none!important}
+/* When stacked and not moving panes, one live column uses the available row.
+   Both occupied columns and four docking targets retain their existing layout. */
+@media(min-width:601px) and (max-width:1100px){
+ #gisDockWorkspace:not(.docking)>.gis-dock-column:not(:has([data-dock-pane]:not([hidden],[data-suite-pane-closed]))){display:none}
+ #gisDockWorkspace:not(.docking):not(:has(>.gis-dock-column[data-side=left] [data-dock-pane]:not([hidden],[data-suite-pane-closed])))>.gis-dock-column[data-side=right],
+ #gisDockWorkspace:not(.docking):not(:has(>.gis-dock-column[data-side=right] [data-dock-pane]:not([hidden],[data-suite-pane-closed])))>.gis-dock-column[data-side=left]{grid-column:1/-1}
+}

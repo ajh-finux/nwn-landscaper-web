@@ -221,7 +221,9 @@
             <button id="uiRaise" type="button" aria-pressed="false" aria-describedby="toolHint">Terrain: Raise</button>
             <button id="uiLower" type="button" aria-pressed="false" aria-describedby="toolHint">Terrain: Lower</button>
             <button id="uiRoutes" type="button" aria-describedby="toolHint">Roads / Streams</button>
-            <button id="uiChecks" type="button" aria-describedby="toolHint">Checks</button>
+            <button id="uiElevationPane" type="button" aria-pressed="false">Elevation panel</button>
+            <button id="uiMapToolsPane" type="button" aria-pressed="false">Map tools</button>
+            <button id="uiChecks" type="button" aria-pressed="false" aria-describedby="toolHint">Checks</button>
             <button id="uiExport" type="button" aria-describedby="toolHint">Export…</button>
             <button id="uiLayers" type="button" aria-controls="gisLayersPane" aria-expanded="false">Layers</button>
             <output id="activeTool" aria-live="polite">Active tool: Select</output>
@@ -240,6 +242,7 @@
             <button id="fit" type="button" disabled>Fit loaded / area</button>
             <button id="fitRegion" type="button" hidden>Fit region</button>
             <label id="focusLabel" hidden>Focus <select id="focusArea"></select></label>
+            <button id="generateSelectedPreview" type="button" disabled>Generate Preview</button>
             <a id="openInLandscaper" hidden target="_blank" rel="opener">Open in Landscaper ↗</a>
             <a id="pullNativeModuleArea" hidden target="_blank" rel="opener">Pull native module area ↗</a>
             <button id="openElevationInLandscaper" type="button" hidden>Open with elevation draft…</button>
@@ -357,6 +360,7 @@
         <aside id="mapTools" aria-label="Map display and inspection">
             <section id="mapElevation" aria-label="Elevation">
             <h2>Elevation (metres)</h2>
+            <label>Scale <select id="elevationScaleMode" disabled><option value="aperture">Aperture</option><option value="global">Global</option><option value="locked" disabled>Locked</option></select></label>
             <div id="legendRamp" hidden></div>
             <div id="range"></div>
             <p id="elevationNote" class="small">No elevation loaded.</p>

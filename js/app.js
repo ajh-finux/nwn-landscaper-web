@@ -87,6 +87,7 @@ import { initRoundTrip, showRoundTrip } from './roundtrip.js';
 import { prepareReviewProfile } from './review-profiles.js';
 import { initModuleOverview, navigationAllowed, unchangedForNavigation } from './module-overview.js';
 import { overviewLaunchLink, overviewReturnLink, parseLoaderArea } from './procedural-loader-link.js';
+import { suiteReturnTool, originalSuiteWindow, validateRetainedSuiteLink } from './retained-native-handoff.js';
 import {
     parseProceduralReturnTicket,
     savedProceduralReturnReference,
@@ -997,11 +998,11 @@ let opening = 0;
 /** Opens area `a` (an entry of Open's list): from landscaper (its saved copy, else its last export), after the saves before
  *  it and its copy in this browser (loadArea); or from this browser if it only lives here (a save that failed). It isn't
  *  saved again: nothing has changed. `settle` false leaves the copy in this browser as it is (see loadArea). */
-async function openArea(a, settle = true) {
+async function openArea(a, settle = true, {forceExact=false}={}) {
     let done;
     try {
         const catalog = a.catalog ?? null;
-        if (catalog && a.name === area?.name) return;
+        if (catalog && a.name === area?.name && !forceExact) return true;
         if (catalog && !navigationAllowed(shared, me, catalog.workspace))
             throw new Error('The selected workspace or shared host changed; refresh the overview.');
         done = editorLoading.begin(`Opening ${a.name}…`);
@@ -1034,6 +1035,7 @@ async function openArea(a, settle = true) {
         if (mine !== opening) return;
         const opened = a.local ? openCopy(a.name) : await loadArea(a.name, settle, catalog ? { ...catalog, guard } : null);
         if (mine !== opening) return;
+        if(forceExact&&opened.name!==a.name)throw Error('Native area identity differs from the retained request.');
         if (catalog && !guard()) throw new Error('The open area changed during navigation; it was kept open.');
         // Reopened while it was still being changed here (during the load): what is open is newer than the answer.
         if (opened.name === area.name && unsaved(area)) {
@@ -1046,8 +1048,10 @@ async function openArea(a, settle = true) {
         if (!a.expectedSession) say(`Opened ${area.name} (module ${area.module}).`);
         // Leave the progress visible through the first map paint, not just the download.
         await nextLoadingPaint();
+        return true;
     } catch (err) {
         showError(`Couldn't open ${a.name}: ${err.message}`, 'Open failed');
+        return false;
     } finally {
         done?.();
     }
@@ -1523,8 +1527,27 @@ async function viewAs(user) {
 const suiteDialog = $('finuxToolView');
 const suiteChat = initSuiteChatShell({dialog:suiteDialog,footer:$('status'),canvas:$('canvasChat'),live:$('chatPanel'),liveOpen:$('chatOpen')});
 new MutationObserver(()=>{view.covered=suiteDialog.open;}).observe(suiteDialog,{attributes:true,attributeFilter:['open']});
+async function loadSuiteNative(url,tool){
+    if(readOnly||guest.owner||shared.active||nativeLive()||currentStroke()||moving()){
+        say('Finish the current native edit or leave the shared session before opening another area.');return false;
+    }
+    const target=await validateRetainedSuiteLink(url,location.href,tool);
+    if(readOnly||guest.owner||shared.active||nativeLive()||currentStroke()||moving())return false;
+    return await openArea({name:target.name,catalog:{workspace:target.workspace,revision:target.revision}},false,{forceExact:true})===true&&area?.name===target.name;
+}
+async function returnFromSuiteNative(){
+    if(readOnly||shared.active||nativeLive()||currentStroke()||moving()){
+        say('Finish editing or leave the shared session before returning to the original tool.');return false;
+    }
+    const before=area;await flushSave();
+    if(area!==before||readOnly||shared.active||nativeLive()||currentStroke()||moving()||area&&(unsaved(area)||browserCopy(area.name)||$('statusMsg').dataset.saveFailed)){
+        say('Save the area and resolve any recovery copy before returning to the original tool.');return false;
+    }
+    return true;
+}
 const finuxToolViews = initFinuxToolShell({
     entry: $('finuxToolPicker'), label: [...document.querySelectorAll('.finux-brand-static')],
+    nativeHandoff:{button:$('returnOverview'),load:loadSuiteNative,canReturn:returnFromSuiteNative,notify:say},
     chat: suiteChat, dialog: $('finuxToolView'), picker: $('finuxToolViewPicker'), close: $('finuxToolReturn'),
     content: $('finuxToolContent'), description: $('finuxToolDescription'),
     context: () => ({ area: area?.name, module: area?.module }),
@@ -1534,11 +1557,13 @@ const finuxToolViews = initFinuxToolShell({
 finuxToolViews.install(atlasAdapter({
     packagePath: () => editorSettings?.suiteRegion?.() ?? '',
     openGIS: binding => finuxToolViews.open('worldview', binding),
+    openNative: url => finuxToolViews.openNative('atlas',url),
 }));
 finuxToolViews.install(textureFoundryAdapter());
 finuxToolViews.install(placeablesAdapter({models:()=>models}));
 
 finuxToolViews.install(worldviewAdapter({
+    openNative:url=>finuxToolViews.openNative('worldview',url),
     packagePath: () => editorSettings?.suiteRegion?.() ?? '',
     currentDocument: () => area && worldviewDocument({
         name: area.name, label: area.settings?.name, width: area.sizeX, height: area.sizeY,
@@ -2001,6 +2026,8 @@ let appliedRegionalDraft = null;
 if (loaderLink) {
     const button = $('returnOverview');
     const returnURL = overviewReturnLink(startupQuery, location.href);
+    const returnSuite= suiteReturnTool(startupQuery);
+    const suiteSource=()=>originalSuiteWindow(window,returnSuite);
     const viewerPath = new URL('procedural-viewer.html', location.href).pathname;
     const sourceOverview = () => {
         try {
@@ -2012,7 +2039,8 @@ if (loaderLink) {
         }
         return null;
     };
-    button.hidden = !returnURL && !sourceOverview();
+    button.hidden = !returnURL && !sourceOverview() && !suiteSource();
+    if(returnSuite)button.textContent=suiteSource()?'Return to '+(returnSuite==='atlas'?'Atlas':'NWN GIS'):'Open overview in GIS (original window closed)';
     if (returnURL) button.href = returnURL;
     button.onclick = async event => {
         event.preventDefault();
@@ -2033,6 +2061,20 @@ if (loaderLink) {
                 say('The area was saved, but the browser could not record the elevation handoff.');
                 return;
             }
+        }
+        if(returnSuite&&!startupQuery.has('returnTicket')){
+            const original=suiteSource();
+            if(original){
+                // The native save guards above remain authoritative. Return
+                // to the exact existing top-level suite; do not reopen,
+                // switch its tool, or mutate its in-memory/dirty state.
+                try{original.focus();window.close()}catch{say('Return to the original suite window manually.')}
+                return;
+            }
+            button.textContent='Open overview in GIS (original window closed)';
+            say('Original suite window is no longer available; opening the retained region in GIS.');
+            if(returnURL){location.assign(returnURL);return}
+            return;
         }
         const source = sourceOverview();
         if (startupQuery.has('returnTicket')) {

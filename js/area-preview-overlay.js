@@ -53,7 +53,7 @@ export function createAreaPreviewOverlay(onChange=()=>{},storage=localStorage){
             status=ids.length?'Checking '+ids.length+' draft area preview(s)…':'No generated draft area previews.';
             changed();
             cache??=openAreaPreviewCache();jobs??=areaPreviewJob(cache);
-            const opts={workspace:'retained:'+d.region.id+':'+d.region.gridSha256,rendererPin:'area-preview-linework-v2',...source};
+            const opts={workspace:'retained:'+d.region.id+':'+d.region.gridSha256,rendererPin:'area-preview-linework-v3',...source};
             // Sequential bounded per-area work; source or draft changes supersede outstanding results.
             for(const areaId of ids){
                 if(my!==epoch||dead)return;
@@ -71,7 +71,8 @@ export function createAreaPreviewOverlay(onChange=()=>{},storage=localStorage){
                 if(my!==epoch||dead)return;
                 tiles.set(areaId,{...result.preview,image:im});changed();
             }
-            status=tiles.size+' current draft preview(s) · schematic, not native';changed();
+            const empty=[...tiles.values()].filter(t=>t.pathCount===0).length;
+            status=tiles.size+' current draft preview(s) · schematic overlay, not native'+(empty?' · '+empty+' without included road/stream paths':'');changed();
         }catch(e){if(my===epoch&&!dead){tiles.clear();pending.clear();status='Draft previews unavailable: '+e.message;changed()}}
     }
     function schedule(){clearTimeout(timer);timer=setTimeout(()=>void refresh(),75)}

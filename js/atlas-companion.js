@@ -5,7 +5,7 @@ import { resolveAtlasHandoff } from './atlas-handoff.js';
 import { retainedNativeLink } from './retained-native-handoff.js';
 import { retainedAtlasSource } from './atlas-handoff.js';
 import { openPackage } from './region-loader.js';
-export function atlasAdapter({packagePath=()=>'',openGIS}={}){
+export function atlasAdapter({packagePath=()=>'',openGIS,openNative}={}){
   let lastArea=null;
   return {id:'atlas',label:'Atlas Explorer',access:'read-only',objectTypes:['atlas-layer'],
     async open({signal}){
@@ -28,10 +28,10 @@ export function atlasAdapter({packagePath=()=>'',openGIS}={}){
       const getPreviewDoc=()=>previewDoc??=(openPackage(retainedAtlasSource.path,{origin:location.origin,relativeTo:location.href,signal,expectedSha256:retainedAtlasSource.overviewSha256,fetcher:(url,opts)=>fetch(url,{...opts,cache:'no-store'})}).then(r=>r.document));
       // The tool shell mounts the returned HTML after open resolves.
       requestAnimationFrame(()=>{if(signal.aborted)return;viewer=mountAtlas(panel,data,{authoring:true,manifestURL:manifestURL.href,onProposal:()=>{},getPreviewDoc,
-        ...(openGIS?{initialArea:lastArea,onSelectArea:selection=>{lastArea=selection},resolveNative:async selection=>{
+        ...(openGIS?{openNative,initialArea:lastArea,onSelectArea:selection=>{lastArea=selection},resolveNative:async selection=>{
           const binding=await resolveAtlasHandoff({manifest:data,frame:selection.frame,selected:selection.areaId,configured:packagePath(),base:location.href,signal});
           if(signal.aborted)throw Error('Atlas selection no longer active');
-          return retainedNativeLink(binding,location.href);
+          return retainedNativeLink(binding,location.href,{sourceTool:'atlas'});
         },onOpenArea:async selection=>{
           const binding=await resolveAtlasHandoff({manifest:data,frame:selection.frame,selected:selection.areaId,configured:packagePath(),base:location.href,signal});
           if(signal.aborted)throw Error('Atlas selection no longer active');

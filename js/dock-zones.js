@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: MIT
+import {mountDockResize} from './dock-resize.js';
+import { paneHeading, bindPresentationShade, mountDockPaneActions, createPaneMenu } from './suite-pane.js';
 export function mountDockZones(root,zones,names,key,signal,surface=root,options={}) {
+    // A dock owns every listener for its lifetime, even in standalone GIS.
+    const upstream=signal, lifetime=new AbortController();
+    signal=lifetime.signal;
+    if(upstream?.aborted) return;
+    upstream?.addEventListener('abort',()=>lifetime.abort(),{once:true,signal});
+    window.addEventListener('pagehide',event=>{if(!event.persisted)lifetime.abort();},{signal});
+    const registered=new Map();
+    const activeSurface=()=>root.isConnected&&root.getClientRects().length>0&&
+        (!document.querySelector('dialog:modal')||document.querySelector('dialog:modal').contains(root));
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+    const menu=createPaneMenu(root,signal,{toggle:options.toggleMenu===true});
+    const resize=options.resize?mountDockResize(root,zones,key,signal,options.resize):null;
     let dragged;
     let gesture;
     const moveHint = document.createElement('div');
@@ -100,31 +113,26 @@ export function mountDockZones(root,zones,names,key,signal,surface=root,options=
         event.stopImmediatePropagation();
     }
     function register(el) {
-        if (!el.matches('section[id], #canvasPanel') || el.hasAttribute('data-dock-pane')) return;
+        if (!el.matches('section[id], #canvasPanel, [data-suite-pane][id]') || el.hasAttribute('data-dock-pane')) return;
         el.dataset.dockPane = '';
         const handle = document.createElement('button');
         handle.type = 'button';
         handle.className = 'dock-grip';
-        const heading = el.querySelector('h3');
-        const name = heading?.textContent.trim() || el.getAttribute('aria-label') || el.id;
+        const heading = el.querySelector('h3,h2,h4');
+        const name = el.getAttribute('aria-label') || heading?.textContent.trim() || el.id;
         handle.setAttribute('aria-label', 'Move ' + name);
         handle.title = 'Drag, hold then click, or press Enter or Space to choose a dock with the arrow keys.';
         handle.setAttribute('aria-description', handle.title);
         handle.textContent = '⠿';
-        const header = el.querySelector(':scope > .pane-heading');
-        if (header) header.prepend(handle);
-        else if (heading?.parentElement === el) {
-            // Draw rewrites its heading text whenever its tool menu changes.
-            heading.before(handle);
-            handle.classList.add('dock-grip-leading');
-        } else {
-            // Nested content (such as the Layers render root) may replace
-            // its children on every edit. Keep the handle with the pane.
-            el.prepend(handle);
-            handle.classList.add('dock-grip-leading');
-        }
+        const header=paneHeading(el,name);
+        const hasShade=header.querySelector('.pane-windowshade,.suite-chrome-toggle');
+        if(!hasShade) bindPresentationShade(el,{header,label:name,key:key+'.shade.'+el.id});
+        const record=mountDockPaneActions(el,header,name,{reopen:options.reopen?.[el.id],menuButton:menu.summary,signal,beforeClose:options.beforeClose?.[el.id]});
+        menu.register(record);
+        header.prepend(handle);resize?.register(el,header,name);
+        registered.set(el,handle);
         handle.addEventListener('pointerdown', event => {
-            if (gesture || !event.isPrimary || event.button !== 0) return;
+            if (!activeSurface() || gesture || !event.isPrimary || event.button !== 0) return;
             moveHint.textContent = '';
             gesture = {handle, id: event.pointerId, x: event.clientX, y: event.clientY};
             gesture.timer = setTimeout(() => {
@@ -137,15 +145,15 @@ export function mountDockZones(root,zones,names,key,signal,surface=root,options=
             handle.setPointerCapture(event.pointerId);
             event.preventDefault();
         });
-        if (options.headerDrag && header) {
+        if (options.headerDrag !== false && header) {
             header.dataset.headerDrag = '';
             header.addEventListener('pointerdown', event => {
-                if (gesture || !event.isPrimary || event.button !== 0 || event.target.closest('button,input,select,textarea,a,[contenteditable],[role=button]')) return;
+                if (!activeSurface() || gesture || !event.isPrimary || event.button !== 0 || event.target.closest('button,input,select,textarea,a,[contenteditable],[role=button]')) return;
                 moveHint.textContent = '';
                 gesture = {handle, id:event.pointerId, x:event.clientX, y:event.clientY};
                 handle.setPointerCapture(event.pointerId);
                 event.preventDefault();
-            });
+            },{signal});
         }
         handle.addEventListener('pointermove', event => {
             if (gesture?.handle !== handle || gesture.id !== event.pointerId) return;
@@ -193,12 +201,14 @@ export function mountDockZones(root,zones,names,key,signal,surface=root,options=
     });
     // Only the placement gesture owns map input while Move mode is latched.
     window.addEventListener('pointermove', event => {
+        if(gesture&&!activeSurface()) finish();
         if (!gesture?.released || !event.isPrimary) return;
         const zone = zoneAt(event);
         if (zone) position(zone, event);
         else line.remove();
     }, {capture:true,signal});
     window.addEventListener('pointerdown', event => {
+        if(gesture&&!activeSurface()) finish();
         if (!gesture?.released || !event.isPrimary || event.button !== 0) return;
         gesture.destination = zoneAt(event);
         if (!gesture.destination && !surface.contains(event.target)) {
@@ -209,6 +219,7 @@ export function mountDockZones(root,zones,names,key,signal,surface=root,options=
         event.stopImmediatePropagation();
     }, {capture:true,signal});
     window.addEventListener('click', event => {
+        if(gesture&&!activeSurface()) finish();
         if (!gesture?.released || event.button !== 0) return;
         const zone = zoneAt(event);
         if (zone && zone === gesture.destination) commit(zone, event);
@@ -217,6 +228,7 @@ export function mountDockZones(root,zones,names,key,signal,surface=root,options=
     }, {capture:true,signal});
     window.addEventListener('blur', () => finish(), {signal});
     window.addEventListener('keydown', event => {
+        if(!activeSurface()){if(gesture)finish();return;}
         const handle = event.target.closest?.('.dock-grip');
         if (handle && root.contains(handle) && event.key !== 'Escape') {
             const pane = handle.closest('[data-dock-pane]');
@@ -228,6 +240,12 @@ export function mountDockZones(root,zones,names,key,signal,surface=root,options=
         event.preventDefault();
         event.stopImmediatePropagation();
     }, {capture:true,signal});
+    const dialogObserver=new MutationObserver(()=>{if(gesture&&!activeSurface())finish();});
+    dialogObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
     root.classList.add('dock-layout');
-    signal?.addEventListener('abort',()=>finish(),{once:true});
+    signal.addEventListener('abort',()=>{
+        finish();dialogObserver.disconnect();
+        for(const [pane,handle] of registered){handle.remove();delete pane.dataset.dockPane;}
+        menu.destroy();moveHint.remove();root.classList.remove('dock-layout');
+    },{once:true});
 }

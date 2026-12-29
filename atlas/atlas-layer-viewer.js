@@ -1,9 +1,11 @@
+import { previewRequestClock, previewScope, bindPreviewVisibility } from '../js/preview-request-clock.js';
 import { createAreaPreviewOverlay } from '../js/area-preview-overlay.js';
 import { watchDraftExit } from '../js/draft-exit.js';
 import { ICONS } from '../js/icons.js';
 import { validateTiledLayer,loadCompactTiles } from '../js/atlas-tiled-layer.js';
 import { bindChromeCollapse } from '../js/suite-chrome.js';
 import { mountDockZones } from '../js/dock-zones.js';
+import { revealPane,togglePane,setPaneClosed,paneIsOpen } from '../js/suite-pane.js';
 import { atlasAreaAt } from '../js/atlas-handoff.js';
 // SPDX-License-Identifier: MIT
 // Shared HTML5 local-metre map viewer, with no Builder, Landscaper or Procedural dependencies.
@@ -105,26 +107,37 @@ export function mountAtlas(root,input,opts={}){
  const leftDock=el('div',{class:'atlas-dock-column atlas-dock-left'}),rightDock=el('div',{class:'atlas-dock-column atlas-dock-right'});leftDock.append(zones[0],zones[1]);rightDock.append(zones[2],zones[3]);dockRoot.append(leftDock,rightDock);zones[2].append(layerPane);viewport.append(dockRoot);
  const g=canvas.getContext('2d');let frame=manifest.frames[0],view={x:0,y:0,scale:1},w=1,h=1,raf=0,fitMode='cuts';
  const areaSelect=el('select',{'aria-label':'Selected registered area'}),openArea=el('button',{type:'button'},'Open in NWN GIS'),openStatus=el('output',{'aria-live':'polite',class:'atlas-area-open-status'}),openNative=el('button',{type:'button'},'Open in Landscaper');
- const areaControl=el('div',{class:'atlas-area-open'});areaControl.append(areaSelect,openArea);if(opts.resolveNative)areaControl.append(openNative);areaControl.append(openStatus);if(opts.onOpenArea)toolbar.append(areaControl);
+ const previewDirect=el('button',{type:'button'},'Generate Preview');
+ const areaControl=el('div',{class:'atlas-area-open'});areaControl.append(areaSelect,openArea);if(opts.getPreviewDoc)areaControl.append(previewDirect);if(opts.resolveNative)areaControl.append(openNative);areaControl.append(openStatus);if(opts.onOpenArea)toolbar.append(areaControl);
  let chosen=null,openingArea=false,areaGesture=null,nativeURL=null,nativeRequest=0;
  const areaMenu=el('div',{class:'atlas-area-menu',role:'menu',hidden:'','aria-label':'Area actions'}),zoomArea=el('button',{type:'button',role:'menuitem'},'Zoom to Area'),contextOpen=el('button',{type:'button',role:'menuitem','aria-disabled':String(!opts.onOpenArea)},'Open in NWN GIS'),nativeOpen=el('button',{type:'button',role:'menuitem','aria-disabled':'true'},'Open in Landscaper');
  const previewArea=el('button',{type:'button',role:'menuitem'},'Generate area preview');
  areaMenu.append(zoomArea,contextOpen,nativeOpen);if(opts.getPreviewDoc)areaMenu.append(previewArea);viewport.append(areaMenu);
  const draftStatus=el('output',{'aria-live':'polite'},'Draft previews');const previewToggle=el('input',{type:'checkbox','aria-label':'Show draft area previews',checked:''});const previewLabel=el('label',{},' Draft area previews (schematic)');previewLabel.prepend(previewToggle);if(opts.getPreviewDoc)layerPane.append(previewLabel,draftStatus);
+ const previewClock=opts.getPreviewDoc?previewRequestClock(areaControl):null;
+ const previewVisibility=opts.getPreviewDoc?bindPreviewVisibility(previewToggle,invalidate):null;
  const previewOverlay=opts.getPreviewDoc?createAreaPreviewOverlay(({status,pending})=>{draftStatus.textContent=status+' · '+pending.size+' area(s) with draft work';invalidate()}):null;
- if(previewOverlay)void opts.getPreviewDoc().then(d=>previewOverlay.setDocument(d)).catch(e=>{draftStatus.textContent=e.message});
- previewToggle.onchange=invalidate;previewArea.onclick=async()=>{if(!chosen||frame.id!=='region')return;const id=chosen;closeAreaMenu(false);previewToggle.checked=true;try{previewOverlay.setDocument(await opts.getPreviewDoc());await previewOverlay.enable(id)}catch(e){draftStatus.textContent=e.message}};
+ if(previewOverlay)void opts.getPreviewDoc().then(d=>{previewOverlay.setDocument(d);const scope=previewScope(d);previewClock.setScope(scope);previewVisibility.setScope(scope)}).catch(e=>{draftStatus.textContent=e.message});
+ const generateSelectedPreview=()=>{if(!chosen||frame.id!=='region')return;const id=chosen;closeAreaMenu(false);previewVisibility.set(true);void previewClock.run(id,async()=>{previewOverlay.setDocument(await opts.getPreviewDoc());await previewOverlay.enable(id);return {preview:previewOverlay.tiles.has(id),error:previewOverlay.status.startsWith('Draft previews unavailable:')?previewOverlay.status:null}})};
+ previewArea.onclick=generateSelectedPreview;previewDirect.onclick=generateSelectedPreview;
  const cellBounds=f=>[Math.min(...f.points.map(p=>p[0])),Math.min(...f.points.map(p=>p[1])),Math.max(...f.points.map(p=>p[0])),Math.max(...f.points.map(p=>p[1]))];
  const selectedCell=()=>cellsByFrame.get(frame.id)?.find(f=>f.id===chosen)??null;
  function closeAreaMenu(focus=true){if(areaMenu.hidden)return;areaMenu.hidden=true;if(focus)canvas.focus({preventScroll:true})}
  function showAreaMenu(x,y){if(!selectedCell())return;areaMenu.hidden=false;areaMenu.style.left=Math.max(0,Math.min(x,viewport.clientWidth-areaMenu.offsetWidth))+'px';areaMenu.style.top=Math.max(0,Math.min(y,viewport.clientHeight-areaMenu.offsetHeight))+'px';zoomArea.focus({preventScroll:true})}
  zoomArea.onclick=()=>{const f=selectedCell();if(!f)return;fitMode=null;view=fitBounds(cellBounds(f),w,h);closeAreaMenu();invalidate()};
  contextOpen.onclick=()=>{if(!opts.onOpenArea||!chosen||openingArea)return;closeAreaMenu(false);void openSelectedArea()};
- function nativeClick(){if(!nativeURL)return;window.open(nativeURL,'_blank');closeAreaMenu(false)}
+ let nativeOpening=false;
+ async function nativeClick(){if(!nativeURL||nativeOpening)return;const ticket=nativeRequest,url=nativeURL;closeAreaMenu(false);nativeOpening=true;openNative.disabled=true;
+ openStatus.textContent='Opening retained area in this World Builder window…';
+ try{if(!opts.openNative)throw Error('Same-window native handoff unavailable');const opened=await opts.openNative(url);
+ if(ticket===nativeRequest)openStatus.textContent=opened?'Opened retained native area in this window. Return to Atlas to resume.':'Native area not opened; current Atlas is unchanged.';}
+ catch(e){if(ticket===nativeRequest)openStatus.textContent=e.message??'Native handoff failed';}
+ finally{nativeOpening=false;if(ticket===nativeRequest)openNative.disabled=!nativeURL;}}
+
  nativeOpen.onclick=nativeClick;openNative.onclick=nativeClick;
  areaMenu.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeAreaMenu()}else if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const buttons=[...areaMenu.querySelectorAll('button')],i=buttons.indexOf(document.activeElement);buttons[(i+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length].focus()}});
  const menuKey=e=>{if((e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey)&&selectedCell()){e.preventDefault();showAreaMenu(w/2,h/2)}};canvas.addEventListener('keydown',menuKey);areaSelect.addEventListener('keydown',menuKey);
- function chooseArea(id){const found=(cellsByFrame.get(frame.id)??[]).filter(f=>f.id===id);chosen=found.length===1?id:null;areaSelect.value=chosen??'';openArea.disabled=!chosen||openingArea;const ticket=++nativeRequest;nativeURL=null;openNative.disabled=true;nativeOpen.setAttribute('aria-disabled','true');openStatus.textContent='Retained registered GIS source.';
+ function chooseArea(id){const found=(cellsByFrame.get(frame.id)??[]).filter(f=>f.id===id);chosen=found.length===1?id:null;previewClock?.select(chosen);previewDirect.disabled=!chosen;areaSelect.value=chosen??'';openArea.disabled=!chosen||openingArea;const ticket=++nativeRequest;nativeURL=null;openNative.disabled=true;nativeOpen.setAttribute('aria-disabled','true');openStatus.textContent='Retained registered GIS source.';
  if(chosen&&opts.resolveNative){openStatus.textContent='Checking retained native area…';void opts.resolveNative({frame:frame.id,areaId:chosen}).then(url=>{if(ticket!==nativeRequest)return;nativeURL=url;openNative.disabled=false;nativeOpen.setAttribute('aria-disabled','false');openStatus.textContent='Retained native import available (not live module).'}).catch(error=>{if(ticket===nativeRequest)openStatus.textContent=error.message});}
  opts.onSelectArea?.({frame:frame.id,areaId:chosen});invalidate()}
  function refreshAreaChoices(){areaSelect.replaceChildren(el('option',{value:''},'Choose area…'),...(cellsByFrame.get(frame.id)??[]).map(f=>el('option',{value:f.id},f.id)));areaSelect.disabled=!(cellsByFrame.get(frame.id)??[]).length;chooseArea(null);closeAreaMenu(false)}
@@ -143,7 +156,14 @@ export function mountAtlas(root,input,opts={}){
  railButton(fit,'select','Fit all');const fitCuts=el('button',{type:'button'});railButton(fitCuts,'select','Fit area cuts');const fitWidth=el('button',{type:'button'}),fitHeight=el('button',{type:'button'});railButton(fitWidth,'select','Fit width');railButton(fitHeight,'select','Fit height');fitWidth.firstChild.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18M21 3v18M5 12h14M5 12l4 -4M5 12l4 4M19 12l-4 -4M19 12l-4 4"/></svg>';fitHeight.firstChild.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3h18M3 21h18M12 5v14M12 5l-4 4M12 5l4 4M12 19l-4 -4M12 19l4 -4"/></svg>';
  const zoomLadder=el('div',{class:'atlas-zoom-ladder','aria-label':'Map zoom'}),zoomRange=el('input',{type:'range',min:'-3',max:'7',step:'.25',value:'0','aria-label':'Map zoom level'}),zoomTicks=el('div',{class:'atlas-zoom-ticks','aria-hidden':'true'});plus.textContent='+';minus.textContent='−';zoomLadder.append(plus,zoomTicks,zoomRange,minus);
  const layerButton=el('button',{type:'button'},'Layers');railButton(layerButton,'select','Layers');
- const layerShade=bindChromeCollapse(layerPane,{keep:[layerHeader],label:'Layers',key:'finux.atlas.layersShaded.v1'});layerHeader.append(layerShade.button);layerButton.onclick=()=>{layerShade.set(false)};
+ const layerShade=bindChromeCollapse(layerPane,{keep:[layerHeader],label:'Layers',key:'finux.atlas.layersShaded.v1'});layerHeader.append(layerShade.button);
+ // Independent presentation toggle; no change to sketch, camera or source-layer state.
+ const layerVisibilityKey='finux.atlas.layersVisible.v1';
+ let layerVisible=true;try{const stored=localStorage.getItem(layerVisibilityKey);if(stored!==null)layerVisible=stored==='true'}catch{}
+ setPaneClosed(layerPane,!layerVisible);
+ const syncLayers=()=>{const open=paneIsOpen(layerPane);layerButton.setAttribute('aria-controls',layerPane.id);layerButton.setAttribute('aria-pressed',String(open));layerButton.setAttribute('aria-expanded',String(open&&!layerPane.classList.contains('suite-chrome-collapsed')));try{localStorage.setItem(layerVisibilityKey,String(open))}catch{}};
+ const layerObserver=new MutationObserver(syncLayers);layerObserver.observe(layerPane,{attributes:true,attributeFilter:['hidden','data-suite-pane-closed','class']});dockAbort.signal.addEventListener('abort',()=>layerObserver.disconnect(),{once:true});
+ layerButton.onclick=()=>{togglePane(layerPane,{focus:false});syncLayers()};syncLayers();
  sidebar.prepend(rail);
  const camera=el('div',{class:'atlas-map-camera','aria-label':'Map controls'}), cameraFits=el('div',{class:'atlas-map-fits'}),north=el('span',{class:'atlas-map-north',title:'North is up'},'↑ N'),scale=el('div',{class:'atlas-map-scale','aria-label':'Map scale'}),scaleLine=el('span',{class:'atlas-map-scale-line'}),scaleText=el('span',{class:'atlas-map-scale-text'});
  fit.firstChild.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/><rect x="8" y="8" width="8" height="8"/></svg>';
@@ -155,7 +175,7 @@ export function mountAtlas(root,input,opts={}){
  if(opts.authoring){
   railButton(sketchStart,'draw-forest','Sketch zone');
   sidebar.append(sketchKind);
-  const sketchHeader=el('div',{class:'pane-heading'});sketchHeader.append(el('h3',{},'Proposed zone'));pending.append(sketchHeader,sketchFinish,sketchCancel);zones[1].append(pending);const shade=bindChromeCollapse(pending,{keep:[sketchHeader],label:'Proposed zone',key:'finux.atlas.sketchShaded.v1'});sketchHeader.append(shade.button);sketchStart.addEventListener('click',()=>shade.set(false));
+  const sketchHeader=el('div',{class:'pane-heading'});sketchHeader.append(el('h3',{},'Proposed zone'));pending.append(sketchHeader,sketchFinish,sketchCancel);zones[1].append(pending);const shade=bindChromeCollapse(pending,{keep:[sketchHeader],label:'Proposed zone',key:'finux.atlas.sketchShaded.v1'});sketchHeader.append(shade.button);sketchStart.addEventListener('click',()=>revealPane(pending,{focus:false}));
   toolbar.append(saveProposal,loadProposal,file,scopeLabel,proposalStatus);
  }
  sideFold=bindChromeCollapse(sidebar,{keep:[rail],label:'sidebar',collapsedClass:'suite-side-collapsed',key:'finux.atlas.sideCollapsed.v1',edgeHost:root,onChange:folded=>root.classList.toggle('atlas-side-compact',folded)});
@@ -247,5 +267,5 @@ export function mountAtlas(root,input,opts={}){
  canvas.addEventListener('keydown',e=>{const moves={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]};if(moves[e.key]){fitMode=null;const [x,y]=moves[e.key];view.x+=x*60/view.scale;view.y+=y*60/view.scale;invalidate();e.preventDefault()}else if(['+','=','-'].includes(e.key)){zoom([w/2,h/2],e.key==='-'?0.8:1.25);e.preventDefault()}});
  selector.onchange=()=>setFrame(selector.value);const chooseFit=mode=>{fitMode=mode;refit();invalidate()};fit.onclick=()=>chooseFit('all');fitCuts.onclick=()=>{if(cutsByFrame.get(frame.id))chooseFit('cuts')};fitWidth.onclick=()=>chooseFit('width');fitHeight.onclick=()=>chooseFit('height');plus.onclick=()=>zoom([w/2,h/2],2);minus.onclick=()=>zoom([w/2,h/2],.5);zoomRange.oninput=()=>zoom([w/2,h/2],initialFit().scale*2**(+zoomRange.value)/view.scale);
  const observer=new ResizeObserver(resize);observer.observe(viewport);resize();setFrame(opts.initialArea?.frame??opts.initialFrame??frame.id);if(opts.onOpenArea&&opts.initialArea?.areaId)chooseArea(opts.initialArea.areaId);
- return {getView:()=>({...view,frame:frame.id}),getProposals:()=>structuredClone(proposals),setFrame,screenToWorld:p=>screenToWorld(view,p,w,h),getLayers:()=>Object.fromEntries([...states].map(([k,v])=>[k,{...v}])),setLayer(id,change){const st=states.get(id);if(!st)throw Error('Unknown layer');if(typeof change.visible==='boolean')st.visible=change.visible;if(finite(change.opacity))st.opacity=Math.max(0,Math.min(1,change.opacity));layers();invalidate()},destroy(){previewOverlay?.close();dockAbort.abort();tileAbort.abort();for(const ts of tiled.values())for(const t of ts??[])t.bitmap.close();observer.disconnect();cameraObserver.disconnect();cancelAnimationFrame(raf);root.replaceChildren()}};
+ return {getView:()=>({...view,frame:frame.id}),getProposals:()=>structuredClone(proposals),setFrame,screenToWorld:p=>screenToWorld(view,p,w,h),getLayers:()=>Object.fromEntries([...states].map(([k,v])=>[k,{...v}])),setLayer(id,change){const st=states.get(id);if(!st)throw Error('Unknown layer');if(typeof change.visible==='boolean')st.visible=change.visible;if(finite(change.opacity))st.opacity=Math.max(0,Math.min(1,change.opacity));layers();invalidate()},destroy(){previewOverlay?.close();previewClock?.close();previewVisibility?.close();dockAbort.abort();tileAbort.abort();for(const ts of tiled.values())for(const t of ts??[])t.bitmap.close();observer.disconnect();cameraObserver.disconnect();cancelAnimationFrame(raf);root.replaceChildren()}};
 }

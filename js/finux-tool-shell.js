@@ -8,9 +8,9 @@ import { ICONS } from './icons.js';
 
 /** Keep the map and its editor instance mounted. An active view gets a read-only
  * snapshot, and the modal layer prevents click-through and editor shortcuts. */
-export function initFinuxToolShell({ entry, label, dialog, picker, close, content, description, context, snapshot, chat }) {
+export function initFinuxToolShell({ entry, label, dialog, picker, close, content, description, context, snapshot, chat, nativeHandoff }) {
     const registry = toolRegistry();
-    let active = 'landscaper', cancel, previous;
+    let active = 'landscaper', cancel, previous, suspended=null, nativeBusy=false;
     const preferenceKey = 'finux.suite.activeTool.v1';
     const suiteName = 'NWN World Builder';
     const valid = id => id === 'landscaper' || !!registry.get(id);
@@ -133,8 +133,58 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
     const homeBrand=entry.closest('.brand'),homeSummary=homeBar?.querySelector('#areaInfo');
     homeBar?.classList.add('suite-compact-topbar');
     homeBrand?.classList.add('suite-topbar-brand');homeSummary?.classList.add('suite-topbar-summary');
+    // Presentation-only float: never reparent the mounted tool or replace its
+    // browsing context. The underlying editor remains inert while modal.
+    const bar=surfaces[1].wrapper.parentElement;
+    const floatButton=document.createElement('button');
+    floatButton.type='button'; floatButton.className='suite-tool-float suite-chrome-keep';
+    floatButton.setAttribute('aria-pressed','false');
+    bar.insertBefore(floatButton,close);
+    const handle=document.createElement('button');
+    handle.type='button';handle.className='suite-tool-move suite-chrome-keep';
+    handle.textContent='Move';handle.hidden=true;handle.title='Drag or use arrow keys to move this floating view';
+    bar.insertBefore(handle,floatButton);
+    let floating=false, drag=null;
+    function position(x,y) {
+        const r=dialog.getBoundingClientRect();
+        const left=Math.max(0,Math.min(x,Math.max(0,innerWidth-r.width)));
+        const top=Math.max(0,Math.min(y,Math.max(0,innerHeight-r.height)));
+        dialog.style.setProperty('--tool-float-left',left+'px');
+        dialog.style.setProperty('--tool-float-top',top+'px');
+    }
+    function setFloating(value) {
+        floating=Boolean(value);
+        dialog.classList.toggle('suite-tool-floating',floating);
+        floatButton.textContent=floating?'Redock':'Float view';
+        floatButton.title=floating?'Restore full suite view':'Float inside suite; not a separate window';
+        floatButton.setAttribute('aria-pressed',String(floating));
+        handle.hidden=!floating;
+        if(floating)position(innerWidth*.04,innerHeight*.04);
+        else {
+            dialog.style.removeProperty('--tool-float-left');
+            dialog.style.removeProperty('--tool-float-top');
+        }
+    }
+    floatButton.addEventListener('click',()=>setFloating(!floating));
+    handle.addEventListener('pointerdown',e=>{
+        if(!floating||e.button!==0)return;
+        const r=dialog.getBoundingClientRect();
+        drag={id:e.pointerId,x:e.clientX-r.left,y:e.clientY-r.top};
+        handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener('pointermove',e=>{if(drag?.id===e.pointerId)position(e.clientX-drag.x,e.clientY-drag.y)});
+    function finish(e){if(drag?.id===e.pointerId)drag=null}
+    handle.addEventListener('pointerup',finish);handle.addEventListener('pointercancel',finish);
+    handle.addEventListener('lostpointercapture',finish);
+    handle.addEventListener('keydown',e=>{
+        const d={ArrowUp:[0,-16],ArrowDown:[0,16],ArrowLeft:[-16,0],ArrowRight:[16,0]}[e.key];
+        if(!floating||!d)return;
+        e.preventDefault();const r=dialog.getBoundingClientRect();position(r.left+d[0],r.top+d[1]);
+    });
+    window.addEventListener('resize',()=>{if(floating){const r=dialog.getBoundingClientRect();position(r.left,r.top)}});
+    setFloating(false);
     bindSuiteHeaderModes([{container:homeBar,keep:[homeBrand,homeSummary]},
-        {container:viewBar,keep:[surfaces[1].wrapper,description,close,dialog.querySelector('.suite-chat-entry')]}]);
+        {container:viewBar,keep:[surfaces[1].wrapper,description,close,floatButton,handle,dialog.querySelector('.suite-chat-entry')]}]);
     function menu() {
         const rank = id => preferredOrder.includes(id) ? preferredOrder.indexOf(id) : preferredOrder.length;
         const items = [{ id: 'landscaper', label: 'NWN Landscaper' }, ...registry.list()]
@@ -152,11 +202,45 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
         entry.hidden = items.length === 1;
         for (const part of Array.isArray(label) ? label : [label]) part.hidden = !entry.hidden;
     }
+    function sourceDraftLabels(){
+        const labels=draftExitLabels(window);
+        for(const frame of content.querySelectorAll('iframe.finux-suite-frame[srcdoc]'))try{labels.push(...draftExitLabels(frame.contentWindow));}catch{}
+        return labels;
+    }
+    // Preserve the original companion DOM and its abort controller while
+    // revealing the already-mounted real native editor. No page navigation,
+    // iframe detachment or draft-exit confirmation occurs for this round trip.
+    async function openNative(tool,url){
+        if(!nativeHandoff||nativeBusy||suspended||!dialog.open||active!==tool||!['atlas','worldview'].includes(tool))return false;
+        nativeBusy=true;const from=active,focus=document.activeElement,button=nativeHandoff.button;
+        try{
+            if(!await nativeHandoff.load(url,tool))return false;
+            const original={hidden:button.hidden,text:button.textContent,title:button.title,href:button.getAttribute('href'),target:button.getAttribute('target'),className:button.className,onclick:button.onclick};
+            suspended={id:from,focus,original};active='landscaper';dialog.close();chat?.setTool(false);menu();
+            button.hidden=false;button.textContent=from==='atlas'?'Return to Atlas':'Return to NWN GIS';button.title='Return to the preserved original view';button.href='#';button.target='_self';button.classList.add('suite-chrome-keep');
+            button.onclick=e=>{e.preventDefault();void resumeNative()};
+            button.focus({preventScroll:true});return true;
+        } finally {nativeBusy=false}
+    }
+    async function resumeNative(){
+        if(!suspended||nativeBusy)return false;
+        nativeBusy=true;
+        try{
+            if(!await nativeHandoff.canReturn())return false;
+            const saved=suspended,button=nativeHandoff.button;
+            dialog.showModal();chat?.setTool(true);active=saved.id;suspended=null;menu();
+            Object.assign(button,{hidden:saved.original.hidden,textContent:saved.original.text,title:saved.original.title,className:saved.original.className,onclick:saved.original.onclick});
+            for(const k of ['href','target'])if(saved.original[k]===null)button.removeAttribute(k);else button.setAttribute(k,saved.original[k]);
+            if(saved.focus?.isConnected)saved.focus.focus({preventScroll:true});else focusCurrentView();
+            return true;
+        }catch{nativeHandoff.notify('Could not return; the original view is still preserved.');return false}
+        finally{nativeBusy=false}
+    }
+    window.addEventListener('beforeunload',e=>{if(suspended&&sourceDraftLabels().length){e.preventDefault();e.returnValue=''}});
     let leaveQuestion=null;
     async function mayLeave() {
         if(active==='landscaper')return true;
-        const labels=draftExitLabels(window);
-        for(const frame of content.querySelectorAll('iframe.finux-suite-frame[srcdoc]'))try{labels.push(...draftExitLabels(frame.contentWindow));}catch{}
+        const labels=sourceDraftLabels();
         if(!labels.length)return true;
         if(leaveQuestion)return false;
         leaveQuestion=ask({title:'Unexported work',text:labels.join('\n')+'\n\nStay to export or save with this tool. Leaving may lose session-only drafts; saved copies are not deleted.',ok:'Leave anyway',cancel:'Stay and export/save',danger:true});
@@ -164,6 +248,8 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
         if(!leave)menu();return leave;
     }
     async function home() {
+        if(nativeBusy)return false;
+        if(suspended)return true;
         if(!await mayLeave())return false;
         cancel?.abort();
         if (dialog.open) { dialog.close(); chat?.setTool(false); }
@@ -173,6 +259,8 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
         return true;
     }
     async function open(id, object = null) {
+        if(nativeBusy)return false;
+        if(suspended){if(id===suspended.id)return resumeNative();if(id==='landscaper')return true;nativeHandoff.notify('Return to the preserved '+(suspended.id==='atlas'?'Atlas':'NWN GIS')+' view before switching tools.');return false}
         if (id === 'landscaper') return home();
         if(!await mayLeave())return false;
         const view = registry.get(id);
@@ -213,6 +301,6 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
         // Called after registry installation. An explicit URL takes precedence;
         // unknown IDs safely fall back to Landscaper rather than another tool.
         restoreInitial: explicit => open(explicit == null ? remembered() : valid(explicit) ? explicit : 'landscaper'),
-        open,
+        open,openNative,
     });
 }

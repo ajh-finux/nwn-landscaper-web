@@ -165,3 +165,26 @@ html.gis-in-suite .suite-procedural-editor > header > h1 {position:absolute;widt
 .suite-procedural-editor #gisLayersPane .range-tip {display:none;position:absolute;z-index:4;right:0;bottom:100%;width:max-content;max-width:160px;padding:6px 8px;border:1px solid var(--muted);border-radius:4px;background:#202a36;color:var(--ink);white-space:normal}
 .suite-procedural-editor #gisLayersPane .range-help:hover .range-tip,.suite-procedural-editor #gisLayersPane .range-help:focus .range-tip {display:block}
 .suite-procedural-editor #gisLayersPane .gis-layer-subpane > .suite-chrome-toggle {justify-self:end;width:25px}
+
+/* Shared pane presentation and menu: independent of document-owned hidden. */
+[data-suite-pane-closed]{display:none!important}
+.suite-pane-menu{position:absolute;z-index:12;bottom:.45rem;left:50%;transform:translateX(-50%);margin:0!important;pointer-events:auto;color:#e6e9ee;background:#252b34;border:1px solid #647184;border-radius:5px;font:inherit}
+.suite-pane-menu summary{cursor:pointer;padding:.3rem .65rem;list-style:none}
+.suite-pane-menu summary:focus-visible,.suite-pane-menu button:focus-visible,.suite-pane-close:focus-visible{outline:2px solid #d8a24a;outline-offset:2px}
+.suite-pane-menu-list{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);display:grid;gap:3px;min-width:12rem;max-height:min(40vh,18rem);overflow:auto;background:#252b34;border:1px solid #647184;padding:.4rem;border-radius:5px}
+.suite-pane-menu:not([open]) .suite-pane-menu-list{display:none}
+.suite-pane-menu button{text-align:left;padding:.35rem .55rem;color:#e6e9ee;background:#303844;border:1px solid #647184;border-radius:4px}
+.suite-pane-menu button:disabled{opacity:.55}
+.suite-pane-close{color:#e6e9ee;background:#303844;border:1px solid #647184;border-radius:5px;cursor:pointer;font:inherit;flex:none;min-width:24px}
+.suite-standard-dock{position:relative;display:grid!important;grid-template-columns:auto minmax(0,1fr) auto!important;gap:.5rem;min-width:0;min-height:0}
+.suite-standard-dock .suite-dock-column{display:flex;flex-direction:column;justify-content:space-between;min-width:0;width:0;min-height:0;gap:.4rem}
+.suite-standard-dock .suite-dock-column:has([data-dock-pane]:not([hidden],[data-suite-pane-closed])),.suite-standard-dock.docking .suite-dock-column{width:clamp(12rem,19vw,19rem)}
+.suite-standard-dock .suite-dock-zone{display:flex;flex-direction:column;gap:.4rem;position:relative;overflow:auto;min-height:0;min-width:0}
+.suite-standard-dock [data-dock-pane]{min-width:0;flex:none;background:#252b34;border:1px solid #47525f;border-radius:6px;padding:.45rem;box-sizing:border-box;overflow:auto;max-height:75vh}
+.suite-standard-dock .pane-heading{display:flex;align-items:center;gap:4px;cursor:grab}
+.suite-standard-dock .pane-heading :is(h2,h3,h4){flex:1;min-width:0;margin:0;font-size:1rem}
+.suite-standard-dock .dock-grip{cursor:grab;touch-action:none;user-select:none;color:#acc0d1;background:transparent;border:0}
+.suite-standard-dock.docking [data-dock-zone]{min-height:3rem;outline:2px dashed #79b4cf;outline-offset:-2px}
+.suite-standard-dock.docking [data-dock-zone]::before{content:attr(data-dock-zone);padding:4px;color:white;background:#223240}
+.suite-standard-dock .dock-line{position:absolute;left:0;right:0;height:3px;z-index:2;background:#55ddff;pointer-events:none}
+@media(max-width:850px){.suite-standard-dock{grid-template-columns:repeat(2,minmax(0,1fr))!important}.suite-standard-dock>:not(.suite-dock-column,.suite-pane-menu,.dock-move-hint){grid-column:1/-1;grid-row:1}.suite-standard-dock .suite-dock-column{width:100%!important;max-height:44vh}.suite-standard-dock .suite-dock-column:not(:has([data-dock-pane]:not([hidden],[data-suite-pane-closed]))){display:none}.suite-standard-dock.docking .suite-dock-column{display:flex}}

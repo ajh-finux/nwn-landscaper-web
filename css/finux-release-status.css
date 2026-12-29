@@ -1,0 +1,9 @@
+/* Isolated presentation only; no workspace or pane state changes. */
+.finux-release-status{position:relative;display:inline-block;flex:0 0 auto;font-size:inherit}
+.finux-release-status>summary{cursor:pointer;white-space:nowrap;list-style-position:inside;padding:.15em .35em}
+.finux-release-status-body{position:absolute;inset-inline-end:0;top:100%;z-index:1000;min-width:min(19rem,80vw);max-width:min(30rem,90vw);padding:.6rem;background:var(--panel-bg,#20242b);color:var(--text,#f4f4f4);border:1px solid currentColor;overflow-wrap:anywhere;white-space:normal}
+.finux-release-status-body p{margin:.3em 0}
+@media(max-width:600px){.finux-release-status-body{position:fixed;inset-inline:0;top:3.5rem;max-width:none;min-width:0;margin:.5rem}}
+
+/* In the main left-hand brand, anchor the disclosure inward instead of off-screen. */
+@media(min-width:601px){#topbar .finux-release-status-body{inset-inline-start:0;inset-inline-end:auto}}
