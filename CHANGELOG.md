@@ -5,6 +5,11 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.7
+
+- **Deep water: Diving** in the Export settings, for modules that script diving: by the shore the walkmesh is as at Swim depth,
+  then it goes evenly down to the bed's depth over 24 m as one smooth floor. It needs an engine that knows the setting.
+
 ## 0.32.6
 
 - Place: **Level the ground under it**, for a building or other object baked into the terrain. The ground under it is laid
