@@ -73,6 +73,7 @@ test('the report names the export settings other than the defaults, and the swit
     );
     assert.equal(settingsLine({ ...plain, deep_water: 'walkable' }).textContent, 'Export settings: deep water walkable.');
     assert.equal(settingsLine({ ...plain, deep_water: 'swim' }).textContent, 'Export settings: deep water walked at swim depth.');
+    assert.equal(settingsLine({ ...plain, deep_water: 'dive' }).textContent, 'Export settings: deep water on a diving floor.');
     assert.equal(
         settingsLine({ ...plain, deep_water: 'swim', deep_water_surface: 24 }).textContent,
         'Export settings: deep water walked at swim depth (surface row 24).',

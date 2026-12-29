@@ -59,7 +59,7 @@ export function settingsOf(area) {
     const pick = (key, values, old) => (values.includes(e[key]) ? e[key] : old && values.includes(a[key]) ? a[key] : DEFAULTS[key]);
     const imported = isImport(area);
     const edge = ['original', 'build', 'none'].includes(e.edge) && (imported || e.edge !== 'original') ? e.edge : null;
-    const deep = pick('deep_water', ['blocked', 'walkable', 'swim'], false);
+    const deep = pick('deep_water', ['blocked', 'walkable', 'swim', 'dive'], false);
     return {
         ground: pick('ground', ['baked', 'blended'], true),
         download: pick('download', ['standard', 'smaller'], true),
@@ -125,7 +125,7 @@ export function unwalkedDepth(s, walked) {
         return !walked.has(s.deep_water_short_surface) ? from : deepWalked ? null : to;
     }
     if (deepWalked) return null;
-    return s.deep_water === 'swim' ? SWUM : SHALLOW;
+    return s.deep_water === 'walkable' ? SHALLOW : SWUM;
 }
 
 /** Saves settings `s` with `area`: every key written, so a canvas's settings win over a piece's older atmosphere. */
@@ -330,8 +330,11 @@ export function costs(f, s, last = null) {
     out.deep_water =
         f.deep === false
             ? null
-            : ({ blocked: 'Creatures stay out of water deeper than they wade.', walkable: 'Creatures walk the lake bed.' }[s.deep_water] ??
-              'Creatures swim 0.9 m under the surface, or on the bed.');
+            : ({
+                  blocked: 'Creatures stay out of water deeper than they wade.',
+                  walkable: 'Creatures walk the lake bed.',
+                  dive: 'For scripted diving: a smooth floor from swim depth by the shore to full depth 24 m out.',
+              }[s.deep_water] ?? 'Creatures swim 0.9 m under the surface, or on the bed.');
     out.deep_water_module =
         out.deep_water == null || s.deep_water === 'blocked'
             ? null

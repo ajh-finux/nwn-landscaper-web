@@ -216,6 +216,7 @@ export function settingsLine(s) {
     const row = rows.length ? ` (${rows.join(', ')})` : '';
     if (s.deep_water === 'walkable') said.push(`deep water walkable${row}`);
     if (s.deep_water === 'swim') said.push(`deep water walked at swim depth${row}`);
+    if (s.deep_water === 'dive') said.push(`deep water on a diving floor${row}`);
     if (s.fall_sounds === false) said.push('waterfalls silent');
     if (s.ceiling === false) said.push('no cave ceiling');
     else if (typeof s.ceiling_relief === 'number' && s.ceiling_relief !== 2) said.push(`cave ceiling relief ${s.ceiling_relief} m`);
