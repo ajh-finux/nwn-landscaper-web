@@ -5,6 +5,11 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.5
+
+- **No change to the editor.** Released with the engine's 0.32.5: exporting works again in the browser version, a deck meets its bank,
+  and an imported area's objects follow the ground you reshaped.
+
 ## 0.32.4
 
 - **No change to the editor.** Released with the engine's 0.32.4: a script can dim water mist and ground fog for one player.
