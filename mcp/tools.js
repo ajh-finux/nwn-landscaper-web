@@ -11,6 +11,7 @@ import { SPACING, VOID_BELOW, patchAge, setTilt, setScale, setRaise, RAISE_MAX, 
 import { ageCommand } from '../js/aged.js';
 import { ROOF_MAX, ROOF_MIN, digFloor } from '../js/roof.js';
 import { standsAt } from '../js/footing.js';
+import { setLevel } from '../js/pads.js';
 import { recordChanges } from '../js/commands.js';
 import { CREATURE_CAP, CREATURE_DENSITY, CREATURE_DENSITY_MAX } from '../js/creaturescatter.js';
 import { fingerprint } from '../js/share.js';
@@ -286,6 +287,15 @@ const ageing = {
         .describe('ruined: walls broken off; abandoned: holes in its roof, windows boarded; burnt: most of its roof gone, soot'),
 };
 const ageOf = ({ state, ...rest }) => ({ ...rest, ...(state && { state: state === 'standing' ? '' : state }) });
+/** How level the ground under a placed object is laid (pads.js): a percentage. */
+const levelPct = z
+    .number()
+    .min(0)
+    .max(100)
+    .describe(
+        'Levels the ground under it: 100 a flat pad at the height of the ground at its door (a building’s) or the average under it, ' +
+            'less only part of the way, its door’s step still flush; the ground comes back when it is moved, turned or removed',
+    );
 const AREA_NAME = /^[a-z0-9_]{1,9}$/;
 
 /** The answer of a tool: its JSON as text, and an error when it failed. */
@@ -2365,8 +2375,8 @@ export const TOOLS = {
         description:
             'Places models (list_placeables) on the ground, each standing on its own base. `baked` (default) bakes it into the ' +
             'tiles; false makes it a real placeable in the game (inside the area only). `age` (baked only) wears it, grows moss and ivy ' +
-            'on it or ruins it: whole buildings, statues, headstones. `in_the_wall` names any that ended wholly inside a ' +
-            'cave’s rock.',
+            'on it or ruins it: whole buildings, statues, headstones. `level_pct` levels the ground under it (level_objects changes ' +
+            'it later). `in_the_wall` names any that ended wholly inside a cave’s rock.',
         input: {
             objects: z
                 .array(
@@ -2380,6 +2390,7 @@ export const TOOLS = {
                         solid: z.boolean().optional(),
                         baked: z.boolean().optional(),
                         age: z.object(ageing).optional(),
+                        level_pct: levelPct.optional(),
                     }),
                 )
                 .min(1)
@@ -2413,6 +2424,11 @@ export const TOOLS = {
                 if (o.tilt_deg) setTilt(v, ...o.tilt_deg.map(rad));
                 if (o.age) patchAge(v, ageOf(o.age));
                 v.z = standsAt(v, base, (u, w) => a.groundAt(u, w));
+                if (o.level_pct != null) {
+                    const pad = await ctx.lib.pad(o.model);
+                    if (!pad) return answer({ error: `${o.model} has no base to level the ground under` });
+                    setLevel(v, true, o.level_pct / 100, pad.outline, pad.door);
+                }
                 values.push(v);
             }
             return placing(ctx, { type: 'add', list: 'objects', values }, 'objects', { baseOf: o => bases.get(o.model) });
@@ -3250,6 +3266,45 @@ export const TOOLS = {
             if (!cmd) return answer({ changed: false, note: 'they are aged so already, or nothing was asked for' });
             const v = edited(a, await ctx.p.edit(cmd));
             return answer({ ...v, ...(cant.length && { cannot_age: cant }), ...(not_there.length && { not_there }) });
+        },
+    },
+    level_objects: {
+        title: 'Level the ground under objects',
+        description:
+            'Levels the ground under placed objects (a building: at its door, so the door is flush with the ground), as Place’s ' +
+            '“Level the ground under it”: `level_pct` 100 lays a flat pad, less goes only part of the way; null turns it off and ' +
+            'gives the ground back. The ground stays theirs: moved, turned or removed, they give it back.',
+        input: { ids, level_pct: levelPct.nullable() },
+        async run(ctx, { ids: list, level_pct }) {
+            const a = areaOf(ctx),
+                wanted = new Set(list),
+                found = a.objects.filter(o => wanted.has(o.id)),
+                not_there = list.filter(id => !found.some(o => o.id === id)),
+                changes = [],
+                cannot = [];
+            for (const o of found) {
+                const next = { level: o.level };
+                if (level_pct == null) setLevel(next, false);
+                else {
+                    const pad = o.model.startsWith('@import:') ? null : await ctx.lib.pad(o.model).catch(() => null);
+                    if (!pad) {
+                        cannot.push(o.id);
+                        continue;
+                    }
+                    setLevel(next, true, level_pct / 100, pad.outline, pad.door);
+                }
+                if (JSON.stringify(next.level) === JSON.stringify(o.level)) continue;
+                const path = ['objects', { id: o.id }, 'level'];
+                changes.push(next.level ? { path, value: next.level } : { path });
+            }
+            const extra = { ...(cannot.length && { no_base: cannot }), ...(not_there.length && { not_there }) };
+            if (!changes.length)
+                return answer(
+                    found.length > cannot.length
+                        ? { changed: false, note: 'they are levelled so already', ...extra }
+                        : { error: 'nothing to level', ...extra },
+                );
+            return answer({ ...edited(a, await ctx.p.edit({ type: 'set', changes })), ...extra });
         },
     },
     remove_objects: {

@@ -62,6 +62,7 @@ import { stampGeomorph, stampLayout, checkStamp, slotEdited, slotSum } from './g
 import { roofProblem, setRoof } from './roof.js';
 import { pastePlan, pasteGround } from './groundcopy.js';
 import { applyTileSwap, checkTileSwap } from './tilefits.js';
+import { padsBefore, settlePads, unlayPads } from './pads.js';
 import * as dm from './dmath.js';
 
 /** The brushes that shape and paint the band round the area too (band.js), where they reach past its edge (a mix too). */
@@ -144,6 +145,8 @@ const KEEPS_CURVES = new Set([
 ]);
 /** The edits after which the streams' heights aren't checked for the builder's changes: theirs, and undo's. */
 const KEEPS_STREAMS = new Set(['curve', 'curveRemove', 'curveBack', 'layerImport', 'undo', 'redo']);
+/** The edits after which the objects' pads (pads.js) aren't settled: those that put a state back whole, pads and all. */
+const KEEPS_PADS = new Set(['undo', 'redo', 'revert']);
 /** The lists `add` and `remove` work on, with the counter that gives their ids. */
 const LISTS = { objects: 'nextObjectId', things: 'nextThingId' };
 
@@ -187,8 +190,41 @@ export function startCommand(area, cmd, env = {}, { defer = false } = {}) {
         run.before = area.snapshot();
     } else if (takesStep(cmd)) area.beginStroke();
     const apply = () => h.apply(area, run.cmd, run.state, env);
+    const pads = KEEPS_PADS.has(cmd.type) ? null : padsBefore(area);
     run.result = watched(area, run.cmd, MOVES_GROUND.has(cmd.type) ? () => grounded(area, apply, { bases }) : apply);
+    if (pads) {
+        run.state.padsWere = pads;
+        run.result = withPads(area, run.state, run.result, pads);
+    }
     return run;
+}
+
+/** `result` (what an edit changed) with what settling the pads after it changed (pads.js settlePads, from the pads laid before
+ *  it, `were`): the ground it levelled and gave back in `rect`, its water in `wet`, the objects it stood up or moved in
+ *  `objects`, and `pads` true. What to take back is kept in `state.pads`. */
+function withPads(area, state, result, were) {
+    const j = settlePads(area, were);
+    state.pads = j;
+    if (!j) return result;
+    const wet = j.heights.size ? reflood(area) : null;
+    return {
+        ...result,
+        rect: union(result?.rect ?? null, j.rect),
+        wet: union(result?.wet ?? null, wet),
+        ...(j.objects.size && { objects: [...new Set([...(result?.objects ?? []), ...j.objects])] }),
+        pads: true,
+    };
+}
+
+/** Takes back the pads settled after a run's command (withPads), before the command itself is taken back or made again. The
+ *  samples whose heights came back, or null. */
+function unsettle(area, state) {
+    const j = state.pads;
+    state.pads = null;
+    if (!j) return null;
+    unlayPads(area, j);
+    if (j.heights.size && area.water.length) area.floodWater();
+    return j.rect;
 }
 
 /** Adds `points` to a stroke under way and applies them; `bases` (footing.js widesOf), the wide objects they reach that the
@@ -202,7 +238,9 @@ export function extendStroke(area, run, points, bases = null) {
     }
     const from = run.cmd.points.length;
     run.cmd.points.push(...copy(points));
-    return watched(area, run.cmd, () => applyStrokePoints(area, run.cmd, from, run.state));
+    const pads = padsBefore(area);
+    const out = watched(area, run.cmd, () => applyStrokePoints(area, run.cmd, from, run.state));
+    return withPads(area, {}, out, pads);
 }
 
 /** Makes `cmd` (of the same type, and the same records) the run's command, as if it had been applied in its place. */
@@ -210,7 +248,10 @@ export function updateCommand(area, run, cmd) {
     const h = handler(run.cmd);
     if (!h.update || cmd.type !== run.cmd.type) throw new Error(`a ${run.cmd.type} can't change into a ${cmd.type}`);
     run.cmd = copy(cmd);
+    const back = unsettle(area, run.state);
     run.result = watched(area, run.cmd, () => h.update(area, run.cmd, run.state, run.env));
+    if (run.state.padsWere) run.result = withPads(area, run.state, run.result, run.state.padsWere);
+    if (back) run.result = { ...run.result, rect: union(run.result?.rect ?? null, back), pads: true };
     return run.result;
 }
 
@@ -236,7 +277,13 @@ export function endCommand(area, run) {
     if (tidyPictures(area)) out.pictures = true;
     if (tidyLayers(area)) out.layers = true;
     area.asSaved();
-    if (run.before) area.beginStroke(run.before);
+    if (run.before) {
+        // (a deferred set's step begins only now: the ground its pads changed goes into it, not the step before, so they are taken
+        // off while it begins and laid again, the same, after)
+        const pads = run.state.pads?.heights.size ? unsettle(area, run.state) : null;
+        area.beginStroke(run.before);
+        if (pads) withPads(area, run.state, {}, run.state.padsWere);
+    }
     return out;
 }
 
@@ -250,6 +297,7 @@ function carvedNow(area) {
 /** Takes back a run of a set that took no undo step of its own (takesStep): its fields as they were. A live session (share.js)
  *  takes back its own commands not yet confirmed this way, or with undo, to apply someone else's before them. */
 export function revertSet(area, run) {
+    unsettle(area, run.state);
     restore(area, run.state);
 }
 
@@ -290,10 +338,12 @@ export function changeOf(area, run) {
     return carryChange(area, { meta });
 }
 
-/** Takes a deferred run back: its fields as they were, no undo step. */
+/** Takes a deferred run back: its fields as they were (and the ground its pads changed: `rect`), no undo step. */
 export function cancelCommand(area, run) {
     if (!run.before) throw new Error('only a deferred set can be cancelled');
+    const rect = unsettle(area, run.state);
     restore(area, run.state);
+    return { rect, pads: !!rect };
 }
 
 function handler(cmd) {

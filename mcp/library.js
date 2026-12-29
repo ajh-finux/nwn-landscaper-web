@@ -6,6 +6,7 @@
 
 import { kindsOf } from '../js/ambience.js';
 import { baseOf } from '../js/footing.js';
+import { padShape } from '../js/pads.js';
 import { decodePng } from './png.js';
 
 /** Models asked of the engine at once, for their sizes. */
@@ -152,6 +153,27 @@ export class Library {
             this.thingKinds = (r.status === 200 && r.body.kinds) || null;
         }
         return this.thingKinds?.find(k => k.kind === kind)?.fields?.map(f => f.label) ?? null;
+    }
+
+    /** Model `model`'s pad (pads.js padShape): `{ outline, door }`, what the ground under it is levelled under and to, or null
+     *  when it has no base. Throws when the engine has no such model. */
+    async pad(model) {
+        this.pads ??= new Map();
+        if (!this.pads.has(model))
+            this.pads.set(
+                model,
+                (async () => {
+                    const r = await this.engine.get(`/api/model/${encodeURIComponent(model)}`);
+                    if (r.status !== 200) throw new Error(`no model ${model}: list_placeables names the ones there are`);
+                    return padShape(r.body);
+                })(),
+            );
+        try {
+            return await this.pads.get(model);
+        } catch (err) {
+            this.pads.delete(model);
+            throw err;
+        }
     }
 
     /** Model `model`'s base (footing.js baseOf): what it stands on. Throws when the engine has no such model. */

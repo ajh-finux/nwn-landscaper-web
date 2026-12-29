@@ -43,6 +43,22 @@ export function widesFrom(f) {
     wides = f;
 }
 
+/** What shows the ground and the objects an edit's pads (pads.js) changed, or null. */
+let padView = null;
+
+/** Gives the edits `f(a, result)`, called after each that laid or lifted a pad on area `a` (its `result` has `pads`), with the
+ *  samples changed in `rect`, the water in `wet` and the objects stood up or moved in `objects`: an edit of an object's record
+ *  that levelled the ground is no stroke, and its tool redraws only the object. */
+export function padsShownBy(f) {
+    padView = f;
+}
+
+/** `r`, after showing what its pads changed (padsShownBy). */
+function shown(a, r) {
+    if (r?.pads && padView) padView(a, r);
+    return r;
+}
+
 /** `cmd`, with the bases of `a`'s wide objects when it may move the ground under them. */
 function withBases(a, cmd) {
     if (!wides || cmd.bases || !a.objects.length || !movesGround(cmd)) return cmd;
@@ -99,7 +115,7 @@ export function edit(a, cmd) {
     const out = { ...run.result, ...endCommand(a, run) };
     log.push(run.cmd);
     if (share?.has(a)) share.done(a, run, was);
-    return out;
+    return shown(a, out);
 }
 
 /**
@@ -112,18 +128,19 @@ export function editLive(a, cmd, opts) {
     track(a);
     const was = counters(a);
     const run = startCommand(a, withBases(a, cmd), {}, opts);
+    shown(a, run.result);
     const live = {
         result: run.result,
         get open() {
             return open === live;
         },
-        add: points => (live.open ? extendStroke(a, run, points, moreBases(a, run, points)) : null),
-        update: next => (live.open ? updateCommand(a, run, withBases(a, next)) : null),
+        add: points => (live.open ? shown(a, extendStroke(a, run, points, moreBases(a, run, points))) : null),
+        update: next => (live.open ? shown(a, updateCommand(a, run, withBases(a, next))) : null),
         end: () => (live.open ? finishEdit() : null),
         cancel() {
             if (!live.open) return;
             open = null;
-            cancelCommand(a, run);
+            shown(a, cancelCommand(a, run));
             if (share?.has(a)) share.cancelled(a);
         },
         run,

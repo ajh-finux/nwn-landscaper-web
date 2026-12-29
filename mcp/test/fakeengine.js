@@ -186,6 +186,8 @@ export async function fakeEngine(area) {
                       ],
                       positions: [],
                       min: [0, 0, 0],
+                      // (a building's door, at its ground on its south side)
+                      ...(/cityinn$/.test(u.pathname) && { doors: [[0, -0.5, 0, 0]] }),
                   })
                 : send(404, { error: 'no such model' });
         if (p('POST /api/session/join')) {

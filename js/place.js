@@ -12,7 +12,8 @@ import { saveSoon } from './save.js';
 import { groundUnder as groundUnderBase, keepPlaced, widesOf, outlineOf } from './footing.js';
 import { patchAge, setTilt, setWalkTop } from './area.js';
 import { agePanel } from './aged.js';
-import { edit, editLive, widesFrom } from './edits.js';
+import { edit, editLive, widesFrom, padsShownBy } from './edits.js';
+import { padShape, setLevel } from './pads.js';
 import { recordChanges } from './commands.js';
 import { keymap } from './keys.js';
 
@@ -184,6 +185,25 @@ function showWalkTop(on, surface, baked) {
     $('placeWalkSurface').hidden = !on || !baked;
 }
 
+/** The Place panel's levelling (pads.js): the selected object's, or what the next one placed gets; greyed for a model with no
+ *  base to level under (`can` false). */
+function showLevel(on, amount, can = true) {
+    $('placeLevel').checked = on;
+    $('placeLevel').disabled = !can;
+    if (Number.isFinite(amount)) $('placeLevelAmount').value = String(Math.round(amount * 100));
+    $('placeLevelOut').textContent = `${$('placeLevelAmount').value}%`;
+    $('placeLevelRow').hidden = !on;
+}
+
+/** How level the panel asks for: 0 to 1. */
+const levelAmount = () => +$('placeLevelAmount').value / 100;
+
+/** Gives object `o` (of model `flat`) the panel's levelling, or takes it away when it is off or the model has no base. */
+function levelling(o, flat, on = $('placeLevel').checked, amount = levelAmount()) {
+    const shape = on ? padShape(flat) : null;
+    setLevel(o, !!shape, amount, shape?.outline, shape?.door);
+}
+
 /** What the editor says when a building is asked for as a placeable. */
 export const BUILDING_IS_BAKED = 'A building is always baked into the terrain: the game has no placeable of it.';
 
@@ -203,6 +223,7 @@ export function selectObject(o) {
         showAges(o.baked !== false, models.loadedFlat(o.model)?.fixed);
         $('placeSolid').checked = o.solid !== false;
         showWalkTop(!!o.walkTop, o.walkSurface, o.baked !== false);
+        showLevel(!!o.level, o.level?.amount, !!padShape(models.loadedFlat(o.model)));
         say(
             `${isBuilding(o.model) ? models.nameOf(o.model) : o.model} (${o.baked === false ? `placeable, tag ${ctx.area().name}_p${o.id}` : 'baked'}): drag to move · ${keymap.label('selected.move')} move · ${keymap.label('selected.rotate')} turn · ${keymap.label('selected.scale')} size · ${keymap.label('selected.lift')} height (or the handles) · ${keymap.label('selected.left')}/${keymap.label('selected.right')} turn 15° · ${keymap.label('selected.delete')} removes · Esc deselects`,
         );
@@ -270,6 +291,7 @@ export async function placeDown(e, p) {
     if (o.baked) patchAge(o, age.value());
     if (o.baked) setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value);
     o.z = groundUnder(o, flat);
+    levelling(o, flat);
     // (a drag that turns it is part of the same edit)
     const live = editLive(ctx.area(), { type: 'add', list: 'objects', values: [o] }),
         object = live.result.added[0];
@@ -325,13 +347,20 @@ export async function changeSelected(change, drag = false) {
     // (another area, or the object gone, while its model was read)
     if (!ctx.area().objects.includes(o)) return false;
     const path = ['objects', { id: o.id }];
+    // (the pad it has laid is the edit's to settle, pads.js: never part of the change)
+    const unpadded = (from, to) => {
+        if (from.levelled === undefined) delete to.levelled;
+        else to.levelled = from.levelled;
+        return to;
+    };
     // (a drag's edit is from the object as the drag found it: each step of the drag makes it again)
-    if (drag && sizing?.open && sizing.from.id === o.id) sizing.update({ type: 'set', changes: recordChanges(path, sizing.from, next) });
+    if (drag && sizing?.open && sizing.from.id === o.id)
+        sizing.update({ type: 'set', changes: recordChanges(path, sizing.from, unpadded(sizing.from, next)) });
     else if (drag) {
         const from = structuredClone(o);
         sizing = editLive(ctx.area(), { type: 'set', changes: recordChanges(path, o, next) });
         sizing.from = from;
-    } else edit(ctx.area(), { type: 'set', changes: recordChanges(path, o, next) });
+    } else edit(ctx.area(), { type: 'set', changes: recordChanges(path, o, unpadded(o, next)) });
     ctx.view.moveObject(o);
     saveSoon();
     return true;
@@ -459,6 +488,39 @@ export function initPlace(c) {
             changeSelected(o => setWalkTop(o, $('placeWalkTop').checked, $('placeWalkSurface').value));
     };
     $('placeWalkTop').onchange = walkTopChanged;
+    // Levelling: the selected object's (its slider's drag one undo step, as the size's), else the next one's.
+    $('placeLevel').onchange = async () => {
+        showLevel($('placeLevel').checked);
+        const o = ctx.view.selected;
+        if (!o || ctx.tool() !== 'place') return;
+        const flat = await models.shape(o.model).catch(() => null);
+        if ($('placeLevel').checked && !padShape(flat)) {
+            say(`${models.nameOf(o.model)} has no base to level the ground under.`);
+            showLevel(false, undefined, false);
+            return;
+        }
+        changeSelected(next => levelling(next, flat));
+    };
+    $('placeLevelAmount').oninput = () => {
+        showLevel($('placeLevel').checked);
+        const o = ctx.view.selected;
+        if (o?.level && ctx.tool() === 'place')
+            changeSelected(next => {
+                next.level.amount = levelAmount();
+            }, true);
+    };
+    $('placeLevelAmount').onchange = () => sizing?.end();
+    showLevel(false);
+    // (an edit that levels the ground under an object, or gives it back, redraws it: the tools redraw only the object)
+    padsShownBy((a, r) => {
+        if (a !== ctx.area()) return;
+        ctx.view.markDirty?.(r.rect);
+        if (r.wet) {
+            ctx.view.updateWater?.();
+            ctx.view.markDirty?.(r.wet, false);
+        }
+        if (r.objects?.length) ctx.view.syncObjects?.();
+    });
     $('placeWalkSurface').onchange = walkTopChanged;
     $('objX').onchange = () =>
         changeSelected(o => {

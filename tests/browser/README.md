@@ -111,6 +111,14 @@ Placeable chosen and checks it is baked all the same, then puts every one down a
 the area and copies the game folder it wrote to `OUT/buildings-export`.
 
 ```sh
+node tests/browser/level-ground.js [OUT]      # level-*.png
+```
+
+`level-ground.js` places a cottage on a slope with Place's **Level the ground under it** off, then turns it on at 100% and 50%
+from the panel, moves it and deletes it, checking the ground at each step (flat at the door's height under it, given back where
+it was) and screenshotting its door from a person's height. Undo puts it back. It needs an engine that sends buildings' doors.
+
+```sh
 node tests/browser/thing-size.js [OUT]        # thing-size.png
 ```
 

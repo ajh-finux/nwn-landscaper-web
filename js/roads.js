@@ -279,7 +279,7 @@ const paintRuns = {
 
 /** Heights a road keeps: `{ runs: [[first, count], ...], under, applied }`, the two base64 of Float32 heights in the runs'
  *  order (as the area file keeps its own heights, a tenth of the size of numbers in JSON). */
-const heightRuns = {
+export const heightRuns = {
     decode(o) {
         const under = Array.from(new Float32Array(fromBase64(o.under).buffer)),
             own = Array.from(new Float32Array(fromBase64(o.applied).buffer)),

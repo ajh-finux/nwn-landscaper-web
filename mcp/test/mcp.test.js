@@ -13,7 +13,7 @@ import '../modules.js';
 const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
 const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
-const { Area } = await import('../../js/area.js');
+const { Area, SPACING } = await import('../../js/area.js');
 const { Share, fingerprint } = await import('../../js/share.js');
 const { startCommand, endCommand, counters, applyCommand } = await import('../../js/commands.js');
 const { engineAt } = await import('../engine.js');
@@ -119,6 +119,7 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'draw_megalith',
         'place_objects',
         'age_objects',
+        'level_objects',
         'scatter',
         'add_things',
         'set_area',
@@ -219,6 +220,43 @@ test('objects are placed aged and aged later, each its own way', async () => {
     assert.ok(!('age' in at(0)) && !('age' in at(1)), 'as new again');
     assert.match((await call('age_objects', { ids: [added[2]], ivy: 1 })).error, /only what is baked/);
     assert.ok((await call('remove_objects', { ids: added })).changed);
+});
+
+test('a building placed with level_pct levels the ground under it at its door, the same in every editor, and gives it back', async () => {
+    const a = ctx.p.area,
+        ground = a.heights.slice();
+    // (on the side of the hill an earlier test raised, while Ann paints elsewhere)
+    human.edit({
+        type: 'stroke',
+        tool: 'paint',
+        radius: 2,
+        strength: 1,
+        texture: 'dirt',
+        softness: 0,
+        points: [{ x: 25, y: 25, dt: 0.1 }],
+    });
+    const put = await call('place_objects', { objects: [{ model: '@building:cityinn', x: 11, y: 15, level_pct: 100 }] });
+    assert.ok(!put.error, put.error);
+    assert.ok(put.region, 'it says what ground it levelled');
+    const o = a.objects.find(x => x.id === put.added[0]);
+    assert.deepEqual([o.level.amount, o.level.door], [1, [0, -0.5]]);
+    const door = o.levelled.level;
+    assert.equal(a.heightAt(11, 15).toFixed(3), door.toFixed(3), 'flat at the door’s height under it');
+    assert.equal(o.z, Math.round(door * 1000) / 1000, 'and it stands there');
+    await until(() => human.share.seq === engine.e.log.length && ctx.p.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    const half = await call('level_objects', { ids: [o.id, 9999], level_pct: 50 });
+    assert.equal(half.changed, true, JSON.stringify(half));
+    assert.deepEqual(half.not_there, [9999]);
+    assert.equal((await call('level_objects', { ids: [o.id], level_pct: 50 })).changed, false);
+    assert.ok((await call('level_objects', { ids: [o.id], level_pct: null })).changed);
+    const back = a.objects.find(x => x.id === o.id);
+    assert.equal(back.level, undefined);
+    const k = Math.round(15 / SPACING) * a.nx + Math.round(11 / SPACING);
+    assert.equal(a.heights[k], ground[k], 'off: the ground under it is back');
+    await until(() => human.share.seq === engine.e.log.length && ctx.p.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.ok((await call('remove_objects', { ids: [o.id] })).changed);
 });
 
 test('inspect_region and view_map take a rectangle’s corners bare or as a region, and say what is missing', async () => {

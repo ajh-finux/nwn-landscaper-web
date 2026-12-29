@@ -377,6 +377,9 @@
                 <option value="grass">Grass</option><option value="carpet">Carpet</option><option value="metal">Metal</option>
                 <option value="sand">Sand</option><option value="snow">Snow</option>
             </select>
+            <label class="check" title="Lays the ground under it at one height, the height at its door when it has one, easing into the ground round it. The ground comes back when it is moved, turned, sized or taken out"><input type="checkbox" id="placeLevel"> Level the ground under it</label>
+            <div class="slider" id="placeLevelRow" hidden title="100%: a flat pad. Less: the ground under it only part of the way to that height, its door's step still flush"><label for="placeLevelAmount">How level</label> <output id="placeLevelOut"></output>
+                <input type="range" id="placeLevelAmount" min="0" max="100" step="5" value="100"></div>
             <div class="segmented" id="placeMode">
                 <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
                 <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
