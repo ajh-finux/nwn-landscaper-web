@@ -563,6 +563,8 @@ export class View {
             this.redraw = false;
             this.drawnAt = now;
             this.renderer.render(this.scene, this.camera);
+            // (three.js clears the request only when some light casts shadows: with none it would draw every frame)
+            this.renderer.shadowMap.needsUpdate = false;
         };
         requestAnimationFrame(loop);
     }
