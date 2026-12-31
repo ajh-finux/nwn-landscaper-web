@@ -7,7 +7,8 @@
 import { $, el } from '../dom.js';
 import { api, failure, json } from '../api.js';
 import { howOf, isFault, MODES, modeOf, priceOf } from './atlas.js';
-import { idFor, joined, keepGroup } from './edits.js';
+import { exitName } from './arrive.js';
+import { idFor, joined, keepGroup, putBack } from './edits.js';
 import { areaButton } from './list.js';
 import { arrowOf } from './worldmap.js';
 
@@ -134,6 +135,7 @@ export class Details {
             ...this.#findings(r),
             ...this.#trips(r, view === 'world' && spot ? spot.areas : [r]),
             ...this.#ways('Leads to', 'to', w => !w.by && w.from === r && w.to && w.to !== r),
+            this.#loose(r),
             ...this.#ways('Reached from', 'from', w => w.to === r && w.from !== r),
             ...(inside.length
                 ? [el('h3', {}, `Inside (${inside.length})`), ...many(inside.sort(atlas.byName), k => areaButton(this.page, k))]
@@ -159,7 +161,10 @@ export class Details {
                 target: 'landscaper',
             });
             open.textContent = 'Open in the Landscaper';
-            box.append(open, el('p', { className: 'soft' }, `Your copy there is called ${copy}.`));
+            const behind = atlas.behind.has(r);
+            if (behind) open.onclick = e => this.#bring(e, r, open.href);
+            const text = `Your copy there is called ${copy}.${behind ? ' Opening it from here brings in the exits changed on the map.' : ''}`;
+            box.append(open, el('p', { className: 'soft' }, text));
             return box;
         }
         const { tiles } = atlas.areas[r];
@@ -173,6 +178,32 @@ export class Details {
             : 'Makes a copy to work on. The module itself is not changed.';
         box.append(go, el('p', { className: 'soft' }, text));
         return box;
+    }
+
+    /** Brings copy of area `r` up to the exits changed on the map, then opens it at `url`. */
+    async #bring(e, r, url) {
+        e.preventDefault();
+        const { page } = this;
+        const { atlas } = page;
+        // (Opened within the click: a browser stops one that comes later.)
+        const editor = window.open('', 'landscaper');
+        const res = await api(`/api/world/open?${new URLSearchParams({ module: atlas.module, area: r })}`, { method: 'POST' });
+        if (!res.ok) {
+            if (editor?.location.href === 'about:blank') editor.close();
+            return page.tell(`Not opened: ${await failure(res)}`);
+        }
+        const { lost, others } = await json(res);
+        if (editor) editor.location.href = url;
+        else page.tell('Your browser stopped the new tab. Open it again: the changes are in your copy now.');
+        if (page.atlas !== atlas) return;
+        atlas.behind.delete(r);
+        if (page.selected === r) this.draw();
+        if (lost.length) page.tell(`Your copy no longer has ${lost.map(t => `“${t}”`).join(', ')}, so that was not changed in it.`);
+        else if (editor && others.length) {
+            page.tell(
+                `Your copy has the changed exits. Their other side is in ${others.map(o => atlas.name(o)).join(', ')}: a copy of that needs them too.`,
+            );
+        }
     }
 
     async #import(r, box) {
@@ -199,6 +230,7 @@ export class Details {
                 // (The answer's own name: an area cut from a canvas goes back into that.)
                 const made = await json(res);
                 this.page.atlas.copies[r] = made.name ?? name.value.trim();
+                if (atlas.changes.some(c => !c.stale && (c.area === r || c.into === r))) this.page.atlas.behind.add(r);
                 if (this.page.atlas === atlas && this.page.selected === r) this.draw();
                 return;
             }
@@ -222,6 +254,8 @@ export class Details {
                 const edit = f.meant ? { drop: { meant: [mark] } } : { add: { meant: [mark] } };
                 p.append(button(f.meant ? 'Not meant after all' : 'This is meant', () => this.page.edit(edit, r), 'mini'));
             }
+            const way = atlas.ways.find(w => w.broken && w.from === r && `${w.at}` === `${f.at}` && (w.tag ?? '') === (f.tag ?? ''));
+            if (way) p.append(this.#change(way, 'Lead it elsewhere…'));
             return p;
         };
         return [el('h3', {}, 'Worth fixing or checking'), ...many(list, row)];
@@ -265,9 +299,62 @@ export class Details {
             const text = [...new Set(ways.map(how))].join(' and ');
             const b = areaButton(this.page, r, `${text}${ways.length > 1 ? `, ${ways.length} ways` : ''}`);
             b.title = ways.map(w => w.note || w.tag || '').join('\n');
-            return b;
+            if (end === 'from') return b;
+            if (ways.length === 1) return el('div', { className: 'with' }, b, this.#change(ways[0]));
+            const each = ways.map(w => el('div', { className: 'each soft' }, `${exitName(w)} `, this.#change(w)));
+            return el('div', {}, b, ...each);
         };
         return [el('h3', {}, title), ...many([...by.keys()].sort(atlas.byName), row)];
+    }
+
+    /** The buttons to lead exit `w` elsewhere, and to put it back when it has been. */
+    #change(w, text = 'Change…') {
+        const { page } = this;
+        const lead = button(text, () => page.lead(w.from, w), 'mini');
+        lead.setAttribute('aria-label', `Change where ${exitName(w)} leads`);
+        const change = page.atlas.changeOf(w);
+        if (!change) return lead;
+        const back = button('Put back', () => page.edit(putBack(page.atlas, change), w.from), 'mini');
+        back.setAttribute('aria-label', `Put back where ${exitName(w)} leads`);
+        return el('span', { className: 'changed' }, lead, back);
+    }
+
+    /** Doors and transitions that lead nowhere yet, read when they are asked for. */
+    #loose(r) {
+        const { page } = this;
+        const box = el('div', {});
+        const ask = button(
+            'Lead a door that goes nowhere…',
+            async () => {
+                ask.disabled = true;
+                let list;
+                try {
+                    list = await page.arrive.loose(r);
+                } catch (e) {
+                    return box.replaceChildren(el('p', { className: 'bad' }, e.message));
+                }
+                // (One led somewhere on the map is among the ways.)
+                const led = s => page.atlas.ways.some(w => !w.by && w.from === r && w.kind === s.kind && w.n === s.n);
+                const rows = list
+                    .filter(s => !led(s))
+                    .map(s => {
+                        const at = `${Math.round(s.at[0])}, ${Math.round(s.at[1])}`;
+                        const b = el(
+                            'button',
+                            { type: 'button', className: 'row' },
+                            `${exitName(s)} `,
+                            el('small', {}, [s.name, `at ${at}`].filter(Boolean).join(', ')),
+                        );
+                        b.onclick = () => page.lead(r, s);
+                        return b;
+                    });
+                const none = el('p', { className: 'soft' }, 'Every door and transition here leads somewhere.');
+                box.replaceChildren(el('h3', {}, 'Leads nowhere yet'), ...(rows.length ? many(rows, b => b) : [none]));
+            },
+            'mini',
+        );
+        box.append(ask);
+        return box;
     }
 
     /** What the world file says of area `r`, to change. */

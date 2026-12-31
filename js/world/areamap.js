@@ -159,13 +159,13 @@ export class AreaMap {
         for (const w of atlas.ways) {
             if (w.by || !w.to || w.from === w.to || !(w.from in this.pos) || !(w.to in this.pos)) continue;
             const on = w.from === selected || w.to === selected;
-            if (!on && (far || crowded || !here(w.from) || !here(w.to))) continue;
+            if (!on && !w.changed && (far || crowded || !here(w.from) || !here(w.to))) continue;
             const [a, b] = [this.pixel(this.spot(w.from, w.at)), this.pixel(this.spot(w.to, w.lands))];
             if (Math.hypot(a[0] - b[0], a[1] - b[1]) < Math.max(26, 30 * this.k)) continue;
             const key = [w.from, w.to].sort().join();
-            if (drawn.has(key) && !on) continue;
+            if (drawn.has(key) && !on && !w.changed) continue;
             drawn.add(key);
-            svg('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: on ? 'on' : '' }, lines);
+            svg('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: `${on ? 'on' : ''}${w.changed ? ' changed' : ''}` }, lines);
         }
         for (const q of gathered(
             atlas.ways,
@@ -180,9 +180,9 @@ export class AreaMap {
         for (const w of atlas.ways) {
             if (!w.at || !here(w.from)) continue;
             const mine = w.from === selected;
-            if (!mine && ((w.by && !modes[modeOf(w.kind)]) || (far && !w.broken))) continue;
+            if (!mine && ((w.by && !modes[modeOf(w.kind)]) || (far && !w.broken && !w.changed))) continue;
             const [cx, cy] = this.pixel(this.spot(w.from, w.at));
-            const kind = w.broken ? 'bad' : w.by ? modeOf(w.kind) : w.to in this.pos ? '' : 'in';
+            const kind = w.changed ? 'changed' : w.broken ? 'bad' : w.by ? modeOf(w.kind) : w.to in this.pos ? '' : 'in';
             const at = exit?.area === w.from && `${exit.at}` === `${w.at}` ? ' at' : '';
             const dot = svg('circle', { cx, cy, r, class: `${kind}${at}` }, lines);
             const leads = w.to === w.from ? 'Leads to another spot in this area' : `${w.who ? `${w.who}, to` : 'To'} ${atlas.name(w.to)}`;

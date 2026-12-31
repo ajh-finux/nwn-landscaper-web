@@ -22,11 +22,12 @@
         <span id="drawing" class="soft"></span>
         <a class="button" href="./" target="landscaper">Landscaper</a>
     </header>
-    <section id="side" aria-label="Areas and problems">
+    <section id="side" aria-label="Areas, problems and changes">
         <input id="find" type="search" placeholder="Find an area, name or tag" aria-label="Find an area by its name, resref or an exit's tag">
         <div class="seg">
             <button type="button" id="areasTab" aria-pressed="true">Areas</button>
             <button type="button" id="problemsTab" aria-pressed="false">Problems</button>
+            <button type="button" id="changesTab" aria-pressed="false" hidden>Changes</button>
         </div>
         <div id="list"></div>
     </section>
@@ -52,6 +53,7 @@
         <div id="message" role="status">Opening…</div>
     </main>
     <section id="details" aria-label="The area chosen"></section>
+    <dialog id="arrive" aria-labelledby="arriveTitle"></dialog>
 </div>
 </body>
 </html>

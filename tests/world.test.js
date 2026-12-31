@@ -8,7 +8,8 @@ import './browser.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Atlas, modeOf } from '../js/world/atlas.js';
-import { edited, idFor, joined, keepGroup, parted } from '../js/world/edits.js';
+import { awayFrom, wayBack } from '../js/world/arrive.js';
+import { edited, idFor, joined, keepGroup, parted, putBack } from '../js/world/edits.js';
 import { placed, rows, snapped } from '../js/world/place.js';
 import { namedArea } from '../js/arealinks.js';
 
@@ -156,4 +157,45 @@ test('the address names an area of the Landscaper by a name it could have', () =
     assert.deepEqual(namedArea('?debug&area=harbour'), { name: 'harbour', rest: '?debug=' });
     assert.deepEqual(namedArea('?area=inn2'), { name: 'inn2', rest: '' });
     for (const q of ['', '?area=', '?area=../x', '?area=Harbour', '?area=toolongname']) assert.equal(namedArea(q), null, q);
+});
+
+test('an exit led elsewhere is put back alone, and the list goes with the last one', () => {
+    const change = (n, more = {}) => ({
+        area: 'harbour',
+        kind: 'trigger',
+        n,
+        tag: 'a',
+        at: [158, 80],
+        into: 'moor',
+        to: 'WP_moor_1',
+        ...more,
+    });
+    const world = { format: 'nwn-world', version: 1, exits: [change(0), change(1)] };
+    const atlas = new Atlas({ ...answer(world), changes: [change(0), change(1, { stale: 'gone' })] });
+    const one = edited(world, putBack(atlas, atlas.changes[0]));
+    assert.deepEqual(one.exits, [change(1)]);
+    assert.ok(!('exits' in edited(one, { exits: [] })));
+    const way = { from: 'harbour', kind: 'trigger', n: 0, tag: 'a', linked_to: 'WP_moor_1', changed: true };
+    assert.equal(atlas.changeOf(way), atlas.changes[0]);
+    assert.equal(atlas.changeOf({ ...way, changed: false }), undefined);
+});
+
+test('the exit that leads back is the door one arrives at, else the closest transition within 15 m', () => {
+    const shape = [
+        [0, 10],
+        [2, 10],
+        [2, 30],
+        [0, 30],
+    ];
+    const gate = { kind: 'trigger', n: 0, tag: 'gate', at: [1, 20], shape };
+    const shed = { kind: 'door', n: 0, tag: 'shed', at: [9, 20] }; // (leads nowhere: no way back unless chosen)
+    const inn = { kind: 'door', n: 1, tag: 'inn', at: [30, 20], to: 'x' };
+    const post = { kind: 'waypoint', n: 0, tag: 'post', at: [8, 20] };
+    const spots = [gate, shed, inn, post];
+    assert.deepEqual([awayFrom(gate, [1, 12]), awayFrom(gate, [6, 28]), awayFrom(inn, [30, 23])], [0, 4, 3]);
+    assert.equal(wayBack(spots, post, post.at), gate);
+    assert.equal(wayBack(spots, shed, shed.at), shed);
+    assert.equal(wayBack(spots, null, [28, 20]), inn);
+    assert.equal(wayBack(spots, null, [28, 20], inn), null);
+    assert.equal(wayBack(spots, null, [60, 60]), null);
 });

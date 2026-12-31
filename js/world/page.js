@@ -8,6 +8,7 @@ import { api, failure } from '../api.js';
 import { $, el, store } from '../dom.js';
 import { Atlas, isFault, MODES, modeOf } from './atlas.js';
 import { AreaMap } from './areamap.js';
+import { Arrive, exitName } from './arrive.js';
 import { Details } from './details.js';
 import { edited, joined, parted } from './edits.js';
 import { List } from './list.js';
@@ -45,6 +46,7 @@ const page = {
     pick,
     pickTrip,
     edit,
+    lead,
     askArea,
     askSpot,
     setView,
@@ -55,6 +57,8 @@ page.map = new AreaMap(page, map, $('ways'));
 page.world = new WorldMap(page, $('worldLines'));
 const list = new List(page);
 const details = new Details(page);
+const arrive = new Arrive(page);
+page.arrive = arrive;
 
 /** What the person was asked to click: `{ area(r) }` or `{ spot(pin) }`; null while nothing is. */
 let asked = null;
@@ -178,14 +182,22 @@ function stopAsking() {
 
 // ---- the world file
 
-/** Makes `change` (edits.js) in the world file and keeps it. `r`: the area it was made from, which stays where it is on the screen. */
+/** Makes `change` (edits.js) in the world file and keeps it; whether it was kept. `r`: the area it was made from, which stays where it is
+ *  on the screen. */
 async function edit(change, r) {
     const before = page.atlas.file;
     if (await save(edited(before, change), r)) {
         past.push(before);
         undone.length = 0;
         controls();
+        return true;
     }
+    return false;
+}
+
+/** Asks for the area exit `e` of area `a` should lead to, then for the spot there. */
+function lead(a, e) {
+    askArea(`Click the area ${exitName(e)} in ${page.atlas.name(a)} should lead to, on the map or in the list.`, b => arrive.open(a, e, b));
 }
 
 async function step(from, to) {
@@ -407,7 +419,7 @@ map.onkeydown = e => {
 };
 addEventListener('keydown', e => {
     if (e.key === 'Escape' && asked) stopAsking();
-    if (!page.atlas || !(e.ctrlKey || e.metaKey) || e.target.closest('input')) return;
+    if (!page.atlas || !(e.ctrlKey || e.metaKey) || arrive.area || e.target.closest('input')) return;
     const k = e.key.toLowerCase();
     if (k !== 'z' && k !== 'y') return;
     e.preventDefault();
@@ -453,6 +465,7 @@ function key() {
         ['way', 'Way to another area'],
         ['in', 'Way inside'],
         ['bad', 'Broken'],
+        ...(atlas.changes.some(c => !c.stale) ? [['changed', 'Led elsewhere, not in the module yet']] : []),
     ].map(([kind, text]) => el('span', {}, el('i', { className: kind }), text));
     $('key').replaceChildren(...(view === 'world' ? [] : dots), ...switches);
     $('key').hidden = !$('key').childElementCount;
@@ -483,10 +496,14 @@ async function open(name, r) {
     page.atlas = atlas;
     page.pictures = new Pictures(
         name,
-        (r, size) => (page.view === 'areas' && page.map.pictureSize(r) === size) || (r === page.selected && size === 'medium'),
+        (r, size) =>
+            (page.view === 'areas' && page.map.pictureSize(r) === size) ||
+            (r === page.selected && size === 'medium') ||
+            (r === arrive.area && size === 'large'),
         left => {
             $('drawing').textContent = left > 1 ? `Drawing ${left} pictures, once for each area` : '';
             details.picture();
+            arrive.picture();
             redraw();
         },
     );
