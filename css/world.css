@@ -389,6 +389,10 @@ button[aria-pressed="true"]:hover {
     stroke: var(--map);
     opacity: 0.75;
 }
+.route.case.waits {
+    stroke: var(--changed);
+    opacity: 1;
+}
 .route.ship {
     stroke: var(--ship);
 }
@@ -666,7 +670,7 @@ button[aria-pressed="true"]:hover {
 #arrive p {
     margin: 0 0 10px;
 }
-#arrive select {
+#arrive :is(select, input:not([type="checkbox"])) {
     display: block;
     width: 100%;
     margin: 3px 0 12px;

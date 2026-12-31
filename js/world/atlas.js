@@ -25,7 +25,7 @@ export const howOf = way => HOW[way.kind] ?? way.kind;
 export const priceOf = way => [way.cost ? `${way.cost} gold` : '', way.ticket ?? ''].filter(Boolean).join(' and ');
 
 /** The parts of a world file the page reads, for a module that has none. */
-const EMPTY = { places: {}, areas: {}, regions: {}, ways: [], meant: [] };
+const EMPTY = { places: {}, areas: {}, regions: {}, ways: [], exits: [], routes: [], people: [], meant: [] };
 
 /** Whether a finding is a fault: neither a note nor one the world file says is meant. */
 export const isFault = finding => !finding.note && !finding.meant;
@@ -41,6 +41,8 @@ export class Atlas {
         this.version = answer.version;
         /** The exits led elsewhere that the module doesn't have yet; one with `stale` no longer fits it, and says why. */
         this.changes = answer.changes ?? [];
+        /** The routes by ship and portal it doesn't have yet, in the same way. */
+        this.routes = answer.routes ?? [];
         /** The areas whose copy in the Landscaper doesn't have those as they are now. */
         this.behind = new Set(answer.behind);
         this.missingHaks = answer.missing_haks;

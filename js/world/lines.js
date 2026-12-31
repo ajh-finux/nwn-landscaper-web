@@ -59,7 +59,9 @@ export function curve(to, q, a, b, ra, rb, { lit = false, dim = false, onClick =
     }
     const wide = lit ? 3.4 : 1.8;
     const kind = `${q.mode}${dim ? ' dim' : ''}`;
-    svg('path', { d, class: `route case${dim ? ' dim' : ''}`, 'stroke-width': wide + 2.2 }, to);
+    // (One the module doesn't have yet has an edge in the colour of what is changed.)
+    const waits = [...q.there, ...q.back].some(w => w.route) ? ' waits' : '';
+    svg('path', { d, class: `route case${waits}${dim ? ' dim' : ''}`, 'stroke-width': wide + (waits ? 3.4 : 2.2) }, to);
     svg('path', { d, class: `route ${kind}`, 'stroke-width': wide }, to);
     for (const [end, r, arrives] of [
         [b, rb, there],

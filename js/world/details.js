@@ -8,8 +8,10 @@ import { $, el } from '../dom.js';
 import { api, failure, json } from '../api.js';
 import { howOf, isFault, MODES, modeOf, priceOf } from './atlas.js';
 import { exitName } from './arrive.js';
-import { idFor, joined, keepGroup, putBack } from './edits.js';
+import { idFor, joined, keepGroup, putBack, takenOut } from './edits.js';
 import { areaButton } from './list.js';
+import { TRAVEL } from './routes.js';
+import { capital } from './scene.js';
 import { arrowOf } from './worldmap.js';
 
 const FEW = 40; // rows before "Show all"
@@ -17,7 +19,7 @@ const SMALLEST_SIDE = 3; // tiles the Landscaper takes
 const LARGEST_SIDE = 32;
 const KIND = { surface: 'outdoors', interior: 'inside', underground: 'underground' };
 
-const capital = s => s[0].toUpperCase() + s.slice(1);
+const soft = text => el('p', { className: 'soft' }, text);
 const button = (text, onclick, className = '') => el('button', { type: 'button', textContent: text, onclick, className });
 
 /** `list`'s rows, the first FEW at once. */
@@ -133,7 +135,7 @@ export class Details {
             atlas.unplaced[r] && el('p', { className: 'soft' }, `Not placed beside other areas. ${atlas.unplaced[r]}`),
             ...(atlas.inside[r] && !(r in map.pos) ? [el('h3', {}, 'Belongs to'), areaButton(this.page, atlas.inside[r])] : []),
             ...this.#findings(r),
-            ...this.#trips(r, view === 'world' && spot ? spot.areas : [r]),
+            ...this.#travel(r, view === 'world' && spot ? spot.areas : [r]),
             ...this.#ways('Leads to', 'to', w => !w.by && w.from === r && w.to && w.to !== r),
             this.#loose(r),
             ...this.#ways('Reached from', 'from', w => w.to === r && w.from !== r),
@@ -163,8 +165,11 @@ export class Details {
             open.textContent = 'Open in the Landscaper';
             const behind = atlas.behind.has(r);
             if (behind) open.onclick = e => this.#bring(e, r, open.href);
-            const text = `Your copy there is called ${copy}.${behind ? ' Opening it from here brings in the exits changed on the map.' : ''}`;
-            box.append(open, el('p', { className: 'soft' }, text));
+            const brings = behind ? ' Opening it from here brings in the exits changed on the map.' : '';
+            // (The Landscaper keeps the creatures and placeables it imported as they are.)
+            const own = [...new Set(atlas.routes.filter(q => !q.stale && q.area === r).map(q => q.name))];
+            const lacks = own.length ? ` It can't have the new routes of ${own.join(' and ')}: those wait on the map.` : '';
+            box.append(open, el('p', { className: 'soft' }, `Your copy there is called ${copy}.${brings}${lacks}`));
             return box;
         }
         const { tiles } = atlas.areas[r];
@@ -230,7 +235,8 @@ export class Details {
                 // (The answer's own name: an area cut from a canvas goes back into that.)
                 const made = await json(res);
                 this.page.atlas.copies[r] = made.name ?? name.value.trim();
-                if (atlas.changes.some(c => !c.stale && (c.area === r || c.into === r))) this.page.atlas.behind.add(r);
+                const comes = q => !q.stale && q.into === r && q.new;
+                if (atlas.changes.some(c => !c.stale && (c.area === r || c.into === r)) || atlas.routes.some(comes)) atlas.behind.add(r);
                 if (this.page.atlas === atlas && this.page.selected === r) this.draw();
                 return;
             }
@@ -261,8 +267,43 @@ export class Details {
         return [el('h3', {}, 'Worth fixing or checking'), ...many(list, row)];
     }
 
-    /** Who takes a player where from `from` (area `r`, or every area at its spot of the world map), by what only scripts make. */
-    #trips(r, from) {
+    /** The ways only scripts make from `from` (area `r`, or every area at its spot of the world map), and what can be added to them. */
+    #travel(r, from) {
+        const blocks = new Map();
+        const trips = this.#trips(r, from, blocks);
+        const more = el('div', {});
+        const add = Object.keys(TRAVEL).map(mode => button(TRAVEL[mode].add, () => this.page.routes.station(r, mode), 'mini'));
+        const { atlas } = this.page;
+        this.page.routes
+            .crew(r)
+            .then(crew => {
+                if (this.page.atlas === atlas && this.page.selected === r) this.#crew(r, crew, blocks, more);
+            })
+            .catch(e => more.append(el('p', { className: 'bad' }, e.message)));
+        return [...trips, more, el('div', { className: 'two' }, ...add)];
+    }
+
+    /** Gives each of `crew` in area `r` a button for one more route, or says why it can have none. `blocks`: what the map says of them. */
+    #crew(r, crew, blocks, more) {
+        for (const c of crew) {
+            let block = blocks.get(`${r}\n${c.mode}\n${c.name}`);
+            if (!block) {
+                block = el('div', { className: 'trip' }, el('b', {}, c.name), soft('It leads nowhere the map knows.'));
+                more.append(block);
+            }
+            if (!c.can) {
+                block.append(soft(c.why));
+                continue;
+            }
+            const text = c.can === 'move' ? 'Change where it leads…' : 'Add a destination…';
+            const add = button(text, () => this.page.routes.add(r, c), 'mini');
+            add.setAttribute('aria-label', `${text.slice(0, -1)}: ${c.name}`);
+            block.append(add);
+        }
+    }
+
+    /** Who takes a player where from `from`, by what only scripts make; each one's part goes into `blocks` by area, mode and name. */
+    #trips(r, from, blocks) {
         const { atlas, arranging } = this.page;
         const ways = atlas.ways.filter(w => w.by && from.includes(w.from) && w.to !== w.from);
         return Object.keys(MODES).flatMap(mode => {
@@ -278,12 +319,26 @@ export class Details {
                             mode === 'foot' || atlas.ways.some(x => x.by && x.from === w.to && x.to === w.from && modeOf(x.kind) === mode);
                         const b = areaButton(this.page, w.to, [priceOf(w), back ? '' : 'none back'].filter(Boolean).join(', '));
                         if (w.note) b.title = w.note;
-                        if (!arranging) return b;
+                        if (w.route) {
+                            const out = button('Take out', () => this.page.edit(takenOut(atlas, w.route), r), 'mini');
+                            out.setAttribute('aria-label', `Take out the route to ${atlas.name(w.to)}`);
+                            return el('div', { className: 'with' }, b, el('span', { className: 'changed' }, out));
+                        }
+                        // (One of the module's own captains or portals isn't in the world file.)
+                        if (!arranging || w.by !== 'world') return b;
                         const drop = button('Remove', () => this.page.edit({ drop: { ways: [w] } }, r), 'mini');
                         drop.setAttribute('aria-label', `Remove the way to ${atlas.name(w.to)}`);
                         return el('div', { className: 'with' }, b, drop);
                     });
-                return el('div', { className: 'trip' }, el('b', {}, this.#who(list[0])), el('span', { className: 'soft' }, from), ...rows);
+                const block = el(
+                    'div',
+                    { className: 'trip' },
+                    el('b', {}, this.#who(list[0])),
+                    el('span', { className: 'soft' }, from),
+                    ...rows,
+                );
+                blocks.set(`${list[0].from}\n${mode}\n${list[0].who}`, block);
+                return block;
             });
             return [el('h3', {}, MODES[mode].by), ...offers];
         });
