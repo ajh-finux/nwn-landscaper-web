@@ -5,6 +5,13 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.9
+
+- **View:** an area with nothing that casts a shadow no longer redraws the view every frame, which kept the processor busy on
+  machines without a graphics card.
+- Released with the engine's 0.32.9: a Ruined building is broken down to its walls, with no scraps of roof left floating over
+  them and its fallen beams inside them.
+
 ## 0.32.8
 
 - **No change to the editor.** Released with the engine's 0.32.8: on a Diving floor, the export no longer closes open water where
