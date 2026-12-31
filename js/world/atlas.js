@@ -39,6 +39,10 @@ export class Atlas {
         this.start = answer.start;
         this.copies = answer.copies ?? {};
         this.version = answer.version;
+        /** The exits led elsewhere that the module doesn't have yet; one with `stale` no longer fits it, and says why. */
+        this.changes = answer.changes ?? [];
+        /** The areas whose copy in the Landscaper doesn't have those as they are now. */
+        this.behind = new Set(answer.behind);
         this.missingHaks = answer.missing_haks;
         this.lost = answer.lost;
         this.gone = answer.gone;
@@ -76,6 +80,12 @@ export class Atlas {
 
     outdoor(r) {
         return this.areas[r].kind !== 'interior' || r in this.at;
+    }
+
+    /** The change waiting for the exit way `w` is; undefined when there is none. */
+    changeOf(w) {
+        if (!w.changed) return undefined;
+        return this.changes.find(c => !c.stale && c.area === w.from && c.kind === w.kind && c.tag === w.tag && c.to === w.linked_to);
     }
 
     /** The region of area `r` (its own, else that of the area it is inside), or empty. */

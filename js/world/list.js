@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: MIT
 
-// The list beside the maps: every area, the inside ones under the outdoor one they belong to, and the problems the module has.
+// The list beside the maps: every area, the inside ones under the outdoor one they belong to, the problems the module has, and the
+// exits led elsewhere that it doesn't have yet.
 
 import { $, el } from '../dom.js';
 import { isFault } from './atlas.js';
+import { exitName } from './arrive.js';
+import { putBack } from './edits.js';
 
 /** The kinds of finding, in the order they are listed. */
 const KINDS = {
@@ -19,6 +22,7 @@ const KINDS = {
 };
 
 const MOST_FOUND = 300;
+const TABS = ['areas', 'problems', 'changes'];
 
 /** A button for area `r`, which chooses it; `extra` is written small beside its name. */
 export function areaButton(page, r, extra = page.atlas.twin(r)) {
@@ -44,10 +48,10 @@ export class List {
         this.page = page;
         /** The parts left open. */
         this.open = new Set();
-        /** `areas` or `problems`. */
+        /** `areas`, `problems` or `changes`. */
         this.tab = 'areas';
         $('find').oninput = () => page.atlas && this.draw();
-        for (const tab of ['areas', 'problems']) {
+        for (const tab of TABS) {
             $(`${tab}Tab`).onclick = () => {
                 this.tab = tab;
                 if (page.atlas) this.draw();
@@ -63,11 +67,17 @@ export class List {
         const areas = Object.keys(atlas.areas).filter(within);
         const findings = atlas.findings.filter(f => within(f.area));
         const faults = findings.filter(isFault).length;
-        for (const tab of ['areas', 'problems']) $(`${tab}Tab`).setAttribute('aria-pressed', tab === this.tab);
+        if (!atlas.changes.length && this.tab === 'changes') this.tab = 'areas';
+        for (const tab of TABS) $(`${tab}Tab`).setAttribute('aria-pressed', tab === this.tab);
         $('problemsTab').textContent = faults ? `Problems (${faults})` : 'Problems';
-        box.replaceChildren(
-            ...(this.tab === 'problems' ? this.#problems(findings, words) : words ? this.#found(areas, words) : this.#all(areas)),
-        );
+        $('changesTab').hidden = !atlas.changes.length;
+        $('changesTab').textContent = `Changes (${atlas.changes.length})`;
+        const shown = {
+            problems: () => this.#problems(findings, words),
+            changes: () => this.#changes(words),
+            areas: () => (words ? this.#found(areas, words) : this.#all(areas)),
+        };
+        box.replaceChildren(...shown[this.tab]());
         box.scrollTop = top;
     }
 
@@ -147,6 +157,44 @@ export class List {
             ...(faults.length > 12 ? piles('fault', faults) : faults.map(line)),
             ...(notes.length ? [el('h2', {}, 'Worth a look, often meant'), ...piles('note', notes)] : []),
             ...(meant.length ? [el('h2', {}, 'Marked as meant'), this.#part('meant', `All (${meant.length})`, meant, line, false)] : []),
+        ];
+    }
+
+    /** The exits led elsewhere, each with a way to put it back. */
+    #changes(words) {
+        const { page } = this;
+        const { atlas } = page;
+        const before = c => {
+            if (c.had.length) return `before: ${c.had.map(r => atlas.name(r)).join(' or ')}`;
+            return c.was ? `before: “${c.was}”, which is nowhere` : 'before: nowhere';
+        };
+        const row = c => {
+            const from = c.area in atlas.areas;
+            const b = el(
+                'button',
+                { type: 'button', className: 'row', disabled: !from },
+                `${atlas.name(c.area)} → ${atlas.name(c.into)}`,
+                el('br'),
+                el('small', {}, `${exitName(c)}, ${c.stale ? `does nothing: ${c.stale}` : before(c)}`),
+            );
+            b.classList.toggle('bad', !!c.stale);
+            b.onclick = () => page.pick(c.area, { go: true, exit: { area: c.area, at: c.at } });
+            const drop = el('button', { type: 'button', className: 'mini', textContent: 'Put back' });
+            drop.setAttribute('aria-label', `Put back ${exitName(c)} in ${atlas.name(c.area)}`);
+            drop.onclick = () => page.edit(putBack(atlas, c), page.selected);
+            return el('div', { className: 'with' }, b, drop);
+        };
+        const some = atlas.changes
+            .filter(c => [c.area, atlas.name(c.area), c.into, atlas.name(c.into), c.tag].join('\n').toLowerCase().includes(words))
+            .sort((a, b) => atlas.byName(a.area, b.area));
+        return [
+            el('h2', {}, 'Exits led elsewhere'),
+            el(
+                'p',
+                { className: 'soft' },
+                'The module itself is as it was. Your copies in the Landscaper get these when you open them from here.',
+            ),
+            ...some.map(row),
         ];
     }
 

@@ -107,8 +107,9 @@ node tests/browser/world.js [OUT]             # world-*.png
 ```
 
 `world.js` opens the World page on the game's own `Chapter2.nwm`, looks at a broken exit, joins two areas by dragging, undoes and
-redoes it, pins one on the world map, reads it all back after a reload, imports an area and lands in it in the Landscaper. It needs
-the game and an engine that has `/api/world`; a debug build of it takes about 3 minutes.
+redoes it, pins one on the world map, reads it all back after a reload, imports an area, leads one of its exits to another area with
+the way back, and lands in the copy in the Landscaper with that in it. It needs the game and an engine that has `/api/world/lead`; a
+debug build of it takes about 3 minutes.
 
 ```sh
 node tests/browser/buildings.js [OUT] [--export]   # buildings-*.png

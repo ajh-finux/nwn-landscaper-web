@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // The World page on the game's own Chapter2.nwm: opens it, finds an area and a broken exit, joins two areas by dragging one beside
-// the other, undoes and redoes it, reads it back after a reload, pins an area on the world map, imports an area and lands in it in
-// the Landscaper. `node tests/browser/world.js [OUT]`: world-*.png. It needs the game (LAYO_GAME or NWN_ROOT).
+// the other, undoes and redoes it, reads it back after a reload, pins an area on the world map, imports an area, leads one of its
+// exits elsewhere with the way back, and lands in the copy in the Landscaper with that in it. `node tests/browser/world.js [OUT]`: world-*.png. It needs the game (LAYO_GAME or NWN_ROOT).
 
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -17,10 +17,8 @@ const ed = await openEditor();
 const { page } = ed;
 const shot = name => page.screenshot({ path: join(out, `world-${name}.png`) });
 const text = id => page.locator(`#${id}`).textContent();
-const world = async () => {
-    const res = await page.request.get(`${ed.url}/api/world?module=${MODULE}`, { headers: { 'X-Landscaper': '1' } });
-    return res.json();
-};
+const get = async path => (await page.request.get(`${ed.url}${path}`, { headers: { 'X-Landscaper': '1' } })).json();
+const world = () => get(`/api/world?module=${MODULE}`);
 const drawn = r => page.locator(`.area[data-area="${r}"] img`).count();
 
 try {
@@ -101,6 +99,58 @@ try {
     await page.click('#importGo');
     await page.locator('#openCopy').waitFor({ timeout: 180000 });
     assert.equal((await world()).copies[least], 'mycopy');
+
+    // One of its exits to another area, on the ground there, with the exit nearest to that leading back.
+    const full = await world();
+    const exit = full.ways.find(w => w.from === least && w.to && w.to !== least && !w.by);
+    const spots = async r => (await get(`/api/world/spots?module=${MODULE}&area=${r}`)).spots;
+    let into;
+    let gate;
+    for (const r of Object.keys(full.areas)) {
+        if (r === least || r === exit.to || full.areas[r].kind !== 'surface') continue;
+        gate = (await spots(r)).find(
+            s => s.kind === 'trigger' && s.to && full.ways.some(w => w.from === r && w.n === s.n && w.kind === s.kind),
+        );
+        if (gate) {
+            into = r;
+            break;
+        }
+    }
+    assert.ok(into, 'no outdoor area with a transition');
+    const undos = await page.locator('#undo').isVisible();
+    await page.locator('#details').getByRole('button', { name: 'Change where' }).first().click();
+    await page.fill('#find', into);
+    await page.locator(`#list [data-area="${into}"]`).click();
+    await page.locator('#arrive .ground circle').first().waitFor();
+    await until(() => page.locator('#arrive img').count(), { timeout: 60000, what: 'the picture in the dialog' });
+    // (beside the transition, towards the middle of the area)
+    const ground = await page.locator('#arrive .ground').boundingBox();
+    const [wide, high] = full.areas[into].size;
+    const towards = [0, 1].map(i => gate.at[i] + Math.sign([wide, high][i] / 2 - gate.at[i]) * 4);
+    await page.mouse.click(ground.x + (towards[0] / wide) * ground.width, ground.y + (1 - towards[1] / high) * ground.height);
+    await until(() => page.locator('#leadHere').isEnabled(), { what: 'the spot to be taken' });
+    if (await page.locator('#leadBack').count()) await page.check('#leadBack');
+    await shot('arrive');
+    await page.click('#leadHere');
+    await until(async () => (await world()).changes.length === 2, { timeout: 60000, what: 'both sides to be kept' });
+    const led = await world();
+    const of = (from, to) => led.ways.some(w => w.changed && w.from === from && w.to === to);
+    assert.ok(of(least, into) && of(into, least), 'the two exits do not lead to each other');
+    assert.deepEqual(led.behind, [least]);
+    await page.click('#changesTab');
+    assert.equal(await page.locator('#list .with').count(), 2);
+    await shot('changes');
+    // One undo takes back both sides.
+    await until(() => page.locator('#undo').isEnabled(), { what: 'undo' });
+    assert.ok(undos || (await page.locator('#undo').isVisible()));
+    await page.click('#undo');
+    await until(async () => !(await world()).changes.length, { what: 'both sides undone' });
+    await until(() => page.locator('#redo').isEnabled(), { what: 'redo' });
+    await page.click('#redo');
+    await until(async () => (await world()).changes.length === 2, { what: 'both sides made again' });
+    await page.click('#areasTab');
+    await until(() => page.locator('#openCopy').count(), { what: 'the way into the copy' });
+
     const popup = page.waitForEvent('popup');
     await page.click('#openCopy');
     const editor = await popup;
@@ -110,9 +160,21 @@ try {
     const cdp = await editor.context().newCDPSession(editor);
     writeFileSync(join(out, 'world-landscaper.png'), Buffer.from((await cdp.send('Page.captureScreenshot')).data, 'base64'));
     await shot('imported');
+    // The copy has the exit's edit, and the new arrival point the way back lands at when there was none.
+    const inCopy = await get('/api/area?name=mycopy');
+    const mine = led.changes.find(c => c.area === least);
+    const edits = Object.entries(inCopy.originals.edited).filter(([, e]) => e.fields?.LinkedTo === mine.to);
+    assert.equal(edits.length, 1, 'the copy has no edit of the exit');
+    const theirs = led.changes.find(c => c.area === into);
+    if (theirs.new)
+        assert.ok(
+            inCopy.things.some(t => t.kind === 'waypoint' && t.tag === theirs.to),
+            'no arrival point in the copy',
+        );
+    assert.deepEqual((await world()).behind, []);
     const errors = ed.errors.filter(e => !e.includes('webgl'));
     assert.deepEqual(errors, []);
-    console.log(`world: ${loose} joined to ${near}, ${least} imported; screenshots in ${out}`);
+    console.log(`world: ${loose} joined to ${near}, ${least} imported and led to ${into}; screenshots in ${out}`);
 } catch (err) {
     await shot('failed').catch(() => {});
     console.error(ed.errors.join('\n'));
