@@ -119,7 +119,7 @@ import {
 } from './save.js';
 import { guest } from './guest.js';
 import { emptyText, originText } from './openlist.js';
-import { goRefusal, isTarget } from './arealinks.js';
+import { goRefusal, isTarget, namedArea } from './arealinks.js';
 import { initHandover, showHandoverButton } from './handover.js';
 import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
 import { canvasShown, initCanvas, openCanvas } from './canvasui.js';
@@ -1637,7 +1637,10 @@ if (!readOnly && !guest.owner) await moveBrowserAreas();
     } catch (err) {
         linkFailed = err;
     }
-    const current = guest.owner ? guest.area : (reviewArea ?? (readOnly ? null : lastOpen()));
+    // (the World page's ?area=: that area of one's own, and not again on a reload)
+    const named = web.on || guest.owner || reviewArea || readOnly ? null : namedArea(location.search);
+    if (named) history.replaceState(null, '', `${location.pathname}${named.rest}${location.hash}`);
+    const current = guest.owner ? guest.area : (reviewArea ?? (readOnly ? null : (named?.name ?? lastOpen())));
     const local = !reviewArea && !guest.owner && current && browserCopy(current);
     // The engine's copy when it has one, with its version: without it, Delete took the area for one saved from another tab
     // since, and its next save went unchecked.
@@ -1656,6 +1659,7 @@ if (!readOnly && !guest.owner) await moveBrowserAreas();
         setArea(opened);
         joinIfLive(opened);
     } else showBlank();
+    if (named && !opened) showError(`There is no area called ${named.name} here.`, "Couldn't open the area");
     if (refused) {
         guest.refused = refused;
         showWho();
@@ -1665,5 +1669,6 @@ if (!readOnly && !guest.owner) await moveBrowserAreas();
         );
     }
     if (linked) noteOpen(linked.name);
+    if (named && opened) noteOpen(named.name);
     if (linkFailed) showError(linkFailed.message, "Couldn't open the area");
 }

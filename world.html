@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: Copyright (C) 2026 plenarius -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The World page (js/world/page.js): a module's areas on a map, and the way into the Landscaper. -->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+    <title>World map</title>
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/world.css">
+    <script type="module" src="js/world/page.js"></script>
+</head>
+<body>
+<div id="app" class="reading">
+    <header>
+        <h1>World map</h1>
+        <label>Module <select id="module"></select></label>
+        <label id="regionBox" hidden>Region <select id="region"></select></label>
+        <span id="sum" class="soft" role="status"></span>
+        <span id="drawing" class="soft"></span>
+        <a class="button" href="./" target="landscaper">Landscaper</a>
+    </header>
+    <section id="side" aria-label="Areas and problems">
+        <input id="find" type="search" placeholder="Find an area, name or tag" aria-label="Find an area by its name, resref or an exit's tag">
+        <div class="seg">
+            <button type="button" id="areasTab" aria-pressed="true">Areas</button>
+            <button type="button" id="problemsTab" aria-pressed="false">Problems</button>
+        </div>
+        <div id="list"></div>
+    </section>
+    <main id="map" tabindex="0" aria-label="Map">
+        <svg id="ways" aria-hidden="true"></svg>
+        <div id="world" hidden><svg id="worldLines" aria-hidden="true"></svg></div>
+        <div class="bar left">
+            <div class="seg" id="views" hidden>
+                <button type="button" id="viewAreas" aria-pressed="true">Areas</button>
+                <button type="button" id="viewWorld" aria-pressed="false">World map</button>
+            </div>
+            <button type="button" id="arrange" aria-pressed="false">Arrange</button>
+            <button type="button" id="undo" hidden>Undo</button>
+            <button type="button" id="redo" hidden>Redo</button>
+        </div>
+        <div class="bar right">
+            <button type="button" id="zoomOut" aria-label="Zoom out">−</button>
+            <button type="button" id="zoomIn" aria-label="Zoom in">+</button>
+            <button type="button" id="fit">Show all</button>
+        </div>
+        <div id="say" role="status" hidden></div>
+        <div id="key" class="bar"></div>
+        <div id="message" role="status">Opening…</div>
+    </main>
+    <section id="details" aria-label="The area chosen"></section>
+</div>
+</body>
+</html>

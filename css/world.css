@@ -1,0 +1,589 @@
+/* SPDX-FileCopyrightText: Copyright (C) 2026 plenarius */
+/* SPDX-License-Identifier: MIT */
+
+/* The World page (world.html), over base.css: the list, the two maps and the details side by side. */
+
+:root {
+    --way: #7ec46a;
+    --way-in: #6fb0e0;
+    --ship: #6fa8ff;
+    --portal: #cf8dff;
+    --foot: #d0a868;
+    --map: #14181c;
+    --line: #3b4552;
+}
+
+body {
+    display: block;
+}
+
+#app {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / 280px minmax(0, 1fr) 340px;
+    height: 100%;
+}
+
+#app > header {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 20px;
+    padding: 9px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid #000;
+}
+#app h1 {
+    margin: 0;
+    font-size: 1.125rem;
+    color: var(--accent);
+}
+#app header select {
+    max-width: 260px;
+    margin-left: 5px;
+}
+#app header .button {
+    margin-left: auto;
+}
+
+button,
+.button {
+    padding: 5px 11px;
+    white-space: nowrap;
+}
+.button {
+    display: inline-block;
+    color: var(--text);
+    text-decoration: none;
+    background: var(--panel-2);
+    border: 1px solid #000;
+    border-radius: 6px;
+}
+button:hover:not(:disabled),
+.button:hover {
+    background: #3b4554;
+}
+button:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+#app .main,
+button[aria-pressed="true"] {
+    color: #1d2228;
+    background: var(--accent);
+}
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.soft {
+    color: var(--muted);
+}
+.bad {
+    color: var(--bad);
+}
+
+#side,
+#details {
+    min-width: 0;
+    min-height: 0;
+    background: var(--panel);
+}
+#side {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 0 0;
+    border-right: 1px solid #000;
+}
+#details {
+    padding: 14px;
+    overflow: hidden auto;
+    border-left: 1px solid #000;
+}
+
+#app input:is([type="text"], [type="search"]) {
+    padding: 6px 9px;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid #000;
+    border-radius: 6px;
+}
+#find,
+#side .seg {
+    margin: 0 12px;
+}
+
+.seg {
+    display: flex;
+}
+.seg button {
+    flex: 1;
+    border-radius: 0;
+}
+.seg button:first-child {
+    border-radius: 6px 0 0 6px;
+}
+.seg button:last-child {
+    border-left: 0;
+    border-radius: 0 6px 6px 0;
+}
+
+#list {
+    flex: 1;
+    padding: 0 6px 14px;
+    overflow: auto;
+}
+#list h2 {
+    margin: 12px 8px 3px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--muted);
+}
+.row {
+    display: block;
+    white-space: normal;
+    width: 100%;
+    padding: 4px 8px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    background: none;
+    border: 0;
+    border-radius: 5px;
+}
+.row small {
+    font-size: 0.78rem;
+    color: var(--muted);
+}
+#app .row.on {
+    color: #1d2228;
+    background: var(--accent);
+}
+.row.on small {
+    color: inherit;
+}
+#list > .row:not(.bad) {
+    padding-left: 24px;
+}
+#list > h2:first-child ~ .row.bad {
+    padding-left: 8px;
+}
+#list summary {
+    padding: 2px 0;
+    margin-left: 20px;
+    cursor: pointer;
+    list-style-position: outside;
+}
+#list summary .row {
+    display: inline-block;
+    width: calc(100% - 6px);
+    padding: 1px 4px;
+    vertical-align: top;
+}
+#list details > .row {
+    width: calc(100% - 22px);
+    margin-left: 22px;
+}
+
+#map {
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    touch-action: none;
+    cursor: grab;
+    background: var(--map);
+}
+#map:focus-visible {
+    outline-offset: -2px;
+}
+#map.held {
+    cursor: grabbing;
+}
+#map.asking,
+#map.asking * {
+    cursor: crosshair;
+}
+.reading :is(#side, #details, .bar),
+.reading #map > :not(#message) {
+    visibility: hidden;
+}
+#message {
+    position: absolute;
+    inset: 0;
+    display: none;
+    place-items: center;
+    padding: 30px;
+    font-size: 1.1rem;
+    text-align: center;
+}
+.reading #message {
+    display: grid;
+}
+
+.area {
+    position: absolute;
+    padding: 0;
+    overflow: hidden;
+    background: rgb(48 56 68 / 60%);
+    border: 1px solid var(--line);
+    border-radius: 0;
+}
+.area.guess {
+    border-style: dashed;
+}
+.area img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.area.on,
+.area.home {
+    z-index: 2;
+    outline: 3px solid var(--accent);
+}
+.area.home {
+    outline-style: dashed;
+}
+.area.near {
+    outline: 3px solid var(--good);
+}
+.area.lift {
+    z-index: 6;
+    opacity: 0.85;
+    outline: 3px solid var(--accent);
+}
+.arranging .area {
+    cursor: move;
+}
+.area-name,
+.shelf {
+    position: absolute;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.area-name {
+    z-index: 4;
+    padding: 1px 6px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    background: rgb(38 44 52 / 92%);
+    border-radius: 4px;
+}
+.area-name.on {
+    outline: 2px solid var(--accent);
+}
+.shelf {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+}
+.shelf.big {
+    font-size: 19px;
+    color: var(--text);
+}
+
+#ways,
+#world,
+#worldLines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+#ways {
+    z-index: 3;
+    pointer-events: none;
+}
+#ways line {
+    stroke: var(--way);
+    stroke-width: 2;
+    stroke-dasharray: 6 5;
+    opacity: 0.75;
+}
+#ways line.on {
+    stroke: var(--accent);
+    stroke-width: 3;
+    opacity: 1;
+}
+#ways circle {
+    pointer-events: auto;
+    cursor: pointer;
+    fill: var(--way);
+    stroke: #14181c;
+    stroke-width: 1.5;
+}
+#ways circle:hover {
+    stroke: #fff;
+}
+#ways circle.in {
+    fill: var(--way-in);
+}
+#ways circle.bad {
+    fill: var(--bad);
+}
+#ways circle.at {
+    stroke: var(--accent);
+    stroke-width: 4;
+}
+#world {
+    z-index: 5;
+    background: var(--map);
+}
+#world .grid {
+    stroke: var(--line);
+    opacity: 0.5;
+}
+#world .pin {
+    cursor: pointer;
+    fill: var(--way);
+    stroke: #14181c;
+    stroke-width: 1.5;
+}
+#world .pin:hover {
+    stroke: #fff;
+}
+.arranging #world .pin {
+    cursor: move;
+}
+#world text {
+    font-size: 13px;
+    pointer-events: none;
+    fill: var(--text);
+    stroke: var(--map);
+    stroke-width: 3.5px;
+    paint-order: stroke;
+}
+#world text.big {
+    font-size: 17px;
+    font-weight: 650;
+}
+.route {
+    pointer-events: none;
+    fill: none;
+}
+.route.case {
+    stroke: var(--map);
+    opacity: 0.75;
+}
+.route.ship {
+    stroke: var(--ship);
+}
+.route.portal {
+    stroke: var(--portal);
+    stroke-dasharray: 7 4;
+}
+.route.foot {
+    stroke: var(--foot);
+    stroke-dasharray: 2 4;
+}
+#world .pin.ship,
+#ways circle.ship,
+.head.ship {
+    fill: var(--ship);
+}
+#world .pin.portal,
+#ways circle.portal,
+.head.portal {
+    fill: var(--portal);
+}
+#ways circle.foot,
+.head.foot {
+    fill: var(--foot);
+}
+#world .pin.on {
+    fill: var(--accent);
+}
+.head {
+    pointer-events: none;
+}
+.dim {
+    opacity: 0.22;
+}
+.hit {
+    pointer-events: stroke;
+    cursor: pointer;
+    fill: none;
+    stroke: transparent;
+    stroke-width: 13;
+}
+
+.bar {
+    position: absolute;
+    top: 10px;
+    z-index: 7;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.bar.left {
+    left: 10px;
+}
+.bar.right {
+    right: 10px;
+}
+#key {
+    top: auto;
+    bottom: 10px;
+    left: 10px;
+    gap: 4px 14px;
+    align-items: center;
+    padding: 5px 10px;
+    font-size: 0.8125rem;
+    cursor: default;
+    background: var(--panel);
+    border-radius: 6px;
+}
+#key i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 5px;
+    background: var(--way);
+    border-radius: 50%;
+}
+#key .in {
+    background: var(--way-in);
+}
+#key .bad {
+    background: var(--bad);
+}
+#key button {
+    padding: 2px 9px;
+    color: var(--text);
+    background: none;
+    border-color: var(--line);
+}
+#key button i {
+    width: 14px;
+    height: 4px;
+    vertical-align: middle;
+    border-radius: 2px;
+}
+#key .ship {
+    background: var(--ship);
+}
+#key .portal {
+    background: var(--portal);
+}
+#key .foot {
+    background: var(--foot);
+}
+#key button[aria-pressed="false"] {
+    color: var(--muted);
+    text-decoration: line-through;
+}
+#say {
+    position: absolute;
+    top: 54px;
+    left: 50%;
+    z-index: 8;
+    max-width: 90%;
+    padding: 7px 14px;
+    color: #1d2228;
+    background: var(--accent);
+    border-radius: 6px;
+    transform: translateX(-50%);
+}
+#say button {
+    margin-left: 8px;
+}
+
+#details h2 {
+    margin: 0 0 2px;
+    font-size: 1.2rem;
+    overflow-wrap: anywhere;
+}
+#details h3 {
+    margin: 16px 0 4px;
+    font-size: 0.9rem;
+}
+#details p {
+    margin: 6px 0;
+    overflow-wrap: anywhere;
+}
+#details img {
+    display: block;
+    width: 100%;
+    max-height: 260px;
+    margin: 10px 0;
+    object-fit: contain;
+}
+#details .row {
+    width: calc(100% + 12px);
+    padding: 4px 6px;
+    margin-left: -6px;
+}
+.enter {
+    margin: 10px 0;
+}
+.enter label,
+.editor label {
+    display: block;
+    margin: 10px 0 0;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+#details :is(.enter, .editor) :is(input, select) {
+    display: block;
+    width: 100%;
+    margin: 3px 0 8px;
+    font-size: 0.9375rem;
+}
+.editor {
+    padding: 2px 12px 12px;
+    margin: 14px 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+.editor > button {
+    margin: 8px 6px 0 0;
+}
+.mini {
+    padding: 0 4px;
+    font-size: 0.8125rem;
+    color: var(--accent);
+    text-decoration: underline;
+    background: none;
+    border: 0;
+}
+.trip {
+    margin: 8px 0 12px;
+}
+.trip > b {
+    display: block;
+}
+.with {
+    display: flex;
+    align-items: baseline;
+}
+
+@media (max-width: 1100px) {
+    #app {
+        grid-template-columns: 230px minmax(0, 1fr) 280px;
+    }
+}
+@media (max-width: 800px) {
+    #app {
+        grid-template: auto minmax(0, 55%) minmax(0, 1fr) / 1fr 1fr;
+    }
+    #map {
+        grid-row: 2;
+        grid-column: 1 / -1;
+    }
+    #side,
+    #details {
+        grid-row: 3;
+    }
+}
+
+/* (Last, and with the id: over every display above.) */
+#app [hidden] {
+    display: none;
+}

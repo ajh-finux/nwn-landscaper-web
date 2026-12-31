@@ -103,6 +103,14 @@ straight down, that a click on it turns the view back to north round the same po
 metres, and that the compass stays clear of the report, the inspector and an open piece's panel, in a large and a small window.
 
 ```sh
+node tests/browser/world.js [OUT]             # world-*.png
+```
+
+`world.js` opens the World page on the game's own `Chapter2.nwm`, looks at a broken exit, joins two areas by dragging, undoes and
+redoes it, pins one on the world map, reads it all back after a reload, imports an area and lands in it in the Landscaper. It needs
+the game and an engine that has `/api/world`; a debug build of it takes about 3 minutes.
+
+```sh
 node tests/browser/buildings.js [OUT] [--export]   # buildings-*.png
 ```
 
