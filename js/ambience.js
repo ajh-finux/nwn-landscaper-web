@@ -164,12 +164,26 @@ export function ambienceForExport(area) {
 
 const round = v => Math.round(v * 100) / 100;
 
-/** A placement of kind `id` at (x, y), with a seed for the editor's drawing and the bearing its kind turns by. */
-function placement(area, id, x, y, rand, { wind = 0, bearing = null } = {}) {
+/** A placement of kind `id` at (x, y), with a seed for the editor's drawing and the bearing its kind turns by; `lift`: metres
+ *  its model stands over the ground (leaves: in their tree's crown). */
+function placement(area, id, x, y, rand, { wind = 0, bearing = null, lift = 0 } = {}) {
     const p = { kind: id, x: round(x), y: round(y), z: round(surfaceAt(area, x, y)), scale: 1, seed: Math.floor(rand() * 2147483648) };
     const turn = TURNS[id];
     if (turn) p.bearing = round(bearing ?? (turn === 'wind' ? wind : SUN_BEARING));
+    if (Number.isFinite(lift) && Math.abs(lift) >= 0.05) p.lift = round(lift);
     return p;
+}
+
+/** How high over its placement the pack's leaves start (lsp_leaves' emitter), metres. */
+export const LEAVES_FROM = 6;
+/** How far into a crown, over its lowest foliage, leaves start: they come out of the leaves, not out of the air under them. */
+const LEAVES_INTO_CROWN = 1.5;
+
+/** The lift of a leaves placement at (x, y) under tree `t` (Ground's trees): its leaves start in the crown, or LEAVES_FROM up
+ *  when the crown's height isn't known. */
+function leavesLift(area, t, x, y) {
+    if (t?.low == null) return 0;
+    return t.z + t.low + LEAVES_INTO_CROWN - surfaceAt(area, x, y) - LEAVES_FROM;
 }
 
 /** A word list of a placeable's name, label and model, lower case. */
@@ -232,11 +246,18 @@ class Ground {
         return lower.includes('snow') ? 'Snow' : lower.includes('sand') ? 'Sand' : lower.includes('grass') ? 'Grass' : '';
     }
 
-    /** The baked and placed trees: `{ x, y, z, crown }` (crown: radius in metres; 3 m when the model's size is unknown). */
+    /** The baked and placed trees: `{ x, y, z, crown, low }` (crown: radius in metres, 3 m when the model's size is unknown;
+     *  low: its lowest foliage over its base, metres, null when unknown). */
     get trees() {
         this._trees ??= this.area.objects
             .filter(o => isTreeName(this.env.nameOf(o)))
-            .map(o => ({ x: o.x, y: o.y, z: o.z ?? this.area.heightAt(o.x, o.y), crown: this.env.crownOf(o) ?? 3 * (o.scale ?? 1) }));
+            .map(o => ({
+                x: o.x,
+                y: o.y,
+                z: o.z ?? this.area.heightAt(o.x, o.y),
+                crown: this.env.crownOf(o) ?? 3 * (o.scale ?? 1),
+                low: this.env.canopyOf?.(o) ?? null,
+            }));
         return this._trees;
     }
 
@@ -585,7 +606,7 @@ const RULES = {
                 if (rand() >= density) continue;
                 const a = rand() * Math.PI * 2,
                     r = rand() * t.crown * 0.3;
-                out.push({ x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r });
+                out.push({ x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r, tree: t });
                 continue;
             }
             // (a sunflower's spiral, evenly over the crown; each square's middle half the spacing inside its edge)
@@ -594,7 +615,7 @@ const RULES = {
             for (let k = 0; k < n; k++) {
                 const a = turn + k * GOLDEN,
                     r = reach * Math.sqrt((k + 0.5) / n);
-                out.push({ x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r });
+                out.push({ x: t.x + dm.cos(a) * r, y: t.y + dm.sin(a) * r, tree: t });
             }
         }
         return out;
@@ -644,12 +665,14 @@ const UNDER_CROWNS = new Set(['leaves']);
 /** The trees of `area` as Fill reads them (`env`: see NO_ENV), for the brush: `{ x, y, z, crown }`. */
 export const treesOf = (area, env) => new Ground(area, env).trees;
 
-/** What Fill reads besides the area (NO_ENV), from an edit's plain lists (commands.js): the placeables' `names` and the trees'
- *  `crowns` (model: metres at scale 1), and the textures' `categories`. */
-export function envOf({ names, crowns, categories } = {}) {
+/** What Fill reads besides the area (NO_ENV), from an edit's plain lists (commands.js): the placeables' `names`, the trees'
+ *  `crowns` and `canopies` (model: its crown's radius, and its lowest foliage over its base; metres at scale 1), and the textures'
+ *  `categories`. */
+export function envOf({ names, crowns, canopies, categories } = {}) {
     return {
         nameOf: o => names?.[o.model] ?? o.model ?? '',
         crownOf: o => (crowns && Object.hasOwn(crowns, o.model) ? crowns[o.model] * (o.scale ?? 1) : null),
+        canopyOf: o => (canopies && Object.hasOwn(canopies, o.model) ? canopies[o.model] * (o.scale ?? 1) : null),
         categoryOf: id => categories?.[id] ?? '',
     };
 }
@@ -684,6 +707,7 @@ export async function fillLookups(area, { placeables, flat, categoryOf, modelOf 
     const all = new Map(placeables.map(p => [p.model, `${p.name} ${p.label} ${p.model}`]));
     const names = {},
         crowns = {},
+        canopies = {},
         categories = {};
     const used = [...new Set(area.objects.map(o => o.model))];
     for (const m of used) if (all.has(m)) names[m] = all.get(m);
@@ -692,7 +716,10 @@ export async function fillLookups(area, { placeables, flat, categoryOf, modelOf 
             .filter(m => isTreeName(names[m] ?? m ?? ''))
             .map(async m => {
                 const f = await flat(m).catch(() => null);
-                if (f) crowns[m] = Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1]) / 2;
+                if (!f) return;
+                crowns[m] = Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1]) / 2;
+                const low = lowestFoliage(f);
+                if (low != null) canopies[m] = round(low);
             }),
     );
     const things = new Map(area.things.filter(t => t.kind === 'placeable' && t.blueprint).map(t => [thingName(t), t.blueprint]));
@@ -703,7 +730,18 @@ export async function fillLookups(area, { placeables, flat, categoryOf, modelOf 
         }),
     );
     for (const id of area.palette) categories[id] = categoryOf(id) ?? '';
-    return { names, crowns, categories };
+    return { names, crowns, canopies, categories };
+}
+
+/** The lowest point of model shape `f`'s foliage (its see-through groups: leaves, fronds, twigs), metres over its base; null
+ *  with none. */
+function lowestFoliage(f) {
+    let low = Infinity;
+    (f.groups ?? []).forEach(([, first, count], g) => {
+        if (!f.transparency?.[g]) return;
+        for (let k = first * 3; k < (first + count) * 3; k++) low = Math.min(low, f.positions[k]?.[2] ?? Infinity);
+    });
+    return Number.isFinite(low) ? low : null;
 }
 
 /** A random number generator from `seed`: the same numbers for the same seed (mulberry32), for tests and repeatable fills. */
@@ -731,7 +769,13 @@ export function propose(area, id, { density = 1, wind = 0, rand = Math.random, e
             const { i, j } = area.sampleAt(p.x, p.y);
             return !g.blocked(i, j);
         })
-        .map(p => placement(area, id, p.x, p.y, rand, { wind, bearing: p.bearing ?? null }));
+        .map(p =>
+            placement(area, id, p.x, p.y, rand, {
+                wind,
+                bearing: p.bearing ?? null,
+                lift: p.tree ? leavesLift(area, p.tree, p.x, p.y) : 0,
+            }),
+        );
 }
 
 /** Fills `area` with kinds `ids` (of `kinds`, the pack's) by Fill's rules: their placements there were replaced by the rules'
@@ -789,9 +833,13 @@ export function ambienceStamp(
         if (px < 0.25 || py < 0.25 || px > area.sizeX - 0.25 || py > area.sizeY - 0.25) continue;
         const { i, j } = area.sampleAt(px, py);
         if (area.void(i, j) || area.isChasm(i, j)) continue;
-        if (crowns && !crowns.some(c => dm.hypot(c.x - px, c.y - py) <= c.crown)) continue;
+        // (under the nearest crown over it: its leaves start in that one)
+        const over = crowns
+            ?.filter(c => dm.hypot(c.x - px, c.y - py) <= c.crown)
+            .sort((p, q) => dm.hypot(p.x - px, p.y - py) - dm.hypot(q.x - px, q.y - py))[0];
+        if (crowns && !over) continue;
         if (area.ambience.some(p => p.kind === kind.id && dm.hypot(p.x - px, p.y - py) < spacing)) continue;
-        area.ambience.push(placement(area, kind.id, px, py, rand, { wind }));
+        area.ambience.push(placement(area, kind.id, px, py, rand, { wind, lift: over ? leavesLift(area, over, px, py) : 0 }));
         added++;
     }
     return { added, removed: 0 };

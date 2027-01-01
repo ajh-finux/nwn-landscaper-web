@@ -371,7 +371,7 @@ export function takesStep(cmd) {
  * (`keep`: the ids of the hidden objects it passes by), `seed`, `density`, `min`, `max`, `steep`, `solid` and `models` ([{ model,
  * appearance, base }]); `lean`, radians, leans each any way by up to it; or with `kind: 'creature'`, placed creatures in place
  * of models (`creatures`, `cap`: creaturescatter.js); ambience `kind`, `erase`, `density`, `wind` and `seed`, and for leaves the
- * placeables' `names` and the trees' `crowns` (as ambienceFill's), whose crowns they keep under.
+ * placeables' `names` and the trees' `crowns` and `canopies` (as ambienceFill's), whose crowns they keep under and start in.
  */
 function strokeState(area, cmd, state) {
     if (cmd.tool === 'paint') {
@@ -412,7 +412,7 @@ function stampPoints(area, cmd, from, state) {
             creaturesAt(area, cmd, p, radius, state.rand, out, state, pickWeighted, keptBy(cmd));
         else if (cmd.tool === 'scatter') scatterAt(area, cmd, p, radius, state.rand, out);
         else if (cmd.tool === 'ambience') {
-            // (the trees whose crowns leaves keep under, by the stroke's `names` and `crowns`: read once a stroke)
+            // (the trees whose crowns leaves keep under, by the stroke's `names`, `crowns` and `canopies`: read once a stroke)
             state.trees ??= cmd.kind === 'leaves' && !cmd.erase ? treesOf(area, envOf(cmd)) : null;
             const r = ambienceStamp(area, { id: cmd.kind }, p.x, p.y, radius, {
                 erase: cmd.erase,
@@ -1062,9 +1062,9 @@ const HANDLERS = {
     lightFill: {
         apply: (area, cmd) => ({ changed: lightFill(area, cmd.pair) }),
     },
-    /** `{ kinds, known, density, wind, seed, names, crowns, categories }`: Fill's rules (ambience.js fill) for kinds `kinds`, of
-     *  the pack's `known`; what Fill reads besides the area as plain lists: the placeables' `names` and the trees' `crowns`
-     *  (model: metres), and the textures' `categories` (id: category). */
+    /** `{ kinds, known, density, wind, seed, names, crowns, canopies, categories }`: Fill's rules (ambience.js fill) for kinds
+     *  `kinds`, of the pack's `known`; what Fill reads besides the area as plain lists: the placeables' `names`, the trees'
+     *  `crowns` and `canopies` (model: metres), and the textures' `categories` (id: category). */
     ambienceFill: {
         apply(area, cmd) {
             const env = envOf(cmd);

@@ -3046,7 +3046,7 @@ export const TOOLS = {
             const e = await ctx.p.edit({
                 type: 'stroke',
                 tool: 'ambience',
-                ...(trees && { names: trees.names, crowns: trees.crowns }),
+                ...(trees && { names: trees.names, crowns: trees.crowns, canopies: trees.canopies }),
                 radius: r,
                 kind,
                 erase: !!erase,

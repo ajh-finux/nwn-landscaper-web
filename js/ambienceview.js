@@ -9,7 +9,7 @@
 // drawn as the export bakes it, in sheets (mistview.js); its points here are for a pack without them.
 
 import * as THREE from 'three';
-import { AREA_WIND_BEARING, areaWind, surfaceAt } from './ambience.js';
+import { AREA_WIND_BEARING, LEAVES_FROM, areaWind, surfaceAt } from './ambience.js';
 import { MistLayer } from './mistview.js';
 
 /** How each kind's points move: `n` points a placement, spread `spread` m round it, starting `lift` m up and rising `rise` m
@@ -17,14 +17,26 @@ import { MistLayer } from './mistview.js';
  *  `wander`: drifting about; `blow`: carried that far along the placement's bearing; `lean`: along a light shaft leaning that
  *  way (the pack's shaft: 5.6 m over 12 m up); `drift`: carried that far over its fall for each step of the area's wind (its
  *  settings' Wind, 1 light and 2 strong), towards AREA_WIND_BEARING and swinging about it, as the game's wind carries the
- *  particles it moves (the leaves' `affectedByWind`). A sketch: how far the game's wind takes a leaf wasn't measured. */
+ *  particles it moves (the leaves' `affectedByWind`). A sketch: how far the game's wind takes a leaf wasn't measured. `falls`:
+ *  from `lift` over the placement's own lift (leaves start in their tree's crown) all the way to the ground. */
 const STYLES = {
     mist: { n: 6, spread: 3, lift: 0.2, rise: 1.2, period: 9, size: 2.6, alpha: 0.35 },
     waterfall: { n: 10, spread: 1.2, lift: 0, rise: 1.8, period: 1.6, size: 0.35, alpha: 0.8 },
     rapids: { n: 6, spread: 0.8, lift: 0, rise: 0.6, period: 1.2, size: 0.25, alpha: 0.8 },
     fireflies: { n: 8, spread: 4, lift: 0.4, rise: 1.4, period: 5, size: 0.18, alpha: 1, glow: true, wander: true },
     motes: { n: 10, spread: 2.5, lift: 0.5, rise: 2.5, period: 8, size: 0.12, alpha: 0.8, glow: true, wander: true },
-    leaves: { n: 4, spread: 2.5, lift: 4, rise: -4, period: 6, size: 0.22, alpha: 1, wander: true, drift: 2 },
+    leaves: {
+        n: 6,
+        spread: 2.5,
+        lift: LEAVES_FROM,
+        rise: -LEAVES_FROM,
+        period: 7,
+        size: 0.22,
+        alpha: 1,
+        wander: true,
+        drift: 2,
+        falls: true,
+    },
     snow: { n: 12, spread: 1.5, lift: 0.3, rise: 1.2, period: 2, size: 0.12, alpha: 0.9, blow: 6 },
     sand: { n: 8, spread: 1.5, lift: 0.05, rise: 0.5, period: 3, size: 0.5, alpha: 0.45, blow: 5 },
     embers: { n: 6, spread: 0.3, lift: 0.6, rise: 2.5, period: 2, size: 0.1, alpha: 1, glow: true },
@@ -105,7 +117,7 @@ export class AmbienceLayer {
         const sheets = new Map();
         for (const p of area?.ambience ?? []) {
             const k = kinds.get(p.kind);
-            const z = surfaceAt(area, p.x, p.y);
+            const z = surfaceAt(area, p.x, p.y) + (p.lift ?? 0);
             const shown = k && (k.shows === 'always' || (k.shows === 'night') === night);
             if (!shown) {
                 if (marking) this.soft.list.push({ x: p.x, y: p.y, z: z + 0.4, mark: true, colour: MARK.colour, size: MARK.size });
@@ -125,6 +137,8 @@ export class AmbienceLayer {
                     x: p.x,
                     y: p.y,
                     z,
+                    // (what falls comes down to the ground, from however high its placement's lift starts it)
+                    rise: style.falls ? -(style.lift + (p.lift ?? 0)) : style.rise,
                     bearing: p.bearing ?? 0,
                     style,
                     r,
@@ -186,7 +200,7 @@ export class AmbienceLayer {
                         d = s.spread * Math.sqrt(r2);
                     x += Math.cos(ang) * d;
                     y += Math.sin(ang) * d;
-                    z += s.lift + s.rise * f;
+                    z += s.lift + q.rise * f;
                     if (s.wander) {
                         x += Math.sin(t * 0.7 + r3 * 6.3) * 0.6;
                         y += Math.cos(t * 0.5 + r4 * 6.3) * 0.6;
