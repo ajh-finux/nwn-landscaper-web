@@ -307,7 +307,7 @@ class Ground {
 
     /** Whether the river bed at sample (i, j) falls faster than RAPID_DROP in RAPID_RUN metres: water no wider than twice
      *  RIVER_HALF there or within that of it (so the steep shore of a lake, or of a wide river, isn't rapids), the bed a sample
-     *  away from its banks at both ends. */
+     *  away from its banks at both ends and as far from them. */
     steepBed(i, j) {
         const a = this.area,
             n = a.nx,
@@ -321,6 +321,8 @@ class Ground {
             if (ii < 0 || jj < 0 || ii >= n || jj >= a.ny || !this.wet(ii, jj) || shore[jj * n + ii] < 2 * SPACING) continue;
             // (the same body's water: across a dam it is another's, and that is a fall or rapids between them)
             if (Math.abs(this.level(ii, jj) - this.level(i, j)) > 0.01) continue;
+            // (down the water, not across it: a pond's bed falls as fast from its shore to its middle)
+            if (Math.abs(shore[jj * n + ii] - shore[k]) > 2 * SPACING) continue;
             if (Math.abs(a.heights[k] - a.heights[jj * n + ii]) > RAPID_DROP) return this.narrow(i, j);
         }
         return false;

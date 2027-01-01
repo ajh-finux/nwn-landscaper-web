@@ -173,6 +173,14 @@ test('rapids where a narrow river bed falls faster than 1 m in 4 m, not on a gen
     assert.deepEqual(propose(flood(area(4, { height: gentle }), 14, 20, 5.6), 'rapids', { rand: seeded(3) }), []);
     assert.deepEqual(propose(lake(), 'rapids', { rand: seeded(3) }), [], "the lake's bed falls 2 m in 20 m");
 });
+test('no rapids on a small deep pond: its bed falls fast from the shore to the middle, but it is still water', () => {
+    // A bowl 3 m deep and 14 m across, water at 4.5 m: about 11.5 m across its surface.
+    const pond = () => flood(area(4, { height: (x, y) => 5 - 3 * Math.max(0, 1 - Math.hypot(x - 20, y - 20) / 7) }), 20, 20, 4.5);
+    for (let k = 1; k <= 6; k++) {
+        assert.deepEqual(propose(pond(), 'rapids', { rand: seeded(k) }), [], `seed ${k}`);
+        assert.ok(propose(pond(), 'mist', { rand: seeded(k) }).length > 0, `seed ${k}: no mist`);
+    }
+});
 test("no rapids round a lake's steep shore: its banks fall fast, but its water is wide", async () => {
     const { applyCommand } = await import('../js/commands.js');
     const a = Area.create('lk', 8, 'flat', 10);
