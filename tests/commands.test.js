@@ -707,7 +707,8 @@ test('a band fill grows the band from the ground near the edge as it is now, as 
 
 test('an entrance changed is carved again from the ground it was carved from, and undo brings back the first', () => {
     const a = flat();
-    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 5 + (Math.floor(k / a.nx) * 0.625 > 20 ? 6 : 0);
+    // (a slope, not a cliff: one cut into a cliff's face takes the face's own paint)
+    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 5 + Math.min(6, Math.max(0, Math.floor(k / a.nx) * 0.625 - 20));
     const ground = Float32Array.from(a.heights);
     const e = { x: 20, y: 19, dir: Math.PI / 2, width: 8, depth: 4, floor: 5, id: 1, rock: 'rock', kind: 'cave' };
     applyCommand(a, { type: 'entranceAdd', entrance: e });
@@ -735,7 +736,8 @@ test('an entrance changed is carved again from the ground it was carved from, an
 test("a natural entrance's rock changed paints its cut walls in the new rock, and undo brings back the first", async () => {
     const { reshaped, natural } = await import('../js/entrance.js');
     const a = flat();
-    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 5 + (Math.floor(k / a.nx) * 0.625 > 20 ? 6 : 0);
+    // (a slope, not a cliff: one cut into a cliff's face takes the face's own paint)
+    for (let k = 0; k < a.heights.length; k++) a.heights[k] = 5 + Math.min(6, Math.max(0, Math.floor(k / a.nx) * 0.625 - 20));
     const e = { x: 20, y: 19, dir: Math.PI / 2, width: 4, depth: 4, floor: 5, id: 1, rock: 'rock', kind: 'cave' };
     applyCommand(a, { type: 'entranceAdd', entrance: e });
     // (a cut wall beside the floor, painted with the cave's rock)

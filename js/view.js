@@ -24,7 +24,12 @@ import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
 import { lightTexels, LIGHT_HEIGHT, LIGHT_RADIUS } from './lights.js';
 import {
     at as entranceAt,
-    local as entranceLocal,
+    natural,
+    hiddenCut,
+    roofGround,
+    roofSide,
+    roofNormal,
+    rockGround,
     groundBehind,
     scenery as entranceScenery,
     partTexture,
@@ -1677,8 +1682,48 @@ export class View {
                 up.setX(v, near[2]);
             },
         );
+        // (beside a cave's notch, as if the cut under its roof were not there: hiddenCut)
+        const hidden = this.hiddenCut();
+        if (hidden.size)
+            groundNormals(
+                (i, j) => hidden.get(j * nx + i) ?? y[j * nx + i],
+                nx,
+                ny,
+                SPACING,
+                Math.max(i0, hidden.i0),
+                Math.min(i1, hidden.i1),
+                Math.max(j0, hidden.j0),
+                Math.min(j1, hidden.j1),
+                (i, j, n) => {
+                    if (!hidden.inside.has(j * nx + i)) nor.setXYZ(this.vertex(i, j), n[0], n[2], -n[1]);
+                },
+            );
         this.uploadRows(nor, i0, i1, j0, j1);
         this.uploadRows(up, i0, i1, j0, j1);
+    }
+
+    /** hiddenCut's samples, with the rectangle (grown by the normals' reach) they light; kept while the entrances' carving is. */
+    hiddenCut() {
+        const area = this.area,
+            key = (area.entrances ?? []).map(e => `${e.kind} ${e.x} ${e.y} ${e.dir} ${e.was}`).join('|');
+        if (this.hiddenKey === key) return this.hidden;
+        const m = hiddenCut(area);
+        m.i0 = m.j0 = Infinity;
+        m.i1 = m.j1 = -Infinity;
+        for (const k of m.keys()) {
+            const i = k % area.nx,
+                j = (k - i) / area.nx;
+            m.i0 = Math.min(m.i0, i - REACH);
+            m.i1 = Math.max(m.i1, i + REACH);
+            m.j0 = Math.min(m.j0, j - REACH);
+            m.j1 = Math.max(m.j1, j + REACH);
+        }
+        // (those with every neighbour hidden too keep their own: the cut's edge rows are the notch's walls, seen beside the roof
+        // nearly edge on, and lit as the cut they showed as a dark line up from the arch)
+        m.inside = new Set([...m.keys()].filter(k => [-1, 0, 1].every(dj => [-1, 0, 1].every(di => m.has(k + dj * area.nx + di)))));
+        this.hiddenKey = key;
+        this.hidden = m;
+        return m;
     }
 
     /** The ground's bounds (for picking): worked out whole when everything changed, else grown to the changed heights. A
@@ -1750,11 +1795,15 @@ export class View {
                 userData: { shared: true },
             });
             const rock = this.libraryMaterial(e.rock ?? 'rockCliff', 0x77716a);
+            // (a sinkhole's roof and a natural cave's roof and rock drawn as the ground they are cut in, as the engine does)
+            const ground = (e.kind === 'sinkhole' || natural(e.kind)) && !area.enclosed();
             this.entranceGroup.add(
-                e.kind === 'sinkhole' && !area.enclosed()
-                    ? this.sinkholeRoof(e, sc.top)
+                ground
+                    ? this.groundRoof(e, sc.top, (x, y, s) => roofGround(e, x, y, s, height))
                     : mesh(sc.top, flat, this.libraryMaterial(hill, 0x5d7a3a)),
-                mesh(sc.rock, tilted, rock),
+                ground && natural(e.kind)
+                    ? this.groundRoof(e, sc.rock, (x, y, s) => rockGround(e, x, y, s, height), true)
+                    : mesh(sc.rock, tilted, rock),
                 mesh(sc.back, flat, this.blackMaterial),
             );
             // Its built parts, each in its texture (the face in the rock), mapped a texture to 2 m as the export does.
@@ -1788,13 +1837,14 @@ export class View {
         this.mouthsDrawn = mouths;
     }
 
-    /** A sinkhole's roof over its mouth as the game draws it (landscaper tile.rs): the ground, by the ground's own material and
-     *  normals, its paint and shade read at the open ground a metre behind the mouth (under the roof the shade is the mouth's
-     *  dark). `tris`: its triangles, area metres. */
-    sinkholeRoof(e, tris) {
+    /** A sinkhole's or a natural cave's roof over its mouth as the game draws it (landscaper tile.rs): the ground, by the
+     *  ground's own material and normals, its paint and shade read at open ground (entrance.js `roofGround`: under the roof the
+     *  shade is the mouth's dark). `tris`: its triangles, area metres. */
+    groundRoof(e, tris, readAt, rock = false) {
         const area = this.area,
             { nx, ny } = area,
-            n = tris.length / 3;
+            n = tris.length / 3,
+            height = (x, y) => area.heightAt(x, y);
         const xs = [],
             ys = [];
         for (let k = 0; k < tris.length; k += 3) {
@@ -1805,9 +1855,10 @@ export class View {
             i1 = Math.min(nx - 1, Math.ceil(Math.max(...xs) / SPACING) + 1),
             j0 = Math.max(0, Math.floor(Math.min(...ys) / SPACING) - 1),
             j1 = Math.min(ny - 1, Math.ceil(Math.max(...ys) / SPACING) + 1);
-        const normals = new Map();
+        const normals = new Map(),
+            hidden = this.hiddenCut();
         groundNormals(
-            (i, j) => this.drawn[j * nx + i],
+            (i, j) => hidden.get(j * nx + i) ?? this.drawn[j * nx + i],
             nx,
             ny,
             SPACING,
@@ -1843,16 +1894,28 @@ export class View {
             // (each triangle turned to face up)
             const p = [0, 1, 2].map(k => tris.slice((t + k) * 3, (t + k) * 3 + 3));
             const cross = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
-            const order = cross >= 0 ? [0, 1, 2] : [0, 2, 1];
+            const order = rock || cross >= 0 ? [0, 1, 2] : [0, 2, 1];
+            // (the rock's own faces where it reads its own ground: the underside, facing down)
+            const a = [0, 1, 2].map(k => p[1][k] - p[0][k]),
+                b = [0, 1, 2].map(k => p[2][k] - p[0][k]),
+                f = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+                fl = Math.hypot(...f) * (f[2] > 0 ? -1 : 1) || 1,
+                own = f.map(c => c / fl);
             order.forEach((o, k) => {
                 const [x, y, z] = p[o],
                     v = t + k;
                 pos.set([x, z, size - y], v * 3);
-                const g = normalAt(x, y);
+                const [bx, by] = readAt(x, y, roofSide(e, x, y)),
+                    g =
+                        e.kind === 'sinkhole'
+                            ? normalAt(x, y)
+                            : !rock
+                              ? roofNormal(e, x, y, height, normalAt)
+                              : bx === x && by === y
+                                ? own
+                                : normalAt(bx, by);
                 nor.set([g[0], g[2], -g[1]], v * 3);
                 up[v] = g[2];
-                const [, w] = entranceLocal(e, x, y),
-                    [bx, by] = entranceAt(e, e.depth + 1, w);
                 shift.set([x - bx, y - by], v * 2);
                 // (untextured, the ground's colour there)
                 const bi = Math.round(bx / SPACING),
@@ -1873,8 +1936,13 @@ export class View {
         geo.setAttribute('aDeep', new THREE.BufferAttribute(new Float32Array(n), 1));
         geo.setAttribute('aWall', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
         this.roofMaterial ??= Object.assign(this.splatMaterial(this.uniforms, true), { userData: { shared: true } });
-        const m = new THREE.Mesh(geo, this.roofMaterial);
-        m.receiveShadow = true;
+        this.rockGroundMaterial ??= Object.assign(this.splatMaterial(this.uniforms, true), {
+            side: THREE.DoubleSide,
+            userData: { shared: true },
+        });
+        const m = new THREE.Mesh(geo, rock ? this.rockGroundMaterial : this.roofMaterial);
+        // (a cave's shade is the column's it reads: the notch's edges, level with it, shadowed its outline)
+        m.receiveShadow = e.kind === 'sinkhole';
         return m;
     }
 

@@ -8,7 +8,7 @@ import {
     rockFor,
     facing,
     reshaped,
-    groundBehind,
+    groundCut,
     nearest as nearestEntrance,
     plan,
     options as entranceOptions,
@@ -170,8 +170,8 @@ export function entranceDown(e, p) {
     if (Number.isInteger(f.surface)) ent.surface = f.surface;
     // Its id is the counter's, which the edit moves past it (and undo leaves there), so the id is never given again.
     ent.id = a.entranceNextId;
-    // The rock the panel picked, else rock that suits the slope: what's painted right behind the mouth.
-    const ground = groundBehind(a, ent);
+    // The rock the panel picked, else rock that suits the face it is cut into.
+    const ground = groundCut(a, ent);
     ent.rock = (natural(f.kind) && f.rock) || rockFor(ctx.library.byId.get(ground)?.category, ground, id => ctx.library.byId.has(id));
     const r = edit(a, { type: 'entranceAdd', entrance: ent });
     shown(r);
