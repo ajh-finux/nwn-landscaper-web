@@ -253,7 +253,6 @@ export class Editor {
      *  (`again`: false for none). */
     async load(query = '', { again = true } = {}) {
         await this.page.goto(`${this.url}/?debug${query ? `&${query}` : ''}`, { waitUntil: 'load' });
-        // (not #areaInfo: piecesui.js's setOpenChrome empties it for an area that isn't a canvas)
         await this.waitFor(() => document.readyState === 'complete' && !!window.landscaper?.area?.()?.name, {
             what: 'the editor to show an area',
             timeout: 60000,

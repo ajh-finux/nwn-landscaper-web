@@ -104,6 +104,7 @@ metres, and that the compass stays clear of the report, the inspector and an ope
 
 ```sh
 node tests/browser/world.js [OUT]             # world-*.png
+node tests/browser/world-menu.js              # File → World map, and an area from it in the editor's tab
 ```
 
 `world.js` opens the World page on the game's own `Chapter2.nwm`, looks at a broken exit, joins two areas by dragging, undoes and

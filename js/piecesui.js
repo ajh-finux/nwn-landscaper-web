@@ -1030,9 +1030,8 @@ function setOpenChrome(p) {
     document.body.classList.toggle('piece-open', !!p);
     const info = $('areaInfo');
     if (!a) return;
-    info.textContent = '';
     if (p) {
-        info.append(
+        info.replaceChildren(
             el('span', { className: 'crumb', textContent: a.name }),
             ' › ',
             el('b', { textContent: pieceLabel(p) }),

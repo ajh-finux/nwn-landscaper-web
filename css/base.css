@@ -111,7 +111,9 @@ body {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+    flex: 1 1 60px;
     min-width: 60px;
+    max-width: max-content;
     line-clamp: 2;
     overflow: hidden;
     color: var(--muted);

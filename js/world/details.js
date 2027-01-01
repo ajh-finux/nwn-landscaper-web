@@ -6,6 +6,7 @@
 
 import { $, el } from '../dom.js';
 import { api, failure, json } from '../api.js';
+import { IN_APP } from '../desktop.js';
 import { howOf, isFault, MODES, modeOf, priceOf } from './atlas.js';
 import { exitName } from './arrive.js';
 import { idFor, joined, keepGroup, putBack, takenOut } from './edits.js';
@@ -159,7 +160,7 @@ export class Details {
             const open = el('a', {
                 className: 'button main',
                 id: 'openCopy',
-                href: `./?area=${encodeURIComponent(copy)}`,
+                href: `./?${IN_APP ? 'app&' : ''}area=${encodeURIComponent(copy)}`,
                 target: 'landscaper',
             });
             open.textContent = 'Open in the Landscaper';
@@ -190,8 +191,8 @@ export class Details {
         e.preventDefault();
         const { page } = this;
         const { atlas } = page;
-        // (Opened within the click: a browser stops one that comes later.)
-        const editor = window.open('', 'landscaper');
+        // (Opened within the click: a browser stops one that comes later. The app shows the editor's window itself.)
+        const editor = IN_APP ? window : window.open('', 'landscaper');
         const res = await api(`/api/world/open?${new URLSearchParams({ module: atlas.module, area: r })}`, { method: 'POST' });
         if (!res.ok) {
             if (editor?.location.href === 'about:blank') editor.close();
