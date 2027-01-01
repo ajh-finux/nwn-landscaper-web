@@ -5,6 +5,34 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.33.0
+
+- **The top bar says which area is open** again, with its size, for an area that isn't a canvas.
+- **See where ground cover is painted:** the ground is tinted where it grows, a colour for each kind and stronger where there is more,
+  with a small key to the colours. On by itself while you paint cover or take it off, or any time from **Show** (`K`). In the view only.
+  (landscaper #591)
+- **History (Area, History…, `Y`):** every edit to an area is kept, with who made it and when, an AI's too. Pick one to see where it
+  was and which later steps changed the same, then take it back alone, put it back, or go back to right after it
+  (landscaper #590).
+- **Undo** goes on after you reopen an area, and past the last 40 steps.
+- **Ambience:** Fill and the leaves brush start each tree's falling leaves in its crown, 1.5 m over its lowest leaves, instead of
+  at one height for every tree; the view shows them falling from there.
+- **Sky & fog:** choosing "(None)" for the sky no longer asks the engine for a picture of a sky that isn't there, which showed as errors.
+- **World map, one module with everything in it:** "Make the module…" lists the areas you worked on in the Landscaper and what you
+  changed on the map, makes a new module with all of it, and offers it with its haks as a zip. What could not go in is named with the
+  reason and stays waiting. The module you started from is never changed.
+- **World map, where exits lead:** choose an exit, the area it should lead to and where one arrives there, and have the exit there lead
+  back. Both sides are one step to undo. A Changes tab lists what the module doesn't have yet, each with a way to put it back, and your
+  copies in the Landscaper get the changes when you open them from the map.
+- **World map (File, World map):** a module's areas side by side with their pictures, exits and names, what is wrong
+  with the exits, and a map of the world to pin them on. Drag areas beside each other to arrange them; the module is never changed.
+  Import an area from there under a name of your choice, or open the copy you have.
+- **Open an area by address:** `/?area=<name>` opens that area of yours.
+- **World map, ship and portal routes:** add a ship captain or a portal to an area, or a new destination to one that is there: choose
+  where players arrive, what they say to go, the price, and a way back. Routes that wait are marked on the map and listed under
+  Changes, each with a way to take it out. The module is never changed.
+- Released with the engine's 0.33.0.
+
 ## 0.32.9
 
 - **View:** an area with nothing that casts a shadow no longer redraws the view every frame, which kept the processor busy on

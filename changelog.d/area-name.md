@@ -1,1 +1,0 @@
-- **The top bar says which area is open** again, with its size, for an area that isn't a canvas.
