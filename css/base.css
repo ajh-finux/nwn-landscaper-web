@@ -497,6 +497,36 @@ input[type="radio"] {
     display: block;
 }
 
+/* What the ground cover overlay's colours are (coverkey.js): the view's foot, its middle. */
+#coverKey {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 12px;
+    max-width: calc(100% - 180px);
+    padding: 5px 12px;
+    font-size: 0.8125rem;
+    background: rgba(38, 44, 52, 0.9);
+    border: 1px solid #000;
+    border-radius: 6px;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+#coverKey[hidden] {
+    display: none;
+}
+#coverKey i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 5px;
+    border-radius: 50%;
+}
+
 /* The compass (compass.js): the view's lower right, clear of the panels on that side. */
 #compass {
     position: absolute;

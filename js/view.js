@@ -200,6 +200,13 @@ bool reliefShown(float l, bool steep) {
 const RELIEF_FRAGMENT = `
     if (uTextured && uRelief) normal = (viewMatrix * vec4(reliefArea.x, reliefArea.z, -reliefArea.y, 0.0)).xyz;`;
 
+// The ground cover overlay (coverview.js, tint): each sample's colour and strength, over the ground inside the area.
+const COVER_FRAGMENT = `
+    if (uCovered && all(greaterThanEqual(vArea, vec2(0.0))) && all(lessThanEqual(vArea, uSize))) {
+        vec4 tint = texture2D(uCover, (vArea / ${SPACING.toFixed(4)} + 0.5) / vec2(textureSize(uCover, 0)));
+        diffuseColor.rgb = diffuseColor.rgb * (1.0 - tint.a) + tint.rgb;
+    }`;
+
 // The ground is drawn first of the opaque things, then the underlay over it (its own layers, setPictures), then the rest.
 const GROUND_ORDER = -1;
 const UNDERLAY_ORDER = -0.5;
@@ -436,6 +443,9 @@ export class View {
             uOrigin: { value: 0 },
             uSize: { value: new THREE.Vector2(1, 1) },
             uTextured: { value: false },
+            // The ground cover overlay, and whether it is on (coverview.js).
+            uCover: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) },
+            uCovered: { value: false },
             // The soft paint (softpaint.js, SoftGrid): each sample's two heaviest textures and their weights, the grid's samples,
             // and samples from its first to the area's (the band's width when it has one).
             uSoft: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) },
@@ -903,12 +913,12 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform bool uCapped;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uSoiled;\nuniform sampler2D uSoil;\nuniform vec2 uSoilSize;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform bool uCapped;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uSoiled;\nuniform sampler2D uSoil;\nuniform vec2 uSoilSize;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\nuniform sampler2D uCover;\nuniform bool uCovered;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
                 )
                 .replace(
                     '#include <color_fragment>',
                     // (shadeBehind: the shade read where the paint is, aShift away: a sinkhole's roof, as the engine draws it)
-                    `#include <color_fragment>${SPLAT_FRAGMENT}${shadeBehind ? SHADE_FRAGMENT.replaceAll('vArea', 'vPaint') : SHADE_FRAGMENT}`,
+                    `#include <color_fragment>${SPLAT_FRAGMENT}${shadeBehind ? SHADE_FRAGMENT.replaceAll('vArea', 'vPaint') : SHADE_FRAGMENT}${COVER_FRAGMENT}`,
                 )
                 .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${RELIEF_FRAGMENT}`)
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
@@ -3378,6 +3388,12 @@ export class View {
     syncFalls() {
         this.updateFalls();
         this.frame?.();
+    }
+
+    /** Whether the ground is tinted where cover is painted on it. */
+    setShowCover(on) {
+        this.cover.setTinted(on);
+        this.redraw = true;
     }
 
     setShowWalkability(on) {
