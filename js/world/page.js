@@ -13,6 +13,8 @@ import { Details } from './details.js';
 import { edited, joined, parted } from './edits.js';
 import { List } from './list.js';
 import { Pictures } from './pictures.js';
+import { Routes } from './routes.js';
+import { Scene } from './scene.js';
 import { WorldMap } from './worldmap.js';
 
 const CHOSEN = 'landscaper.world.module';
@@ -57,8 +59,9 @@ page.map = new AreaMap(page, map, $('ways'));
 page.world = new WorldMap(page, $('worldLines'));
 const list = new List(page);
 const details = new Details(page);
-const arrive = new Arrive(page);
-page.arrive = arrive;
+const scene = new Scene(page);
+page.arrive = new Arrive(page, scene);
+page.routes = new Routes(page, scene);
 
 /** What the person was asked to click: `{ area(r) }` or `{ spot(pin) }`; null while nothing is. */
 let asked = null;
@@ -197,7 +200,9 @@ async function edit(change, r) {
 
 /** Asks for the area exit `e` of area `a` should lead to, then for the spot there. */
 function lead(a, e) {
-    askArea(`Click the area ${exitName(e)} in ${page.atlas.name(a)} should lead to, on the map or in the list.`, b => arrive.open(a, e, b));
+    askArea(`Click the area ${exitName(e)} in ${page.atlas.name(a)} should lead to, on the map or in the list.`, b =>
+        page.arrive.open(a, e, b),
+    );
 }
 
 async function step(from, to) {
@@ -419,7 +424,7 @@ map.onkeydown = e => {
 };
 addEventListener('keydown', e => {
     if (e.key === 'Escape' && asked) stopAsking();
-    if (!page.atlas || !(e.ctrlKey || e.metaKey) || arrive.area || e.target.closest('input')) return;
+    if (!page.atlas || !(e.ctrlKey || e.metaKey) || scene.area || e.target.closest('input')) return;
     const k = e.key.toLowerCase();
     if (k !== 'z' && k !== 'y') return;
     e.preventDefault();
@@ -465,7 +470,7 @@ function key() {
         ['way', 'Way to another area'],
         ['in', 'Way inside'],
         ['bad', 'Broken'],
-        ...(atlas.changes.some(c => !c.stale) ? [['changed', 'Led elsewhere, not in the module yet']] : []),
+        ...([...atlas.changes, ...atlas.routes].some(c => !c.stale) ? [['changed', 'Changed here, not in the module yet']] : []),
     ].map(([kind, text]) => el('span', {}, el('i', { className: kind }), text));
     $('key').replaceChildren(...(view === 'world' ? [] : dots), ...switches);
     $('key').hidden = !$('key').childElementCount;
@@ -499,11 +504,11 @@ async function open(name, r) {
         (r, size) =>
             (page.view === 'areas' && page.map.pictureSize(r) === size) ||
             (r === page.selected && size === 'medium') ||
-            (r === arrive.area && size === 'large'),
+            (r === scene.area && size === 'large'),
         left => {
             $('drawing').textContent = left > 1 ? `Drawing ${left} pictures, once for each area` : '';
             details.picture();
-            arrive.picture();
+            scene.picture();
             redraw();
         },
     );

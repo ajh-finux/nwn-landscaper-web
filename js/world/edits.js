@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // Changes to the world file, each made on a copy of it: what the page keeps for undo is the file before each. An edit is
-// `{ places, areas, regions, add, drop, exits }`: under each of the first three, an entry's keys to set, null to take one out; `add`
-// and `drop` hold `ways` and `meant` to add and to take out; `exits` is the whole list of exits led elsewhere. Keys this page doesn't
+// `{ places, areas, regions, add, drop, exits, routes, people }`: under each of the first three, an entry's keys to set, null to take one out; `add`
+// and `drop` hold `ways` and `meant` to add and to take out; `exits`, `routes` and `people` are each the whole list. Keys this page doesn't
 // know are kept (the engine's docs/DESIGN-world.md).
 
 /** The world file of a module that has none yet. */
@@ -34,8 +34,10 @@ export function edited(file, edit) {
         out[kind] = (out[kind] ?? []).filter(o => !gone.has(spelled(o)));
     }
     for (const [kind, list] of Object.entries(edit.add ?? {})) out[kind] = [...(out[kind] ?? []), ...list];
-    if (edit.exits) out.exits = edit.exits;
-    if (!out.exits?.length) delete out.exits;
+    for (const kind of ['exits', 'routes', 'people']) {
+        if (edit[kind]) out[kind] = edit[kind];
+        if (!out[kind]?.length) delete out[kind];
+    }
     // (A place nothing is in and that has no spot of its own says nothing.)
     const used = new Set(Object.values(out.areas ?? {}).map(a => a.place));
     for (const id in out.places) if (!used.has(id) && !out.places[id].pin) delete out.places[id];
@@ -47,6 +49,12 @@ export function putBack(atlas, change) {
     const { area, kind, n, tag } = change;
     const exits = atlas.world.exits.filter(c => !(c.area === area && c.kind === kind && c.n === n && c.tag === tag));
     return { exits };
+}
+
+/** The edit that takes out the route `id`, and its captain or portal when that was new and offers no other. */
+export function takenOut(atlas, id) {
+    const routes = atlas.world.routes.filter(q => q.id !== id);
+    return { routes, people: atlas.world.people.filter(p => routes.some(q => q.person === p.id)) };
 }
 
 /** An id made from `name` that `taken` (an object) hasn't got: what the engine takes, lower case letters, digits and hyphens. */

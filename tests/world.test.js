@@ -9,11 +9,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Atlas, modeOf } from '../js/world/atlas.js';
 import { awayFrom, wayBack } from '../js/world/arrive.js';
-import { edited, idFor, joined, keepGroup, parted, putBack } from '../js/world/edits.js';
+import { edited, idFor, joined, keepGroup, parted, putBack, takenOut } from '../js/world/edits.js';
 import { placed, rows, snapped } from '../js/world/place.js';
 import { namedArea } from '../js/arealinks.js';
 
 const { copyName } = await import('../js/world/details.js');
+const { notesOf } = await import('../js/world/routes.js');
 
 const area = (name, tiles = [16, 16], kind = 'surface') => ({ name, tiles, size: tiles.map(t => t * 10), tileset: 'ttr01', kind });
 
@@ -178,6 +179,40 @@ test('an exit led elsewhere is put back alone, and the list goes with the last o
     const way = { from: 'harbour', kind: 'trigger', n: 0, tag: 'a', linked_to: 'WP_moor_1', changed: true };
     assert.equal(atlas.changeOf(way), atlas.changes[0]);
     assert.equal(atlas.changeOf({ ...way, changed: false }), undefined);
+});
+
+test('a route taken out goes with its captain, unless that one offers another', () => {
+    const route = (id, person) => ({ id, area: 'harbour', into: 'moor', mode: 'ship', ...(person && { person }) });
+    const world = {
+        format: 'nwn-world',
+        version: 1,
+        routes: [route('r1', 'p1'), route('r2', 'p1'), route('r3', 'p2'), route('r4')],
+        people: [{ id: 'p1' }, { id: 'p2' }],
+    };
+    const atlas = new Atlas({ ...answer(world), routes: [] });
+    const ids = list => list?.map(o => o.id);
+    const one = edited(world, takenOut(atlas, 'r1'));
+    assert.deepEqual(
+        [ids(one.routes), ids(one.people)],
+        [
+            ['r2', 'r3', 'r4'],
+            ['p1', 'p2'],
+        ],
+    );
+    const other = edited(world, takenOut(atlas, 'r3'));
+    assert.deepEqual([ids(other.routes), ids(other.people)], [['r1', 'r2', 'r4'], ['p1']]);
+    const none = edited(world, { routes: [], people: [] });
+    assert.ok(!('routes' in none) && !('people' in none));
+});
+
+test('what a route by somebody costs and who else gets it is said before it is added', () => {
+    const crew = { can: 'add', cost: 40, ticket: '', count: 1, others: [], offers: [] };
+    const name = r => r.toUpperCase();
+    assert.match(notesOf({ ...crew, others: ['Ann', 'Bo'] }, name)[0], /^Ann and Bo here have the same conversation/);
+    assert.match(notesOf(crew, name)[0], /^The price stays 40 gold/);
+    assert.match(notesOf({ ...crew, cost: 0 }, name)[0], /^It stays free/);
+    assert.match(notesOf({ ...crew, can: 'move', offers: [{ into: 'moor' }] }, name)[0], /^It leads to MOOR now/);
+    assert.deepEqual(notesOf({ ...crew, fresh: {} }, name), ['It costs 40 gold.']);
 });
 
 test('the exit that leads back is the door one arrives at, else the closest transition within 15 m', () => {

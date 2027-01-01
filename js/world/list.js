@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 // The list beside the maps: every area, the inside ones under the outdoor one they belong to, the problems the module has, and the
-// exits led elsewhere that it doesn't have yet.
+// exits and routes changed here that it doesn't have yet.
 
 import { $, el } from '../dom.js';
 import { isFault } from './atlas.js';
 import { exitName } from './arrive.js';
-import { putBack } from './edits.js';
+import { putBack, takenOut } from './edits.js';
+import { TRAVEL } from './routes.js';
 
 /** The kinds of finding, in the order they are listed. */
 const KINDS = {
@@ -67,11 +68,12 @@ export class List {
         const areas = Object.keys(atlas.areas).filter(within);
         const findings = atlas.findings.filter(f => within(f.area));
         const faults = findings.filter(isFault).length;
-        if (!atlas.changes.length && this.tab === 'changes') this.tab = 'areas';
+        const waiting = atlas.changes.length + atlas.routes.length;
+        if (!waiting && this.tab === 'changes') this.tab = 'areas';
         for (const tab of TABS) $(`${tab}Tab`).setAttribute('aria-pressed', tab === this.tab);
         $('problemsTab').textContent = faults ? `Problems (${faults})` : 'Problems';
-        $('changesTab').hidden = !atlas.changes.length;
-        $('changesTab').textContent = `Changes (${atlas.changes.length})`;
+        $('changesTab').hidden = !waiting;
+        $('changesTab').textContent = `Changes (${waiting})`;
         const shown = {
             problems: () => this.#problems(findings, words),
             changes: () => this.#changes(words),
@@ -160,42 +162,68 @@ export class List {
         ];
     }
 
-    /** The exits led elsewhere, each with a way to put it back. */
+    /** The exits led elsewhere and the new routes, each with a way to put it back. */
     #changes(words) {
+        const { atlas } = this.page;
+        const some = (list, name) =>
+            list
+                .filter(c => [c.area, atlas.name(c.area), c.into, atlas.name(c.into), c[name]].join('\n').toLowerCase().includes(words))
+                .sort((a, b) => atlas.byName(a.area, b.area));
+        const [exits, routes] = [some(atlas.changes, 'tag'), some(atlas.routes, 'name')];
+        const soft = text => el('p', { className: 'soft' }, text);
+        return [
+            soft('The module itself is as it was.'),
+            ...(exits.length
+                ? [
+                      el('h2', {}, 'Exits led elsewhere'),
+                      soft('Your copies in the Landscaper get these when you open them from here.'),
+                      ...exits.map(c => this.#exit(c)),
+                  ]
+                : []),
+            ...(routes.length ? [el('h2', {}, 'New ship and portal routes'), ...routes.map(q => this.#route(q))] : []),
+        ];
+    }
+
+    #route(q) {
+        const { page } = this;
+        const { atlas } = page;
+        const was = q.was ? `before: ${atlas.name(q.was)}` : q.says && `“${q.says}”`;
+        const b = el(
+            'button',
+            { type: 'button', className: 'row', disabled: !(q.area in atlas.areas) },
+            `${atlas.name(q.area)} → ${atlas.name(q.into)}`,
+            el('br'),
+            el('small', {}, `${q.name}, ${TRAVEL[q.mode].by}, ${q.stale ? `does nothing: ${q.stale}` : was}`),
+        );
+        b.classList.toggle('bad', !!q.stale);
+        b.onclick = () => page.pick(q.area, { go: true, exit: { area: q.area, at: q.at } });
+        const drop = el('button', { type: 'button', className: 'mini', textContent: 'Take out' });
+        drop.setAttribute('aria-label', `Take out the route by ${q.name} to ${atlas.name(q.into)}`);
+        drop.onclick = () => page.edit(takenOut(atlas, q.id), page.selected);
+        return el('div', { className: 'with' }, b, drop);
+    }
+
+    #exit(c) {
         const { page } = this;
         const { atlas } = page;
         const before = c => {
             if (c.had.length) return `before: ${c.had.map(r => atlas.name(r)).join(' or ')}`;
             return c.was ? `before: “${c.was}”, which is nowhere` : 'before: nowhere';
         };
-        const row = c => {
-            const from = c.area in atlas.areas;
-            const b = el(
-                'button',
-                { type: 'button', className: 'row', disabled: !from },
-                `${atlas.name(c.area)} → ${atlas.name(c.into)}`,
-                el('br'),
-                el('small', {}, `${exitName(c)}, ${c.stale ? `does nothing: ${c.stale}` : before(c)}`),
-            );
-            b.classList.toggle('bad', !!c.stale);
-            b.onclick = () => page.pick(c.area, { go: true, exit: { area: c.area, at: c.at } });
-            const drop = el('button', { type: 'button', className: 'mini', textContent: 'Put back' });
-            drop.setAttribute('aria-label', `Put back ${exitName(c)} in ${atlas.name(c.area)}`);
-            drop.onclick = () => page.edit(putBack(atlas, c), page.selected);
-            return el('div', { className: 'with' }, b, drop);
-        };
-        const some = atlas.changes
-            .filter(c => [c.area, atlas.name(c.area), c.into, atlas.name(c.into), c.tag].join('\n').toLowerCase().includes(words))
-            .sort((a, b) => atlas.byName(a.area, b.area));
-        return [
-            el('h2', {}, 'Exits led elsewhere'),
-            el(
-                'p',
-                { className: 'soft' },
-                'The module itself is as it was. Your copies in the Landscaper get these when you open them from here.',
-            ),
-            ...some.map(row),
-        ];
+        const from = c.area in atlas.areas;
+        const b = el(
+            'button',
+            { type: 'button', className: 'row', disabled: !from },
+            `${atlas.name(c.area)} → ${atlas.name(c.into)}`,
+            el('br'),
+            el('small', {}, `${exitName(c)}, ${c.stale ? `does nothing: ${c.stale}` : before(c)}`),
+        );
+        b.classList.toggle('bad', !!c.stale);
+        b.onclick = () => page.pick(c.area, { go: true, exit: { area: c.area, at: c.at } });
+        const drop = el('button', { type: 'button', className: 'mini', textContent: 'Put back' });
+        drop.setAttribute('aria-label', `Put back ${exitName(c)} in ${atlas.name(c.area)}`);
+        drop.onclick = () => page.edit(putBack(atlas, c), page.selected);
+        return el('div', { className: 'with' }, b, drop);
     }
 
     /** `things` under a `summary` that opens and closes; their rows (`row(thing)`) are made once it is opened. */

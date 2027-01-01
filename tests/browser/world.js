@@ -3,7 +3,8 @@
 
 // The World page on the game's own Chapter2.nwm: opens it, finds an area and a broken exit, joins two areas by dragging one beside
 // the other, undoes and redoes it, reads it back after a reload, pins an area on the world map, imports an area, leads one of its
-// exits elsewhere with the way back, and lands in the copy in the Landscaper with that in it. `node tests/browser/world.js [OUT]`: world-*.png. It needs the game (LAYO_GAME or NWN_ROOT).
+// exits elsewhere with the way back, adds a captain with a ship there and one back, and lands in the copy in the Landscaper with the
+// exit in it. `node tests/browser/world.js [OUT]`: world-*.png. It needs the game (LAYO_GAME or NWN_ROOT).
 
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -149,7 +150,56 @@ try {
     await page.click('#redo');
     await until(async () => (await world()).changes.length === 2, { what: 'both sides made again' });
     await page.click('#areasTab');
+
+    // A new captain there, with a ship to the imported area and one back.
+    const choose = async r => {
+        await page.fill('#find', r);
+        await page.locator(`#list [data-area="${r}"]`).click();
+    };
+    const clickAt = async (r, at) => {
+        await until(() => page.locator('#arrive .ground svg polygon, #arrive .ground circle').count(), { what: 'the spots' });
+        const g = await page.locator('#arrive .ground').boundingBox();
+        const [w, h] = full.areas[r].size;
+        await page.mouse.click(g.x + (at[0] / w) * g.width, g.y + (1 - at[1] / h) * g.height);
+    };
+    await choose(into);
+    await page.getByRole('button', { name: 'Add a ship captain…' }).click();
+    await page.locator('#stationNext').waitFor({ timeout: 60000 });
+    await until(() => page.locator('#arrive img').count(), { timeout: 60000, what: 'the picture in the dialog' });
+    await clickAt(into, towards);
+    await page.getByLabel('Name', { exact: true }).fill('Old Salt');
+    await page.getByLabel('Price in gold').fill('25');
+    await shot('captain');
+    await page.click('#stationNext');
+    await choose(least);
+    await page.locator('#routeAdd').waitFor({ timeout: 60000 });
+    const inn = (await spots(least)).find(s => s.kind !== 'trigger') ?? { at: full.areas[least].size.map(n => n / 2) };
+    await clickAt(least, inn.at);
+    await until(() => page.locator('#routeAdd').isEnabled(), { what: 'the spot to be taken' });
+    await page.check('#routeBack');
+    await shot('route');
+    await page.click('#routeAdd');
+    await until(async () => (await world()).routes.length === 2, { timeout: 60000, what: 'the route and the way back' });
+    const sails = await world();
+    assert.ok(sails.ways.some(w => w.by === 'route' && w.from === into && w.to === least && w.cost === 25));
+    assert.equal(sails.world.people.length, 2);
+    await until(async () => (await page.locator('#details .trip').textContent()).includes('Old Salt'), { what: 'the captain listed' });
+    await until(() => page.getByRole('button', { name: 'Add a destination: Old Salt' }).count(), { what: 'its button' });
+    await shot('sails');
+    await page.click('#changesTab');
+    assert.equal(await page.locator('#list .with').count(), 4);
+    await shot('routes');
+    // One taken out goes with its captain, and comes back whole.
+    await page.getByRole('button', { name: 'Take out the route by Old Salt' }).click();
+    await until(async () => (await world()).routes.length === 1, { what: 'the route taken out' });
+    assert.equal((await world()).world.people.length, 1);
+    await until(() => page.locator('#undo').isEnabled(), { what: 'undo' });
+    await page.click('#undo');
+    await until(async () => (await world()).world.people?.length === 2, { what: 'the captain back' });
+    await page.click('#areasTab');
+    await choose(least);
     await until(() => page.locator('#openCopy').count(), { what: 'the way into the copy' });
+    assert.ok((await text('details')).includes("can't have the new routes"));
 
     const popup = page.waitForEvent('popup');
     await page.click('#openCopy');
