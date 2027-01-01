@@ -171,7 +171,8 @@ export function march(t, start, dir, top, height) {
         at = d => [start[0] + dir[0] * d, start[1] + dir[1] * d],
         // The lowest the water may run at `d`, coming down from `z`: off the highest rock across its width, but never more than a
         // stand-off over where it is or over its own water. Rock beside it standing higher is a wall it passes: taken as its
-        // floor, a bank beside a stream's step lifted the sheet metres up the bank.
+        // floor, a bank beside a stream's step lifted the sheet metres up the bank. Nor does rock beside it lift it above where it
+        // came from: over a narrow stream's brink it stood up in a hump.
         floor = (d, z, thrown = false) => {
             const [x, y] = at(d),
                 cap = Math.min(z, top) + OFF_ROCK + BANK,
@@ -179,7 +180,7 @@ export function march(t, start, dir, top, height) {
             let f = Math.min(rock(0), cap);
             // (before a cave it falls clear of the rock cut away beside it, and so where it is thrown over one)
             if (thrown || (!drawn && t.lands?.(x, y, f))) return f;
-            for (const k of [-1, -0.5, 0.5, 1]) if (rock(k) <= cap) f = Math.max(f, rock(k));
+            for (const k of [-1, -0.5, 0.5, 1]) if (rock(k) <= cap) f = Math.max(f, Math.min(z, rock(k)));
             return f;
         },
         line = [];
