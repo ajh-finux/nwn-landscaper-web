@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area } = await import('../js/area.js');
-const { coverFrom, coverShown, coverValue, CoverPaint, kindOf } = await import('../js/cover.js');
+const { coloursAs, COVER_FULL, coverFrom, coverShown, coverValue, CoverPaint, kindOf, tints } = await import('../js/cover.js');
+const { pressed } = await import('../js/coverkey.js');
 const { grow, newMesh, sheet, spot } = await import('../js/covergrowth.js');
 const { applyCommand } = await import('../js/commands.js');
 
@@ -200,4 +201,25 @@ test('a save with cover of the wrong size or no known kind opens without it', ()
     assert.deepEqual([...coverFrom(Uint8Array.from([GRASS | 1, (7 << 5) | 3, GRASS, 0]), 4)], [GRASS | 1, 0, 0, 0]);
     assert.deepEqual([...coverFrom(Uint8Array.from([(6 << 5) | 3]), 1)], [(6 << 5) | 3], 'dandelions');
     assert.equal(kindOf('none'), 0);
+});
+
+test('the overlay tints a sample by its kind, stronger where there is more, and leaves the rest clear', () => {
+    const linear = coloursAs(c => [1, 3, 5].map(i => Number.parseInt(c.slice(i, i + 2), 16) / 255));
+    const grass = kindOf('grass');
+    const data = tints(Uint8Array.of(0, coverValue(grass, 1), coverValue(grass, COVER_FULL)), linear);
+    assert.deepEqual([...data.slice(0, 4)], [0, 0, 0, 0]);
+    assert.ok(data[7] > 45 && data[11] > data[7] * 2, `${data}`);
+    // (the colour times the strength)
+    assert.equal(data[10], Math.round(linear[grass - 1][2] * 0.65 * 255));
+    assert.equal(tints(Uint8Array.of(0, 0, 0), linear, data), data, 'the same bytes again');
+    assert.ok(data.every(v => v === 0));
+});
+
+test("the overlay's key turns off what shows, and painting cover has its own", () => {
+    const off = { on: false, hidden: false };
+    assert.deepEqual(pressed(off, false), { on: true, hidden: false });
+    assert.deepEqual(pressed(off, true), { on: false, hidden: true });
+    assert.deepEqual(pressed({ on: false, hidden: true }, true), off);
+    assert.deepEqual(pressed({ on: true, hidden: false }, true), { on: false, hidden: true });
+    assert.deepEqual(pressed({ on: true, hidden: true }, false), { on: false, hidden: true });
 });

@@ -221,17 +221,18 @@ export function mountAtlas(root, input) {
         }
     });
     selector.onchange = () => setFrame(selector.value);
-    function control(text, action) {
+    function control(text, action, id) {
         const button = el('button', { type: 'button' }, text);
         button.onclick = action;
+        button.dataset.suiteMenuControl = id;
         toolbar.append(button);
     }
     for (const mode of ['all', 'width', 'height']) control('Fit ' + mode, () => {
         fitMode = mode;
         resize();
-    });
-    control('Zoom in', () => zoom([w / 2, h / 2], 2));
-    control('Zoom out', () => zoom([w / 2, h / 2], 0.5));
+    }, 'atlas-fit-'+mode);
+    control('Zoom in', () => zoom([w / 2, h / 2], 2), 'atlas-zoom-in');
+    control('Zoom out', () => zoom([w / 2, h / 2], 0.5), 'atlas-zoom-out');
     const observer = new ResizeObserver(resize);
     observer.observe(viewport);
     resize();

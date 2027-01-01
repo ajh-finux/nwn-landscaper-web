@@ -17,7 +17,7 @@
 // (mcp/) its own, as it joins as a participant of its own kind (`agent`).
 
 import { Area, UNDO_STEPS } from './area.js';
-import { startCommand, endCommand, takesStep, revertSet, counters, setCounters, changeOf, curveDefinition } from './commands.js';
+import { startCommand, endCommand, takesStep, revertSet, counters, setCounters, changeOf, curveSteps } from './commands.js';
 import { CARRY_MAX, canonical, carrySize, flip } from './revert.js';
 import { api, json } from './api.js';
 
@@ -90,6 +90,9 @@ export function redrawOf(a, change, out, cmd) {
  * - `say(text)`, `changed()` (the session's state or people changed), `saved(name, version)` (the engine saved the area);
  * - `ended(why)`: the engine let this editor go for good (an invite revoked or run out, on a team server); sharing has
  *   stopped, and the page says why;
+ * - `noted(a, p)`: own change `p` (pending's) has its place in the log: its step in the area's history, whose id it returns;
+ *   `back(kind, id)`: an undo or a redo (`kind`) of step `id` has (history.js);
+ * - `grew()`: the area's history has more steps, anyone's;
  * - `worked(pid, cmd, out)`: participant `pid`'s command `cmd` was applied, and what it changed (whereabouts.js);
  * - `chat(messages)`: chat messages new to this editor, oldest first ({ no, at, by, kind, pid, text });
  * - `kind`: what this participant is, `agent` for an AI (the MCP server); a person's editor gives none.
@@ -249,7 +252,7 @@ export class Share {
             const was = counters(a);
             const run = startCommand(a, p.cmd);
             endCommand(a, run);
-            return { op: p.op, cmd: run.cmd, run, was, undo: p.undo, change: p.undo ? null : changeOf(a, run) };
+            return { op: p.op, cmd: run.cmd, run, was, undo: p.undo, note: p.note, change: p.undo ? null : changeOf(a, run) };
         });
         this.relog();
     }
@@ -289,6 +292,7 @@ export class Share {
             this.settleSoon();
         } else if (name === 'command') this.command(data);
         else if (name === 'chat') this.heard([data]);
+        else if (name === 'history') this.h.grew?.();
         else if (name === 'presence') {
             this.people = data.participants;
             this.h.changed?.();
@@ -398,10 +402,10 @@ export class Share {
     // --- Own edits -----------------------------------------------------------------------------------------------------------
 
     /** A command applied here (edits.js): it is pending, and sent. `was`: the id counters before it. A new change of one's own
-     *  ends what redo could make again, as without sharing. */
-    done(a, run, was) {
+     *  ends what redo could make again, as without sharing. `note`: what its step in the history says besides (history.js). */
+    done(a, run, was, note = {}) {
         if (a !== this.area) return;
-        this.pending.push({ op: newOp(), cmd: run.cmd, run, was, change: changeOf(a, run) });
+        this.pending.push({ op: newOp(), cmd: run.cmd, run, was, change: changeOf(a, run), note });
         this.redos = [];
         this.relog();
         this.send();
@@ -472,7 +476,8 @@ export class Share {
         }
         const [from, to] = undo ? [this.undos, this.redos] : [this.redos, this.undos];
         const entry = from.at(-1);
-        if (!entry) return { done: false };
+        // (`none`: the page then looks in the area's history, for one's own changes from before this session)
+        if (!entry) return { done: false, none: true };
         // (the curves are carried as one list: with any of them changed since, or the ground of one, the list would stay as it is
         // and only the ground go back)
         if (entry.curve && (!entry.change || curvesMoved(a, entry.change, undo))) return this.curveStep(a, entry, undo, from, to);
@@ -593,13 +598,16 @@ export class Share {
                 this.h.say?.(
                     `Partly ${word}: ${r.kept} ${r.kept === 1 ? 'part others changed since stays' : 'parts others changed since stay'} as they left it.`,
                 );
+            const id = p.undo.entry.id;
+            if (id && !(r?.kept && !r.done)) this.h.back?.(p.undo.undo ? 'undo' : 'redo', id);
             return;
         }
+        const id = this.h.noted?.(this.area, p) ?? null;
         if (!p.change) return;
         const size = carrySize(p.change),
-            entry = { seq: e.seq, change: size <= CARRY_MAX ? p.change : null, size };
+            entry = { seq: e.seq, id, change: size <= CARRY_MAX ? p.change : null, size };
         // (a Draw curve too big to carry, a coast across the area: taken back and made again by commands instead)
-        entry.curve = curveSteps(p);
+        entry.curve = curveSteps(p) ?? p.note?.curve ?? null;
         this.undos.push(entry);
         if (this.undos.length > UNDO_STEPS) this.undos.shift();
     }
@@ -689,41 +697,14 @@ export class Share {
     }
 }
 
-/**
- * How undo and redo put back own Draw curve command `p` (applied: its `run`) when what it changed is too big for one command
- * to carry (a coast's sea across the area): `{ id, b, a, atB, atA, rest }`, the curve's definition before and after
- * (curveDefinition; null where there was none), its place in the curves before and after, and the rest of the change (its
- * layers and groups, as carried). curveCommand makes a curveBack of it, a few hundred bytes, which every editor lays over
- * the area as it has it, and which goes back as a carried change does: never over what others changed since. null for any
- * other command, or a curve without a stack (a forest's edge, a waterfall).
- */
-function curveSteps(p) {
-    const { cmd, run } = p,
-        st = run.state;
-    if ((cmd.type !== 'curve' && cmd.type !== 'curveRemove') || !st.plan) return null;
-    const id = st.old?.id ?? st.id,
-        made = cmd.type === 'curve' ? st.plan.curves.find(c => c.id === id) : null,
-        records = {};
-    for (const f of ['layers', 'groups']) if (p.change?.records?.[f]) records[f] = p.change.records[f];
-    const rest = Object.keys(records).length ? { records } : {};
-    return {
-        id,
-        b: st.old ? curveDefinition(st.old) : null,
-        a: made ? curveDefinition(made) : null,
-        atB: st.at ?? null,
-        atA: made ? st.plan.curves.indexOf(made) : null,
-        rest: rest.records ? rest : null,
-    };
-}
-
 /** Whether area `a`'s curves are no longer the list change `c` carries as what it left (`undo`) or found. */
-function curvesMoved(a, c, undo) {
+export function curvesMoved(a, c, undo) {
     const p = c.fields?.curves;
     return !!p?.a && canonical(JSON.parse(JSON.stringify(a.curves))) !== canonical(undo ? p.a : p.b);
 }
 
 /** The curveBack undo (`undo`) or redo of curve change `c` (curveSteps's) sends. */
-function curveCommand(c, undo) {
+export function curveCommand(c, undo) {
     const rest = c.rest && (undo ? c.rest : flip(c.rest));
     return undo
         ? { type: 'curveBack', id: c.id, b: c.b, a: c.a, at: c.atB, ...(rest && { rest }) }

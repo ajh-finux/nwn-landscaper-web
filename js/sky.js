@@ -78,7 +78,8 @@ export function chosenSky(a) {
  *  module's): `strip` (the panel's) or `panorama` (the view's); null for none. */
 export function skyPicture(c, night, kind, area) {
     const key = c.sky ?? c.row ?? c.kept ?? null;
-    if (key === null) return null;
+    // (row 0 is the game's "(None)": no sky, so nothing to draw)
+    if (key === null || key === 0) return null;
     const name = typeof key === 'string' ? key : `row-${key}`;
     const where = area ? `&area=${encodeURIComponent(area)}` : '';
     return `/api/sky-picture/${encodeURIComponent(name)}?time=${night ? 'night' : 'day'}&kind=${kind}${where}`;

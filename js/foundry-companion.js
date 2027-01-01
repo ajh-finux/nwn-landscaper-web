@@ -54,6 +54,9 @@ function study({ MATERIAL_VERSION, materialSettings, createMaterialTileFoundry }
         paint();
     }
 
+    const regenerateButton=el('button',{type:'button',textContent:'Regenerate material'});
+    regenerateButton.dataset.suiteMenuControl='foundry-regenerate';
+    regenerateButton.onclick=regenerate;
     condition.onchange = environment.onchange = regenerate;
     channel.onchange = paint;
     regenerate();
@@ -61,11 +64,11 @@ function study({ MATERIAL_VERSION, materialSettings, createMaterialTileFoundry }
         el('h2', { textContent: 'Synthetic cobblestone' }),
         el('p', { textContent: 'Private local preview · Not installed · Resets on close' }),
         el('label', {}, 'Condition ', condition), el('label', {}, 'Environment ', environment),
-        el('label', {}, 'Channel ', channel), canvas, el('p', {}, status),
+        el('label', {}, 'Channel ', channel), regenerateButton, canvas, el('p', {}, status),
         el('details', {}, el('summary', { textContent: 'View recipe · ' + MATERIAL_VERSION }),
             el('p', { textContent: 'Public review 306795359e46d92eb2b90dede29db07ff4383411 · js/texture-foundry-material.js' }), recipe));
     root.style.overflowWrap = 'anywhere';
-    return { root, focusTarget: condition, destroy() { condition.onchange = environment.onchange = channel.onchange = null; } };
+    return { root, focusTarget: condition, destroy() { regenerateButton.onclick = condition.onchange = environment.onchange = channel.onchange = null; } };
 }
 
 export const foundryAdapter = {

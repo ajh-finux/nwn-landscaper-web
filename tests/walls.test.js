@@ -167,7 +167,7 @@ test('a wall’s runs are what is between its gates', () => {
 
 test('a fence keeps its moss, a clipped hedge has none, and the engine is asked for each by its style', () => {
     const a = Area.create('w', 4, 'flat', 5);
-    for (const style of ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'hedge', 'deadhedge']) {
+    for (const style of ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'palisade', 'hedge', 'deadhedge']) {
         const w = wallRecord({ ...wall, style, cap: 'pointed', wear: 0.5, moss: 0.5 });
         assert.deepEqual([w.style, w.cap, w.wear, w.moss], [style, undefined, 0.5, ['hedge', 'iron'].includes(style) ? undefined : 0.5]);
         assert.equal(JSON.parse(new URL(wallQuery(a, w), 'http://x').searchParams.get('w')).style, style);
@@ -179,10 +179,12 @@ test('what the engine can’t build is refused, saying why', () => {
     no({ points: [[5, 5]] }, /2 to 64 points/);
     no({ points: wall.points.slice(0, 2), closed: true }, /3 to 64/);
     no({ height: 2 }, /0.6 to 1.8 m high/);
-    no({ style: 'brick' }, /coursed, rough, rail, picket, wattle, zigzag, buck, iron, hedge, deadhedge/);
+    no({ style: 'brick' }, /coursed, rough, rail, picket, wattle, zigzag, buck, iron, palisade, hedge, deadhedge/);
     no({ style: 'rail', height: 2 }, /a fence is 0.6 to 1.8 m high/);
     no({ style: 'hedge', height: 2.6 }, /a hedge is 0.6 to 2.5 m high/);
     checkWall({ ...wall, style: 'hedge', height: 2.5 });
+    no({ style: 'palisade', height: 3.1 }, /a fence is 0.6 to 3 m high/);
+    checkWall({ ...wall, style: 'palisade', height: 3 });
     no({ cap: 'flat' }, /broad or pointed/);
     no({ seed: 1.5 }, /whole number/);
     no({ wear: 1.2 }, /wear is 0 to 1/);
@@ -405,7 +407,7 @@ test('gates stand where there is room for them, and are saved and sent with thei
     assert.throws(() => checkWall(straight([{ ...gate, at: 0.1 }])), /gate 1 needs 1.2 m of wall/);
     assert.throws(() => checkWall(straight([gate, { id: 2, kind: 'gap', at: 0.65 }])), /needs 1.2 m of wall/);
     assert.throws(() => checkWall(straight([gate, { ...gate, at: 0.2 }])), /its own number/);
-    assert.throws(() => checkWall(straight([{ ...gate, kind: 'door' }])), /field, garden, iron, gap/);
+    assert.throws(() => checkWall(straight([{ ...gate, kind: 'door' }])), /field, garden, iron, stockade, gap/);
     const corner = {
         ...wall,
         points: [
@@ -504,6 +506,8 @@ test('a gate is put in the open wall, slid, changed, turned and taken out, each 
     assert.ok(gates()[0].at > 0.85 && gates()[0].at < 0.87, `${gates()[0].at}`);
     a.undo();
     wallTool.follow(a);
+    press('drawGateStockade');
+    assert.equal(gates()[0].kind, 'stockade');
     press('drawGateField');
     assert.equal(gates()[0].kind, 'field');
     press('drawGateFlip');

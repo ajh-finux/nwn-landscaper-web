@@ -82,6 +82,32 @@ try {
             await picture(name, { view: true });
         }
 
+    // Where it is painted shows as a tint: by itself while cover is painted, by its key at any time.
+    const tinted = () =>
+        ed.eval(() => [
+            window.landscaper.view.uniforms.uCovered.value,
+            !document.getElementById('coverKey').hidden,
+            document.getElementById('showCover').checked,
+        ]);
+    const shows = async (on, when) => assert.deepEqual(await tinted(), [on, on, on], when);
+    await shows(true, 'painting cover');
+    await ed.frameOn(20, 20, 34);
+    // (software drawing's note lies over the colours' key)
+    await ed.eval(() => document.getElementById('softGpuClose')?.click());
+    await picture('tinted');
+    await ed.press('k');
+    await shows(false, 'turned off while painting');
+    await picture('untinted', { view: true });
+    await ed.press('k');
+    await shows(true, 'and on again');
+    await ed.tool('raise');
+    await shows(false, 'another tool');
+    await ed.press('k');
+    await shows(true, 'by its key in another tool');
+    await ed.press('k');
+    await ed.tool('paint');
+    await shows(true, 'back at painting cover');
+
     await ed.press('Control+z');
     assert.deepEqual(Object.keys((await look()).kinds), ['1', '2', '3', '4', '5']);
     await grown(n => n > 0 && n < all);

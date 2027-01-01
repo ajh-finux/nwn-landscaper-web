@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="css/pieces.css">
     <link rel="stylesheet" href="css/notice.css">
     <link rel="stylesheet" href="atlas/atlas-layer-viewer.css">
+    <link rel="stylesheet" href="css/suite-command-menu.css">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M4 40 L18 18 L26 28 L32 20 L44 40 Z' fill='%23d8a24a'/%3E%3C/svg%3E">
     <script type="importmap">
     {
@@ -58,6 +59,7 @@
                 <button type="button" class="menu-item" id="btnNew" title="New area (N)"><span class="icon" data-icon="newArea"></span><span>New area</span><kbd>N</kbd></button>
                 <button type="button" class="menu-item" id="btnNewModel" hidden title="An area from a diorama of land as a GLB file (an AI model maker’s): its ground, paint, roads, water and woods"><span>New area from a 3D model…</span></button>
                 <button type="button" class="menu-item" id="btnOpen" title="Open another area (O)"><span class="icon" data-icon="open"></span><span>Open…</span><kbd>O</kbd></button>
+                <button type="button" class="menu-item" id="btnWorld" hidden title="Every area of a module on one map: how they join, which exits are broken, and a way to open each"><span>World map</span></button>
                 <button type="button" class="menu-item" id="btnShowcase" title="A copy of one of the showcase's finished areas, to look round and change"><span>Open a showcase…</span></button>
                 <button type="button" class="menu-item" id="btnNewCanvas" title="A landscape larger than one area, to cut into areas later"><span>New canvas…</span></button>
                 <button type="button" class="menu-item" id="btnOpenCanvas" title="Open one of your canvases"><span>Open canvas…</span></button>
@@ -85,6 +87,7 @@
                 <button type="button" class="menu-item" id="btnSky" title="Light and fog of the area (L)"><span class="icon" data-icon="sky"></span><span>Sky &amp; fog</span><kbd>L</kbd></button>
                 <button type="button" class="menu-item" id="btnRoof" hidden title="How high the rock of a cave or interior goes over its floor: a taller roof for bigger halls"><span>Roof height…</span></button>
                 <button type="button" class="menu-item" id="btnCeiling" hidden title="How high the ceiling stays over the floor in a cave or interior"><span>Ceiling height…</span></button>
+                <button type="button" class="menu-item" id="btnHistory" title="Every step made in this area, who made it and when: see where each was, and take any of them back (Y)"><span>History…</span><kbd>Y</kbd></button>
                 <button type="button" class="menu-item" id="btnSettings" title="Name, tag, scripts, weather, music... of this area"><span>Area settings…</span></button>
                 <button type="button" class="menu-item" id="btnFolders" hidden title="Where the game and its user folder are: the app asks again"><span>Game folders…</span></button>
                 <button type="button" class="menu-item" id="btnHaks" hidden title="Your module's haks: Place and Scatter offer their placeables, and exports bake them"><span>Module haks…</span></button>
@@ -110,12 +113,16 @@
         <button type="button" class="top-btn live" id="btnLive" title="Check paths after each edit (click to turn off or on)"><span class="dot"></span><span id="liveText">Paths</span></button>
         <button type="button" class="top-btn active" id="btnWalk" title="Show where NWN won't let creatures walk (W)"><span class="icon" data-icon="walk"></span><span class="lbl">Walkable</span></button>
         <button type="button" class="top-btn" id="btnMarkers" title="Show or hide the path check's markers on the map (M); the checks go on"><span class="icon" data-icon="markers"></span><span class="lbl">Markers hidden</span></button>
+        <label class="suite-menu-only-command"><input type="checkbox" id="showNativeGrid" checked> Grid</label>
+        <button class="suite-menu-only-command" type="button" id="btnNativeGridAppearance">Grid appearance…</button>
         <div class="menu" id="menuShow">
             <button class="top-btn menu-btn" type="button" id="btnShow" aria-haspopup="true" aria-expanded="false" title="Which things show on the map when the Things tool isn't selected, and the editor's sound">Show</button>
             <div class="menu-list" hidden>
                 <label class="menu-item" data-stay title="The trees, rocks and bushes placed with Place and Scatter. Unticked, the view hides them, to sculpt or paint the ground under them; Place, Scatter and Things still show them. The area and its export keep them."><input type="checkbox" id="showScenery"><span>Scenery (Place and Scatter)</span></label>
                 <label class="menu-item" data-stay title="The trees among them, and the area's tree placeables. Unticked, the view hides them in every tool, to work on the ground under them: clicks, the Select tool and Scatter's erase pass them by. The area and its export keep them."><input type="checkbox" id="showTrees"><span>Trees</span></label>
                 <label class="menu-item" data-stay title="Stones and cobbles lit with the bumps their textures' normal maps give them, as the game lights them. Untick on a slow machine: the ground is then drawn flat, in the view only"><input type="checkbox" id="showRelief" checked><span>Ground relief (normal maps)</span></label>
+                <label class="menu-item" data-stay title="Tints the ground where ground cover is painted, a colour for each kind, stronger where more grows: its plants are too small to see from up here. On by itself while you paint cover; unticked then, it stays off while you paint. In the view only (K)"><input type="checkbox" id="showCover"><span>Ground cover, by colour</span></label>
+                <label class="menu-item" data-stay title="An arrow on every bench, chair and other seat that shows, the way someone sitting on it faces in the game: blue ones turn with the seat; a broken orange one faces east however it is turned. Scenery baked into the terrain has none: nobody can sit on it"><input type="checkbox" id="showSeats" checked><span>Seats: the way a sitter faces</span></label>
                 <div class="menu-item" data-stay id="soundVolumeRow" title="The editor plays no sound of its own as you work: only when you press Play, beside an area's music and ambient sound in Area settings or a placed sound in Things. Unticked, Play is off. Remembered in this browser"><input type="checkbox" id="soundOn" checked><label for="soundOn">Sound previews</label><input type="range" id="soundVolume" min="0" max="100" step="5" value="60" aria-label="Volume"><output id="soundVolumeOut">60%</output></div>
                 <hr class="menu-sep">
                 <p class="menu-note" data-stay>On the map out of the Things tool (in it, everything shows). The area's own objects as well as yours.</p>
@@ -197,6 +204,7 @@
     </details>
 
     <main id="viewport">
+        <div id="coverKey" role="note" hidden></div>
         <section id="underlayPanel" class="side-panel" hidden>
             <button type="button" class="panel-close" id="underlayClose" title="Close">×</button>
             <h3>Underlay</h3>
@@ -383,6 +391,9 @@
                 <option value="grass">Grass</option><option value="carpet">Carpet</option><option value="metal">Metal</option>
                 <option value="sand">Sand</option><option value="snow">Snow</option>
             </select>
+            <label class="check" title="Lays the ground under it at one height, the height at its door when it has one, easing into the ground round it. The ground comes back when it is moved, turned, sized or taken out"><input type="checkbox" id="placeLevel"> Level the ground under it</label>
+            <div class="slider" id="placeLevelRow" hidden title="100%: a flat pad. Less: the ground under it only part of the way to that height, its door's step still flush"><label for="placeLevelAmount">How level</label> <output id="placeLevelOut"></output>
+                <input type="range" id="placeLevelAmount" min="0" max="100" step="5" value="100"></div>
             <div class="segmented" id="placeMode">
                 <button type="button" data-baked="1" class="active" title="Scenery: part of the tiles, shadows baked">Bake into terrain</button>
                 <button type="button" data-baked="0" title="A real placeable from this model: use, open, script it in the toolset">Placeable</button>
@@ -587,6 +598,12 @@
             <p class="note">Click to select it and look at it; Ctrl+click adds or takes away, Shift+click takes a run; right-click for its menu.</p>
         </section>
         <button type="button" id="selectListReopen" class="select-list-reopen" aria-controls="selectListPanel" hidden>In the area</button>
+        <section id="historyPanel" class="side-panel right history-panel" aria-labelledby="historyHeading" hidden>
+            <button type="button" class="panel-close" id="historyClose" title="Close (Esc)">×</button>
+            <h3 id="historyHeading">History</h3>
+            <p class="note" id="historyInfo" role="status"></p>
+            <div id="historyList" class="history-list"></div>
+        </section>
         <section id="rampPanel" class="side-panel" hidden>
             <h3>Ramp</h3>
             <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
@@ -671,8 +688,8 @@
                     </div>
                     <div id="drawWallFields" hidden>
                         <div class="numgrid">
-                            <label class="wide" title="Coursed: squared stones in rows under a coping. Rough: weathered rubble with loose stones along the top, as in the Yorkshire Dales. Zigzag rail: split rails stacked crosswise, with no posts. Buck and rail: poles on crossed legs. Wrought iron: spear-headed bars, for a graveyard, a manor or a town garden. Dead hedge: cut branches between stakes. Fences and hedges are a far smaller download than stone, but for wattle and dead hedge, half as much as a rough wall and three quarters"><span>Style</span><select id="drawWallStyle"><optgroup label="Stone wall"><option value="coursed">Coursed</option><option value="rough">Rough</option></optgroup><optgroup label="Fence"><option value="rail">Post and rail</option><option value="picket">Picket</option><option value="wattle">Wattle</option><option value="zigzag">Zigzag rail</option><option value="buck">Buck and rail</option><option value="iron">Wrought iron</option></optgroup><optgroup label="Hedge"><option value="hedge">Clipped hedge</option><option value="deadhedge">Dead hedge</option></optgroup></select></label>
-                            <label title="How far it stands out of the ground: 0.6 to 1.8 m, a clipped hedge or an iron fence up to 2.5"><span>Height <small>m</small></span><input id="drawWallHeight" type="number" min="0.6" max="1.8" step="0.1" value="1.2"></label>
+                            <label class="wide" title="Coursed: squared stones in rows under a coping. Rough: weathered rubble with loose stones along the top, as in the Yorkshire Dales. Zigzag rail: split rails stacked crosswise, with no posts. Buck and rail: poles on crossed legs. Wrought iron: spear-headed bars, for a graveyard, a manor or a town garden. Palisade: sharpened logs side by side, for a fort or a stockade, up to 3 m high. Dead hedge: cut branches between stakes. Fences and hedges are a far smaller download than stone, but for wattle and dead hedge, half as much as a rough wall and three quarters"><span>Style</span><select id="drawWallStyle"><optgroup label="Stone wall"><option value="coursed">Coursed</option><option value="rough">Rough</option></optgroup><optgroup label="Fence"><option value="rail">Post and rail</option><option value="picket">Picket</option><option value="wattle">Wattle</option><option value="zigzag">Zigzag rail</option><option value="buck">Buck and rail</option><option value="iron">Wrought iron</option><option value="palisade">Palisade</option></optgroup><optgroup label="Hedge"><option value="hedge">Clipped hedge</option><option value="deadhedge">Dead hedge</option></optgroup></select></label>
+                            <label title="How far it stands out of the ground: 0.6 to 1.8 m, a clipped hedge or an iron fence up to 2.5, a palisade up to 3"><span>Height <small>m</small></span><input id="drawWallHeight" type="number" min="0.6" max="1.8" step="0.1" value="1.2"></label>
                             <label title="The stones set on edge along a coursed wall's top"><span>Coping</span><select id="drawWallCap"><option value="broad">Broad</option><option value="pointed">Pointed</option></select></label>
                         </div>
                         <label class="check" id="drawWallBaseRow" hidden title="Stands the fence on a low stone wall, 45 cm high, as round a churchyard or a manor: its height is the two together, 1 m at least"><input type="checkbox" id="drawWallBase"> On a low wall</label>
@@ -680,7 +697,7 @@
                         <label class="check" title="It turns at once at every point, with cornerstones, instead of in a curve"><input type="checkbox" id="drawWallCorners"> Corners at its points</label>
                         <div class="acts"><button id="drawWallCorner" type="button" aria-pressed="false" disabled title="A corner at the chosen point, or a curve through it: click a point of the open wall first">Corner</button></div>
                         <h4 id="drawGateLabel">Gates</h4>
-                        <div class="tiles four" role="group" aria-labelledby="drawGateLabel"><button id="drawGateField" type="button" aria-pressed="false" title="A pair of barred farm gates, 3.7 m wide"><span class="icon" data-icon="gateField"></span><span>Field</span></button><button id="drawGateGarden" type="button" aria-pressed="false" title="A boarded gate with an arched top, 2 m wide"><span class="icon" data-icon="gateGarden"></span><span>Garden</span></button><button id="drawGateIron" type="button" aria-pressed="false" title="A pair of iron gates taller than the wall, 2 m wide"><span class="icon" data-icon="gateIron"></span><span>Iron</span></button><button id="drawGateGap" type="button" aria-pressed="false" title="A way through 2 m wide, with nothing in it"><span class="icon" data-icon="gateGap"></span><span>Gap</span></button></div>
+                        <div class="tiles" role="group" aria-labelledby="drawGateLabel"><button id="drawGateField" type="button" aria-pressed="false" title="A pair of barred farm gates, 3.7 m wide"><span class="icon" data-icon="gateField"></span><span>Field</span></button><button id="drawGateGarden" type="button" aria-pressed="false" title="A boarded gate with an arched top, 2 m wide"><span class="icon" data-icon="gateGarden"></span><span>Garden</span></button><button id="drawGateIron" type="button" aria-pressed="false" title="A pair of iron gates taller than the wall, 2 m wide"><span class="icon" data-icon="gateIron"></span><span>Iron</span></button><button id="drawGateStockade" type="button" aria-pressed="false" title="A pair of leaves of sharpened logs, 2.4 m high and 3.7 m wide, for a palisade. The Landscaper makes it; the module's doortypes.2da needs a row for it, which the handbook names"><span class="icon" data-icon="gateStockade"></span><span>Stockade</span></button><button id="drawGateGap" type="button" aria-pressed="false" title="A way through 2 m wide, with nothing in it"><span class="icon" data-icon="gateGap"></span><span>Gap</span></button></div>
                         <div class="acts" id="drawGateChosen" hidden><button id="drawGateFlip" type="button" aria-pressed="false" title="Opens the chosen gate to the other side of the wall"><span class="icon" data-icon="swap"></span><span>Other way</span></button><button id="drawGateDelete" type="button" title="Closes the wall again where the chosen gate is (Delete)"><span class="icon" data-icon="bin"></span><span>Delete gate</span></button></div>
                         <h4 id="drawWallLookLabel">Stone</h4>
                         <div class="wall-looks" id="drawWallLooks" role="group" aria-labelledby="drawWallLookLabel"></div>
@@ -818,6 +835,7 @@
                     <button type="button" id="gridGo">Make the grid</button>
                 </div>
                 <div id="piecesList" class="pieces-list"></div>
+                <div class="row-buttons"><button type="button" id="piecesBack" hidden title="What came back from the toolset into this canvas's pieces, and putting it back as it was">Back from the toolset…</button></div>
                 <div id="pieceDetails" class="piece-details">
                     <h3 id="pieceTitle">Piece</h3>
                     <div class="kv">
@@ -874,6 +892,12 @@
         <span id="noEngineWhy">The Landscaper engine (<code>landscaper serve</code>) isn't running, so importing, exporting, the path check, the texture library and the game's models and blueprints are off. Sculpting works, and the browser keeps your area.</span>
         <a id="noEngineHow" href="https://github.com/plenarius/nwn-landscaper-web#run" target="_blank" rel="noopener">How to start the engine</a>
         <button type="button" id="noEngineClose" title="Hide this" aria-label="Hide this">×</button>
+    </div>
+
+    <div id="signedOut" role="alert" hidden>
+        <b>Signed out.</b>
+        <span>Your sign-in to this team server ran out, so the server refuses the page's requests until you sign in again. The engine is still running, and what couldn't be saved meanwhile is kept in this browser until then.</span>
+        <button type="button" id="signedOutReload">Reload and sign in</button>
     </div>
 
     <div id="missingTex" role="alert" hidden>
@@ -1173,6 +1197,16 @@
         </form>
     </dialog>
 
+    <dialog id="nativeGridDialog" aria-labelledby="nativeGridTitle">
+        <form method="dialog">
+            <h2 id="nativeGridTitle">Grid appearance</h2>
+            <p class="note">Changes affect the editor view only, not the map or export.</p>
+            <label>Opacity <input id="nativeGridOpacity" type="range" min="5" max="100" value="35" step="1"><output id="nativeGridOpacityOut">35%</output></label>
+            <label>Colour <input id="nativeGridColour" type="color" value="#ffffff"></label>
+            <label>Line style <select id="nativeGridStyle"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+            <div class="menu-row"><button type="button" id="nativeGridReset">Reset appearance</button><button type="submit">Done</button></div>
+        </form>
+    </dialog>
     <dialog id="appearanceDialog" aria-labelledby="appearanceTitle">
         <form method="dialog">
             <h2 id="appearanceTitle">Editor appearance</h2>
@@ -1256,6 +1290,7 @@
                         <label><input type="radio" name="exportDeepWater" value="blocked"> Closed</label>
                         <label><input type="radio" name="exportDeepWater" value="walkable"> Walkable (lake bed)</label>
                         <label><input type="radio" name="exportDeepWater" value="swim"> Swim depth</label>
+                        <label><input type="radio" name="exportDeepWater" value="dive"> Diving</label>
                         <label id="exportDeepWaterRow" title="The surfacemat.2da row walked deep water is written with: 17 (deep water) unless the module walks another">Surface row <input type="number" id="exportDeepWaterSurface" min="0" max="255" step="1"></label>
                         <label id="exportDeepWaterShortRow" title="Another surfacemat.2da row for water only short creatures swim, its bed 0.6 to 1.2 m deep, so the module can let tall ones wade there; empty for none">Short swimmers' row <input type="number" id="exportDeepWaterShort" min="0" max="255" step="1" placeholder="none"></label>
                     </div>
@@ -1428,6 +1463,7 @@
             <ul id="roundTripChanges" class="note"></ul>
             <h3 id="roundTripClashHead">Yours can come back</h3>
             <ul id="roundTripClashes" class="round-trip-clashes"></ul>
+            <div id="roundTripPieces"></div>
             <div class="dialog-buttons"><button type="submit" value="ok" class="primary">OK</button></div>
         </form>
     </dialog>

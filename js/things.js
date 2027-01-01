@@ -101,13 +101,14 @@ export class ThingsTool {
         ctx.view.thingModel = t => this.modelOf(t);
         ctx.view.thingState = t => stateOf(t, blueprintState(t.kind, t.blueprint || t.resref), this.area().originals?.edited?.[t.key]);
         ctx.view.thingLamp = t => t.lamp ?? blueprintState(t.kind, t.blueprint || t.resref)?.lamp;
+        ctx.view.thingSeat = t => this.seatOf(t);
         ctx.view.doorSill = t => this.sill(t);
         this.transformer = new Transformer({
             view: ctx.view,
             area: () => this.area(),
             selected: () => this.handle,
             flat: async () => null,
-            settle: o => this.sill(o) ?? this.area().floorAt(o.x, o.y),
+            settle: o => (this.sill(o) ?? this.area().floorAt(o.x, o.y)) + (o.raise ?? 0),
             command: o => this.handleCommand(o),
             moved: (h, o) => {
                 Object.assign(h, { x: o.x, y: o.y, z: o.z, bearing: o.bearing });
@@ -272,6 +273,21 @@ export class ThingsTool {
         return view.showTrees === false && t.kind === 'placeable' && !!view.models?.isTree(this.modelOf(t));
     }
 
+    /** The seat placeable `t` is (seats.js): null when nobody sits on it, a static one's too, undefined until the engine has said. */
+    seatOf(t) {
+        if (t.kind !== 'placeable') return null;
+        const model = this.modelOf(t),
+            // (an original has every field its own)
+            blueprint = t.key ? null : blueprintState(t.kind, t.blueprint || t.resref),
+            edited = t.key ? this.area().originals?.edited?.[t.key] : null,
+            look = t.key ? edited : t;
+        if (!model) return model;
+        // (the export writes one given a size or a tilt not static)
+        const drawn = (look?.scale ?? 1) !== 1 || look?.pitch || look?.roll;
+        if (Number(edited?.fields?.Static ?? (drawn ? 0 : (t.fields?.Static ?? blueprint?.static)))) return null;
+        return this.ctx.view.seatBook?.of(model, edited?.fields?.OnUsed ?? (t.fields?.OnUsed || blueprint?.used || ''));
+    }
+
     /** The model thing `t` (a door or placeable) is drawn as: an original's own (the engine reads it from the area's file), else
      *  its blueprint's, asked for once a blueprint. Undefined while it is asked for (the view draws it once it is in), null when
      *  it has none (its marker is drawn). */
@@ -305,7 +321,15 @@ export class ThingsTool {
         const t = a && this.active && !this.draft && !this.ctx.readOnly?.() ? (this.selected() ?? this.selectedGhost()) : null;
         const on = t && MODEL_KINDS.has(t.kind) && !(t.outline?.length >= 3) ? t : null;
         const who = on ? (on.key ?? `#${on.id}`) : null;
-        const where = on && { kind: on.kind, x: on.x, y: on.y, z: this.sill(on) ?? a.floorAt(on.x, on.y), bearing: on.bearing ?? 0 };
+        const raise = on?.raise ?? 0;
+        const where = on && {
+            kind: on.kind,
+            x: on.x,
+            y: on.y,
+            z: (this.sill(on) ?? a.floorAt(on.x, on.y)) + raise,
+            raise,
+            bearing: on.bearing ?? 0,
+        };
         if (who !== this.handleFor) {
             this.handleFor = who;
             this.handle = on ? { ...where, scale: 1, id: on.key ? null : on.id, key: on.key ?? null } : null;
@@ -1020,7 +1044,7 @@ export class ThingsTool {
         }
         if (Object.keys(f).length) e.fields = f;
         if (JSON.stringify(g.vars ?? []) !== JSON.stringify(t.vars ?? [])) e.vars = t.vars ?? [];
-        // Its size and tilt, where they differ from its own (at 1 or upright too, when its own isn't).
+        // Its size, tilt and raise, where they differ from its own (at 1 or upright too, when its own isn't).
         for (const [k, own] of Object.entries(LOOK)) if ((t[k] ?? own) !== (g[k] ?? own)) e[k] = t[k] ?? own;
         // What it holds: the list as edited, when it differs from the original's (item, whether it never runs out).
         const same = (x, y) =>
@@ -1073,9 +1097,10 @@ export class ThingsTool {
 const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 
 /** An original's look as the editor keeps it, each at what it is when the file names none. */
-const LOOK = { scale: 1, pitch: 0, roll: 0 };
+const LOOK = { scale: 1, pitch: 0, roll: 0, raise: 0 };
 
-/** Original `g` with the size and tilt edit `e` gives it (each left out at its own default, as setScale and setTilt keep them). */
+/** Original `g` with the size, tilt and raise edit `e` gives it (each left out at its own default, as setScale, setTilt and setRaise
+ *  keep them). */
 function withLook(g, e) {
     if (!e || !Object.keys(LOOK).some(k => k in e)) return g;
     const out = { ...g };
@@ -1087,7 +1112,7 @@ function withLook(g, e) {
     return out;
 }
 
-/** The size and tilt `g` has. */
+/** The size, tilt and raise `g` has. */
 function lookOf(g) {
     return Object.fromEntries(
         Object.keys(LOOK)

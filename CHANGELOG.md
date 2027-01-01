@@ -5,6 +5,108 @@ tagged with the same `vX.Y.Z` as the engine's, [nwn-landscaper](https://github.c
 of that release; before 1.0, a minor version may change the HTTP API between them. The engine has its own changelog. Changes
 not released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.33.0
+
+- **The top bar says which area is open** again, with its size, for an area that isn't a canvas.
+- **See where ground cover is painted:** the ground is tinted where it grows, a colour for each kind and stronger where there is more,
+  with a small key to the colours. On by itself while you paint cover or take it off, or any time from **Show** (`K`). In the view only.
+  (landscaper #591)
+- **History (Area, History…, `Y`):** every edit to an area is kept, with who made it and when, an AI's too. Pick one to see where it
+  was and which later steps changed the same, then take it back alone, put it back, or go back to right after it
+  (landscaper #590).
+- **Undo** goes on after you reopen an area, and past the last 40 steps.
+- **Ambience:** Fill and the leaves brush start each tree's falling leaves in its crown, 1.5 m over its lowest leaves, instead of
+  at one height for every tree; the view shows them falling from there.
+- **Sky & fog:** choosing "(None)" for the sky no longer asks the engine for a picture of a sky that isn't there, which showed as errors.
+- **World map, one module with everything in it:** "Make the module…" lists the areas you worked on in the Landscaper and what you
+  changed on the map, makes a new module with all of it, and offers it with its haks as a zip. What could not go in is named with the
+  reason and stays waiting. The module you started from is never changed.
+- **World map, where exits lead:** choose an exit, the area it should lead to and where one arrives there, and have the exit there lead
+  back. Both sides are one step to undo. A Changes tab lists what the module doesn't have yet, each with a way to put it back, and your
+  copies in the Landscaper get the changes when you open them from the map.
+- **World map (File, World map):** a module's areas side by side with their pictures, exits and names, what is wrong
+  with the exits, and a map of the world to pin them on. Drag areas beside each other to arrange them; the module is never changed.
+  Import an area from there under a name of your choice, or open the copy you have.
+- **Open an area by address:** `/?area=<name>` opens that area of yours.
+- **World map, ship and portal routes:** add a ship captain or a portal to an area, or a new destination to one that is there: choose
+  where players arrive, what they say to go, the price, and a way back. Routes that wait are marked on the map and listed under
+  Changes, each with a way to take it out. The module is never changed.
+- Released with the engine's 0.33.0.
+
+## 0.32.9
+
+- **View:** an area with nothing that casts a shadow no longer redraws the view every frame, which kept the processor busy on
+  machines without a graphics card.
+- Released with the engine's 0.32.9: a Ruined building is broken down to its walls, with no scraps of roof left floating over
+  them and its fallen beams inside them.
+
+## 0.32.8
+
+- **No change to the editor.** Released with the engine's 0.32.8: on a Diving floor, the export no longer closes open water where
+  the game's path nodes have no way through, and a start point no longer moves between exports.
+
+## 0.32.7
+
+- **Deep water: Diving** in the Export settings, for modules that script diving: by the shore the walkmesh is as at Swim depth,
+  then it goes evenly down to the bed's depth over 24 m as one smooth floor. It needs an engine that knows the setting.
+
+## 0.32.6
+
+- Place: **Level the ground under it**, for a building or other object baked into the terrain. The ground under it is laid
+  flat at the height of the ground at its door (a building's door is then flush with the ground; without one, the average of
+  the ground under it) and banks back to the ground around it, with no cliff. **How level** lays it part of the way, but the
+  doorstep always all the way. Moving, turning, sizing or removing the object, or turning it off, gives the ground back; undo,
+  redo, saving and live sessions keep it. An engine older than this release doesn't send buildings' doors: with one, a
+  building is levelled at the average too.
+- `place_objects` takes `level_pct` for each object, and the new `level_objects` turns it on, changes it or turns it off on
+  placed objects.
+
+## 0.32.5
+
+- **No change to the editor.** Released with the engine's 0.32.5: exporting works again in the browser version, a deck meets its bank,
+  and an imported area's objects follow the ground you reshaped.
+
+## 0.32.4
+
+- **No change to the editor.** Released with the engine's 0.32.4: a script can dim water mist and ground fog for one player.
+
+## 0.32.3
+
+- **No change to the editor.** Released with the engine's 0.32.3: a builder importing an area the Landscaper exported to the module
+  gets it under the name they chose.
+
+## 0.32.2
+
+- **No change to the editor.** Released with the engine's 0.32.2: rain stays out of placed sheds, tents and other shelters.
+
+## 0.32.1
+
+- **Canvases:** a piece changed in the toolset opens back into its canvas from **Import an existing area**. **Back from the
+  toolset** lists what came in for that piece and what couldn't, with **Keep mine** on each clash and a button that puts the
+  canvas back as it was; **Pieces** opens the list again. What was placed in the toolset shows on the canvas. Needs an engine
+  that brings pieces back.
+- **Areas:** an area whose saved object counter fell behind its ids gives the later copy of a repeated id a new one when it
+  opens: selecting one of two objects with the same id outlined both as one long sliver.
+- **Team server:** when your sign-in runs out, the editor says so, with a button to reload and sign in, instead of saying the
+  engine isn't running and turning every tool but sculpting off.
+
+## 0.32.0
+
+- **Seats:** an arrow on every bench, chair and other seat shows the way someone sitting on it faces in the game, and turns with it. A
+  broken orange one marks a seat whose sitters face east however it is turned; the pointer over an arrow, and a seat's
+  properties, say so in words. **Show > Seats: the way a sitter faces** hides them. Needs an engine with `/api/seat`.
+- Things: **Raise** in every thing's properties stands it so many metres above its usual height, or below it when negative: a door
+  in the opening of an upper floor, say. The view draws its model, marker, box and facing line there. An imported area's own
+  objects have it too.
+- `add_things` and `edit_thing` take `raise_m`, and `inspect_region` says it.
+
+## 0.31.1
+
+- Draw > Wall: **Palisade**, round logs sharpened to a point and set side by side, among the fences. It can be up to 3 m high and
+  starts at 2.6 m. `draw_wall` has it as `palisade`.
+- Draw > Wall: a **Stockade** gate, two leaves of sharpened logs 2.4 m high and 3.7 m wide, for a palisade. The module's
+  `doortypes.2da` needs a row for it, which the handbook names. `draw_wall` has it as the `stockade` gate.
+
 ## 0.31.0
 
 - Draw > Stream: **Flows from its first point**, under **Step down slopes**, makes the water start where you began drawing and only

@@ -9,8 +9,23 @@ import assert from 'node:assert/strict';
 import './browser.js';
 
 const { Area, SPACING } = await import('../js/area.js');
-const { kindsOf, liveOf, propose, fill, clearKinds, ambienceStamp, seeded, surfaceAt, treesOf, areaWind, SUN_BEARING, AREA_LIVE_HEAVY } =
-    await import('../js/ambience.js');
+const {
+    kindsOf,
+    liveOf,
+    propose,
+    fill,
+    clearKinds,
+    ambienceStamp,
+    seeded,
+    surfaceAt,
+    treesOf,
+    areaWind,
+    fillLookups,
+    envOf,
+    LEAVES_FROM,
+    SUN_BEARING,
+    AREA_LIVE_HEAVY,
+} = await import('../js/ambience.js');
 const { initExport, areaRequest } = await import('../js/export.js');
 
 /** Bytes of heights and paint an export of `a` sends before its JSON: its band's grids, with one (band.js). */
@@ -158,6 +173,14 @@ test('rapids where a narrow river bed falls faster than 1 m in 4 m, not on a gen
     assert.deepEqual(propose(flood(area(4, { height: gentle }), 14, 20, 5.6), 'rapids', { rand: seeded(3) }), []);
     assert.deepEqual(propose(lake(), 'rapids', { rand: seeded(3) }), [], "the lake's bed falls 2 m in 20 m");
 });
+test('no rapids on a small deep pond: its bed falls fast from the shore to the middle, but it is still water', () => {
+    // A bowl 3 m deep and 14 m across, water at 4.5 m: about 11.5 m across its surface.
+    const pond = () => flood(area(4, { height: (x, y) => 5 - 3 * Math.max(0, 1 - Math.hypot(x - 20, y - 20) / 7) }), 20, 20, 4.5);
+    for (let k = 1; k <= 6; k++) {
+        assert.deepEqual(propose(pond(), 'rapids', { rand: seeded(k) }), [], `seed ${k}`);
+        assert.ok(propose(pond(), 'mist', { rand: seeded(k) }).length > 0, `seed ${k}: no mist`);
+    }
+});
 test("no rapids round a lake's steep shore: its banks fall fast, but its water is wide", async () => {
     const { applyCommand } = await import('../js/commands.js');
     const a = Area.create('lk', 8, 'flat', 10);
@@ -290,6 +313,51 @@ test('the leaves brush keeps under the crowns: none on open ground', () => {
     // Other kinds go anywhere.
     ambienceStamp(a, kind('motes'), 40, 40, 1, { rand, env });
     assert.ok(a.ambience.some(p => p.kind === 'motes'));
+});
+
+test("leaves start in their tree's crown: over its lowest foliage, the tree scaled; LEAVES_FROM up when it isn't known", async () => {
+    const a = area(4);
+    a.objects = [tree(10, 10), { ...tree(30, 30), scale: 0.5 }, tree(20, 35, 'rock')];
+    // A tree whose trunk (solid) goes up 12 m and whose leaves (see-through) hang from 8 m to 20 m.
+    const shape = {
+        positions: [
+            [0, 0, 0],
+            [1, 0, 0],
+            [0, 0, 12],
+            [-3, -3, 8],
+            [3, -3, 9],
+            [0, 3, 20],
+        ],
+        groups: [
+            ['bark', 0, 1],
+            ['leaves', 1, 1],
+        ],
+        transparency: [0, 1],
+        min: [-3, -3, 0],
+        max: [3, 3, 20],
+    };
+    const lookups = await fillLookups(a, {
+        placeables: [{ model: 'oak', name: 'Tree, Oak', label: '' }],
+        flat: async m => (m === 'oak' ? shape : Promise.reject(new Error('no model'))),
+        categoryOf: () => '',
+        modelOf: async () => null,
+    });
+    assert.deepEqual([lookups.crowns.oak, lookups.canopies.oak], [3, 8]);
+    const env = envOf(lookups);
+    const leaves = propose(a, 'leaves', { rand: seeded(5), env });
+    const at = (x, y) => leaves.filter(p => Math.hypot(p.x - x, p.y - y) < 4);
+    // (the ground is flat at 5, as the trees stand: 1.5 m into the crown)
+    assert.ok(at(10, 10).length > 0);
+    for (const p of at(10, 10)) assert.equal(p.z + LEAVES_FROM + p.lift, 5 + 8 + 1.5);
+    for (const p of at(30, 30)) assert.equal(p.z + LEAVES_FROM + p.lift, 5 + 4 + 1.5);
+    // The brush: the same, under the crown it paints below.
+    const rand = seeded(3);
+    for (let k = 0; k < 20; k++) ambienceStamp(a, kind('leaves'), 10, 10, 2, { rand, env });
+    assert.ok(a.ambience.length > 0);
+    for (const p of a.ambience) assert.equal(p.z + LEAVES_FROM + p.lift, 5 + 8 + 1.5);
+    // A model whose shape isn't known: its leaves start LEAVES_FROM up, as before.
+    const unknown = propose(a, 'leaves', { rand: seeded(5), env: { ...named(NAMES), crownOf: () => 2 } });
+    assert.ok(unknown.length > 0 && unknown.every(p => p.lift === undefined));
 });
 
 test("the area's wind is its settings' 0 to 2", () => {

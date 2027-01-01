@@ -1599,3 +1599,23 @@ test('a size and tilt given to an original reach the other editors, and their un
     assert.equal(bob.area.originals.edited[key], undefined);
     await stopAll(eds);
 });
+
+test('a raise given to a thing reaches the other editors, beside a move one of them makes at once', async () => {
+    const { engine, eds } = await session('Ann', 'Bob');
+    const [ann, bob] = eds;
+    edit(ann, {
+        type: 'add',
+        list: 'things',
+        values: [{ id: ann.area.nextThingId, kind: 'waypoint', blueprint: '', x: 3, y: 3, bearing: 0 }],
+    });
+    await converge(engine, eds);
+    const id = ann.area.things[0].id;
+    edit(ann, { type: 'set', changes: [{ path: ['things', { id }, 'raise'], value: 2.5 }] });
+    edit(bob, { type: 'moveMany', things: [{ id, x: 5, y: 3 }] });
+    await converge(engine, eds);
+    for (const e of eds) assert.deepEqual([e.area.things[0].raise, e.area.things[0].x], [2.5, 5]);
+    edit(bob, { type: 'set', changes: [{ path: ['things', { id }, 'raise'] }] });
+    await converge(engine, eds);
+    assert.ok(!('raise' in ann.area.things[0]));
+    await stopAll(eds);
+});

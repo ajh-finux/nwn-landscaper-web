@@ -97,21 +97,21 @@ test("a cave's roof past its rock stands over no ground it does not cover, as la
 test("each kind's shape and dressing are landscaper's", () => {
     assert.equal(
         signature({ ...base, kind: 'gate', width: 4.4, rise: 1.5 }),
-        'face:228,lintel:20,pillars:60,steps:50 rock:252 sum:96770 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00',
+        'face:228,lintel:20,pillars:60,steps:50 rock:314 sum:107230 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00',
     );
     assert.equal(
         signature({ ...base, kind: 'adit', width: 3 }),
-        'timbers:60,rails:130 rock:208 sum:63010 | plc_rock03@17.00,33.10,-0.10 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00',
+        'timbers:60,rails:130 rock:270 sum:73180 | plc_rock03@17.00,33.10,-0.10 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00',
     );
-    assert.equal(signature({ ...base, kind: 'stairwell', width: 2.4, depth: 2.5, rise: 3 }), 'steps:100,walls:156 rock:116 sum:56170 | ');
+    assert.equal(signature({ ...base, kind: 'stairwell', width: 2.4, depth: 2.5, rise: 3 }), 'steps:100,walls:156 rock:160 sum:63180 | ');
     // (a stair as a new one is, its stock door taller than its roof: a stone head over it)
-    assert.equal(signature({ ...base, kind: 'stairwell', width: 1.6, depth: 1.5, rise: 2.4 }), 'steps:80,walls:150 rock:72 sum:45440 | ');
-    assert.equal(signature({ ...base, kind: 'choked', closure: 'vines' }), 'vines:76 rock:220 sum:47150 | ');
+    assert.equal(signature({ ...base, kind: 'stairwell', width: 1.6, depth: 1.5, rise: 2.4 }), 'steps:80,walls:150 rock:116 sum:52370 | ');
+    assert.equal(signature({ ...base, kind: 'choked', closure: 'vines' }), 'vines:76 rock:282 sum:57140 | ');
     // (a waterfall's rock lip, a sinkhole's rope inside its rim)
-    assert.equal(signature({ ...base, kind: 'waterfall' }), ' rock:340 sum:54400 | ');
+    assert.equal(signature({ ...base, kind: 'waterfall' }), ' rock:402 sum:64390 | ');
     assert.equal(
         signature({ ...base, kind: 'sinkhole', width: 3, depth: 1.5, rise: 4, dressing: ['rope'] }),
-        ' rock:96 sum:14910 | px2_d03@18.50,31.45,0.00',
+        ' rock:128 sum:19900 | px2_d03@18.50,31.45,0.00',
     );
 });
 

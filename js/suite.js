@@ -86,14 +86,15 @@ export function switcher(registry, publish, navigate) {
     return { select, active: () => active };
 }
 
-export function initSuite(menu, dialog, registry, busy) {
+export function initSuite(menu, dialog, registry, busy, setupMenus) {
     const trigger = menu.querySelector('.menu-btn');
     const list = menu.querySelector('.menu-list');
     const title = el('strong');
     const status = el('span', { role: 'status' });
     const back = el('button', { type: 'button', textContent: 'Return to Landscaper', title: registry.get(home).title });
     const content = el('div', { className: 'suite-content' });
-    dialog.append(el('div', { className: 'suite-bar' }, title, status, back), content);
+    const bar=el('div', { className: 'suite-bar' }, title, status, back);
+    dialog.append(bar, content);
     const controller = switcher(registry, (item, view) => {
         status.textContent = '';
         if (item.id === home) {
@@ -106,6 +107,7 @@ export function initSuite(menu, dialog, registry, busy) {
             (view.focusTarget ?? back).focus();
         }
     }, choose);
+    setupMenus?.({bar,content,active:controller.active,dialog});
 
     async function choose(id, selection) {
         const item = registry.get(id);

@@ -101,3 +101,33 @@ export function coverShown(area) {
         for (const [first, count] of c.runs ?? []) out.fill(0, Math.max(0, first), Math.min(out.length, Math.max(0, first + count)));
     return out.some(v => v) ? out : null;
 }
+
+/** Each kind's colour in the overlay that shows where cover is painted (coverkey.js): none a ground's own, nor the red of ground nobody can walk on. */
+export const COLOURS = {
+    pebbles: '#4f7dff',
+    grass: '#1fd8ea',
+    weeds: '#ff8a1f',
+    flowers: '#ff4fc3',
+    mixed: '#a55cff',
+    dandelions: '#ffe11a',
+};
+/** How strongly the least and the most of a kind tint the ground. */
+const FAINT = 0.2;
+const STRONG = 0.65;
+
+/** What the overlay draws for `cover` (coverShown's; null: none): RGBA a sample, its colour times its strength, so that two kinds side by
+ *  side fade into each other and not through black. Into `out` when it is as long. */
+export function tints(cover, linear, out = null) {
+    const data = out?.length === cover.length * 4 ? out : new Uint8Array(cover.length * 4);
+    for (let k = 0; k < cover.length; k++) {
+        const v = cover[k],
+            strength = v ? FAINT + ((STRONG - FAINT) * (v & COVER_FULL)) / COVER_FULL : 0,
+            rgb = v ? linear[(v >> 5) - 1] : [0, 0, 0];
+        for (let c = 0; c < 3; c++) data[k * 4 + c] = Math.round(rgb[c] * strength * 255);
+        data[k * 4 + 3] = Math.round(strength * 255);
+    }
+    return data;
+}
+
+/** The colours in the order of their kinds' numbers, each as `read` (a colour's text to its parts) gives it. */
+export const coloursAs = read => KINDS.map(k => read(COLOURS[k]));

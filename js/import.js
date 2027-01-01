@@ -226,6 +226,12 @@ export function initImport(c) {
             setImporting(false);
             $('importDialog').close();
             // An area the Landscaper exported: its editable area opened instead, with the toolset's changes (roundtrip.js).
+            // (A piece of a canvas: that canvas, at the piece.)
+            if (r.broughtBack && r.canvas) {
+                await ctx.openCanvas(r.name, r.piece);
+                const n = r.changes + r.clashes;
+                return say(`${r.pieceName} is back in canvas ${r.name}, with ${n} change${n === 1 ? '' : 's'} from the toolset.`);
+            }
             if (r.broughtBack) {
                 await ctx.openArea({ name: r.name });
                 const n = r.changes + r.clashes;

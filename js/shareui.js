@@ -13,6 +13,7 @@ import { noteVersion } from './save.js';
 import { guest, shareButton } from './guest.js';
 import { backToMine } from './inviteui.js';
 import { initChat, sender } from './chatui.js';
+import { historyHooks, undoFromHistory } from './historyui.js';
 import { placeOf, Whereabouts } from './whereabouts.js';
 
 const NAME_KEY = 'landscaper.shareName';
@@ -46,6 +47,7 @@ export function initShare(c) {
         saved: noteVersion,
         ended: why => ctx.ended?.(why),
         chat: messages => chat.heard(messages),
+        ...historyHooks,
         worked: (pid, cmd, out) => others.worked(pid, placeOf(ctx.area(), cmd, out.rect ?? out.heights)),
     });
     others = new Whereabouts({ view: ctx.view, area: ctx.area, changed: show });
@@ -60,6 +62,9 @@ export function initShare(c) {
     show();
     return share;
 }
+
+/** Glides the camera to `place` (`{ x, y, size }`, metres), when it isn't in view. */
+export const lookAt = place => others.go(place);
 
 /** Redraws what someone else's commands changed, once a frame. */
 function redraw(c) {
@@ -106,6 +111,7 @@ async function toggle() {
     }
     if (share.status !== 'off') {
         await share.stop();
+        undoFromHistory(ctx.area());
         say('Stopped sharing: autosave is back on.');
         return;
     }

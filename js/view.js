@@ -24,7 +24,12 @@ import { BOUNCE, shadeArea, shadeChanged, SHADE_STEP } from './shade.js';
 import { lightTexels, LIGHT_HEIGHT, LIGHT_RADIUS } from './lights.js';
 import {
     at as entranceAt,
-    local as entranceLocal,
+    natural,
+    hiddenCut,
+    roofGround,
+    roofSide,
+    roofNormal,
+    rockGround,
     groundBehind,
     scenery as entranceScenery,
     partTexture,
@@ -50,6 +55,7 @@ import { MOSS_TEXTURE, mossy } from './mossy.js';
 import { SOIL_DARK, soilMap } from './soil.js';
 import { wallMaterial, wallQuery } from './walls.js';
 import { runsIn } from './emitters.js';
+import { SeatArrows, SeatBook, onTopOf, seatWords, sitterFaces } from './seats.js';
 import { markerOf, onTheMap } from './markers.js';
 import { ObjectBatches, PROXY_LAYER, batchKey } from './objectbatch.js';
 import { caveCeiling, fitCeiling, texturesOf } from './ceiling.js';
@@ -198,6 +204,13 @@ bool reliefShown(float l, bool steep) {
 // brightness (triRelief).
 const RELIEF_FRAGMENT = `
     if (uTextured && uRelief) normal = (viewMatrix * vec4(reliefArea.x, reliefArea.z, -reliefArea.y, 0.0)).xyz;`;
+
+// The ground cover overlay (coverview.js, tint): each sample's colour and strength, over the ground inside the area.
+const COVER_FRAGMENT = `
+    if (uCovered && all(greaterThanEqual(vArea, vec2(0.0))) && all(lessThanEqual(vArea, uSize))) {
+        vec4 tint = texture2D(uCover, (vArea / ${SPACING.toFixed(4)} + 0.5) / vec2(textureSize(uCover, 0)));
+        diffuseColor.rgb = diffuseColor.rgb * (1.0 - tint.a) + tint.rgb;
+    }`;
 
 // The ground is drawn first of the opaque things, then the underlay over it (its own layers, setPictures), then the rest.
 const GROUND_ORDER = -1;
@@ -435,6 +448,9 @@ export class View {
             uOrigin: { value: 0 },
             uSize: { value: new THREE.Vector2(1, 1) },
             uTextured: { value: false },
+            // The ground cover overlay, and whether it is on (coverview.js).
+            uCover: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) },
+            uCovered: { value: false },
             // The soft paint (softpaint.js, SoftGrid): each sample's two heaviest textures and their weights, the grid's samples,
             // and samples from its first to the area's (the band's width when it has one).
             uSoft: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) },
@@ -496,6 +512,14 @@ export class View {
         this.effects = new EffectsLayer(this.scene);
         this.effectsStale = false;
         this.stillAt = null;
+        // The way sitters face, on every seat that shows (updateSeats): the editor turns them on.
+        this.showSeats = false;
+        this.seatArrows = new SeatArrows();
+        this.scene.add(this.seatArrows.group);
+        this.seatBook = new SeatBook(() => {
+            this.effectsStale = true;
+            this.redrawThings();
+        });
         this.cover = new CoverView(this);
         // The underlay's pictures by id (setPictures).
         this.pictures = new Map();
@@ -524,6 +548,7 @@ export class View {
             this.controls.update();
             this.updateFog();
             if (this.objectBatches.update(this.objectGroup)) this.redraw = this.effectsStale = true;
+            if (this.effectsStale) this.updateSeats();
             this.updateEffects();
             if (this.cover.frame()) this.redraw = true;
             const now = performance.now();
@@ -553,6 +578,8 @@ export class View {
             this.redraw = false;
             this.drawnAt = now;
             this.renderer.render(this.scene, this.camera);
+            // (three.js clears the request only when some light casts shadows: with none it would draw every frame)
+            this.renderer.shadowMap.needsUpdate = false;
         };
         requestAnimationFrame(loop);
     }
@@ -752,10 +779,8 @@ export class View {
         this.ceiling = null;
         this.ceilingDirty = true;
         this.ceilingAt = 0;
-        this.grid = new THREE.LineSegments(
-            new THREE.BufferGeometry(),
-            new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }),
-        );
+        this.grid = new THREE.LineSegments(new THREE.BufferGeometry(), this.gridMaterial());
+        this.grid.visible = this.showTileGrid !== false;
         // (its lines are moved in place, so a bounding sphere worked out once would go stale)
         this.grid.frustumCulled = false;
         this.scene.add(this.grid);
@@ -819,7 +844,7 @@ export class View {
             this.markDirty(this.everything(), false);
             this.flush();
         }
-        this.grid.visible = !!win;
+        this.grid.visible = !!win && this.showTileGrid !== false;
         this.coarse.setHole(win && this.win);
         this.groundVersion++;
     }
@@ -891,12 +916,12 @@ export class View {
             shader.fragmentShader = shader.fragmentShader
                 .replace(
                     '#include <common>',
-                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform bool uCapped;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uSoiled;\nuniform sampler2D uSoil;\nuniform vec2 uSoilSize;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
+                    `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uTex;\nuniform sampler2D uMat;\nuniform vec2 uN;\nuniform float uOrigin;\nuniform bool uTextured;\nuniform bool uCapped;\nuniform sampler2D uShade;\nuniform vec2 uShadeCells;\nuniform bool uSoiled;\nuniform sampler2D uSoil;\nuniform vec2 uSoilSize;\nuniform bool uObjectShadows;\nuniform float uShadowStrength;\nuniform sampler2D uImport;\nuniform float uImportLayer;\nuniform int uImportMode;\nuniform vec2 uSize;\nuniform sampler2D uLights;\nuniform vec2 uLightTiles;\nuniform bool uLightsOn;\nuniform sampler2D uSoft;\nuniform vec2 uSoftN;\nuniform float uSoftOrigin;\nuniform sampler2D uFootNear;\nuniform sampler2D uLayers;\nuniform sampler2DArray uNorm;\nuniform bool uRelief;\nuniform sampler2D uReliefTiles;\nuniform vec2 uReliefN;\nuniform float uReliefBand;\nuniform sampler2D uCover;\nuniform bool uCovered;\n#define TRI_METRES(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).r\n#define TRI_VARY(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).g\n#define TRI_FACING(layer) texelFetch(uLayers, ivec2(int(layer), 1), 0).b\nvarying float vGap;\nvarying float vDeep;\nvarying vec2 vArea;\nvarying vec2 vPaint;\nvarying vec2 vShift;\nvarying vec2 vWall;\nvarying float vUp;\nvarying float vNormalUp;\nvarying vec3 vNormalArea;${SOFT_GLSL}${variedGlsl}${reliefGlsl}${RELIEF_TILES_GLSL}`,
                 )
                 .replace(
                     '#include <color_fragment>',
                     // (shadeBehind: the shade read where the paint is, aShift away: a sinkhole's roof, as the engine draws it)
-                    `#include <color_fragment>${SPLAT_FRAGMENT}${shadeBehind ? SHADE_FRAGMENT.replaceAll('vArea', 'vPaint') : SHADE_FRAGMENT}`,
+                    `#include <color_fragment>${SPLAT_FRAGMENT}${shadeBehind ? SHADE_FRAGMENT.replaceAll('vArea', 'vPaint') : SHADE_FRAGMENT}${COVER_FRAGMENT}`,
                 )
                 .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${RELIEF_FRAGMENT}`)
                 .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${LIGHTS_FRAGMENT}`);
@@ -1655,8 +1680,48 @@ export class View {
                 up.setX(v, near[2]);
             },
         );
+        // (beside a cave's notch, as if the cut under its roof were not there: hiddenCut)
+        const hidden = this.hiddenCut();
+        if (hidden.size)
+            groundNormals(
+                (i, j) => hidden.get(j * nx + i) ?? y[j * nx + i],
+                nx,
+                ny,
+                SPACING,
+                Math.max(i0, hidden.i0),
+                Math.min(i1, hidden.i1),
+                Math.max(j0, hidden.j0),
+                Math.min(j1, hidden.j1),
+                (i, j, n) => {
+                    if (!hidden.inside.has(j * nx + i)) nor.setXYZ(this.vertex(i, j), n[0], n[2], -n[1]);
+                },
+            );
         this.uploadRows(nor, i0, i1, j0, j1);
         this.uploadRows(up, i0, i1, j0, j1);
+    }
+
+    /** hiddenCut's samples, with the rectangle (grown by the normals' reach) they light; kept while the entrances' carving is. */
+    hiddenCut() {
+        const area = this.area,
+            key = (area.entrances ?? []).map(e => `${e.kind} ${e.x} ${e.y} ${e.dir} ${e.was}`).join('|');
+        if (this.hiddenKey === key) return this.hidden;
+        const m = hiddenCut(area);
+        m.i0 = m.j0 = Infinity;
+        m.i1 = m.j1 = -Infinity;
+        for (const k of m.keys()) {
+            const i = k % area.nx,
+                j = (k - i) / area.nx;
+            m.i0 = Math.min(m.i0, i - REACH);
+            m.i1 = Math.max(m.i1, i + REACH);
+            m.j0 = Math.min(m.j0, j - REACH);
+            m.j1 = Math.max(m.j1, j + REACH);
+        }
+        // (those with every neighbour hidden too keep their own: the cut's edge rows are the notch's walls, seen beside the roof
+        // nearly edge on, and lit as the cut they showed as a dark line up from the arch)
+        m.inside = new Set([...m.keys()].filter(k => [-1, 0, 1].every(dj => [-1, 0, 1].every(di => m.has(k + dj * area.nx + di)))));
+        this.hiddenKey = key;
+        this.hidden = m;
+        return m;
     }
 
     /** The ground's bounds (for picking): worked out whole when everything changed, else grown to the changed heights. A
@@ -1728,11 +1793,15 @@ export class View {
                 userData: { shared: true },
             });
             const rock = this.libraryMaterial(e.rock ?? 'rockCliff', 0x77716a);
+            // (a sinkhole's roof and a natural cave's roof and rock drawn as the ground they are cut in, as the engine does)
+            const ground = (e.kind === 'sinkhole' || natural(e.kind)) && !area.enclosed();
             this.entranceGroup.add(
-                e.kind === 'sinkhole' && !area.enclosed()
-                    ? this.sinkholeRoof(e, sc.top)
+                ground
+                    ? this.groundRoof(e, sc.top, (x, y, s) => roofGround(e, x, y, s, height))
                     : mesh(sc.top, flat, this.libraryMaterial(hill, 0x5d7a3a)),
-                mesh(sc.rock, tilted, rock),
+                ground && natural(e.kind)
+                    ? this.groundRoof(e, sc.rock, (x, y, s) => rockGround(e, x, y, s, height), true)
+                    : mesh(sc.rock, tilted, rock),
                 mesh(sc.back, flat, this.blackMaterial),
             );
             // Its built parts, each in its texture (the face in the rock), mapped a texture to 2 m as the export does.
@@ -1766,13 +1835,14 @@ export class View {
         this.mouthsDrawn = mouths;
     }
 
-    /** A sinkhole's roof over its mouth as the game draws it (landscaper tile.rs): the ground, by the ground's own material and
-     *  normals, its paint and shade read at the open ground a metre behind the mouth (under the roof the shade is the mouth's
-     *  dark). `tris`: its triangles, area metres. */
-    sinkholeRoof(e, tris) {
+    /** A sinkhole's or a natural cave's roof over its mouth as the game draws it (landscaper tile.rs): the ground, by the
+     *  ground's own material and normals, its paint and shade read at open ground (entrance.js `roofGround`: under the roof the
+     *  shade is the mouth's dark). `tris`: its triangles, area metres. */
+    groundRoof(e, tris, readAt, rock = false) {
         const area = this.area,
             { nx, ny } = area,
-            n = tris.length / 3;
+            n = tris.length / 3,
+            height = (x, y) => area.heightAt(x, y);
         const xs = [],
             ys = [];
         for (let k = 0; k < tris.length; k += 3) {
@@ -1783,9 +1853,10 @@ export class View {
             i1 = Math.min(nx - 1, Math.ceil(Math.max(...xs) / SPACING) + 1),
             j0 = Math.max(0, Math.floor(Math.min(...ys) / SPACING) - 1),
             j1 = Math.min(ny - 1, Math.ceil(Math.max(...ys) / SPACING) + 1);
-        const normals = new Map();
+        const normals = new Map(),
+            hidden = this.hiddenCut();
         groundNormals(
-            (i, j) => this.drawn[j * nx + i],
+            (i, j) => hidden.get(j * nx + i) ?? this.drawn[j * nx + i],
             nx,
             ny,
             SPACING,
@@ -1821,16 +1892,28 @@ export class View {
             // (each triangle turned to face up)
             const p = [0, 1, 2].map(k => tris.slice((t + k) * 3, (t + k) * 3 + 3));
             const cross = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
-            const order = cross >= 0 ? [0, 1, 2] : [0, 2, 1];
+            const order = rock || cross >= 0 ? [0, 1, 2] : [0, 2, 1];
+            // (the rock's own faces where it reads its own ground: the underside, facing down)
+            const a = [0, 1, 2].map(k => p[1][k] - p[0][k]),
+                b = [0, 1, 2].map(k => p[2][k] - p[0][k]),
+                f = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+                fl = Math.hypot(...f) * (f[2] > 0 ? -1 : 1) || 1,
+                own = f.map(c => c / fl);
             order.forEach((o, k) => {
                 const [x, y, z] = p[o],
                     v = t + k;
                 pos.set([x, z, size - y], v * 3);
-                const g = normalAt(x, y);
+                const [bx, by] = readAt(x, y, roofSide(e, x, y)),
+                    g =
+                        e.kind === 'sinkhole'
+                            ? normalAt(x, y)
+                            : !rock
+                              ? roofNormal(e, x, y, height, normalAt)
+                              : bx === x && by === y
+                                ? own
+                                : normalAt(bx, by);
                 nor.set([g[0], g[2], -g[1]], v * 3);
                 up[v] = g[2];
-                const [, w] = entranceLocal(e, x, y),
-                    [bx, by] = entranceAt(e, e.depth + 1, w);
                 shift.set([x - bx, y - by], v * 2);
                 // (untextured, the ground's colour there)
                 const bi = Math.round(bx / SPACING),
@@ -1851,8 +1934,13 @@ export class View {
         geo.setAttribute('aDeep', new THREE.BufferAttribute(new Float32Array(n), 1));
         geo.setAttribute('aWall', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
         this.roofMaterial ??= Object.assign(this.splatMaterial(this.uniforms, true), { userData: { shared: true } });
-        const m = new THREE.Mesh(geo, this.roofMaterial);
-        m.receiveShadow = true;
+        this.rockGroundMaterial ??= Object.assign(this.splatMaterial(this.uniforms, true), {
+            side: THREE.DoubleSide,
+            userData: { shared: true },
+        });
+        const m = new THREE.Mesh(geo, rock ? this.rockGroundMaterial : this.roofMaterial);
+        // (a cave's shade is the column's it reads: the notch's edges, level with it, shadowed its outline)
+        m.receiveShadow = e.kind === 'sinkhole';
         return m;
     }
 
@@ -2284,6 +2372,7 @@ export class View {
     setThings(things, selectedId = null, draft = null, ghosts = [], selectedKey = null, inert = false) {
         this.lastThings = [things, selectedId, draft, ghosts, selectedKey, inert];
         this.effectsStale = true;
+        this.thingSeats = [];
         const models = this.beginThingModels();
         // An outline's fill and ribbon are kept while its shape, colour, selection and the ground stay the same: a drag
         // makes only the dragged one again (500 triggers took 72 ms a frame).
@@ -2312,7 +2401,9 @@ export class View {
         }
         const area = this.area,
             size = area.sizeY;
-        const at = (x, y, lift = 0) => new THREE.Vector3(x, area.floorAt(x, y) + lift, size - y);
+        // (`up`: the raise of the thing being drawn)
+        let up = 0;
+        const at = (x, y, lift = 0) => new THREE.Vector3(x, area.floorAt(x, y) + up + lift, size - y);
         const GREY = new THREE.Color(0x8a929b);
         // The colour a thing is drawn in: its kind's, or white when selected; an original's is the kind's washed toward grey.
         const tone = (kind, sel, ghost) => {
@@ -2480,6 +2571,7 @@ export class View {
 
         /** The whole of one thing, the editor's or an original's. */
         const draw = (t, id, sel, ghost) => {
+            up = t.raise ?? 0;
             const c = tone(t.kind, sel, ghost);
             const hasOutline = t.outline?.length >= 3;
             // (a door pushed into an interior's wall goes onto its line, as the engine places it)
@@ -2490,15 +2582,19 @@ export class View {
                   : at(t.x, t.y);
             // (one standing on a dock, a bridge or an upper floor, as the game keeps it: at its own height, not on the ground under it;
             // nearer the ground it follows the ground, which an export moves it with)
-            if (!hasOutline && Number.isFinite(t.z) && t.z > p.y + ABOVE_GROUND) p.y = t.z;
+            if (!hasOutline && Number.isFinite(t.z) && t.z + up > p.y + ABOVE_GROUND) p.y = t.z + up;
             // (a door in an imported doorway at the doorway's height, as the export hangs it)
             const sill = t.kind === 'door' ? this.doorSill?.(t) : null;
-            if (sill != null) p.y = sill;
+            if (sill != null) p.y = sill + up;
+            // (a seat's arrow says which way its sitter faces: updateSeats)
+            const seat = this.showSeats && !hasOutline ? this.thingSeat?.(t) : null;
+            if (seat)
+                this.thingSeats.push({ id, seat, x: t.x, y: t.y, z: p.y, bearing: t.bearing ?? 0, raise: up, level: p.y === t.z + up });
             // A door or placeable as its model, once it is in (its marker until then, and when it has none).
             if (!hasOutline && models.put(t, id, p, sel, ghost)) return;
             marker(t.kind, p, c, sel, ghost, id, t.bearing);
             if (hasOutline) {
-                const key = `${this.groundVersion}|${id}|${sel}|${ghost}|${c.getHexString()}|${t.outline.join(';')}`;
+                const key = `${this.groundVersion}|${up}|${id}|${sel}|${ghost}|${c.getHexString()}|${t.outline.join(';')}`;
                 let meshes = before.get(key);
                 if (meshes) before.delete(key);
                 else
@@ -2528,12 +2624,13 @@ export class View {
                     matrix.setPosition(q.x, q.y + (sel ? 0.6 : 0.4), q.z);
                     batch(shape(POST), ghost, matrix, c);
                 }
-            } else if (['creature', 'door', 'placeable', 'waypoint', 'store'].includes(t.kind)) {
+            } else if (!seat && ['creature', 'door', 'placeable', 'waypoint', 'store'].includes(t.kind)) {
                 facing(p, t.bearing, c, ghost);
             }
         };
         for (const g of ghosts) draw(g, g.key, g.key === selectedKey, true);
         for (const t of things) draw(t, t.id, t.id === selectedId, false);
+        up = 0;
         models.end();
         // (the outlines that changed or went: their old meshes)
         for (const meshes of before.values()) for (const m of meshes) free(m);
@@ -2731,6 +2828,45 @@ export class View {
         if (!standing.length && !this.effects.group.children.length) return;
         this.effects.set(standing, name => this.models.particleTexture(name));
         this.redraw = true;
+    }
+
+    /** Draws the arrows again of the seats that show (seats.js): the things that are one and the objects placed as placeables. One baked
+     *  into the ground can't be sat on. */
+    updateSeats() {
+        const seats = this.showSeats && this.area ? [...(this.thingSeats ?? [])] : [];
+        if (this.showSeats && this.area && this.objectGroup?.visible)
+            for (const c of this.objectGroup.children) {
+                const o = c.userData.object;
+                if (o?.baked !== false || !c.visible || c.userData.decal) continue;
+                const seat = this.seatBook.of(o.model);
+                if (seat) seats.push({ seat, x: o.x, y: o.y, z: o.z, bearing: o.bearing, level: onTopOf(this.area, o, this.models) });
+            }
+        this.seatArrows.set(seats.map(s => ({ position: new THREE.Vector3(s.x, s.z, this.area.sizeY - s.y), faces: this.sitterOn(s) })));
+        this.redraw = true;
+    }
+
+    /** Which way the sitter on `s`, a seat as updateSeats lists it, faces (sitterFaces): a raised one's use points stay on the floor. */
+    sitterOn(s) {
+        return sitterFaces(s.seat, s, s.level ? () => s.z - (s.raise ?? 0) : (x, y) => this.area.floorAt(x, y));
+    }
+
+    /** What the arrow on the thing `id` (an original's its key) says, or '' when it has none. */
+    seatWordsOf(id) {
+        const s = this.thingSeats?.find(x => x.id === id);
+        return s ? seatWords(this.sitterOn(s)) : '';
+    }
+
+    /** Shows or hides the arrows on seats (Show > Seats). */
+    setShowSeats(on) {
+        this.showSeats = on;
+        this.effectsStale = true;
+        this.redrawThings();
+    }
+
+    /** What the seat's arrow under the pointer says, or ''. */
+    seatWordsAt(clientX, clientY) {
+        this.aim(clientX, clientY);
+        return this.seatArrows.says(this.raycaster);
     }
 
     /** Points the raycaster from the camera through the pointer at `clientX`, `clientY` (page pixels, as a pointer event gives
@@ -3320,6 +3456,12 @@ export class View {
         this.frame?.();
     }
 
+    /** Whether the ground is tinted where cover is painted on it. */
+    setShowCover(on) {
+        this.cover.setTinted(on);
+        this.redraw = true;
+    }
+
     setShowWalkability(on) {
         this.showWalkability = on;
         this.markDirty(this.everything(), false);
@@ -3343,6 +3485,54 @@ export class View {
             return;
         }
         if (this.area) this.markDirty(this.everything(), false);
+    }
+
+    /** View-only native tile-grid settings. Retained when switching areas or canvas windows. */
+    setShowTileGrid(on) {
+        this.showTileGrid = !!on;
+        if (this.grid) this.grid.visible = this.showTileGrid && (!this.coarse || this.mesh?.visible !== false);
+    }
+
+    gridMaterial() {
+        const base = { color: this.tileGridColour ?? '#ffffff', transparent: true, opacity: this.tileGridOpacity ?? 0.35 };
+        if (this.tileGridStyle === 'dashed') return new THREE.LineDashedMaterial({ ...base, dashSize: 0.65, gapSize: 0.4 });
+        if (this.tileGridStyle === 'dotted') return new THREE.LineDashedMaterial({ ...base, dashSize: 0.12, gapSize: 0.4 });
+        return new THREE.LineBasicMaterial(base);
+    }
+
+    setTileGridAppearance({ colour, opacity, style }) {
+        const previous = this.tileGridStyle ?? 'solid';
+        this.tileGridColour = /^#[0-9a-f]{6}$/i.test(colour) ? colour : '#ffffff';
+        this.tileGridOpacity = typeof opacity === 'number' && Number.isFinite(opacity) ? Math.max(0.05, Math.min(1, opacity)) : 0.35;
+        this.tileGridStyle = ['solid', 'dashed', 'dotted'].includes(style) ? style : 'solid';
+        if (!this.grid) return;
+        if (this.tileGridStyle !== previous) {
+            const material = this.grid.material;
+            this.grid.material = this.gridMaterial();
+            material.dispose();
+            if (this.tileGridStyle !== 'solid') this.updateGridDistances();
+        } else {
+            this.grid.material.color.set(this.tileGridColour);
+            this.grid.material.opacity = this.tileGridOpacity;
+        }
+    }
+
+    // Reuse the distance buffer when terrain changes; distances accumulate along the original terrain-draped segments.
+    updateGridDistances() {
+        const pos = this.grid?.geometry.attributes.position;
+        if (!pos) return;
+        let dist = this.grid.geometry.attributes.lineDistance;
+        if (dist?.count !== pos.count) {
+            dist = new THREE.BufferAttribute(new Float32Array(pos.count), 1);
+            this.grid.geometry.setAttribute('lineDistance', dist);
+        }
+        let along = 0;
+        for (let i = 0; i < pos.count; i += 2) {
+            dist.array[i] = along;
+            along += Math.hypot(pos.getX(i+1)-pos.getX(i), pos.getY(i+1)-pos.getY(i), pos.getZ(i+1)-pos.getZ(i));
+            dist.array[i+1] = along;
+        }
+        dist.needsUpdate = true;
     }
 
     /** The tile grid, draped 5 cm above the ground: the lines along the tile edges, one segment between each two samples,
@@ -3415,6 +3605,7 @@ export class View {
             for (let k = k0; k <= k1; k++) put(north + t * (nx - 1) + k, k, j, k + 1, j);
             upload(north + t * (nx - 1) + k0, k1 - k0 + 1);
         }
+        if (this.tileGridStyle && this.tileGridStyle !== 'solid') this.updateGridDistances();
     }
 
     /** Area point (NWN metres) under the mouse, or null. With `open`, a cave's or an interior's rock tops (solid rock, drawn
@@ -3648,6 +3839,47 @@ export class View {
         );
         this.shapeLine.renderOrder = 2;
         this.scene.add(this.shapeLine);
+    }
+
+    /** The ground a step of the history changed (historyui.js): an outline round `box` (`{ x0, y0, x1, y1 }`, metres) on the ground
+     *  and a post at each corner, seen through hills. Null hides it. */
+    setHistoryBox(box) {
+        if (this.historyBox) {
+            this.scene.remove(this.historyBox);
+            this.historyBox.geometry.dispose();
+            this.historyBox.material.dispose();
+            this.historyBox = null;
+            this.invalidate();
+        }
+        if (!box) return;
+        const s = this.area.sizeY,
+            within = (v, most) => Math.min(Math.max(v, 0), most),
+            [x0, x1] = [within(box.x0 - 0.6, this.area.sizeX), within(box.x1 + 0.6, this.area.sizeX)],
+            [y0, y1] = [within(box.y0 - 0.6, s), within(box.y1 + 0.6, s)];
+        const v = (x, y, up = 0.25) => new THREE.Vector3(x, this.area.groundAt(x, y) + up, s - y);
+        const corners = [
+            [x0, y0],
+            [x1, y0],
+            [x1, y1],
+            [x0, y1],
+        ];
+        const pts = corners.flatMap(([x, y]) => [v(x, y), v(x, y, 2.5)]);
+        for (const [k, [ax, ay]] of corners.entries()) {
+            const [bx, by] = corners[(k + 1) % 4],
+                n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay)));
+            for (let m = 0; m < n; m++)
+                pts.push(
+                    v(ax + ((bx - ax) * m) / n, ay + ((by - ay) * m) / n),
+                    v(ax + ((bx - ax) * (m + 1)) / n, ay + ((by - ay) * (m + 1)) / n),
+                );
+        }
+        this.historyBox = new THREE.LineSegments(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color: 0xffd34d, depthTest: false }),
+        );
+        this.historyBox.renderOrder = 3;
+        this.scene.add(this.historyBox);
+        this.invalidate();
     }
 
     /** The Draw tool's lines (drawtool.js), laid on the ground (area metres): `saved` (the area's roads' middle lines, faint,

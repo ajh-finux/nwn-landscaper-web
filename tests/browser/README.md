@@ -103,6 +103,24 @@ straight down, that a click on it turns the view back to north round the same po
 metres, and that the compass stays clear of the report, the inspector and an open piece's panel, in a large and a small window.
 
 ```sh
+node tests/browser/world.js [OUT]             # world-*.png
+node tests/browser/world-menu.js              # File → World map, and an area from it in the editor's tab
+```
+
+`world.js` opens the World page on the game's own `Chapter2.nwm`, looks at a broken exit, joins two areas by dragging, undoes and
+redoes it, pins one on the world map, reads it all back after a reload, imports an area, leads one of its exits to another area with
+the way back, adds a captain with a ship and one back, takes one out and undoes that, lands in the copy in the Landscaper with the
+exit in it, and makes a module with all of it. It needs the game and an engine that has `/api/world/make`; a debug build of it takes
+about 3 minutes.
+
+```sh
+node tests/browser/history.js [OUT]           # history-*.png
+```
+
+`history.js` takes one hill of two back through the History panel and puts it back, undoes everything after a reload, goes back to
+a step, folds the steps before one, then shares the area live with a second browser and takes back the other's step there.
+
+```sh
 node tests/browser/buildings.js [OUT] [--export]   # buildings-*.png
 ```
 
@@ -111,11 +129,27 @@ Placeable chosen and checks it is baked all the same, then puts every one down a
 the area and copies the game folder it wrote to `OUT/buildings-export`.
 
 ```sh
+node tests/browser/level-ground.js [OUT]      # level-*.png
+```
+
+`level-ground.js` places a cottage on a slope with Place's **Level the ground under it** off, then turns it on at 100% and 50%
+from the panel, moves it and deletes it, checking the ground at each step (flat at the door's height under it, given back where
+it was) and screenshotting its door from a person's height. Undo puts it back. It needs an engine that sends buildings' doors.
+
+```sh
 node tests/browser/thing-size.js [OUT]        # thing-size.png
 ```
 
 `thing-size.js` sizes a creature and a placeable from the Size box in the Things tool's properties, checks the view draws each
 at its size and the other creature at its own, and that Ctrl+Z puts the size back.
+
+```sh
+node tests/browser/thing-raise.js [OUT]       # thing-raise-*.png
+```
+
+`thing-raise.js` raises a door to a house's upper floor from its Raise box, and a creature and a chest up and down, checks the view
+draws each there and that Ctrl+Z puts one back; then it exports, reads the heights in the area's GIT, lifts the door in the module as
+a toolset would, and checks the import gives it that raise. It needs `nwn_erf` and `nwn_gff` as well.
 
 ```sh
 node tests/browser/original-looks.js MODULE.mod AREA [OUT]   # original-looks/*.png
@@ -139,6 +173,14 @@ node tests/browser/tilt.js [OUT] [--export]   # tilt-*.png
 `tilt.js` tips and leans a headstone from the Selected box, checks the view turns it as the game's visual transform does and
 Ctrl+Z puts it back, then scatters headstones with **Lean up to**. With `--export` it leaves pairs of a baked and a real
 placeable at the same tilt in `OUT/tilt-export`, to compare.
+
+```sh
+node tests/browser/seats.js [OUT]             # 1-arrows.png, 2-turned.png, 3-raised-blue.png, 4-raised-east.png, 5-hundred.png
+```
+
+`seats.js` puts down seats turned several ways, a barrel, a static chair and a baked bench, checks which get an arrow and which
+way it points, that it turns with its seat and with Ctrl+Z and points east once its seat is raised too far, what the pointer
+over it says and that **Show** hides the arrows, then prints what 102 of them cost to work out and to draw.
 
 ```sh
 node tests/browser/ageing.js [OUT] [--export]   # ageing-*.png
@@ -426,7 +468,14 @@ node tests/browser/cover.js                   # cover-*.png in the folder given
 ```
 
 `cover.js` paints each kind of ground cover with the brush and checks its plants are drawn, undone, redone, taken off with None and
-there again after a reload.
+there again after a reload, and that the ground is tinted where they are painted while cover is painted and by its key.
+
+```sh
+node tests/browser/canvas-round-trip.js       # crt-*.png in tests/browser/out/
+```
+
+`canvas-round-trip.js` exports a canvas, changes its piece as the toolset would and imports it: the note, Keep mine, and the canvas
+put back as it was. It needs the game's files, and `nwn_erf` and `nwn_gff` on the PATH.
 
 ```sh
 node tests/browser/cut-stretch.js             # cut-stretch-*.png in tests/browser/out/

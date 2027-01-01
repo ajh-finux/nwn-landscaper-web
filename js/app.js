@@ -37,6 +37,7 @@ import { initSelectTool } from './selecttool.js';
 import { initTileSwap } from './tileswap.js';
 import { importName } from './tilefits.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged, mixFromGround } from './mixpanel.js';
+import { initCoverKey } from './coverkey.js';
 import { initCoverPanel, paintChosen } from './coverpanel.js';
 import { PICK_MIN_SHARE, groundShares, shares } from './mix.js';
 import { initPacks } from './packsdialog.js';
@@ -49,7 +50,8 @@ import { initBrushSettings, wheelSize } from './brush-settings.js';
 import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
 import { soundPrefs, setSoundPrefs, onSound } from './sounds.js';
-import { api, engine, json, NEEDS_ENGINE, viewing } from './api.js';
+import { api, engine, json, NEEDS_ENGINE, signIn, viewing } from './api.js';
+import { IN_APP } from './desktop.js';
 import { $, el, session, store, say } from './dom.js';
 import { showNoGame } from './nogame.js';
 import { initImport, reimport } from './import.js';
@@ -58,6 +60,7 @@ import { initSky, showAreaSky, refreshSky, skyShowsNight } from './sky.js';
 import { initLightTool, showLightTool, lightPair } from './lighttool.js';
 import { initMenus } from './menus.js';
 import { initWorldBuilder } from './suite-entry.js';
+import { mountSuiteCommandMenus } from './suite-command-menu.js';
 import { initDesktop } from './help.js';
 import { initWebDemo, linkedArea } from './webdemo.js';
 import { initAreaFile } from './areafile.js';
@@ -120,10 +123,10 @@ import {
 } from './save.js';
 import { guest } from './guest.js';
 import { emptyText, originText } from './openlist.js';
-import { goRefusal, isTarget } from './arealinks.js';
+import { goRefusal, isTarget, namedArea } from './arealinks.js';
 import { initHandover, showHandoverButton } from './handover.js';
 import { backToMine, initInvites, inviteEnded, showInviteButton, showShared } from './inviteui.js';
-import { canvasShown, initCanvas } from './canvasui.js';
+import { canvasShown, initCanvas, openCanvas } from './canvasui.js';
 import { headerModes, toolbarWindowshade } from './editor-pane.js';
 import { initAppearance } from './appearance.js';
 import { initPieces, piecesShown } from './piecesui.js';
@@ -136,7 +139,8 @@ import { initGraphics } from './gpu.js';
 import { bridgeOpen } from './bridgetool.js';
 import { wallTool } from './walltool.js';
 import { edit, editing, editLog, editsFor } from './edits.js';
-import { initShare, joinIfLive, share } from './shareui.js';
+import { initShare, joinIfLive, lookAt, share } from './shareui.js';
+import { historyArea, initHistory, undoFurther } from './historyui.js';
 import { redrawOf } from './share.js';
 import { initGeomorphs, toggleGeomorphs, geomorphsOpen, refresh as refreshGeomorphs } from './geomorphui.js';
 
@@ -253,7 +257,10 @@ let selecting = null;
 let tileSwap = null;
 // The underlay's panel lies there too, in place of the sky's.
 let underlayOpen = false;
+/** Shows the ground cover overlay while cover is painted, once set up (initCoverKey). */
+let showCoverKey = null;
 function updatePanels() {
+    showCoverKey?.();
     if (underlayOpen && skyOpen) underlayOpen = false;
     // (the Geomorphs panel lies there too: another one opened closes it)
     if ((skyOpen || underlayOpen) && geomorphsOpen()) toggleGeomorphs(false);
@@ -303,6 +310,8 @@ const SCENERY_KEY = 'landscaper.showScenery';
 // Trees: unticked, hidden in every tool (to work on the ground in a forest). Remembered in this browser.
 const TREES_KEY = 'landscaper.showTrees';
 const RELIEF_KEY = 'landscaper.relief';
+const NATIVE_GRID_KEY = 'landscaper.tileGridAppearance.v1';
+const SEATS_KEY = 'landscaper.seats';
 let sceneryTicked = store.get(SCENERY_KEY) !== 'off';
 function showScenery() {
     view.setShowScenery(sceneryTicked || ['place', 'scatter', 'things', 'select'].includes(tool));
@@ -716,8 +725,8 @@ initOwnTextures({
 initPlace(editor);
 initMissingModels({ area: () => area, models });
 
-initImport({ ...editor, openArea });
-initRoundTrip({ ...editor, saveSoon: () => saveSoon(), flush: flushSave, reopen: name => openArea({ name }) });
+initImport({ ...editor, openArea, openCanvas });
+initRoundTrip({ ...editor, saveSoon: () => saveSoon(), flush: flushSave, reopen: name => openArea({ name }), reopenCanvas: openCanvas });
 
 $('btnOpen').onclick = async () => {
     const list = $('openList');
@@ -908,7 +917,8 @@ initLayers({
     prunePictures,
     madeBy: 'NWN Landscaper',
 });
-initWorldBuilder($('menuSuite'), $('suiteDialog'), () => currentStroke() || moving());
+initWorldBuilder($('menuSuite'), $('suiteDialog'), () => currentStroke() || moving(), ({bar,content,active,dialog}) =>
+    mountSuiteCommandMenus({nativeHost:$('topbar'),companionHost:bar,content,active,dialog,keyLabel:key=>keymap.label(key)}));
 initMenus();
 
 // Show's sound: on or off and the volume, kept in this browser (sounds.js).
@@ -1015,6 +1025,30 @@ updatePanels();
     };
     setTrees(store.get(TREES_KEY) !== 'off');
     trees.onchange = () => setTrees(trees.checked);
+    // Native tile grid is a persistent view preference, never map/history data.
+    const grid = $('showNativeGrid'), opacity = $('nativeGridOpacity'), colour = $('nativeGridColour'), style = $('nativeGridStyle');
+    const defaults = { shown: true, opacity: 35, colour: '#ffffff', style: 'solid' };
+    let saved = {};
+    try { saved = JSON.parse(store.get(NATIVE_GRID_KEY) ?? '{}') ?? {}; } catch { /* use defaults */ }
+    grid.checked = saved.shown !== false;
+    opacity.value = Number.isFinite(saved.opacity) ? Math.max(5, Math.min(100, saved.opacity)) : defaults.opacity;
+    colour.value = typeof saved.colour === 'string' && /^#[0-9a-f]{6}$/i.test(saved.colour) ? saved.colour : defaults.colour;
+    style.value = ['solid', 'dashed', 'dotted'].includes(saved.style) ? saved.style : defaults.style;
+    const applyGrid = persist => {
+        const options = { shown: grid.checked, opacity: +opacity.value, colour: colour.value, style: style.value };
+        $('nativeGridOpacityOut').textContent = options.opacity + '%';
+        view.setShowTileGrid(options.shown);
+        view.setTileGridAppearance({ ...options, opacity: options.opacity / 100 });
+        if (persist) store.set(NATIVE_GRID_KEY, JSON.stringify(options));
+    };
+    grid.onchange = () => applyGrid(true);
+    opacity.oninput = colour.oninput = style.onchange = () => applyGrid(true);
+    $('btnNativeGridAppearance').onclick = () => $('nativeGridDialog').showModal();
+    $('nativeGridReset').onclick = () => {
+        opacity.value = defaults.opacity; colour.value = defaults.colour; style.value = defaults.style;
+        applyGrid(true);
+    };
+    applyGrid(false);
     // The ground's relief from its textures' normal maps (view only; off on a slow machine). Remembered in this browser.
     const relief = $('showRelief');
     relief.checked = store.get(RELIEF_KEY) !== 'off';
@@ -1022,6 +1056,15 @@ updatePanels();
     relief.onchange = () => {
         store.set(RELIEF_KEY, relief.checked ? 'on' : 'off');
         view.setRelief(relief.checked);
+    };
+    showCoverKey = initCoverKey({ view, tool: () => tool });
+    // The arrows on seats, the way a sitter faces. Remembered in this browser.
+    const seats = $('showSeats');
+    seats.checked = store.get(SEATS_KEY) !== 'off';
+    view.setShowSeats(seats.checked);
+    seats.onchange = () => {
+        store.set(SEATS_KEY, seats.checked ? 'on' : 'off');
+        view.setShowSeats(seats.checked);
     };
     showLabel = label;
     for (const cb of boxes) {
@@ -1092,6 +1135,7 @@ function setArea(a, blank = false, keep = false) {
     area = a;
     // (with ?debug, the area as it opens is kept, to replay its edits onto: window.landscaper.replay())
     editsFor(a, { keepStart: new URLSearchParams(location.search).has('debug') });
+    historyArea(a);
     view.setArea(a);
     thingsTool.selectedId = null;
     tileSwap?.areaChanged();
@@ -1147,6 +1191,7 @@ async function loadMe() {
     showWho();
     showEngine();
     showNoGame(engine.up && me.game === false, !!me.stock);
+    $('btnWorld').hidden = !engine.up || web.on || me.team || me.game === false;
     showVersion(engine.up ? me.version : null);
 }
 
@@ -1161,6 +1206,11 @@ function showEngine() {
 }
 // (an aged building asked for while the engine was away is drawn as new until then)
 engine.onBack = () => view.syncObjects();
+// (a team server's sign-in ran out: the engine is there, the proxy in front of it refuses the page until it is reloaded)
+signIn.onChange = () => {
+    $('signedOut').hidden = !signIn.out;
+};
+$('signedOutReload').onclick = () => location.reload();
 $('noEngineClose').onclick = () => {
     $('noEngine').hidden = true;
 };
@@ -1290,9 +1340,9 @@ function refreshAll() {
 
 /** `cmd` applied as one edit, as a tool applies its own, and all it may have changed redrawn as after undo or a live session's
  *  commands: the ground, the palette, the water, the objects (?debug's window.landscaper.apply, for tests/browser/driver.js). */
-function applyAll(cmd) {
+function applyAll(cmd, note) {
     if (!area || locked()) throw new Error('the area is read-only here');
-    const out = edit(area, cmd);
+    const out = edit(area, cmd, note);
     // (undo and redo keep their own lastChange)
     if (cmd.type !== 'undo' && cmd.type !== 'redo') area.lastChange = redrawOf(area, null, out, cmd);
     refreshAll();
@@ -1313,6 +1363,16 @@ initShare({
         inviteEnded(why);
         showWho();
     },
+});
+initHistory({
+    area: () => area,
+    view,
+    me: () => me,
+    readOnly: locked,
+    share,
+    apply: applyAll,
+    refresh: refreshAll,
+    look: lookAt,
 });
 let areaLists = null;
 /** What Area settings needs from the engine, asked together. Asked when the Area menu opens: in a heavy area each answer
@@ -1407,10 +1467,11 @@ async function undoRedo(kind) {
         say(`Can't ${kind} the tile swap: ${e.message}`);
         return false;
     }
-    const done = edit(area, { type: kind }).done;
+    const { done, none = !share.has(area) } = edit(area, { type: kind });
     if (done) refreshAll();
     await tileSwap.afterStep(swap);
-    return done;
+    // (past the steps held in memory: the area's history)
+    return done || (none && !locked() && undoFurther(kind));
 }
 $('btnUndo').onclick = async () => {
     if (!(await undoRedo('undo'))) return;
@@ -1427,6 +1488,11 @@ initModelImport({ setArea, library, readOnly: locked, refreshAll, view });
 // The engine in this browser (webdemo.js): Download area, Open area from a file, Help's source link.
 initWebDemo({ area: () => area, setArea });
 initAreaFile({ area: () => area, setArea });
+
+$('btnWorld').onclick = () => {
+    window.name = 'landscaper'; // (where the map opens an area)
+    window.open(`world.html${IN_APP ? '?app' : ''}`, 'world');
+};
 
 // Import heightmap (heightmap.js): the whole ground changes, so all of it is redrawn and saved.
 initHeightmap({
@@ -1636,7 +1702,10 @@ if (!readOnly && !guest.owner) await moveBrowserAreas();
     } catch (err) {
         linkFailed = err;
     }
-    const current = guest.owner ? guest.area : (reviewArea ?? (readOnly ? null : lastOpen()));
+    // (the World page's ?area=: that area of one's own, and not again on a reload)
+    const named = web.on || guest.owner || reviewArea || readOnly ? null : namedArea(location.search);
+    if (named) history.replaceState(null, '', `${location.pathname}${named.rest}${location.hash}`);
+    const current = guest.owner ? guest.area : (reviewArea ?? (readOnly ? null : (named?.name ?? lastOpen())));
     const local = !reviewArea && !guest.owner && current && browserCopy(current);
     // The engine's copy when it has one, with its version: without it, Delete took the area for one saved from another tab
     // since, and its next save went unchecked.
@@ -1655,6 +1724,7 @@ if (!readOnly && !guest.owner) await moveBrowserAreas();
         setArea(opened);
         joinIfLive(opened);
     } else showBlank();
+    if (named && !opened) showError(`There is no area called ${named.name} here.`, "Couldn't open the area");
     if (refused) {
         guest.refused = refused;
         showWho();
@@ -1664,5 +1734,6 @@ if (!readOnly && !guest.owner) await moveBrowserAreas();
         );
     }
     if (linked) noteOpen(linked.name);
+    if (named && opened) noteOpen(named.name);
     if (linkFailed) showError(linkFailed.message, "Couldn't open the area");
 }

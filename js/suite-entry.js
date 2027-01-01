@@ -8,7 +8,7 @@ import { architectAdapter } from './architect-companion.js';
 import { libraryAdapter } from './library-companion.js';
 import { foundryAdapter } from './foundry-companion.js';
 
-export function initWorldBuilder(menu, dialog, busy) {
+export function initWorldBuilder(menu, dialog, busy, setupMenus) {
     const registry = suiteRegistry([atlasAdapter, gisAdapter, architectAdapter, libraryAdapter, foundryAdapter]);
-    initSuite(menu, dialog, registry, busy);
+    initSuite(menu, dialog, registry, busy, setupMenus);
 }

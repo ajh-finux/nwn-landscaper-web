@@ -16,6 +16,8 @@ import {
     BRIGHTNESS_MIN,
     GATE_KINDS,
     WALL_HEIGHT_DEFAULT,
+    WALL_HEIGHT_MAX,
+    PALISADE_HEIGHT_DEFAULT,
     WALL_POINTS_MAX,
     WALL_SETS,
     WALL_STYLES,
@@ -667,9 +669,12 @@ function follow(a) {
 /** Wires the panel's Wall fields. `c`: see `ctx`. */
 export function initWallTool(c) {
     ctx = c;
-    const changed = () => {
+    const changed = e => {
         // (stone's textures are no use to a fence)
         const style = $('drawWallStyle').value;
+        // (a palisade stands over anyone's head)
+        if (e?.target?.id === 'drawWallStyle' && style === 'palisade' && +$('drawWallHeight').value <= WALL_HEIGHT_MAX)
+            $('drawWallHeight').value = PALISADE_HEIGHT_DEFAULT;
         if (wallMaterial(style) !== wallMaterial(looksFor?.split('|')[0])) $('drawWallTextures').value = '';
         styleFields();
         // (closed in a ring, its ends may be corners too)

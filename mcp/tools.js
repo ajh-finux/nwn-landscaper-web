@@ -7,10 +7,11 @@
 // command once the engine took it) and a short summary of what changed.
 
 import * as z from 'zod';
-import { SPACING, VOID_BELOW, patchAge, setTilt, setScale, SIZED_THINGS } from '../js/area.js';
+import { SPACING, VOID_BELOW, patchAge, setTilt, setScale, setRaise, RAISE_MAX, SIZED_THINGS } from '../js/area.js';
 import { ageCommand } from '../js/aged.js';
 import { ROOF_MAX, ROOF_MIN, digFloor } from '../js/roof.js';
 import { standsAt } from '../js/footing.js';
+import { setLevel } from '../js/pads.js';
 import { recordChanges } from '../js/commands.js';
 import { CREATURE_CAP, CREATURE_DENSITY, CREATURE_DENSITY_MAX } from '../js/creaturescatter.js';
 import { fingerprint } from '../js/share.js';
@@ -62,17 +63,17 @@ import {
 import {
     GATE_KINDS,
     GATES_MAX,
-    TALL_HEIGHT_MAX,
+    PALISADE_HEIGHT_MAX,
     BRIGHTNESS_MAX,
     BRIGHTNESS_MIN,
     TEXTURES_MAX,
     WALL_CAPS,
-    WALL_HEIGHT_DEFAULT,
     WALL_HEIGHT_MIN,
     WALL_POINTS_MAX,
     WALL_SETS,
     WALL_STYLES,
     wallMaterial,
+    heightDefault,
     joinAt,
     nearestOnWall,
     nextGateId,
@@ -266,6 +267,13 @@ const thingSize = z
     .min(0.1)
     .max(5)
     .describe('A creature’s, door’s or placeable’s size (1 its own): only its look, it still blocks and walks at its own size');
+const raise = z
+    .number()
+    .min(-RAISE_MAX)
+    .max(RAISE_MAX)
+    .describe(
+        'Metres above the height the export stands it at (the ground, a walkable top, an imported doorway’s sill), below it when negative',
+    );
 const ids = z.array(z.number().int().min(0)).min(1).max(LIMITS.records);
 const share = z.number().min(0).max(1).optional();
 /** What years do to a baked object (area.js patchAge). */
@@ -279,6 +287,15 @@ const ageing = {
         .describe('ruined: walls broken off; abandoned: holes in its roof, windows boarded; burnt: most of its roof gone, soot'),
 };
 const ageOf = ({ state, ...rest }) => ({ ...rest, ...(state && { state: state === 'standing' ? '' : state }) });
+/** How level the ground under a placed object is laid (pads.js): a percentage. */
+const levelPct = z
+    .number()
+    .min(0)
+    .max(100)
+    .describe(
+        'Levels the ground under it: 100 a flat pad at the height of the ground at its door (a building’s) or the average under it, ' +
+            'less only part of the way, its door’s step still flush; the ground comes back when it is moved, turned or removed',
+    );
 const AREA_NAME = /^[a-z0-9_]{1,9}$/;
 
 /** The answer of a tool: its JSON as text, and an error when it failed. */
@@ -1866,7 +1883,7 @@ export const TOOLS = {
             'uneven top, for old field walls; or a fence: `rail` (split rails between posts), `picket` (pointed pales), `wattle` (rods ' +
             'woven between stakes), `zigzag` (split rails stacked crosswise, no posts: a frontier farm’s, about 1 m across), `buck` (poles on ' +
             'crossed legs, for rocky or frozen ground, as wide), `iron` (wrought iron bars with spear heads, up to 2.5 m high: a graveyard’s, a ' +
-            'manor’s or a town garden’s; with `base` on a low stone wall 45 cm high); or `hedge`, clipped, up to 2.5 m high, or `deadhedge`, cut branches piled between ' +
+            'manor’s or a town garden’s; with `base` on a low stone wall 45 cm high), `palisade` (round logs sharpened to a point, side by side, up to 3 m high and 2.6 m unless told: a fort’s or a stockade’s); or `hedge`, clipped, up to 2.5 m high, or `deadhedge`, cut branches piled between ' +
             'stakes. These are a far smaller download than stone, but for wattle and deadhedge, half and three quarters of a rough wall’s. ' +
             '`wear` slumps a wall’s top and lays fallen stones at its foot, takes rails and pales off a fence, rusts and bends iron, leaves a hedge ragged; ' +
             '`moss` grows moss on it in patches (not on a clipped hedge or iron, but on iron’s `base`); `ivy` climbs it (not a hedge); creatures can’t cross even a worn one. `soil` darkens the ground along ' +
@@ -1875,7 +1892,7 @@ export const TOOLS = {
             `${lookNames('stone')}; for a fence or dead hedge ${lookNames('wood')}; for iron ${lookNames('iron')}; for a clipped hedge ${lookNames('leaves')}; or \`own\`, its style’s. ` +
             '`textures` names one to three of the game’s instead (find_game_textures; a hedge’s are its leaves, then what is behind them), and ' +
             '`brightness` makes any of them darker or lighter. It follows the ground and blocks walking all ' +
-            'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), ' +
+            'along, so give it `gates` where paths go through: `field` (a pair of farm gates, 3.7 m wide), `garden` or `iron` (2 m), `stockade` (3.7 m, leaves of sharpened logs 2.4 m high for a palisade; the module’s doortypes.2da needs a row whose Model is ls_palgate_01), ' +
             'the game’s own doors between posts, or `gap` (2 m, open). Each is put on the wall nearest the point you give, on a ' +
             'fairly straight stretch with 1.2 m of wall each side; `flip` opens it to the other side. Run check_paths after: it walks ' +
             'every gate and names one to slide along (`gates`). A gap left between two walls isn\u2019t a gate to it: keep one off the ' +
@@ -1899,9 +1916,11 @@ export const TOOLS = {
             height: z
                 .number()
                 .min(WALL_HEIGHT_MIN)
-                .max(TALL_HEIGHT_MAX)
+                .max(PALISADE_HEIGHT_MAX)
                 .optional()
-                .describe('Metres out of the ground (0.6 to 1.8, a clipped hedge or iron to 2.5; default 1.2)'),
+                .describe(
+                    'Metres out of the ground (0.6 to 1.8, a clipped hedge or iron to 2.5, a palisade to 3; default 1.2, a palisade 2.6)',
+                ),
             style: z.enum(WALL_STYLES).optional().describe('Default coursed'),
             base: z.boolean().optional().describe('An iron fence on a low stone wall; its height is the two together, 1 m at least'),
             cap: z.enum(WALL_CAPS).optional().describe('A coursed wall’s coping (default broad)'),
@@ -1965,7 +1984,7 @@ export const TOOLS = {
             // (stone’s textures are no use to a fence)
             else if (was && wallMaterial(was.style) !== material) given.textures ??= [];
             let wall = wallRecord({
-                height: WALL_HEIGHT_DEFAULT,
+                height: heightDefault(style),
                 style: 'coursed',
                 seed: a.nextWallId,
                 ...was,
@@ -2356,8 +2375,8 @@ export const TOOLS = {
         description:
             'Places models (list_placeables) on the ground, each standing on its own base. `baked` (default) bakes it into the ' +
             'tiles; false makes it a real placeable in the game (inside the area only). `age` (baked only) wears it, grows moss and ivy ' +
-            'on it or ruins it: whole buildings, statues, headstones. `in_the_wall` names any that ended wholly inside a ' +
-            'cave’s rock.',
+            'on it or ruins it: whole buildings, statues, headstones. `level_pct` levels the ground under it (level_objects changes ' +
+            'it later). `in_the_wall` names any that ended wholly inside a cave’s rock.',
         input: {
             objects: z
                 .array(
@@ -2371,6 +2390,7 @@ export const TOOLS = {
                         solid: z.boolean().optional(),
                         baked: z.boolean().optional(),
                         age: z.object(ageing).optional(),
+                        level_pct: levelPct.optional(),
                     }),
                 )
                 .min(1)
@@ -2404,6 +2424,11 @@ export const TOOLS = {
                 if (o.tilt_deg) setTilt(v, ...o.tilt_deg.map(rad));
                 if (o.age) patchAge(v, ageOf(o.age));
                 v.z = standsAt(v, base, (u, w) => a.groundAt(u, w));
+                if (o.level_pct != null) {
+                    const pad = await ctx.lib.pad(o.model);
+                    if (!pad) return answer({ error: `${o.model} has no base to level the ground under` });
+                    setLevel(v, true, o.level_pct / 100, pad.outline, pad.door);
+                }
                 values.push(v);
             }
             return placing(ctx, { type: 'add', list: 'objects', values }, 'objects', { baseOf: o => bases.get(o.model) });
@@ -3021,7 +3046,7 @@ export const TOOLS = {
             const e = await ctx.p.edit({
                 type: 'stroke',
                 tool: 'ambience',
-                ...(trees && { names: trees.names, crowns: trees.crowns }),
+                ...(trees && { names: trees.names, crowns: trees.crowns, canopies: trees.canopies }),
                 radius: r,
                 kind,
                 erase: !!erase,
@@ -3243,6 +3268,45 @@ export const TOOLS = {
             return answer({ ...v, ...(cant.length && { cannot_age: cant }), ...(not_there.length && { not_there }) });
         },
     },
+    level_objects: {
+        title: 'Level the ground under objects',
+        description:
+            'Levels the ground under placed objects (a building: at its door, so the door is flush with the ground), as Place’s ' +
+            '“Level the ground under it”: `level_pct` 100 lays a flat pad, less goes only part of the way; null turns it off and ' +
+            'gives the ground back. The ground stays theirs: moved, turned or removed, they give it back.',
+        input: { ids, level_pct: levelPct.nullable() },
+        async run(ctx, { ids: list, level_pct }) {
+            const a = areaOf(ctx),
+                wanted = new Set(list),
+                found = a.objects.filter(o => wanted.has(o.id)),
+                not_there = list.filter(id => !found.some(o => o.id === id)),
+                changes = [],
+                cannot = [];
+            for (const o of found) {
+                const next = { level: o.level };
+                if (level_pct == null) setLevel(next, false);
+                else {
+                    const pad = o.model.startsWith('@import:') ? null : await ctx.lib.pad(o.model).catch(() => null);
+                    if (!pad) {
+                        cannot.push(o.id);
+                        continue;
+                    }
+                    setLevel(next, true, level_pct / 100, pad.outline, pad.door);
+                }
+                if (JSON.stringify(next.level) === JSON.stringify(o.level)) continue;
+                const path = ['objects', { id: o.id }, 'level'];
+                changes.push(next.level ? { path, value: next.level } : { path });
+            }
+            const extra = { ...(cannot.length && { no_base: cannot }), ...(not_there.length && { not_there }) };
+            if (!changes.length)
+                return answer(
+                    found.length > cannot.length
+                        ? { changed: false, note: 'they are levelled so already', ...extra }
+                        : { error: 'nothing to level', ...extra },
+                );
+            return answer({ ...edited(a, await ctx.p.edit({ type: 'set', changes })), ...extra });
+        },
+    },
     remove_objects: {
         title: 'Remove objects',
         description: 'Takes the objects of these ids (inspect_region lists them) away.',
@@ -3270,6 +3334,7 @@ export const TOOLS = {
                         bearing_deg: bearing.optional(),
                         tilt_deg: tilt.optional(),
                         scale: thingSize.optional(),
+                        raise_m: raise.optional(),
                         outline: z
                             .array(z.tuple([metres, metres]))
                             .min(3)
@@ -3302,6 +3367,7 @@ export const TOOLS = {
                 };
                 if (t.tilt_deg && t.kind === 'placeable') setTilt(v, ...t.tilt_deg.map(rad));
                 if (t.scale !== undefined && SIZED_THINGS.has(t.kind)) setScale(v, t.scale);
+                setRaise(v, t.raise_m);
                 if (t.outline) v.outline = t.outline;
                 v.tag = t.tag ?? (k.blueprint ? undefined : `${t.kind === 'waypoint' ? 'WP' : 'TRG'}_${a.name}_${id}`.slice(0, 32));
                 if (v.tag === undefined) delete v.tag;
@@ -3316,7 +3382,7 @@ export const TOOLS = {
     edit_thing: {
         title: 'Edit a thing',
         description:
-            'Changes a thing’s tag, name (what players see), place, bearing, size or fields: a creature’s look is ' +
+            'Changes a thing’s tag, name (what players see), place, bearing, size, raise or fields: a creature’s look is ' +
             '{ "Appearance_Type": row } (list_blueprints gives the rows), and the pictures follow.',
         input: {
             id: z.number().int().min(0),
@@ -3327,6 +3393,7 @@ export const TOOLS = {
             bearing_deg: bearing.optional(),
             tilt_deg: tilt.optional(),
             scale: thingSize.optional(),
+            raise_m: raise.optional(),
             fields: thingFields.optional(),
         },
         async run(ctx, args) {
@@ -3344,6 +3411,7 @@ export const TOOLS = {
             if (args.tilt_deg) setTilt(next, ...args.tilt_deg.map(rad));
             if (args.scale !== undefined && !SIZED_THINGS.has(t.kind)) return answer({ error: `a ${t.kind} has no size` });
             if (args.scale !== undefined) setScale(next, args.scale);
+            if (args.raise_m !== undefined) setRaise(next, args.raise_m);
             if (args.fields) {
                 const fields = await fieldsSet(ctx, t.kind, t.fields, args.fields);
                 if (fields) next.fields = fields;

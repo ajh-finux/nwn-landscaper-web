@@ -47,7 +47,7 @@ const look = async (name, from, at) => {
     await ed.settle(6);
     await ed.screenshot(join(out, `${name}.png`));
 };
-const STYLES = ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'deadhedge', 'hedge'];
+const STYLES = ['rail', 'picket', 'wattle', 'zigzag', 'buck', 'iron', 'palisade', 'deadhedge', 'hedge'];
 const mossless = style => ['iron', 'hedge'].includes(style);
 try {
     await ed.newArea('fences', { tiles: 11 });

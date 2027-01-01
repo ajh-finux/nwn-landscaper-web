@@ -506,7 +506,8 @@ input[type="color"] {
     border-bottom: 1px solid rgba(0, 0, 0, 0.35);
 }
 .cover-box[hidden],
-#coverAmountRow[hidden] {
+#coverAmountRow[hidden],
+#placeLevelRow[hidden] {
     display: none;
 }
 .cover-head {
@@ -549,9 +550,6 @@ input[type="color"] {
 /* (a label too long for a third of the row) */
 .tiles.beside button.wide {
     grid-column: span 2;
-}
-.tiles.four {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .tiles[hidden],
 .acts[hidden] {
@@ -1318,4 +1316,80 @@ input[type="color"] {
     align-items: center;
     justify-content: center;
     border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* The History panel (historyui.js): the area's steps, newest first, in place of what else the right side shows. */
+.history-panel:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    width: 320px;
+    overflow: hidden;
+    z-index: 2;
+}
+.history-panel .note {
+    flex: none;
+}
+body.history-open #inspector,
+body.history-open #selectListPanel {
+    right: 344px;
+}
+.history-list {
+    flex: 1;
+    min-height: 120px;
+    overflow-y: auto;
+    border-top: 1px solid #000;
+}
+.history-list h4 {
+    margin: 8px 6px 4px;
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+.history-step {
+    display: block;
+    width: 100%;
+    padding: 5px 8px;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 0;
+    background: none;
+    text-align: left;
+    font-size: 0.8125rem;
+}
+.history-step:hover {
+    background: var(--panel-2);
+}
+.history-step.active {
+    background: var(--panel-2);
+    border-left-color: #ffd34d;
+}
+.history-step.lit {
+    border-left-color: #e0803a;
+}
+.history-step .name,
+.history-step .by {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.history-step .by {
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+.history-step.off .name {
+    color: var(--muted);
+    text-decoration: line-through;
+}
+.history-details {
+    padding: 2px 8px 8px 11px;
+    border-left: 3px solid #ffd34d;
+    background: var(--panel-2);
+}
+.history-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.history-more {
+    width: 100%;
+    margin: 6px 0;
 }

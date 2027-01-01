@@ -61,6 +61,14 @@ test('it cuts as many floors as the box holds, and says where each hall is', asy
     assert.ok(n.halls[0].y0 > n.halls[1].y0, 'from the north');
 });
 
+test('what an AI does and takes back is noted in the area’s history as an AI’s', async () => {
+    await ctx.p.history.flush();
+    const [done, undone] = engine.e.history;
+    assert.equal(done.head.kind, 'agent');
+    assert.ok(done.record.change, 'with what it changed, to take it back later');
+    assert.deepEqual(undone.head, { undo: [done.id] });
+});
+
 test('no brush paints with a texture that isn’t in the library, turned or not', async () => {
     const at = { points: [{ x: 40, y: 40 }], radius: 3, tool: 'paint' };
     assert.match((await call('stroke', { ...at, texture: 'grasMedium' })).error, /no texture grasMedium/);

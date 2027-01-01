@@ -108,6 +108,11 @@ test('the panel shows the Landscaper sky, else the game row, else what the area 
     assert.equal(skyPicture(chosenSky(a), false, 'strip'), '/api/sky-picture/row-3?time=day&kind=strip');
     // (an imported area's rows are its module's: the engine reads them with the haks its import kept)
     assert.equal(skyPicture(chosenSky(a), false, 'strip', 'aa'), '/api/sky-picture/row-3?time=day&kind=strip&area=aa');
+    a.settings = { skyBox: 0 };
+    assert.equal(skyPicture(chosenSky(a), false, 'strip'), null);
+    a.atmosphere.skyRow = 0;
+    assert.equal(skyPicture(chosenSky(a), false, 'panorama'), null);
+    delete a.atmosphere.skyRow;
     a.settings = null;
     assert.deepEqual(chosenSky(a), { kept: null });
     assert.equal(skyPicture(chosenSky(a), false, 'strip'), null);

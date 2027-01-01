@@ -7,8 +7,9 @@
 // what share.js would show on one (a message, someone else's change) is kept for the tools to say.
 
 import { Share } from '../js/share.js';
+import { History, historyTransport } from '../js/history.js';
 import { edit, editsFor, relog, shareEdits, widesFrom } from '../js/edits.js';
-import { movesGround, editBox } from '../js/commands.js';
+import { curveSteps, movesGround, editBox } from '../js/commands.js';
 import { outlineOf, widesOf } from '../js/footing.js';
 import { tileKey } from '../js/tilefits.js';
 
@@ -63,6 +64,8 @@ export class Participant {
                 this.wake();
             },
             saved: () => {},
+            noted: (a, p) => this.historyOf(a).done(a, p.cmd, p.run, p.change, curveSteps(p), p.note),
+            back: (kind, id) => this.history?.mark(kind, [id]),
             ended: why => this.note(`The session let this participant go: ${why}`),
             chat: list => this.heard(list),
         });
@@ -73,6 +76,17 @@ export class Participant {
         this.bases = new Map();
         this.swapsSeen = 0;
         widesFrom((a, box, skip) => widesOf(a, m => this.bases.get(m)?.outline ?? null, box, skip));
+    }
+
+    /** The history of area `a` (history.js), which its edits are noted in as an AI's. */
+    historyOf(a) {
+        if (this.history?.name !== a.name || this.history.created !== (a.created ?? null))
+            this.history = new History(a, {
+                transport: historyTransport((url, opts) => this.engine.raw(url, opts)),
+                who: () => this.name,
+                kind: 'agent',
+            });
+        return this.history;
     }
 
     /** Forgets the models of the tiles swapped since last looked (models.js forgetPieces): their pieces are others now. */
@@ -193,6 +207,8 @@ export class Participant {
     }
 
     async leave() {
+        await this.history?.close();
+        this.history = null;
         await this.share.stop();
     }
 

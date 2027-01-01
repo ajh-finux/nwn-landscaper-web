@@ -1,0 +1,1 @@
+- Shared application menus place commonly used commands under File, Edit, View, Tools and Help, with existing controls retaining ownership of each action. The native View menu includes a remembered grid visibility and appearance (colour, opacity and line style).

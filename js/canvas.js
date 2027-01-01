@@ -75,6 +75,7 @@ const HEADER_FIELDS = [
     'groups',
     'layers',
     'created',
+    'roundTrips',
 ];
 
 /** A canvas being edited: an Area over the whole canvas, with the engine's block versions and the blocks changed since the
@@ -245,6 +246,8 @@ export class CanvasArea extends Area {
         // (no groups: no key, as an area's)
         if (!o.groups.length) delete o.groups;
         if (!o.layers.length) delete o.layers;
+        // (what its pieces brought back from the toolset, roundtrip.js: none, no key)
+        if (!o.roundTrips?.length) delete o.roundTrips;
         Object.assign(o, picturesForSave(this.underlays));
         o.lights = this.lightsForExport();
         const prefix = this.canvas.tagPrefix ? { tagPrefix: this.canvas.tagPrefix } : {};
@@ -372,7 +375,7 @@ export class CanvasArea extends Area {
         c.water = a.water.map(w => ({ ...w, i: w.i + off, j: w.j + off, ...(w.bounds && { bounds: w.bounds.map(v => v + off) }) }));
         c.objects = a.objects.map(moved);
         c.things = structuredClone(a.things).map(t => outline(moved(t)));
-        c.entrances = a.entrances.map(moved);
+        c.entrances = a.entrances.map(e => withDoor(moved(e), metres, metres));
         c.ambience = a.ambience.map(moved);
         const by = ([x, y]) => [x + metres, y + metres];
         c.bridges = structuredClone(a.bridges).map(b => ({ ...b, from: by(b.from), to: by(b.to), ...(b.via && { via: b.via.map(by) }) }));
@@ -491,7 +494,9 @@ export class CanvasArea extends Area {
             o => [[o.x, o.y], ...(Array.isArray(o.outline) ? o.outline : [])],
             o => ({ ...moved(o), ...(Array.isArray(o.outline) && { outline: o.outline.map(point) }) }),
         );
-        c.entrances = keep('entrances', c.entrances, place, moved);
+        c.entrances = keep('entrances', c.entrances, place, e => withDoor(moved(e), mx, my));
+        // (what those notes would put back stands where it did before)
+        c.roundTrips = [];
         c.ambience = keep('effects', c.ambience, place, moved);
         c.bridges = keep(
             'bridges',
@@ -593,6 +598,7 @@ export class CanvasArea extends Area {
         c.canvas.pieces = Array.isArray(h.pieces) ? h.pieces : [];
         c.canvas.pieceNextId = h.pieceNextId ?? 1;
         c.canvas.tagPrefix = typeof h.tagPrefix === 'string' && h.tagPrefix ? h.tagPrefix : null;
+        c.roundTrips = Array.isArray(h.roundTrips) ? h.roundTrips : [];
         c.water = Array.isArray(h.water) ? h.water : [];
         // (read against the canvas's own samples: the area read above was 3 tiles)
         const curves = curvesFromSave(h.curves);
@@ -604,6 +610,10 @@ export class CanvasArea extends Area {
         return c;
     }
 }
+
+/** Entrance `e` with its door, where the toolset put it, moved by `dx`, `dy` too (one deleted there is `false`). */
+const withDoor = (e, dx, dy) =>
+    e.door && typeof e.door === 'object' ? { ...e, door: { ...e.door, x: e.door.x + dx, y: e.door.y + dy } } : e;
 
 /** Fills stream or coast `s` of canvas `c` again, its bed having grown past the edge it reached; as it was when it can't be. */
 function floodAgain(c, s) {

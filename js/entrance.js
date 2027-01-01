@@ -134,6 +134,13 @@ const GATE_FACE = 4;
 // over the face's ends.
 const GATE_CLEAR = 1.5;
 const MOUND_SLOPE = 2.5;
+// A cave cut into a cliff: the face swells forward round its mouth instead, as far as the face is from rock at the roof's height
+// (no further than SWELL_MAX, past which the hill is a slope and takes the outcrop), tapering back into the face over SWELL_TAPER
+// beside the walls. (The outcrop stood out before a cliff as two flat-sided blocks.)
+const SWELL_MAX = 4,
+    SWELL_TAPER = 3,
+    // (how far short of that the set-back opening stops: its roof's front a little into the rock)
+    SET_BACK = 0.6;
 // The cut faces beside and behind the floor, painted with the cave's rock.
 const FACE_WIDTH = 0.7;
 // Rise per metre of the ramp up (or down) to the mouth: walkable.
@@ -160,6 +167,111 @@ export function groundBehind(area, e) {
     return area.textureAt(...at(e, e.depth + 2, 0));
 }
 
+/** The mouth's tile, whose paint and shade maps the game reads its roof by (entrance.rs `Entrance::tile`). */
+const tileOf = e => [Math.max(0, Math.floor(e.x / TILE)), Math.max(0, Math.floor(e.y / TILE))];
+/** Which side of entrance `e`'s axis (1 or -1) its roof at area point (x, y) reads its ground from
+ *  (entrance.rs `roof_side`): its own side, the two meeting at the grid's middle columns (scenery's `MIDDLE`). */
+export const roofSide = (e, x, y) => (local(e, x, y)[1] < 0 ? -1 : 1);
+/** Where entrance `e`'s roof's top at area point (x, y) reads the ground it is drawn as, its paint and shade (entrance.rs
+ *  `roof_ground`): a sinkhole's, the ground a metre behind its mouth; a cave's, the ground at its roof's edge on `side` as far in
+ *  (past the notch, so lit and painted as the hill round it: over a cliff's face the face's rock, over its top the top's grass),
+ *  inside the mouth's tile. */
+export function roofGround(e, x, y, side, height) {
+    const [u, v] = local(e, x, y);
+    if (e.kind === 'sinkhole') return at(e, e.depth + 1, v);
+    const f = full(e),
+        [tx, ty] = tileOf(e),
+        hw = f.width / 2,
+        lat = hw + OWN_FROM - Math.abs(v),
+        back = f.depth + OWN_FROM - u;
+    // (a cliff's: its own place, but over the floor inside the mouth, whose paint and shade are the cave's inside, the ground 1.4 m
+    // past it beside it: a column further out was another part of a brink that curves. Not the top behind it where that is nearer:
+    // a triangle reading one at a corner and the other at the next smeared the floor's dark across it)
+    const [bx, by] =
+            f.kind === 'waterfall' || !hill(f, height)
+                ? at(e, u, side * (hw + sideOf(f) + reachOf(f, height)))
+                : lat <= 0 || back <= 0
+                  ? [x, y]
+                  : at(e, u, side * (hw + OWN_FROM)),
+        inset = 0.2;
+    return [
+        Math.min(Math.max(bx, tx * TILE + inset), (tx + 1) * TILE - inset),
+        Math.min(Math.max(by, ty * TILE + inset), (ty + 1) * TILE - inset),
+    ];
+}
+/** The normal of entrance `e`'s roof's top at area point (x, y), [x, y, z] up (entrance.rs `roof_normal`): a natural cave's is
+ *  lit by its own shape, the hill as it was, not the ground it reads its paint at; towards its edge, where it lies on the ground,
+ *  turning to the ground's own, `ground` (x, y) (its edge was a line where the two were lit apart). */
+export function roofNormal(e, x, y, height, ground) {
+    const z = (x, y) => top(e, ...local(e, x, y), height),
+        d = 0.3,
+        gx = (z(x + d, y) - z(x - d, y)) / (2 * d),
+        gy = (z(x, y + d) - z(x, y - d)) / (2 * d),
+        l = dm.hypot(gx, gy, 1),
+        own = [-gx / l, -gy / l, 1 / l];
+    const f = full(e),
+        [u, v] = local(e, x, y),
+        vr = f.width / 2 + side(f),
+        r = reachOf(f, height),
+        out = r > 0 ? Math.min(1, Math.max(0, Math.max(u - f.depth, Math.abs(v) - vr) / r)) : 0,
+        c = hill(f, height),
+        g = ground(x, y),
+        // (and where it lies on the cliff as it was: the ground beside the notch is lit as that face too, hiddenCut)
+        on = c ? c.cliff * (1 - smoothstep(0.15, 0.5, Math.abs(top(f, u, v, height) - c.ground(u + standOut(f, u, v, out), v)))) : 0,
+        t = Math.max(smoothstep(0.5, 1, out), on);
+    if (t <= 0) return own;
+    const n = own.map((c, k) => c * (1 - t) + g[k] * t),
+        nl = dm.hypot(...n);
+    return n.map(c => c / nl);
+}
+/** The samples natural caves' carving lowered under their roofs, each (j * nx + i) to the height it had (entrance.rs
+ *  `hidden_cut`): the ground's normals read them so, the face beside a notch lit as the face, not turned into the cut the roof
+ *  hides. */
+export function hiddenCut(area) {
+    const out = new Map();
+    for (const e of area.entrances ?? []) for (const [k, h] of hiddenOf(area, e)) out.set(k, h);
+    return out;
+}
+function hiddenOf(area, e) {
+    const out = new Map(),
+        height = (x, y) => area.heightAt(x, y);
+    if (!natural(e.kind) || e.kind === 'waterfall' || e.kind === 'sinkhole') return out;
+    const was = wasHeights(e),
+        f = full(e);
+    if (!was || !hill(f, height)) return out;
+    const vr = f.width / 2 + side(f),
+        r = reachOf(f, height);
+    for (const [key, h] of was) {
+        const i = key % 65536,
+            j = (key - i) / 65536;
+        if (i >= area.nx || j >= area.ny || area.heights[j * area.nx + i] >= h - 1e-4) continue;
+        const [u, v] = local(f, i * SPACING, j * SPACING);
+        if (Math.abs(v) <= vr + r && u <= f.depth + r && u >= lip(f, v)) out.set(j * area.nx + i, h);
+    }
+    return out;
+}
+/** Where a natural cave's rock at area point (x, y) reads its ground (entrance.rs `rock_ground`): its lip's face as the roof's
+ *  top, the face beside it; inside, its own (the mouth's dark, its cut rock's paint). */
+export function rockGround(e, x, y, side, height) {
+    const [u, v] = local(e, x, y);
+    return Math.abs(u - lip(e, v)) < 0.02 ? roofGround(e, x, y, side, height) : [x, y];
+}
+
+/** The texture id painted where entrance `e` is cut into `area`'s ground, read before it is carved: on the steepest ground from
+ *  its mouth to its back, the face of the cliff or slope. Its rock and its roof's top take it, so a cave in a rock face is in that
+ *  rock, not the grass on the cliff's top behind it. */
+export function groundCut(area, e) {
+    let best = null,
+        steep = -1;
+    for (let u = 0; u <= e.depth; u += SPACING) {
+        const [x0, y0] = at(e, u - 0.3, 0),
+            [x1, y1] = at(e, u + 0.3, 0),
+            s = Math.abs(area.heightAt(x1, y1) - area.heightAt(x0, y0));
+        if (s > steep) [steep, best] = [s, area.textureAt(...at(e, u, 0))];
+    }
+    return best;
+}
+
 /** The opposite of at(): area point (`x`, `y`) in metres as `[u, v]`, along entrance `e`'s direction and across it. */
 export function local(e, x, y) {
     const c = dm.cos(e.dir),
@@ -167,6 +279,29 @@ export function local(e, x, y) {
         dx = x - e.x,
         dy = y - e.y;
     return [dx * c + dy * s, -dx * s + dy * c];
+}
+
+/** How far entrance `e`'s mouth is from rock at its roof's height straight into the hill (m), read on `area`'s ground as it is
+ *  before the carve: the cliff face's forward swell round the mouth, or null where that is past SWELL_MAX (a slope, not a cliff)
+ *  or the kind isn't cut in natural rock. */
+export function swellOf(area, e, roof, h = area.heights, from = 0) {
+    // (not behind a fall: the stream's bed over it is the cliff's as it was)
+    if (!natural(e.kind) || e.kind === 'waterfall' || e.approach === 'spiral' || roof <= 0) return null;
+    for (let u = 0; u <= SWELL_MAX; u += SPACING / 2) if (gridAt(area, h, ...at(e, from + u, 0)) >= e.floor + roof) return u + 0.3;
+    return null;
+}
+
+/** Height grid `h` (`area`'s samples) at area metres (x, y): bilinear, clamped (Area.heightAt's, for a grid of its own). */
+function gridAt(area, h, x, y) {
+    const n = area.nx,
+        fx = Math.min(Math.max(x / SPACING, 0), n - 1),
+        fy = Math.min(Math.max(y / SPACING, 0), area.ny - 1),
+        i = Math.min(Math.floor(fx), n - 2),
+        j = Math.min(Math.floor(fy), area.ny - 2),
+        tx = fx - i,
+        a = h[j * n + i] + (h[j * n + i + 1] - h[j * n + i]) * tx,
+        b = h[(j + 1) * n + i] + (h[(j + 1) * n + i + 1] - h[(j + 1) * n + i]) * tx;
+    return a + (b - a) * (fy - j);
 }
 
 /** The outcrop's height over the floor at (u, v): a rounded rectangle
@@ -264,6 +399,25 @@ export function carve(area, e, rock, earth) {
     };
     const roof = roofOf(e),
         slope = barrow ? 1 : MOUND_SLOPE;
+    // (in a cliff: the ground as it was, read swollen forward)
+    const swell = swellOf(area, e, roof),
+        was = swell === null ? null : new Float32Array(area.nx * area.ny).map((_, k) => h[k]),
+        wasPaint =
+            swell === null ? null : [new Uint8Array(area.nx * area.ny).map((_, k) => area.materials[k]), Uint16Array.from(area.blend)];
+    // (where the face swelled forward, and below the roof's height, the face's own paint carried forward with it: rock laid on the
+    // ground swollen at its foot read as a patch beside the mouth, and grass left before it stretched up the new foot)
+    const swellFrom = (u, v, av) => {
+            const t = swell === null ? 0 : Math.max(0, Math.min(1, 1 - (av - r.v) / SWELL_TAPER));
+            return t > 0 ? at(e, u + swell * t * t * (3 - 2 * t), v) : null;
+        },
+        carry = (k, from) => {
+            const f =
+                Math.min(area.ny - 1, Math.max(0, Math.round(from[1] / SPACING))) * n +
+                Math.min(n - 1, Math.max(0, Math.round(from[0] / SPACING)));
+            area.materials[k] = wasPaint[0][f];
+            area.blend[k] = wasPaint[1][f];
+            area.paintLog?.add(k);
+        };
     const back = e.approach === 'spiral' ? -sinkStart(e) + 1 : stair ? -stairStart + 2 : steps ? 2 + steps * STEP_TREAD : 0;
     const reach = dm.hypot(e.depth + WALL + back, r.v) + roof / slope + 1 + (barrow ? 2.2 * roof : 0);
     const i0 = Math.max(0, Math.floor((e.x - reach) / SPACING)),
@@ -349,6 +503,9 @@ export function carve(area, e, rock, earth) {
             } else if (!stair && e.approach !== 'spiral' && u < APRON && (av <= ramp + 1 || under(u, av, k))) {
                 // A ramp to the apron (or the foot of the steps), cut or filled, gentle enough to walk (and blended out at its
                 // sides).
+                // (beside the opening, in a cliff, the face's paint carried forward as round it: grass there ran up the swollen foot)
+                const from = av > half && h[k] < e.floor + roof ? swellFrom(u, v, av) : null;
+                if (from) carry(k, from);
                 if (u >= foot) {
                     // (beside the steps: the ground the rise lower, sloping up to the apron's level)
                     const t = (u - foot) / (APRON - foot);
@@ -379,7 +536,15 @@ export function carve(area, e, rock, earth) {
                 // round the walls, slightly domed, its edge ragged and
                 // steep (one compact obstacle for the game's pathfinding).
                 // A barrow's is a grassy mound, painted only on its cut faces.
-                const target = e.floor + outcrop(e, r, u, v, roof, slope);
+                // (in a cliff, the face moved forward round the mouth, tapering off beside it: no higher than the roof, and nothing
+                // before the mouth past the walls' front but the face's own swell)
+                const from = swellFrom(u, v, av),
+                    target =
+                        swell === null
+                            ? e.floor + outcrop(e, r, u, v, roof, slope)
+                            : from
+                              ? Math.min(e.floor + roof, gridAt(area, was, ...from))
+                              : -Infinity;
                 // (none round a sinkhole's or a stair's room: the ground over it is its roof, and a rim raised round it read as a
                 // frame, and walled in the lane behind it; none
                 // before the mouth under its floor near a tile's edge: down a slope its sides ran on beside the ramp to within a
@@ -388,13 +553,18 @@ export function carve(area, e, rock, earth) {
                 const c = (Math.abs(dm.cos(e.dir)) > Math.abs(dm.sin(e.dir)) ? i : j) * SPACING,
                     edge = Math.min(c % TILE, TILE - (c % TILE));
                 const below = u < r.u0 && edge < EDGE_CLEAR && target < e.floor && !barrow;
+                // (only below the roof's height: over it is the cliff's own top, which the roof's top reads)
+                const low = h[k] < e.floor + roof;
+                if (from && low && e.approach !== 'spiral' && !stair && !below) carry(k, from);
                 if (e.approach !== 'spiral' && !stair && !below && target > h[k] + 0.05) {
                     h[k] = target;
-                    if (!barrow) paint(k);
+                    if (!barrow && !from) paint(k);
                 }
                 // The cut faces beside and behind the floor: rock whatever the hill is painted.
                 // (not a sinkhole's: the ground over its room is its roof)
-                if (e.approach !== 'spiral' && av <= half + FACE_WIDTH && u >= r.u0 && u <= e.depth + FACE_WIDTH) paint(k);
+                // (in a cliff only where the roof's top covers it: past that its paint showed round the roof on the cliff's top)
+                const faces = swell === null ? half + FACE_WIDTH : half + SIDE;
+                if (e.approach !== 'spiral' && (low || swell === null) && av <= faces && u >= r.u0 && u <= e.depth + FACE_WIDTH) paint(k);
             }
         }
     }
@@ -539,24 +709,43 @@ const LIP = -0.6,
     SIDE = 0.3,
     THICK = 0.7,
     READ_OUT = 1.2,
+    CLIFF_READ_OUT = 2.2,
     // How far below the ground the roof's top ends past its rock's sides and back, so the ground covers it where it is not cut.
-    SINK = 0.08;
+    SINK = 0.08,
+    // Over a cliff: over the ground instead, out to its edge, so it covers the ground beside the notch (lit as sloping down into it),
+    // and higher over the cut (the ground's flat faces stood a few centimetres over the hill's curve at the cut's top edge).
+    ON_CLIFF = 0.03,
+    OVER_CUT = 0.08,
+    // How far out from a cliff's face its roof stands over it (m).
+    STAND_OUT = 0.25;
 /** How far the roof reaches past the opening's sides (m): a barrow's over the whole slot cut through its mound for the
  *  chamber, whose walls would show round it from above. */
-const side = e => (e.kind === 'barrow' ? 1.2 : SIDE);
+const side = e => (e.kind === 'barrow' ? 1.2 : SIDE),
+    sideOf = side;
 /** How far past its rock's sides and back the roof's top runs: out over the carve's cut faces to where it reads the ground, so it
  *  ends on the hill. None for a sinkhole's or a stair's, whose roof is the ground's level. */
 const reach = e => (e.kind === 'sinkhole' || e.kind === 'stairwell' ? 0 : READ_OUT);
+/** [reach] of entrance `e` on the ground `height`: a cave cut into a cliff's a metre further, over the ground beside the cut, which
+ *  the ground draws lit as sloping down into the cut under the roof (a dark band round it). */
+const reachOf = (e, height) => (e.kind !== 'waterfall' && reach(e) && hill(e, height) ? CLIFF_READ_OUT : reach(e));
 
 const seed = e => e.x * 0.37 + e.y * 0.61;
 
 const CAVE_HEIGHT = 2.9;
+/** How far either side of its middle a mouth's grid has a column (m): where its roof's two sides meet, too narrow to draw. */
+const MIDDLE = 0.001;
+/** How far past the floor inside its mouth a cliff cave's roof reads its own place (m): clear of the floor's dark, which the
+ *  shade's 1.25 m grid spreads about that far. */
+const OWN_FROM = 1.4;
 
 /** u of the lip's edge at v: ragged; a square-cut opening's is straight, at its face. */
 function lip(e, v) {
     if (square(e)) return FACE;
-    const s = seed(e);
-    return LIP + 0.22 * dm.sin(2.3 * v + s) + 0.13 * dm.sin(5.1 * v + 2 * s);
+    // (straight across from 0.4 m inside its sides out: a lip slanting where it meets the face shows the rock's paint turned)
+    const s = seed(e),
+        m = Math.max(0, e.width / 2 - 0.4),
+        w = Math.min(m, Math.max(-m, v));
+    return LIP + 0.22 * dm.sin(2.3 * w + s) + 0.13 * dm.sin(5.1 * w + 2 * s);
 }
 
 /** The underside over the floor at (u, v): a cave's rough arch, scaled to its height; a square opening's flat at its height. */
@@ -635,13 +824,13 @@ function hill(e, height) {
 export function top(e, u, v, height) {
     e = full(e);
     const vr = e.width / 2 + side(e),
-        r = reach(e),
+        r = reachOf(e, height),
         vo = vr + r,
         u0 = square(e) ? FACE : LIP,
         u1 = e.depth + r;
     const s = Math.min(1, Math.max(0, (u - u0) / (u1 - u0)));
     const t = Math.min(1, Math.max(0, (v + vo) / (2 * vo)));
-    const ground = (u, v) => {
+    let ground = (u, v) => {
         const [x, y] = at(e, u, v);
         return height(x, y) - e.floor;
     };
@@ -685,10 +874,46 @@ export function top(e, u, v, height) {
         cliff = hill(e, height);
     if (!cliff) return roof - SINK * w;
     // (a cliff's own face and top: the blend bulged over the bed of a stream on it, and stood out of the face half way down)
-    const face = cliff.ground(u, v),
+    // (or the face as the carve swelled it forward beside the notch, where that is higher, and over the notch the face swelled
+    // either side of it blended across: the roof sat back behind it, a step down each side)
+    // (beside the notch, read a little further in, so standing that much out from the face: a few centimetres over it, two grids'
+    // triangles crossed and the ground's came through in slivers. Back behind it at its edges; over the notch, where there is no
+    // face to stand out from, as it was: there it stood out past the lip, a crack behind. Nor at the lip, whose rock's front
+    // stands up to it: it stood as a flat panel over the face)
+    const B = e.width / 2 + WALL + 0.3,
+        push = standOut(e, u, v, out),
+        ground0 = ground;
+    ground = (uu, vv) => ground0(uu + push, vv);
+    const swelled =
+            e.kind === 'waterfall'
+                ? -Infinity
+                : Math.abs(v) >= B
+                  ? ground(u, v)
+                  : ground(u, -B) + (ground(u, B) - ground(u, -B)) * smoothstep(-B, B, v),
+        // (not the ground itself across the notch's walls: where the swell overtook it, a crease ran up from the arch)
+        face = Math.max(cliff.ground(u + push, v), e.kind === 'waterfall' || Math.abs(v) >= B ? ground(u, v) : -Infinity, swelled),
         own = Math.max(face, rock) * (1 - w) + face * w;
-    return roof + (own - roof) * cliff.cliff - SINK * w;
+    // (behind a fall, under the ground at its edges as before: the water runs over its top)
+    if (e.kind === 'waterfall') return roof + (own - roof) * cliff.cliff - SINK * w;
+    // (its last quarter out going under the ground, whose faces came through it in patches; there the two are painted and lit alike)
+    const lift = out < 0.75 ? OVER_CUT + ((ON_CLIFF - OVER_CUT) * out) / 0.75 : ON_CLIFF - ((ON_CLIFF + SINK) * (out - 0.75)) / 0.25;
+    const z = roof + (own - roof) * cliff.cliff + cliff.cliff * lift - SINK * (1 - cliff.cliff) * w;
+    // (and past its rock's ends, whose front closes it, its front edge down under the ground: it hung over it, a line seen from
+    // below)
+    const l = lip(e, v),
+        down = smoothstep(vr, vr + 0.4, Math.abs(v)) * (1 - smoothstep(l, l + 0.6, u));
+    return z + (ground0(u, v) - SINK - z) * down;
 }
+
+/** How far further in a cliff cave's roof at (u, v) reads the face, `out` (0 to 1) of the way to its edge: so standing that far
+ *  out from it (top). */
+const standOut = (e, u, v, out) =>
+    e.kind === 'waterfall'
+        ? 0
+        : STAND_OUT *
+          (1 - 2 * smoothstep(0.5, 1, out)) *
+          smoothstep(e.width / 2 + 0.3, e.width / 2 + 0.7, Math.abs(v)) *
+          smoothstep(lip(e, v), lip(e, v) + 0.5, u);
 
 /** The top of an entrance's hood at area point (x, y), the highest where hoods overlap, or null where none is: rock falling
  *  water runs over, so a fall drawn over a cave lands before its mouth, not inside it (landscaper's `hood_top`). `height`: the
@@ -697,7 +922,7 @@ export function hoodTop(entrances, x, y, height) {
     let best = null;
     for (const e of entrances ?? []) {
         const [u, v] = local(e, x, y),
-            r = reach(e);
+            r = reachOf(e, height);
         if (u > e.depth + r || Math.abs(v) > e.width / 2 + side(e) + r || u < lip(e, v)) continue;
         const z = e.floor + top(e, u, v, height);
         // (past its rock it is the roof only over the cut's slanting edge, which it covers)
@@ -740,15 +965,25 @@ export function scenery(e, height) {
         const [x, y] = at(e, u, v);
         return [x, y, e.floor + z];
     };
+    // Its columns across, with two a hair either side of its middle: a roof drawn as the ground reads each side's ground on its
+    // own side (roofGround), so the two meet in a line there, not across a triangle's width.
+    const cols = Array.from({ length: nv + 1 }, (_, j) => -vr + (j * 2 * vr) / nv).filter(v => Math.abs(v) > MIDDLE);
+    cols.splice(
+        cols.findIndex(v => v > 0),
+        0,
+        -MIDDLE,
+        MIDDLE,
+    );
+    const nc = cols.length - 1;
     const uvAt = (i, j) => {
-        const v = -vr + (j * 2 * vr) / nv,
+        const v = cols[j],
             l = lip(e, v);
         return [l + (i * (e.depth - l)) / nu, v];
     };
     const out = { top: [], rock: [], back: [], parts: {} };
     const quad = (list, q) => list.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3]);
     for (let i = 0; i < nu; i++) {
-        for (let j = 0; j < nv; j++) {
+        for (let j = 0; j < nc; j++) {
             const c = [uvAt(i, j), uvAt(i + 1, j), uvAt(i + 1, j + 1), uvAt(i, j + 1)];
             quad(
                 out.rock,
@@ -756,16 +991,16 @@ export function scenery(e, height) {
             );
         }
     }
-    // The top: the rock's grid, and rows and columns on past its sides and back out to the hill (`reach`).
-    const r = reach(e),
+    // The top: the rock's grid, and rows and columns on past its sides and back out to the hill (`reachOf`).
+    const r = reachOf(e, height),
         nr = Math.ceil(r / 0.5);
     const topAt = (i, j) => {
-        const v = j < nr ? -vr - r + (j * r) / nr : j > nr + nv ? vr + ((j - nr - nv) * r) / nr : -vr + ((j - nr) * 2 * vr) / nv,
+        const v = j < nr ? -vr - r + (j * r) / nr : j > nr + nc ? vr + ((j - nr - nc) * r) / nr : cols[j - nr],
             l = lip(e, v);
         return [i <= nu ? l + (i * (e.depth - l)) / nu : e.depth + ((i - nu) * r) / nr, v];
     };
     for (let i = 0; i < nu + nr; i++) {
-        for (let j = 0; j < nv + 2 * nr; j++) {
+        for (let j = 0; j < nc + 2 * nr; j++) {
             const c = [topAt(i, j), topAt(i + 1, j), topAt(i + 1, j + 1), topAt(i, j + 1)];
             quad(
                 out.top,
@@ -773,7 +1008,7 @@ export function scenery(e, height) {
             );
         }
     }
-    for (let j = 0; j < nv; j++) {
+    for (let j = 0; j < nc; j++) {
         const [u0, v0] = uvAt(0, j),
             [u1, v1] = uvAt(0, j + 1);
         quad(out.rock, [
@@ -783,6 +1018,20 @@ export function scenery(e, height) {
             world(u0, v0, top(e, u0, v0, height)),
         ]);
     }
+    // Its two ends, from its underside up to the top: where its lip stands out past the face, the notch showed through as a crack
+    // seen from the side.
+    for (let i = 0; i < nu; i++)
+        for (const j of [0, nc]) {
+            const [u0, v0] = uvAt(i, j),
+                [u1, v1] = uvAt(i + 1, j),
+                q = [
+                    world(u0, v0, under(e, u0, v0)),
+                    world(u1, v1, under(e, u1, v1)),
+                    world(u1, v1, top(e, u1, v1, height)),
+                    world(u0, v0, top(e, u0, v0, height)),
+                ];
+            quad(out.rock, j ? q : [q[1], q[0], q[3], q[2]]);
+        }
     const ub = e.depth - 0.05;
     for (let j = 0; j < nv; j++) {
         const v0 = -hw + (j * e.width) / nv,
@@ -1117,8 +1366,8 @@ export function plan(area, p, dir, o = {}) {
     // (a stair down's rise first: its flight is fitted in the tile with it; a sinkhole's sets how far out its way down starts)
     if (e.approach === 'down') e.rise = Math.ceil((e.height + 0.6) / STEP_RISE - 1e-6) * STEP_RISE;
     if (e.approach === 'spiral') e.rise = Math.max(3, e.height + 1.1);
-    // A mouth cut into a wall: at the wall's foot, its floor the ground there, never moved into the wall or out of it to fit a
-    // tile; slid along the wall a metre at most to keep the cave in one tile, else made shallower (to 2 m), else refused (with
+    // A mouth cut into a wall: at the wall's foot (in a cliff set back into its face, setBack), its floor the ground there, never
+    // moved further into the wall or out of it to fit a tile; slid along the wall a metre at most to keep the cave in one tile, else made shallower (to 2 m), else refused (with
     // where along the wall it fits). (in the wall's tile, the game routes to the door when only the cave fits: its approach may
     // cross the edge)
     const wall = o.fixed || e.approach !== 'level' ? null : wallFoot(area, e);
@@ -1138,7 +1387,7 @@ export function plan(area, p, dir, o = {}) {
             if (slid.foot.level !== null && (kind === 'waterfall' || kind === 'seacave')) e.floor = slid.foot.level + 0.2;
             return { entrance: e, moved, refused, asked: e.depth < asked - 1e-6 ? asked : null };
         }
-        const [x, y] = at(e, wall.u, 0);
+        const [x, y] = at(e, wall.u + setBack(area, e, wall), 0);
         refused = { x, y, fits: fitsAlong(area, { ...e, depth: RANGES.depth[0] }) };
         [e.x, e.y] = [x, y];
         e.floor = wall.z;
@@ -1296,8 +1545,16 @@ function along(area, e, s) {
     const moved = { ...e, x: e.x - sn * s, y: e.y + c * s };
     const foot = wallFoot(area, moved);
     if (!foot) return null;
-    [moved.x, moved.y] = at(moved, foot.u, 0);
+    // (in a cliff, set back into the face, its floor the foot's)
+    [moved.x, moved.y] = at(moved, foot.u + setBack(area, moved, foot), 0);
     return { e: moved, foot };
+}
+
+/** How far past the foot `foot` of its wall entrance `e`'s opening is set back into a cliff's face: to where its rock stands over
+ *  the roof, a short cut in to it (at the foot the roof's front stood out of the face). */
+function setBack(area, e, foot) {
+    const back = swellOf(area, { ...e, floor: foot.z }, roofOf(e), area.heights, foot.u);
+    return back === null ? 0 : Math.max(0, back - SET_BACK);
 }
 
 /** The least slide along its wall (at most `most` m) at whose foot entrance `e`'s cave fits in one tile: `{ e, foot, x, y }`, or

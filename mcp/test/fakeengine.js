@@ -29,6 +29,7 @@ export async function fakeEngine(area) {
         pictures: [],
         confirmed: null,
         features: null,
+        history: [],
     };
     const presence = () => ({ participants: [...e.people.values()].map(p => ({ pid: p.pid, by: p.by, kind: p.kind, base: 0 })), floor: 0 });
     const event = (res, name, data, id) => res.write(`${id ? `id: ${id}\n` : ''}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -143,6 +144,11 @@ export async function fakeEngine(area) {
             e.pictures.push(u.searchParams.get('picture'));
             return send(200, {});
         }
+        // (the area's edit history, as src/serve/history.rs takes its steps)
+        if (p('POST /api/history')) {
+            e.history.push(...JSON.parse(body).steps);
+            return send(200, { steps: [], from: 0, bytes: 0 });
+        }
         if (p('GET /api/links'))
             return send(200, { links: e.links ?? [{ tag: 'bay_from_town', area: 'bay', kind: 'waypoint', module: 'm', created: null }] });
         if (p('GET /api/placeables'))
@@ -186,6 +192,8 @@ export async function fakeEngine(area) {
                       ],
                       positions: [],
                       min: [0, 0, 0],
+                      // (a building's door, at its ground on its south side)
+                      ...(/cityinn$/.test(u.pathname) && { doors: [[0, -0.5, 0, 0]] }),
                   })
                 : send(404, { error: 'no such model' });
         if (p('POST /api/session/join')) {

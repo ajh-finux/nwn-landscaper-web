@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './browser.js';
 
-const { Area, setScale, setTilt } = await import('../js/area.js');
+const { Area, setScale, setTilt, setRaise } = await import('../js/area.js');
 const { applyCommand } = await import('../js/commands.js');
 const { ThingsTool } = await import('../js/things.js');
 
@@ -55,6 +55,13 @@ test('an original’s size and tilt are kept where they differ from its own, dra
         w.tag = 'big_chest';
     });
     assert.deepEqual(a.originals.edited[CHEST.key], { tag: 'big_chest', pitch: 0.3, roll: -0.2 });
+    // Raised over its own height, moved or not; put back down, the edit says nothing of it.
+    change(t, a, GOBLIN, w => setRaise(w, 1.5));
+    assert.deepEqual(a.originals.edited[GOBLIN.key], { scale: 0.4, raise: 1.5 });
+    assert.equal(t.workingCopy(GOBLIN).raise, 1.5, 'in the form');
+    assert.equal(t.ghosts().find(g => g.key === GOBLIN.key).raise, 1.5, 'drawn so');
+    change(t, a, GOBLIN, w => setRaise(w, 0));
+    assert.deepEqual(a.originals.edited[GOBLIN.key], { scale: 0.4 });
     // Saved and opened again, as it was.
     const back = Area.fromJSON(JSON.parse(JSON.stringify(a.toJSON())));
     assert.deepEqual(back.originals.edited, a.originals.edited);

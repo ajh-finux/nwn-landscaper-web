@@ -531,7 +531,7 @@ export function initSelectTool(ctx) {
         if (r.count) return say(`${e.name}: selected; too big for the camera to show at once.`);
         const a = ctx.area(),
             s = state().by?.get(e.identity),
-            z = Number.isFinite(s?.record.z) ? s.record.z : a.floorAt(e.x, e.y);
+            z = (Number.isFinite(s?.record.z) ? s.record.z : a.floorAt(e.x, e.y)) + (s?.record.raise ?? 0);
         focusAt(view, e.x, e.y, z);
         say(`${e.name}: selected. Its kind is hidden on the map: tick it in the list or the Show menu to see it.`);
     }

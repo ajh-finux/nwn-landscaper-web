@@ -77,6 +77,8 @@ function library({ components, resolveTags, resolveComponent }, selection, hando
     const count = el('p', { role: 'status' });
     const detail = el('div', { role: 'status' });
     const open = el('button', { type: 'button', textContent: 'Show in Architect' });
+    clear.dataset.suiteMenuControl='library-clear';
+    open.dataset.suiteMenuControl='library-architect';
     let rows;
     function toggle(id) {
         if (!selected.delete(id)) selected.add(id);

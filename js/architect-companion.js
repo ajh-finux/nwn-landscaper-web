@@ -88,6 +88,7 @@ function inspector({ components, levels, resolveComponent }, selection, handoff)
         inspect();
     }
     const browse = el('button', { type: 'button', textContent: 'Inspect in Library' });
+    browse.dataset.suiteMenuControl='architect-library';
     browse.onclick = () => {
         const selected = visible.get(picker.value);
         return selected && handoff(selected.ref);

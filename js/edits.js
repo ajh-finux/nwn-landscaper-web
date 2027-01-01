@@ -14,9 +14,12 @@ import {
     updateCommand,
     endCommand,
     cancelCommand,
+    changeOf,
     counters,
+    curveSteps,
     movesGround,
     editBox,
+    takesStep,
 } from './commands.js';
 
 /** The area the log is of, its commands, the area as it was opened (JSON text; only when asked to keep it), and the live edit
@@ -34,6 +37,27 @@ export function shareEdits(s) {
     share = s;
 }
 
+/** The area's history (history.js), which notes each edit made here, or null: `has(a)`, `done(a, cmd, run, change, curve, note)`, which
+ *  returns the step's id, and `mark(kind, ids)` for an undo or a redo. A live session notes its own (share.js). */
+let history = null;
+
+/** Notes the edits in history `h` (null: none). */
+export function historyOf(h) {
+    history = h;
+}
+
+/** Notes the edit `run` ended on `a`, and which step of its undo it is. */
+function noted(a, run, note) {
+    if (!history?.has(a)) return;
+    const change = changeOf(a, run);
+    const id = history.done(a, run.cmd, run, change, curveSteps({ cmd: run.cmd, run, change }) ?? note.curve ?? null, note);
+    const top = a.undoStack.at(-1);
+    if (!id || !top) return;
+    // (a set made part of the step before goes back with it)
+    if (takesStep(run.cmd)) top.history = [id];
+    else top.history = [...(top.history ?? []), id];
+}
+
 /** Where the bases of an area's wide objects come from (footing.js widesOf, from the models the view has in), or null. */
 let wides = null;
 
@@ -41,6 +65,22 @@ let wides = null;
  *  within `box`, leaving out the models in `skip`), so they follow all the ground under them (footing.js followFrom). */
 export function widesFrom(f) {
     wides = f;
+}
+
+/** What shows the ground and the objects an edit's pads (pads.js) changed, or null. */
+let padView = null;
+
+/** Gives the edits `f(a, result)`, called after each that laid or lifted a pad on area `a` (its `result` has `pads`), with the
+ *  samples changed in `rect`, the water in `wet` and the objects stood up or moved in `objects`: an edit of an object's record
+ *  that levelled the ground is no stroke, and its tool redraws only the object. */
+export function padsShownBy(f) {
+    padView = f;
+}
+
+/** `r`, after showing what its pads changed (padsShownBy). */
+function shown(a, r) {
+    if (r?.pads && padView) padView(a, r);
+    return r;
 }
 
 /** `cmd`, with the bases of `a`'s wide objects when it may move the ground under them. */
@@ -88,18 +128,22 @@ function track(a) {
 }
 
 /** Applies `cmd` to area `a` as one undo step and logs it, ending the live edit under way first. Returns what changed
- *  (applyCommand). */
-export function edit(a, cmd) {
+ *  (applyCommand). `note`: what its step in the area's history says besides (history.js done). */
+export function edit(a, cmd, note = {}) {
     finishEdit();
     track(a);
     // (In a live session undo and redo take back your own last change: see share.js.)
     if ((cmd.type === 'undo' || cmd.type === 'redo') && share?.has(a)) return share.undoRedo(a, cmd);
     const was = counters(a);
+    const back = cmd.type === 'undo' ? a.undoStack.at(-1) : cmd.type === 'redo' ? a.redoStack.at(-1) : null;
     const run = startCommand(a, withBases(a, cmd));
     const out = { ...run.result, ...endCommand(a, run) };
     log.push(run.cmd);
-    if (share?.has(a)) share.done(a, run, was);
-    return out;
+    if (share?.has(a)) share.done(a, run, was, note);
+    else if (cmd.type === 'undo' || cmd.type === 'redo') {
+        if (out.done && history?.has(a)) history.mark(cmd.type, back?.history);
+    } else noted(a, run, note);
+    return shown(a, out);
 }
 
 /**
@@ -112,18 +156,19 @@ export function editLive(a, cmd, opts) {
     track(a);
     const was = counters(a);
     const run = startCommand(a, withBases(a, cmd), {}, opts);
+    shown(a, run.result);
     const live = {
         result: run.result,
         get open() {
             return open === live;
         },
-        add: points => (live.open ? extendStroke(a, run, points, moreBases(a, run, points)) : null),
-        update: next => (live.open ? updateCommand(a, run, withBases(a, next)) : null),
+        add: points => (live.open ? shown(a, extendStroke(a, run, points, moreBases(a, run, points))) : null),
+        update: next => (live.open ? shown(a, updateCommand(a, run, withBases(a, next))) : null),
         end: () => (live.open ? finishEdit() : null),
         cancel() {
             if (!live.open) return;
             open = null;
-            cancelCommand(a, run);
+            shown(a, cancelCommand(a, run));
             if (share?.has(a)) share.cancelled(a);
         },
         run,
@@ -142,7 +187,32 @@ export function finishEdit() {
     const out = endCommand(a, run);
     if (a === area) log.push(run.cmd);
     if (share?.has(a)) share.done(a, run, was);
+    else noted(a, run, {});
     return out;
+}
+
+/**
+ * Undo (or redo, `again`) of a step the area holds no undo step for, one from before it was opened: `cmd` (history.js
+ * backCommand) is applied, and the undo step it makes goes where the undo of any step leaves it, so the next undo and redo go on
+ * from there. Not in a live session, which has its own way (share.js). Returns what changed.
+ */
+export function editBack(a, cmd, id, again) {
+    finishEdit();
+    track(a);
+    const redos = a.redoStack;
+    const run = startCommand(a, cmd);
+    const out = { ...run.result, ...endCommand(a, run) };
+    log.push(run.cmd);
+    const top = a.undoStack.at(-1);
+    top.history = [id];
+    if (again) a.redoStack = redos;
+    else {
+        a.settle(top);
+        a.undoStack.pop();
+        a.redoStack = [...redos, top];
+    }
+    history?.mark(again ? 'redo' : 'undo', [id]);
+    return shown(a, out);
 }
 
 /** Whether a live edit (a drag) is under way. */

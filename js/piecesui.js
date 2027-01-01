@@ -982,7 +982,7 @@ async function checkPaths(names) {
 // --- Open piece -------------------------------------------------------------------------------------------------------
 
 /** Opens piece `name`: it and an 8-tile ring of the canvas round it at full detail, the ring dimmed, the camera on it. */
-function openPiece(name) {
+export function openPiece(name) {
     const a = area(),
         p = canvasOf().pieces.find(q => q.name === name);
     if (!p) return;
@@ -1030,9 +1030,8 @@ function setOpenChrome(p) {
     document.body.classList.toggle('piece-open', !!p);
     const info = $('areaInfo');
     if (!a) return;
-    info.textContent = '';
     if (p) {
-        info.append(
+        info.replaceChildren(
             el('span', { className: 'crumb', textContent: a.name }),
             ' › ',
             el('b', { textContent: pieceLabel(p) }),

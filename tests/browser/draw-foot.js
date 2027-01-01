@@ -65,7 +65,7 @@ const soilAt = (x, y) =>
         },
         [x, y],
     );
-const STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'zigzag', 'buck', 'hedge', 'deadhedge'];
+const STYLES = ['coursed', 'rough', 'rail', 'picket', 'wattle', 'zigzag', 'buck', 'palisade', 'hedge', 'deadhedge'];
 try {
     await ed.newArea('foot', { tiles: 8 });
     // (the notice about software rendering lies over the ground)

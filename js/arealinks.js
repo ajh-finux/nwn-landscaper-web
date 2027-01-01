@@ -25,6 +25,16 @@ function areasWith(tag, kind, links, here) {
     return [...by.values()].sort((a, b) => (a.area < b.area ? -1 : a.area > b.area ? 1 : 0));
 }
 
+/** The area of one's own a page's address names (`?area=<name>`, from the World page), and the query `search` without it; null when it
+ *  names none, or something no area is called. */
+export function namedArea(search) {
+    const params = new URLSearchParams(search);
+    const name = params.get('area') ?? '';
+    if (!/^[a-z0-9_]{1,9}$/.test(name)) return null;
+    params.delete('area');
+    return { name, rest: params.size ? `?${params}` : '' };
+}
+
 /** Why going to another area now would lose something, or null when it may go: `owner`, whose area this page edits by invite
  *  (only that area); `live`, the live session the area open is in ({ status, pending }), whose edits not yet back from the
  *  engine would be dropped on leaving; `stroke`, a stroke under way; `unsaved`, the area open has a save not yet answered;

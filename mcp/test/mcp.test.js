@@ -13,7 +13,7 @@ import '../modules.js';
 const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
 const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
-const { Area } = await import('../../js/area.js');
+const { Area, SPACING } = await import('../../js/area.js');
 const { Share, fingerprint } = await import('../../js/share.js');
 const { startCommand, endCommand, counters, applyCommand } = await import('../../js/commands.js');
 const { engineAt } = await import('../engine.js');
@@ -119,6 +119,7 @@ test('the AI joins as an agent and the person sees it marked as one', async () =
         'draw_megalith',
         'place_objects',
         'age_objects',
+        'level_objects',
         'scatter',
         'add_things',
         'set_area',
@@ -219,6 +220,43 @@ test('objects are placed aged and aged later, each its own way', async () => {
     assert.ok(!('age' in at(0)) && !('age' in at(1)), 'as new again');
     assert.match((await call('age_objects', { ids: [added[2]], ivy: 1 })).error, /only what is baked/);
     assert.ok((await call('remove_objects', { ids: added })).changed);
+});
+
+test('a building placed with level_pct levels the ground under it at its door, the same in every editor, and gives it back', async () => {
+    const a = ctx.p.area,
+        ground = a.heights.slice();
+    // (on the side of the hill an earlier test raised, while Ann paints elsewhere)
+    human.edit({
+        type: 'stroke',
+        tool: 'paint',
+        radius: 2,
+        strength: 1,
+        texture: 'dirt',
+        softness: 0,
+        points: [{ x: 25, y: 25, dt: 0.1 }],
+    });
+    const put = await call('place_objects', { objects: [{ model: '@building:cityinn', x: 11, y: 15, level_pct: 100 }] });
+    assert.ok(!put.error, put.error);
+    assert.ok(put.region, 'it says what ground it levelled');
+    const o = a.objects.find(x => x.id === put.added[0]);
+    assert.deepEqual([o.level.amount, o.level.door], [1, [0, -0.5]]);
+    const door = o.levelled.level;
+    assert.equal(a.heightAt(11, 15).toFixed(3), door.toFixed(3), 'flat at the door’s height under it');
+    assert.equal(o.z, Math.round(door * 1000) / 1000, 'and it stands there');
+    await until(() => human.share.seq === engine.e.log.length && ctx.p.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    const half = await call('level_objects', { ids: [o.id, 9999], level_pct: 50 });
+    assert.equal(half.changed, true, JSON.stringify(half));
+    assert.deepEqual(half.not_there, [9999]);
+    assert.equal((await call('level_objects', { ids: [o.id], level_pct: 50 })).changed, false);
+    assert.ok((await call('level_objects', { ids: [o.id], level_pct: null })).changed);
+    const back = a.objects.find(x => x.id === o.id);
+    assert.equal(back.level, undefined);
+    const k = Math.round(15 / SPACING) * a.nx + Math.round(11 / SPACING);
+    assert.equal(a.heights[k], ground[k], 'off: the ground under it is back');
+    await until(() => human.share.seq === engine.e.log.length && ctx.p.share.seq === engine.e.log.length && !human.share.pending.length);
+    assert.equal(fingerprint(ctx.p.area), fingerprint(human.share.area));
+    assert.ok((await call('remove_objects', { ids: [o.id] })).changed);
 });
 
 test('inspect_region and view_map take a rectangle’s corners bare or as a region, and say what is missing', async () => {
@@ -398,6 +436,17 @@ test('draw_wall builds a wall for everyone, changes only what it is given by id,
     assert.deepEqual([hedge.wall.style, hedge.wall.height], ['hedge', 2.2], JSON.stringify(hedge));
     assert.match((await call('draw_wall', { id, style: 'rail' })).error, /a fence is 0.6 to 1.8 m high/);
     assert.equal((await call('draw_wall', { id, style: 'picket', height: 1.1 })).wall.style, 'picket');
+    // A new palisade stands over anyone's head.
+    const stockade = await call('draw_wall', {
+        points: [
+            { x: 5, y: 20 },
+            { x: 15, y: 20 },
+        ],
+        style: 'palisade',
+    });
+    assert.deepEqual([stockade.wall.style, stockade.wall.height], ['palisade', 2.6], JSON.stringify(stockade));
+    assert.equal((await call('draw_wall', { id: stockade.wall.id, height: 3 })).wall.height, 3);
+    await call('remove_wall', { id: stockade.wall.id });
     const sharp = await call('draw_wall', { id, corners: [1] });
     assert.deepEqual(sharp.wall.corners, [1], JSON.stringify(sharp));
     assert.equal((await call('draw_wall', { id, corners: [] })).wall.corners, undefined);
@@ -1121,6 +1170,27 @@ test('the server over standard input and output joins the area it is given, and 
     await until(() => human.share.people.some(p => p.by === 'Helper'));
     await c.close();
     await until(() => !human.share.people.some(p => p.by === 'Helper'));
+});
+
+test('things are raised as they are added and edited, and inspect_region says by how much', async () => {
+    const a = ctx.p.area;
+    const added = await call('add_things', {
+        things: [
+            { kind: 'waypoint', x: 5, y: 6, tag: 'up_high', raise_m: 3.5 },
+            { kind: 'waypoint', x: 6, y: 6, tag: 'as_it_was' },
+        ],
+    });
+    assert.equal(added.changed, true, JSON.stringify(added));
+    const of = tag => a.things.find(t => t.tag === tag);
+    assert.deepEqual([of('up_high').raise, 'raise' in of('as_it_was')], [3.5, false]);
+    const { id } = of('up_high');
+    assert.equal((await call('edit_thing', { id, raise_m: -0.5 })).changed, true);
+    assert.equal(of('up_high').raise, -0.5);
+    const seen = (await call('inspect_region', { x0: 4, y0: 5, x1: 7, y1: 7 })).things.listed;
+    assert.deepEqual([seen.find(t => t.tag === 'up_high').raise_m, 'raise_m' in seen.find(t => t.tag === 'as_it_was')], [-0.5, false]);
+    assert.equal((await call('edit_thing', { id, raise_m: 0 })).changed, true);
+    assert.ok(!('raise' in of('up_high')));
+    await call('remove_things', { ids: [id, of('as_it_was').id] });
 });
 
 test('taking away ids that are not there says which, and nothing at all is an error', async () => {

@@ -441,3 +441,16 @@ test('a fall beside a higher bank stays under its water, not lifted up the bank'
     const top = Math.max(...c.points.map(p => p[2]));
     assert.ok(top <= 7.2 + 0.12 + 0.1 + 1e-4, `up to ${top}`);
 });
+
+test('low banks beside a narrow stream’s brink don’t lift its water', () => {
+    // (the same pool and cliff, its sill at 7.22 between banks 8 cm over the water: it stood 20 cm over the stream)
+    const cliff = x => (x < 9.5 ? 6.6 : x < 10.5 ? 7.22 : x < 12.5 ? 7.22 - ((x - 10.5) / 2) * 7.22 : 0),
+        t = {
+            ground: (x, y) => (Math.abs(y) > 0.4 && x >= 8 && x < 11.5 ? 7.28 : cliff(x)),
+            water: x => (x < 9.5 ? 7.2 : x >= 12.5 ? 0.7 : null),
+        },
+        c = march(t, [9.4, 0], [1, 0], 7.2);
+    assert.ok(c?.wet, 'a fall');
+    const top = Math.max(...c.points.map(p => p[2]));
+    assert.ok(top <= 7.22 + 0.03 + 1e-4, `up to ${top}`);
+});
