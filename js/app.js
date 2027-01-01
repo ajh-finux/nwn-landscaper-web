@@ -37,6 +37,7 @@ import { initSelectTool } from './selecttool.js';
 import { initTileSwap } from './tileswap.js';
 import { importName } from './tilefits.js';
 import { initMixPanel, mixClick, mixOn, mixPicked, setMixOn, currentMix, mixLibraryChanged, mixFromGround } from './mixpanel.js';
+import { initCoverKey } from './coverkey.js';
 import { initCoverPanel, paintChosen } from './coverpanel.js';
 import { PICK_MIN_SHARE, groundShares, shares } from './mix.js';
 import { initPacks } from './packsdialog.js';
@@ -249,7 +250,10 @@ let selecting = null;
 let tileSwap = null;
 // The underlay's panel lies there too, in place of the sky's.
 let underlayOpen = false;
+/** Shows the ground cover overlay while cover is painted, once set up (initCoverKey). */
+let showCoverKey = null;
 function updatePanels() {
+    showCoverKey?.();
     if (underlayOpen && skyOpen) underlayOpen = false;
     // (the Geomorphs panel lies there too: another one opened closes it)
     if ((skyOpen || underlayOpen) && geomorphsOpen()) toggleGeomorphs(false);
@@ -1019,6 +1023,7 @@ updatePanels();
         store.set(RELIEF_KEY, relief.checked ? 'on' : 'off');
         view.setRelief(relief.checked);
     };
+    showCoverKey = initCoverKey({ view, tool: () => tool });
     // The arrows on seats, the way a sitter faces. Remembered in this browser.
     const seats = $('showSeats');
     seats.checked = store.get(SEATS_KEY) !== 'off';

@@ -37,11 +37,15 @@ export function coverSource(area) {
     return cover.only || area.cover ? { kind: 'none', only: cover.only } : undefined;
 }
 
+/** Whether the row paints cover, or only takes it off. */
+export const painting = () => cover.kind !== 'none' || cover.only;
+
 function set(next) {
     before = null;
     cover = next;
     store.set(COVER_KEY, JSON.stringify(cover));
     show();
+    dispatchEvent(new Event('coverpanel'));
 }
 
 function show() {

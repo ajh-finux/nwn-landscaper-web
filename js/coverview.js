@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { SPACING, TILE } from './area.js';
-import { coverShown } from './cover.js';
+import { coloursAs, coverShown, tints } from './cover.js';
 import { EVERY, FLAT_NZ, grow, newMesh, sheet, spot } from './covergrowth.js';
 import { lyingOutline } from './footing.js';
 
@@ -37,6 +37,32 @@ export class CoverView {
         this.area = null;
         this.shown = null;
         this.changed = true;
+        /** Whether the ground is tinted where there is cover (cover.js), by the ground's shader (view.js, COVER_FRAGMENT). */
+        this.tinted = false;
+        this.colours = coloursAs(c => new THREE.Color(c).toArray());
+    }
+
+    setTinted(on) {
+        this.tinted = on;
+        this.tint();
+    }
+
+    /** The tints for the ground's shader as the cover is now. */
+    tint() {
+        const { uCover, uCovered } = this.view.uniforms,
+            on = this.tinted && !!this.area && !!this.shown;
+        uCovered.value = on;
+        if (!on) return;
+        const { nx, ny } = this.area,
+            { image } = uCover.value,
+            same = image.width === nx && image.height === ny,
+            data = tints(this.shown, this.colours, same ? image.data : null);
+        if (!same) {
+            uCover.value.dispose();
+            uCover.value = new THREE.DataTexture(data, nx, ny);
+            uCover.value.minFilter = uCover.value.magFilter = THREE.LinearFilter;
+        }
+        uCover.value.needsUpdate = true;
     }
 
     /** Samples `r` (ground, paint, water or cover) changed: their tiles are grown again. */
@@ -77,6 +103,7 @@ export class CoverView {
         if (this.changed) {
             this.changed = false;
             this.shown = coverShown(area);
+            this.tint();
         }
         if (!this.shown) {
             const had = this.tiles.size > 0;

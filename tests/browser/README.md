@@ -460,7 +460,7 @@ node tests/browser/cover.js                   # cover-*.png in the folder given
 ```
 
 `cover.js` paints each kind of ground cover with the brush and checks its plants are drawn, undone, redone, taken off with None and
-there again after a reload.
+there again after a reload, and that the ground is tinted where they are painted while cover is painted and by its key.
 
 ```sh
 node tests/browser/canvas-round-trip.js       # crt-*.png in tests/browser/out/

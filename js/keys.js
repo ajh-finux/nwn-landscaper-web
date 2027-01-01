@@ -50,6 +50,7 @@ export const ACTIONS = [
     action('sky', 'Sky & fog', ['l'], 'editor', 'Area', { element: 'btnSky' }),
     action('walk', 'Show where creatures can walk', ['w'], 'editor', 'Show', { element: 'btnWalk' }),
     action('markers', 'Show markers', ['m'], 'editor', 'Show', { element: 'btnMarkers' }),
+    action('cover', 'Show where ground cover is painted', ['k'], 'editor', 'Show', { element: 'showCover' }),
     action('underlay', 'Underlay', ['u'], 'editor', 'Show'),
     action('frame', 'Frame the area', ['f'], 'editor', 'Show'),
     ...[
