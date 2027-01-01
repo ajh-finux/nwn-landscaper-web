@@ -47,6 +47,7 @@ export const ACTIONS = [
     action('redo', 'Redo', ['Ctrl+y', 'Ctrl+Shift+z'], 'editor', 'Area', { element: 'btnRedo' }),
     action('new', 'New area', ['n'], 'editor', 'Area', { element: 'btnNew' }),
     action('open', 'Open an area', ['o'], 'editor', 'Area', { element: 'btnOpen' }),
+    action('history', 'History', ['y'], 'editor', 'Area', { element: 'btnHistory' }),
     action('sky', 'Sky & fog', ['l'], 'editor', 'Area', { element: 'btnSky' }),
     action('walk', 'Show where creatures can walk', ['w'], 'editor', 'Show', { element: 'btnWalk' }),
     action('markers', 'Show markers', ['m'], 'editor', 'Show', { element: 'btnMarkers' }),

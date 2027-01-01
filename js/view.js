@@ -3726,6 +3726,47 @@ export class View {
         this.scene.add(this.shapeLine);
     }
 
+    /** The ground a step of the history changed (historyui.js): an outline round `box` (`{ x0, y0, x1, y1 }`, metres) on the ground
+     *  and a post at each corner, seen through hills. Null hides it. */
+    setHistoryBox(box) {
+        if (this.historyBox) {
+            this.scene.remove(this.historyBox);
+            this.historyBox.geometry.dispose();
+            this.historyBox.material.dispose();
+            this.historyBox = null;
+            this.invalidate();
+        }
+        if (!box) return;
+        const s = this.area.sizeY,
+            within = (v, most) => Math.min(Math.max(v, 0), most),
+            [x0, x1] = [within(box.x0 - 0.6, this.area.sizeX), within(box.x1 + 0.6, this.area.sizeX)],
+            [y0, y1] = [within(box.y0 - 0.6, s), within(box.y1 + 0.6, s)];
+        const v = (x, y, up = 0.25) => new THREE.Vector3(x, this.area.groundAt(x, y) + up, s - y);
+        const corners = [
+            [x0, y0],
+            [x1, y0],
+            [x1, y1],
+            [x0, y1],
+        ];
+        const pts = corners.flatMap(([x, y]) => [v(x, y), v(x, y, 2.5)]);
+        for (const [k, [ax, ay]] of corners.entries()) {
+            const [bx, by] = corners[(k + 1) % 4],
+                n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay)));
+            for (let m = 0; m < n; m++)
+                pts.push(
+                    v(ax + ((bx - ax) * m) / n, ay + ((by - ay) * m) / n),
+                    v(ax + ((bx - ax) * (m + 1)) / n, ay + ((by - ay) * (m + 1)) / n),
+                );
+        }
+        this.historyBox = new THREE.LineSegments(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color: 0xffd34d, depthTest: false }),
+        );
+        this.historyBox.renderOrder = 3;
+        this.scene.add(this.historyBox);
+        this.invalidate();
+    }
+
     /** The Draw tool's lines (drawtool.js), laid on the ground (area metres): `saved` (the area's roads' middle lines, faint,
      *  to click and open), and the `draft` being drawn: its `path` and `edges`, its `anchors` (squares) and `handles` ([anchor,
      *  handle] pairs, a ring at the handle), `hover` (a dashed reach from the last anchor). Null hides them. */

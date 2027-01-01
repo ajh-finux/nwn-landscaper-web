@@ -80,6 +80,7 @@
                 <button type="button" class="menu-item" id="btnSky" title="Light and fog of the area (L)"><span class="icon" data-icon="sky"></span><span>Sky &amp; fog</span><kbd>L</kbd></button>
                 <button type="button" class="menu-item" id="btnRoof" hidden title="How high the rock of a cave or interior goes over its floor: a taller roof for bigger halls"><span>Roof height…</span></button>
                 <button type="button" class="menu-item" id="btnCeiling" hidden title="How high the ceiling stays over the floor in a cave or interior"><span>Ceiling height…</span></button>
+                <button type="button" class="menu-item" id="btnHistory" title="Every step made in this area, who made it and when: see where each was, and take any of them back (Y)"><span>History…</span><kbd>Y</kbd></button>
                 <button type="button" class="menu-item" id="btnSettings" title="Name, tag, scripts, weather, music... of this area"><span>Area settings…</span></button>
                 <button type="button" class="menu-item" id="btnFolders" hidden title="Where the game and its user folder are: the app asks again"><span>Game folders…</span></button>
                 <button type="button" class="menu-item" id="btnHaks" hidden title="Your module's haks: Place and Scatter offer their placeables, and exports bake them"><span>Module haks…</span></button>
@@ -586,6 +587,12 @@
             <p class="note">Click to select it and look at it; Ctrl+click adds or takes away, Shift+click takes a run; right-click for its menu.</p>
         </section>
         <button type="button" id="selectListReopen" class="select-list-reopen" aria-controls="selectListPanel" hidden>In the area</button>
+        <section id="historyPanel" class="side-panel right history-panel" aria-labelledby="historyHeading" hidden>
+            <button type="button" class="panel-close" id="historyClose" title="Close (Esc)">×</button>
+            <h3 id="historyHeading">History</h3>
+            <p class="note" id="historyInfo" role="status"></p>
+            <div id="historyList" class="history-list"></div>
+        </section>
         <section id="rampPanel" class="side-panel" hidden>
             <h3>Ramp</h3>
             <p class="note">Drag from one level to another. The brush size sets the width (at least 6 m: narrower passages defeat NWN's pathfinding). It rises to where you let go, unless you set a rise.</p>
