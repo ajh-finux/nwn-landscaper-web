@@ -1,1 +1,0 @@
-- **Sky & fog:** choosing "(None)" for the sky no longer asks the engine for a picture of a sky that isn't there, which showed as errors.

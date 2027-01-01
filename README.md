@@ -24,6 +24,9 @@ What it does (*team* marks what only a team server offers, see nwn-landscaper's
   team server, admins only); write conversations as a tree of lines.
 - **Area settings**: name, tag, scripts, weather, music, sky and fog, as the toolset's Area Properties.
 - **Import** an NWN area from the module's source or from a `.mod` or `.erf` you upload.
+- **World map**: a module's areas side by side and how they join; lead an exit elsewhere, add a ship or portal, and make a new
+  module with the changes in it (on your own computer only).
+- **History**: every edit to an area, with who made it, and any one of them taken back.
 - **Check paths**: simulate NWN's pathfinding on random routes, after each edit or on demand, and show ground too steep to walk.
 - **Export to NWN**: the hak and module, ready to play.
 - **Publish**: a package (a zip) to unzip into your module's repository; with a review service, pull requests opened for review
