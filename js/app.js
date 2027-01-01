@@ -51,6 +51,7 @@ import { THING_COLOURS, css } from './thingcolours.js';
 import { openSettings } from './settings.js';
 import { soundPrefs, setSoundPrefs, onSound } from './sounds.js';
 import { api, engine, json, NEEDS_ENGINE, signIn, viewing } from './api.js';
+import { IN_APP } from './desktop.js';
 import { $, el, session, store, say } from './dom.js';
 import { showNoGame } from './nogame.js';
 import { initImport, reimport } from './import.js';
@@ -1158,6 +1159,7 @@ async function loadMe() {
     showWho();
     showEngine();
     showNoGame(engine.up && me.game === false, !!me.stock);
+    $('btnWorld').hidden = !engine.up || web.on || me.team || me.game === false;
     showVersion(engine.up ? me.version : null);
 }
 
@@ -1446,6 +1448,11 @@ initModelImport({ setArea, library, readOnly: locked, refreshAll, view });
 // The engine in this browser (webdemo.js): Download area, Open area from a file, Help's source link.
 initWebDemo({ area: () => area, setArea });
 initAreaFile({ area: () => area, setArea });
+
+$('btnWorld').onclick = () => {
+    window.name = 'landscaper'; // (where the map opens an area)
+    window.open(`world.html${IN_APP ? '?app' : ''}`, 'world');
+};
 
 // Import heightmap (heightmap.js): the whole ground changes, so all of it is redrawn and saved.
 initHeightmap({
