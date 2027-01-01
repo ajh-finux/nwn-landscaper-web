@@ -21,7 +21,7 @@ let packError = '';
 /** The brush's kind (an id), and the kinds Fill and Clear take. */
 let brushKind = null;
 const ticked = new Set();
-/** Fill's lookups (`names`, `crowns`) for the brush's leaves, which keep under the trees' crowns: read for `area` as the panel
+/** Fill's lookups (`names`, `crowns`, `canopies`) for the brush's leaves, which keep under the trees' crowns: read for `area` as the panel
  *  shows, since a stroke can't wait for them. */
 let brushTrees = null;
 
@@ -30,8 +30,8 @@ function readBrushTrees() {
     const a = ctx.area();
     if (!a) return Promise.resolve();
     return lookupsOf(a).then(
-        ({ names, crowns }) => {
-            if (ctx.area() === a) brushTrees = { area: a, names, crowns };
+        ({ names, crowns, canopies }) => {
+            if (ctx.area() === a) brushTrees = { area: a, names, crowns, canopies };
         },
         () => {},
     );
@@ -174,7 +174,7 @@ export function ambienceCommand(erase, radius) {
         wind: wind(),
         seed: Math.floor(Math.random() * 2 ** 31),
         points: [],
-        ...(brushKind === 'leaves' && brushTrees && { names: brushTrees.names, crowns: brushTrees.crowns }),
+        ...(brushKind === 'leaves' && brushTrees && { names: brushTrees.names, crowns: brushTrees.crowns, canopies: brushTrees.canopies }),
     };
 }
 
