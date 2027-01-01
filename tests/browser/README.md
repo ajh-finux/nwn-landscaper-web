@@ -108,9 +108,9 @@ node tests/browser/world.js [OUT]             # world-*.png
 
 `world.js` opens the World page on the game's own `Chapter2.nwm`, looks at a broken exit, joins two areas by dragging, undoes and
 redoes it, pins one on the world map, reads it all back after a reload, imports an area, leads one of its exits to another area with
-the way back, adds a captain with a ship and one back, takes one out and undoes that, and lands in the copy in the Landscaper with
-the exit in it. It needs the game and an engine that has `/api/world/route`; a
-debug build of it takes about 3 minutes.
+the way back, adds a captain with a ship and one back, takes one out and undoes that, lands in the copy in the Landscaper with the
+exit in it, and makes a module with all of it. It needs the game and an engine that has `/api/world/make`; a debug build of it takes
+about 3 minutes.
 
 ```sh
 node tests/browser/history.js [OUT]           # history-*.png

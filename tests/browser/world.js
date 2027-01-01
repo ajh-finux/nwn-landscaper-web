@@ -3,8 +3,8 @@
 
 // The World page on the game's own Chapter2.nwm: opens it, finds an area and a broken exit, joins two areas by dragging one beside
 // the other, undoes and redoes it, reads it back after a reload, pins an area on the world map, imports an area, leads one of its
-// exits elsewhere with the way back, adds a captain with a ship there and one back, and lands in the copy in the Landscaper with the
-// exit in it. `node tests/browser/world.js [OUT]`: world-*.png. It needs the game (LAYO_GAME or NWN_ROOT).
+// exits elsewhere with the way back, adds a captain with a ship there and one back, lands in the copy in the Landscaper with the
+// exit in it, and makes a module with all of it. `node tests/browser/world.js [OUT]`: world-*.png. It needs the game (LAYO_GAME or NWN_ROOT).
 
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -199,7 +199,7 @@ try {
     await page.click('#areasTab');
     await choose(least);
     await until(() => page.locator('#openCopy').count(), { what: 'the way into the copy' });
-    assert.ok((await text('details')).includes("can't have the new routes"));
+    assert.ok((await text('details')).includes("don't show in it"));
 
     const popup = page.waitForEvent('popup');
     await page.click('#openCopy');
@@ -222,6 +222,35 @@ try {
             'no arrival point in the copy',
         );
     assert.deepEqual((await world()).behind, []);
+
+    // One module with all of it: the copy, and both sides of the join and of the ship route.
+    // (Saved, as a change in the editor is: one only imported is still the module's.)
+    await editor.close();
+    const kept = await page.request.put(`${ed.url}/api/save?name=mycopy`, { data: inCopy, headers: { 'X-Landscaper': '1' } });
+    assert.ok(kept.ok(), await kept.text());
+    await page.click('#makeOpen');
+    await page.locator('#makeGo').waitFor();
+    assert.equal(await page.locator('#make .tick input:checked').count(), 1);
+    await shot('make');
+    await page.click('#makeGo');
+    await until(() => page.locator('#makeStep').textContent(), { timeout: 60000, what: 'the export to be followed' });
+    await shot('making');
+    await page.locator('#makeSave').waitFor({ timeout: 300000 });
+    await shot('made');
+    assert.equal(await page.locator('#makeLeft').count(), 0, 'something was left out');
+    const made = await get('/api/world?module=Chapter2_world.mod');
+    const goes = (from, to) => made.ways.some(w => w.from === from && w.to === to && !w.by);
+    assert.ok(goes(least, into) && goes(into, least), 'the join is not in the module made');
+    assert.equal(made.ways.filter(w => w.by === 'module' && [w.from, w.to].sort().join() === [least, into].sort().join()).length, 2);
+    const saving = page.waitForEvent('download');
+    await page.click('#makeSave');
+    assert.equal((await saving).suggestedFilename(), 'Chapter2_world.zip');
+    await page.locator('#make').getByRole('button', { name: 'Close' }).click();
+    assert.equal(await page.locator('#module option[value="Chapter2_world.mod"]').count(), 1);
+    assert.equal(await page.locator('#module').inputValue(), MODULE);
+    // (What waits on the map still does: the module it is for is as it was.)
+    assert.equal((await world()).changes.length, 2);
+
     const errors = ed.errors.filter(e => !e.includes('webgl'));
     assert.deepEqual(errors, []);
     console.log(`world: ${loose} joined to ${near}, ${least} imported and led to ${into}; screenshots in ${out}`);

@@ -43,8 +43,11 @@ body {
     max-width: 260px;
     margin-left: 5px;
 }
-#app header .button {
+#makeOpen {
     margin-left: auto;
+}
+#app header .button {
+    margin-left: -10px;
 }
 
 button,
@@ -608,7 +611,10 @@ button[aria-pressed="true"]:hover {
     font-size: 0.8125rem;
 }
 
-#arrive {
+#make {
+    width: min(560px, 94vw);
+}
+:is(#arrive, #make) {
     max-width: 96vw;
     max-height: 96vh;
     padding: 16px;
@@ -617,10 +623,10 @@ button[aria-pressed="true"]:hover {
     border: 1px solid #000;
     border-radius: 8px;
 }
-#arrive::backdrop {
+:is(#arrive, #make)::backdrop {
     background: rgb(0 0 0 / 60%);
 }
-#arrive h2 {
+:is(#arrive, #make) h2 {
     margin: 0 0 10px;
     font-size: 1.2rem;
 }
@@ -667,19 +673,46 @@ button[aria-pressed="true"]:hover {
     flex: 1 1 280px;
     max-width: 340px;
 }
-#arrive p {
+:is(#arrive, #make) p {
     margin: 0 0 10px;
+    overflow-wrap: anywhere;
 }
 #arrive :is(select, input:not([type="checkbox"])) {
     display: block;
     width: 100%;
     margin: 3px 0 12px;
 }
-#arrive .tick {
+:is(#arrive, #make) .tick {
     display: flex;
     gap: 8px;
     align-items: baseline;
     margin-bottom: 12px;
+}
+#make h3 {
+    margin: 16px 0 6px;
+    font-size: 1rem;
+}
+#make ul {
+    padding: 0;
+    margin: 0 0 10px;
+    list-style: none;
+}
+#make li {
+    margin-bottom: 8px;
+}
+#make small {
+    display: block;
+    color: var(--muted);
+}
+#make .tick {
+    margin-bottom: 8px;
+}
+#make progress {
+    width: 100%;
+    accent-color: var(--accent);
+}
+#make .two {
+    margin-top: 14px;
 }
 .two {
     display: flex;
