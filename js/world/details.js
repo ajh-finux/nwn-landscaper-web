@@ -168,7 +168,7 @@ export class Details {
             const brings = behind ? ' Opening it from here brings in the exits changed on the map.' : '';
             // (The Landscaper keeps the creatures and placeables it imported as they are.)
             const own = [...new Set(atlas.routes.filter(q => !q.stale && q.area === r).map(q => q.name))];
-            const lacks = own.length ? ` It can't have the new routes of ${own.join(' and ')}: those wait on the map.` : '';
+            const lacks = own.length ? ` The new routes of ${own.join(' and ')} don't show in it: they go into the module you make.` : '';
             box.append(open, el('p', { className: 'soft' }, `Your copy there is called ${copy}.${brings}${lacks}`));
             return box;
         }

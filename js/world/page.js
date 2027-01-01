@@ -12,6 +12,7 @@ import { Arrive, exitName } from './arrive.js';
 import { Details } from './details.js';
 import { edited, joined, parted } from './edits.js';
 import { List } from './list.js';
+import { Make } from './make.js';
 import { Pictures } from './pictures.js';
 import { Routes } from './routes.js';
 import { Scene } from './scene.js';
@@ -53,6 +54,7 @@ const page = {
     askSpot,
     setView,
     tell,
+    modules: listModules,
 };
 const map = $('map');
 page.map = new AreaMap(page, map, $('ways'));
@@ -62,6 +64,7 @@ const details = new Details(page);
 const scene = new Scene(page);
 page.arrive = new Arrive(page, scene);
 page.routes = new Routes(page, scene);
+new Make(page);
 
 /** What the person was asked to click: `{ area(r) }` or `{ spot(pin) }`; null while nothing is. */
 let asked = null;
@@ -424,7 +427,7 @@ map.onkeydown = e => {
 };
 addEventListener('keydown', e => {
     if (e.key === 'Escape' && asked) stopAsking();
-    if (!page.atlas || !(e.ctrlKey || e.metaKey) || scene.area || e.target.closest('input')) return;
+    if (!page.atlas || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]') || e.target.closest('input')) return;
     const k = e.key.toLowerCase();
     if (k !== 'z' && k !== 'y') return;
     e.preventDefault();
@@ -487,6 +490,7 @@ async function open(name, r) {
     $('world').hidden = true;
     $('app').classList.add('reading');
     $('message').textContent = 'Reading the module…';
+    $('makeOpen').disabled = true;
     const slow = setTimeout(() => {
         $('message').textContent = 'Reading the module. A large one takes up to half a minute the first time.';
     }, SLOW_MS);
@@ -513,6 +517,7 @@ async function open(name, r) {
         },
     );
     $('app').classList.remove('reading');
+    $('makeOpen').disabled = false;
     const count = Object.keys(atlas.areas).length;
     const faults = atlas.findings.filter(isFault).length;
     $('sum').textContent = `${count.toLocaleString('en')} areas${faults ? `, ${faults} ${faults === 1 ? 'problem' : 'problems'}` : ''}`;
@@ -528,28 +533,33 @@ async function open(name, r) {
     else address();
 }
 
+/** Lists the modules on this machine to choose from, with the one chosen kept: them, or null when they can't be read. */
+async function listModules() {
+    const res = await api('/api/world/modules');
+    if (!res.ok) {
+        if (!page.atlas) $('message').textContent = await failure(res);
+        return null;
+    }
+    const modules = await res.json();
+    const from = { checkout: "The module's source folder", modules: 'Your modules', game: "The game's own" };
+    const groups = Map.groupBy(modules, m => m.from);
+    const chosen = $('module').value;
+    const all = [...groups].map(([where, some]) =>
+        el('optgroup', { label: from[where] ?? where }, ...some.map(m => el('option', { value: m.name, textContent: m.name }))),
+    );
+    $('module').replaceChildren(...all);
+    if (chosen) $('module').value = chosen;
+    return modules;
+}
+
 async function start() {
     try {
         Object.assign(page.modes, JSON.parse(store.get(ROUTES)));
     } catch {
         // (kept by something else: as they are)
     }
-    const res = await api('/api/world/modules');
-    if (!res.ok) {
-        $('message').textContent = await failure(res);
-        return;
-    }
-    const modules = await res.json();
-    const from = { checkout: "The module's source folder", modules: 'Your modules', game: "The game's own" };
-    const groups = Map.groupBy(modules, m => m.from);
-    for (const [where, some] of groups) {
-        const group = el(
-            'optgroup',
-            { label: from[where] ?? where },
-            ...some.map(m => el('option', { value: m.name, textContent: m.name })),
-        );
-        $('module').append(group);
-    }
+    const modules = await listModules();
+    if (!modules) return;
     $('module').onchange = () => {
         store.set(CHOSEN, $('module').value);
         open($('module').value);

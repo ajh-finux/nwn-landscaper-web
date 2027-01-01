@@ -11,6 +11,7 @@ import { Atlas, modeOf } from '../js/world/atlas.js';
 import { awayFrom, wayBack } from '../js/world/arrive.js';
 import { edited, idFor, joined, keepGroup, parted, putBack, takenOut } from '../js/world/edits.js';
 import { placed, rows, snapped } from '../js/world/place.js';
+import { changedIn, doing, leftOut, listed } from '../js/world/make.js';
 import { namedArea } from '../js/arealinks.js';
 
 const { copyName } = await import('../js/world/details.js');
@@ -233,4 +234,25 @@ test('the exit that leads back is the door one arrives at, else the closest tran
     assert.equal(wayBack(spots, null, [28, 20]), inn);
     assert.equal(wayBack(spots, null, [28, 20], inn), null);
     assert.equal(wayBack(spots, null, [60, 60]), null);
+});
+
+test('what goes into the module made, and what does not, is said in words', () => {
+    assert.deepEqual([[], ['a'], ['a', 'b'], ['a', 'b', 'c']].map(listed), ['', 'a', 'a and b', 'a, b and c']);
+    assert.equal(changedIn({ exits: 2, routes: 1, arrivals: 0 }), '2 exits led elsewhere and 1 new route');
+    assert.equal(changedIn({ exits: 0, routes: 0, arrivals: 0 }), '');
+    const nameOf = r => r.toUpperCase();
+    assert.deepEqual(leftOut({ kind: 'area', area: 'a', what: 'mine', why: 'fix this first: no way in' }, nameOf), {
+        title: 'A',
+        why: 'Fix this first: no way in.',
+    });
+    assert.equal(leftOut({ kind: 'exit', area: 'a', into: 'b', what: 'gate', why: 'x' }, nameOf).title, 'A to B, by “gate”');
+    assert.equal(leftOut({ kind: 'route', area: 'a', into: 'b', what: 'Ada', why: 'x' }, nameOf).title, 'A to B, with Ada');
+});
+
+test('the job names the area exported with its step, and its own steps alone', () => {
+    const tiles = { step: 'tiles', done: 3, total: 9 };
+    assert.deepEqual(doing({ area: 'hill', progress: tiles }, ['hill']), { title: 'Exporting hill', step: 'Building the tiles: 3 of 9' });
+    assert.deepEqual(doing({ area: 'hill', progress: { step: 'done' } }, ['hill']).step, '');
+    assert.deepEqual(doing({ area: 'Writing the module', progress: tiles }, ['hill']), { title: 'Writing the module', step: '' });
+    assert.match(doing({ area: 'x.mod', progress: { step: 'waiting' } }, []).title, /^Waiting for the engine/);
 });
