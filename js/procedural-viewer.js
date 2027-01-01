@@ -1,3 +1,4 @@
+import { mountStandaloneGISMenu } from './suite-command-menu.js';
 import { apertureRange, selectElevationScale } from './elevation-aperture.js';
 import { previewRequestClock, previewScope, bindPreviewVisibility } from './preview-request-clock.js';
 // SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
@@ -4491,6 +4492,7 @@ function mountViewer() {
 
         }
     }
+    mountStandaloneGISMenu(document.querySelector('body > header'));
     bindCompactTopbar(document.querySelector("body > header"),{brand:document.querySelector("body > header > h1"),summary:byId("workspaceSummary"),key:"finux.procedural.topCollapsed.v1",toggleAfterSummary:true});
     mountProceduralDock();
     refreshCommandSurface();

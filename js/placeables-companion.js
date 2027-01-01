@@ -33,14 +33,14 @@ export function placeablesAdapter({models}) {
                 const url=URL.createObjectURL(blob), a=el('a');a.href=url;a.download='placeables-selection-draft.json';a.click();exported=signature();setTimeout(()=>URL.revokeObjectURL(url),1000);
             });
             const reset=button('Clear draft',()=>{decisions.clear();for(const k of Object.keys(tags))if(k.startsWith('placeable:'))delete tags[k];writeAssetTags(tags,'placeable:');exported=signature();render();});
-            controls.append(download,reset,el('p','pc-muted','Selection draft only. Source packs and map remain unchanged.'));
+            download.dataset.suiteMenuControl='placeables-export';reset.dataset.suiteMenuControl='placeables-reset';controls.append(download,reset,el('p','pc-muted','Selection draft only. Source packs and map remain unchanged.'));
             const proposal=el('section','pc-proposal');proposal.append(el('strong','','Proposed management'),el('p','','Stage imported packs · approve reviewed assets · pin content versions · export approved subset. Requires catalog authority; not available in this review.'));
             controls.append(proposal);
             const detailTitle=el('h2','','Asset details'),details=el('section','pc-details');right.append(detailTitle,details);
             const status=el('p','pc-status','Loading registered catalog…'), grid=el('div','pc-grid'), paging=el('div','pc-paging');
             main.append(status,grid,paging);
             const prev=button('Previous',()=>{offset=Math.max(0,offset-PAGE_SIZE);render();});
-            const next=button('Next',()=>{offset+=PAGE_SIZE;render();});paging.append(prev,next);
+            const next=button('Next',()=>{offset+=PAGE_SIZE;render();});prev.dataset.suiteMenuControl='placeables-prev';next.dataset.suiteMenuControl='placeables-next';paging.append(prev,next);
             let rows=[],offset=0,selected=null,seq=0,observer=null;
             function preview(img,asset,wanted) {
                 if (!asset.source || !models()) {img.alt='Preview unavailable';return;}
@@ -62,7 +62,7 @@ export function placeablesAdapter({models}) {
                 const add=button('Shortlist',()=>choose('include'));add.disabled=!asset.source||state==='include';
                 const exclude=button('Exclude',()=>choose('exclude'));exclude.disabled=state==='exclude';
                 const clear=button('Clear',()=>choose(null));clear.disabled=!state;
-                actions.append(add,exclude,clear);
+                add.dataset.suiteMenuControl='placeables-shortlist';exclude.dataset.suiteMenuControl='placeables-exclude';clear.dataset.suiteMenuControl='placeables-clear';actions.append(add,exclude,clear);
             }
             function render() {
                 if(signal.aborted)return;

@@ -36,8 +36,12 @@ function fitMenu(list) {
 }
 
 /** Wires every `.menu` of the page: opening, closing and moving through it from the keyboard. */
-export function initMenus() {
-    for (const m of document.querySelectorAll('.menu')) {
+const boundMenus = new WeakSet();
+let globalMenusBound = false;
+export function initMenus(root=document) {
+    for (const m of root.querySelectorAll('.menu')) {
+        if (boundMenus.has(m)) continue;
+        boundMenus.add(m);
         const btn = m.querySelector('.menu-btn'),
             list = m.querySelector('.menu-list');
         const open = focus => {
@@ -87,6 +91,8 @@ export function initMenus() {
             else closeMenus();
         });
     }
+    if (globalMenusBound) return;
+    globalMenusBound = true;
     window.addEventListener('resize', () => {
         for (const list of document.querySelectorAll('.menu-list:not([hidden])')) fitMenu(list);
     });

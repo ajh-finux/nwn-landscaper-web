@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: MIT */
+/* Conventional menu row using existing commands, without removing prior controls. */
+/* Separate, first full-width row in the native, companion and standalone
+   headers. Do not change module toolbars, side rails or dock state. */
+.suite-command-menu{display:flex;align-items:center;gap:2px;flex:0 0 100%;position:relative;min-width:0;overflow:visible;z-index:40;padding-block:0 2px;border-bottom:1px solid var(--line,var(--suite-divider,#64748b));box-sizing:border-box}
+/* Lazy lists are populated on opening; do not let the native empty-menu rule hide their triggers. */
+.suite-command-menu .menu:not(:has(.menu-item:not([hidden]))){display:block}
+.suite-command-menu .menu{position:relative}
+/* Conventional application menu: compact text roots, not tool buttons. */
+.suite-command-menu .menu-btn{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:26px;min-height:26px;min-width:0;padding:0 .65rem;white-space:nowrap;font:inherit;line-height:1.2;border:1px solid transparent;border-radius:3px;background:transparent;color:inherit;cursor:pointer}
+.suite-command-menu .menu-btn::after{content:none}
+.suite-command-menu .menu-btn:hover,.suite-command-menu .menu-btn.active{background:var(--panel-2,var(--suite-divider,#425268));border-color:var(--line,var(--suite-divider,#64748b))}
+.suite-command-menu .menu-btn:focus-visible{outline:2px solid var(--accent,var(--blue,#156d9b));outline-offset:-2px}
+@media(max-width:440px){.suite-command-menu .menu-btn{padding-inline:.4rem}.suite-command-menu .menu:nth-last-child(-n+2) .menu-list{left:auto;right:0}}
+.suite-command-menu .menu-list{position:absolute;top:calc(100% + 4px);left:0;z-index:30;min-width:13rem;max-width:min(23rem,90vw);max-height:65vh;overflow:auto;padding:.35rem;background:var(--panel,var(--suite-panel,#fff));color:var(--text,var(--ink,#253847));border:1px solid var(--line,#64748b);border-radius:6px;box-shadow:0 4px 14px #0004}
+.suite-command-menu .menu-list[hidden]{display:none}
+.suite-command-menu .menu-item{display:flex;align-items:center;gap:.5rem;width:100%;white-space:normal;text-align:left;flex-wrap:wrap;border:none;background:transparent;color:inherit;padding:.4rem .55rem}
+.suite-command-menu .menu-item > kbd{margin-inline-start:auto;flex:none;white-space:nowrap;text-align:end}
+.suite-command-menu .menu-item:hover:not(:disabled),.suite-command-menu .menu-item:focus-visible{background:var(--panel-2,var(--line,#dce6ef))}
+.suite-command-menu .menu-item:disabled{opacity:.5;cursor:default}
+.suite-command-menu .suite-command-check{display:inline-block;flex:0 0 1em;text-align:center}
+.suite-command-menu .suite-command-reason{display:block;flex-basis:100%;font-size:.8em;opacity:.9}
+
+/* Public parent retains its existing three-state header, including line-only mode. */
+#finuxToolView .finux-view-bar.suite-three-state-header:not([data-suite-header-mode="line"]){flex-wrap:wrap}
+.suite-menu-only-command{display:none!important}

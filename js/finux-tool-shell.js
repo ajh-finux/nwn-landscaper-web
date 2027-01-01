@@ -5,6 +5,8 @@ import { bindSuiteHeaderModes } from './suite-chrome.js';
 import { draftExitLabels } from './draft-exit.js';
 import { ask } from './ask.js';
 import { ICONS } from './icons.js';
+import { mountSuiteCommandMenus } from './suite-command-menu.js';
+import { keymap } from './keys.js';
 
 /** Keep the map and its editor instance mounted. An active view gets a read-only
  * snapshot, and the modal layer prevents click-through and editor shortcuts. */
@@ -136,8 +138,9 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
     // Presentation-only float: never reparent the mounted tool or replace its
     // browsing context. The underlying editor remains inert while modal.
     const bar=surfaces[1].wrapper.parentElement;
+    const applicationMenus=mountSuiteCommandMenus({nativeHost:homeBar,companionHost:bar,content,active:()=>active,keyLabel:key=>keymap.label(key)});
     const floatButton=document.createElement('button');
-    floatButton.type='button'; floatButton.className='suite-tool-float suite-chrome-keep';
+    floatButton.type='button'; floatButton.id='suiteViewDockToggle'; floatButton.className='suite-tool-float suite-chrome-keep';
     floatButton.setAttribute('aria-pressed','false');
     bar.insertBefore(floatButton,close);
     const handle=document.createElement('button');
@@ -183,8 +186,8 @@ export function initFinuxToolShell({ entry, label, dialog, picker, close, conten
     });
     window.addEventListener('resize',()=>{if(floating){const r=dialog.getBoundingClientRect();position(r.left,r.top)}});
     setFloating(false);
-    bindSuiteHeaderModes([{container:homeBar,keep:[homeBrand,homeSummary]},
-        {container:viewBar,keep:[surfaces[1].wrapper,description,close,floatButton,handle,dialog.querySelector('.suite-chat-entry')]}]);
+    bindSuiteHeaderModes([{container:homeBar,keep:[homeBrand,homeSummary,applicationMenus?.nativeMenu]},
+        {container:viewBar,keep:[surfaces[1].wrapper,description,close,floatButton,handle,dialog.querySelector('.suite-chat-entry'),applicationMenus?.companionMenu]}]);
     function menu() {
         const rank = id => preferredOrder.includes(id) ? preferredOrder.indexOf(id) : preferredOrder.length;
         const items = [{ id: 'landscaper', label: 'NWN Landscaper' }, ...registry.list()]

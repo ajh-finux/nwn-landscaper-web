@@ -86,7 +86,7 @@ export function architectAdapter({listInteriors, readInterior, readLinks, native
             aside.append(make('h2','Interior areas'));
             const construction=make('div');construction.className='architect-construction-launch';
             const newConstruction=make('button','New Construction'), resumeConstruction=make('button','Resume Draft');
-            newConstruction.type=resumeConstruction.type='button';
+            newConstruction.type=resumeConstruction.type='button';newConstruction.dataset.suiteMenuControl='architect-new';resumeConstruction.dataset.suiteMenuControl='architect-resume';
             construction.append(newConstruction,resumeConstruction);aside.append(construction);
 
             const field=make('label','Saved building interior');
@@ -119,7 +119,7 @@ export function architectAdapter({listInteriors, readInterior, readLinks, native
             }
             aside.append(tools);
             const draft=make('button','Open disposable wall assembly');
-            draft.type='button';
+            draft.type='button';draft.dataset.suiteMenuControl='architect-wall';
             tray.append(draft);
             draft.onclick=async()=>{
                 if (section.querySelector('dialog')) return;
@@ -171,7 +171,7 @@ export function architectAdapter({listInteriors, readInterior, readLinks, native
             importBuilding.type='button';buildingInput.type='file';
             buildingInput.accept='.finux-building.json,application/json';buildingInput.hidden=true;
             construction.append(importBuilding,buildingInput);
-            importBuilding.onclick=()=>buildingInput.click();
+            importBuilding.dataset.suiteMenuControl='architect-import';importBuilding.onclick=()=>buildingInput.click();
             buildingInput.onchange=async()=>{
                 const selectedFile=buildingInput.files?.[0];buildingInput.value='';
                 if(!selectedFile)return;
@@ -247,7 +247,7 @@ export function architectAdapter({listInteriors, readInterior, readLinks, native
                         for(const d of saved)picker.add(new Option(d.label+' · '+d.count+' '+(d.count===1?'piece':'pieces'),d.id));
                         const open=make('button','Open Draft');open.type='button';
                         open.onclick=()=>{if(saved.some(d=>d.id===picker.value))void show('geometry-assembly',picker.value);};
-                        const exportFile=make('button','Export building file');exportFile.type='button';
+                        const exportFile=make('button','Export building file');exportFile.type='button';exportFile.dataset.suiteMenuControl='architect-export';
                         exportFile.onclick=()=>{try{downloadBuilding(picker.value);}catch(error){status.textContent=error.message;}};
                         panel.append(picker,open,exportFile);
                     }

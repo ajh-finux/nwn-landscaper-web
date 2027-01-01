@@ -11,7 +11,7 @@
          engine reads this tag and sends the same policy as a header, adding frame-ancestors 'none': change it here only. -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-r3rHG4dlb7qJ7HzytvUEm/ZqpqhCtHrsKtQRgkHDG64='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
     <title>NWN Landscaper · Current</title>
-    <meta name="finux-review-build" content="suite-first-look-synthetic-v4-draw-stream-evidence-r1">
+    <meta name="finux-review-build" content="suite-first-look-synthetic-v5-menu-grid-r1">
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/rail-base.css">
     <link rel="stylesheet" href="packages/agent-chat/dock.css">
@@ -157,6 +157,8 @@
         <button type="button" class="top-btn live" id="btnLive" title="Check paths after each edit (click to turn off or on)"><span class="dot"></span><span id="liveText">Paths</span></button>
         <button type="button" class="top-btn active" id="btnWalk" title="Show where NWN won't let creatures walk (W)"><span class="icon" data-icon="walk"></span><span class="lbl">Walkable</span></button>
         <button type="button" class="top-btn" id="btnMarkers" title="Show or hide the path check's markers on the map (M); the checks go on"><span class="icon" data-icon="markers"></span><span class="lbl">Markers hidden</span></button>
+        <label class="suite-menu-only-command"><input type="checkbox" id="showNativeGrid" checked> Grid</label>
+        <button class="suite-menu-only-command" type="button" id="btnNativeGridAppearance">Grid appearance…</button>
         <div class="menu" id="menuShow">
             <button class="top-btn menu-btn" type="button" id="btnShow" aria-haspopup="true" aria-expanded="false" title="Which things show on the map when the Things tool isn't selected, and the editor's sound">Show</button>
             <div class="menu-list" hidden>
@@ -1512,6 +1514,16 @@
         </form>
     </dialog>
 
+    <dialog id="nativeGridDialog" aria-labelledby="nativeGridTitle">
+        <form method="dialog">
+            <h2 id="nativeGridTitle">Grid appearance</h2>
+            <p class="note">Changes affect the editor view only, not the map or export.</p>
+            <label>Opacity <input id="nativeGridOpacity" type="range" min="5" max="100" value="35" step="1"><output id="nativeGridOpacityOut">35%</output></label>
+            <label>Colour <input id="nativeGridColour" type="color" value="#ffffff"></label>
+            <label>Line style <select id="nativeGridStyle"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+            <div class="menu-row"><button type="button" id="nativeGridReset">Reset appearance</button><button type="submit">Done</button></div>
+        </form>
+    </dialog>
     <dialog id="appearanceDialog" aria-labelledby="appearanceTitle">
         <form method="dialog">
             <h2 id="appearanceTitle">Editor appearance</h2>

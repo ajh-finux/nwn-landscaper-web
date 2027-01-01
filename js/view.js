@@ -744,10 +744,8 @@ export class View {
         this.ceiling = null;
         this.ceilingDirty = true;
         this.ceilingAt = 0;
-        this.grid = new THREE.LineSegments(
-            new THREE.BufferGeometry(),
-            new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }),
-        );
+        this.grid = new THREE.LineSegments(new THREE.BufferGeometry(), this.gridMaterial());
+        this.grid.visible = this.showTileGrid !== false;
         // (its lines are moved in place, so a bounding sphere worked out once would go stale)
         this.grid.frustumCulled = false;
         this.scene.add(this.grid);
@@ -808,7 +806,7 @@ export class View {
             this.markDirty(this.everything(), false);
             this.flush();
         }
-        this.grid.visible = !!win;
+        this.grid.visible = !!win && this.showTileGrid !== false;
         this.coarse.setHole(win && this.win);
         this.groundVersion++;
     }
@@ -3480,6 +3478,54 @@ export class View {
         if (this.area) this.markDirty(this.everything(), false);
     }
 
+    /** View-only native tile-grid settings. Retained when switching areas or canvas windows. */
+    setShowTileGrid(on) {
+        this.showTileGrid = !!on;
+        if (this.grid) this.grid.visible = this.showTileGrid && (!this.coarse || this.mesh?.visible !== false);
+    }
+
+    gridMaterial() {
+        const base = { color: this.tileGridColour ?? '#ffffff', transparent: true, opacity: this.tileGridOpacity ?? 0.35 };
+        if (this.tileGridStyle === 'dashed') return new THREE.LineDashedMaterial({ ...base, dashSize: 0.65, gapSize: 0.4 });
+        if (this.tileGridStyle === 'dotted') return new THREE.LineDashedMaterial({ ...base, dashSize: 0.12, gapSize: 0.4 });
+        return new THREE.LineBasicMaterial(base);
+    }
+
+    setTileGridAppearance({ colour, opacity, style }) {
+        const previous = this.tileGridStyle ?? 'solid';
+        this.tileGridColour = /^#[0-9a-f]{6}$/i.test(colour) ? colour : '#ffffff';
+        this.tileGridOpacity = typeof opacity === 'number' && Number.isFinite(opacity) ? Math.max(0.05, Math.min(1, opacity)) : 0.35;
+        this.tileGridStyle = ['solid', 'dashed', 'dotted'].includes(style) ? style : 'solid';
+        if (!this.grid) return;
+        if (this.tileGridStyle !== previous) {
+            const material = this.grid.material;
+            this.grid.material = this.gridMaterial();
+            material.dispose();
+            if (this.tileGridStyle !== 'solid') this.updateGridDistances();
+        } else {
+            this.grid.material.color.set(this.tileGridColour);
+            this.grid.material.opacity = this.tileGridOpacity;
+        }
+    }
+
+    // Reuse the distance buffer when terrain changes; distances accumulate along the original terrain-draped segments.
+    updateGridDistances() {
+        const pos = this.grid?.geometry.attributes.position;
+        if (!pos) return;
+        let dist = this.grid.geometry.attributes.lineDistance;
+        if (dist?.count !== pos.count) {
+            dist = new THREE.BufferAttribute(new Float32Array(pos.count), 1);
+            this.grid.geometry.setAttribute('lineDistance', dist);
+        }
+        let along = 0;
+        for (let i = 0; i < pos.count; i += 2) {
+            dist.array[i] = along;
+            along += Math.hypot(pos.getX(i+1)-pos.getX(i), pos.getY(i+1)-pos.getY(i), pos.getZ(i+1)-pos.getZ(i));
+            dist.array[i+1] = along;
+        }
+        dist.needsUpdate = true;
+    }
+
     /** The tile grid, draped 5 cm above the ground: the lines along the tile edges, one segment between each two samples,
      *  moved where samples `r` (i0..i1, j0..j1; the whole area when not given) changed. */
     updateGrid(r = this.everything()) {
@@ -3545,6 +3591,7 @@ export class View {
             for (let k = k0; k <= k1; k++) put(north + t * (nx - 1) + k, k, j, k + 1, j);
             upload(north + t * (nx - 1) + k0, k1 - k0 + 1);
         }
+        if (this.tileGridStyle && this.tileGridStyle !== 'solid') this.updateGridDistances();
     }
 
     /** Area point (NWN metres) under the mouse, or null. With `open`, a cave's or an interior's rock tops (solid rock, drawn

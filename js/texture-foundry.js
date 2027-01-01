@@ -59,6 +59,7 @@ function makeStudy(signal){
  function dirty(){generation++;pngButton.disabled=recipeButton.disabled=true;clearTimeout(timer);status.textContent='Previous bake retained · changes pending';const changes=Object.entries(fieldState()).filter(([k,v])=>!applied||applied[k]!==v).map(([k])=>k);pending.show(changes.length?changes:['Rebuild requested'])}
  for(const field of Object.values(fields))field.addEventListener('input',()=>{conditionPreset.value='custom';dirty()});
  
+ for(const [b,id] of [[render,'foundry-regenerate'],[newSeed,'foundry-seed'],[pngButton,'foundry-png'],[recipeButton,'foundry-recipe']])b.dataset.suiteMenuControl=id;
  render.onclick=regenerate;newSeed.onclick=()=>{fields.seed.value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1);dirty()};
  channel.onchange=mosaic;
  pngButton.onclick=async()=>{try{const patch=tiles[+cell.value],name=target.value.trim().replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,40)||'cobble',kind=channel.value==='normal'?'normal':'albedo';if(!patch)return;const b=await png(canvasFor(patch,kind));download(b,name+'_'+patch.tx+'_'+patch.ty+'_'+kind+'.png');status.textContent='Draft 512 PNG exported: '+(await digest(b)).slice(0,16)+'… (not installed)'}catch(e){status.textContent=e.message}}
@@ -133,6 +134,7 @@ function makeLibrary(signal){
   try{const local=await readDerivatives();if(!signal.aborted){for(const url of ownedURLs)URL.revokeObjectURL(url);ownedURLs=[];for(const row of local){const r=row.record,url=URL.createObjectURL(row.png);ownedURLs.push(url);merged.push({key:'local:'+r.key,id:r.id,name:r.name,category:'Derived texture',classification:row.classification,source:'Local derivative drafts',swatch:url,status:'Local saved draft only; not canonical, installed or approved',derivative:row,facts:{Classification:row.classification,LocalReferences:row.localReferences+' direct digest matches (browser drafts only)',ExternalReferences:'Unknown',Version:r.version,Checksum:r.output.sha256,ParentSHA256:r.parent.assetSHA256,MasterSHA256:r.parent.sourceSHA256,Parent:r.parent.label,Dimensions:r.output.pixels,SourceBytes:row.sourceStored?'Selected source stored locally':'Unstored / external parent only',Rights:r.parent.usage,Review:r.review.issues.join(' · ')}})}}}catch(e){if(!signal.aborted)packNote.textContent+=' Local derivative storage unavailable: '+String(e.message??e);}
   if(signal.aborted)return;items=merged;const currentSwatches=new Set(items.map(i=>i.swatch));for(const unavailableURL of missingSwatches)if(!currentSwatches.has(unavailableURL))missingSwatches.delete(unavailableURL);options(source,items.map(i=>i.source));options(category,items.map(i=>i.category));showDetails(items.find(i=>i.key===selected)??null);draw()
  }
+ save.dataset.suiteMenuControl='foundry-export';reload.dataset.suiteMenuControl='foundry-reload';
  search.oninput=source.onchange=category.onchange=draw;reload.onclick=()=>void load(true);
  save.onclick=()=>{const entries=items.filter(i=>['include','exclude'].includes(note(i))||tags['texture:'+i.key]).map(i=>({id:i.id,source:i.source,key:i.key,decision:note(i),provenance:i.facts,sourceTags:sourceAssetTags(i),draftTags:mergeTags(i.derivative?.record.tags,tags['texture:'+i.key]),usageEvidence:observedUsage(i)}));download(new Blob([pretty({format:'finux-texture-catalog-selection/v1',status:'draft_not_authoritative',runtimeCatalogDigest:catalogHash,referenceManifests:refs.map(({collection,version,blob})=>({collection,version,blob})),entries})+'\n'],{type:'application/json'}),'finux-texture-selection-draft.json');exportedSelection=selectionSignature()};
  void load();return root
@@ -151,7 +153,7 @@ export function textureFoundryAdapter(){return {id:'texture-foundry',label:'NWN 
  const shell=el('div',{class:'foundry-tool-shell'}),aside=el('aside',{class:'foundry-tool-sidebar','aria-label':'Foundry tool rail'}),modeRail=el('nav',{class:'suite-tool-rail','aria-label':'Foundry tools'}),stageRail=el('nav',{class:'suite-tool-rail foundry-stage-rail','aria-label':'Mosaic stages',hidden:''}),body=el('div',{class:'foundry-tool-content'});
  const modes=[['study','Material study','paint'],['library','Library & catalog','things'],['mosaic','Image → mosaic','draw']];
  const buttons=new Map(modes.map(([id,label,icon])=>[id,foundryRailButton(btn(label),icon,label)]));
- for(const b of buttons.values())modeRail.append(b);
+ for(const [id,b] of buttons){b.dataset.suiteMenuControl='foundry-'+id;modeRail.append(b);}
  aside.append(modeRail,stageRail);shell.append(aside,body);header.append(badge);host.append(style,header,shell);
  const fold=bindChromeCollapse(aside,{keep:[modeRail,stageRail],label:'Foundry tool rail',collapsedClass:'suite-side-collapsed',key:'finux.foundry.railCollapsed.v1',edgeHost:shell,onChange:folded=>shell.classList.toggle('foundry-rail-compact',folded)});
  let active=null,current=null;

@@ -482,6 +482,7 @@ const SCENERY_KEY = 'landscaper.showScenery';
 // Trees: unticked, hidden in every tool (to work on the ground in a forest). Remembered in this browser.
 const TREES_KEY = 'landscaper.showTrees';
 const RELIEF_KEY = 'landscaper.relief';
+const NATIVE_GRID_KEY = 'landscaper.tileGridAppearance.v1';
 let sceneryTicked = store.get(SCENERY_KEY) !== 'off';
 function showScenery() {
     view.setShowScenery(sceneryTicked || ['place', 'scatter', 'things', 'select'].includes(tool));
@@ -1255,6 +1256,30 @@ updatePanels();
     };
     setTrees(store.get(TREES_KEY) !== 'off');
     trees.onchange = () => setTrees(trees.checked);
+    // Native tile grid is a persistent view preference, never map/history data.
+    const grid = $('showNativeGrid'), opacity = $('nativeGridOpacity'), colour = $('nativeGridColour'), style = $('nativeGridStyle');
+    const defaults = { shown: true, opacity: 35, colour: '#ffffff', style: 'solid' };
+    let saved = {};
+    try { saved = JSON.parse(store.get(NATIVE_GRID_KEY) ?? '{}') ?? {}; } catch { /* use defaults */ }
+    grid.checked = saved.shown !== false;
+    opacity.value = Number.isFinite(saved.opacity) ? Math.max(5, Math.min(100, saved.opacity)) : defaults.opacity;
+    colour.value = typeof saved.colour === 'string' && /^#[0-9a-f]{6}$/i.test(saved.colour) ? saved.colour : defaults.colour;
+    style.value = ['solid', 'dashed', 'dotted'].includes(saved.style) ? saved.style : defaults.style;
+    const applyGrid = persist => {
+        const options = { shown: grid.checked, opacity: +opacity.value, colour: colour.value, style: style.value };
+        $('nativeGridOpacityOut').textContent = options.opacity + '%';
+        view.setShowTileGrid(options.shown);
+        view.setTileGridAppearance({ ...options, opacity: options.opacity / 100 });
+        if (persist) store.set(NATIVE_GRID_KEY, JSON.stringify(options));
+    };
+    grid.onchange = () => applyGrid(true);
+    opacity.oninput = colour.oninput = style.onchange = () => applyGrid(true);
+    $('btnNativeGridAppearance').onclick = () => $('nativeGridDialog').showModal();
+    $('nativeGridReset').onclick = () => {
+        opacity.value = defaults.opacity; colour.value = defaults.colour; style.value = defaults.style;
+        applyGrid(true);
+    };
+    applyGrid(false);
     // The ground's relief from its textures' normal maps (view only; off on a slow machine). Remembered in this browser.
     const relief = $('showRelief');
     relief.checked = store.get(RELIEF_KEY) !== 'off';
