@@ -362,6 +362,45 @@ function flipPatch(p) {
     return { b: p.a, a: p.b };
 }
 
+/** Whether carried changes `c` and `d` changed any of the same: a sample's height, paint, chasm or cover, a record, a field, a tile's
+ *  lights. Where they did, the later one's result stays when the earlier is taken back. */
+export function overlaps(c, d) {
+    for (const g of ['grid', 'band']) if (c[g] && d[g] && sampled(c[g], d[g])) return true;
+    const ids = x => {
+        const out = new Set();
+        for (const [f, list] of Object.entries(x.records ?? {})) for (const e of list) out.add(`${f}:${e.id}`);
+        for (const e of x.beds ?? []) out.add(`curves:${e.id}`);
+        for (const f of Object.keys(x.fields ?? {})) out.add(f);
+        for (const [k] of x.lights ?? []) out.add(`light:${k}`);
+        return out;
+    };
+    const had = ids(c);
+    for (const k of ids(d)) if (had.has(k)) return true;
+    return false;
+}
+
+/** Whether carried samples `g` and `o` share one they changed alike. */
+function sampled(g, o) {
+    const r = {
+        i0: Math.max(g.rect.i0, o.rect.i0),
+        i1: Math.min(g.rect.i1, o.rect.i1),
+        j0: Math.max(g.rect.j0, o.rect.j0),
+        j1: Math.min(g.rect.j1, o.rect.j1),
+    };
+    if (r.i0 > r.i1 || r.j0 > r.j1) return false;
+    const bit = (mask, q, i, j) => {
+        const k = (j - q.j0) * (q.i1 - q.i0 + 1) + i - q.i0;
+        return (mask[k >> 3] >> (k & 7)) & 1;
+    };
+    for (const f of ['h', 'p', 'c', 'v']) {
+        if (!g[f] || !o[f]) continue;
+        const a = fromBase64(g[f].mask),
+            b = fromBase64(o[f].mask);
+        for (let j = r.j0; j <= r.j1; j++) for (let i = r.i0; i <= r.i1; i++) if (bit(a, g.rect, i, j) && bit(b, o.rect, i, j)) return true;
+    }
+    return false;
+}
+
 /** The bytes of change `c` as a command, to hold it to the engine's limit. */
 export const carrySize = c => new TextEncoder().encode(JSON.stringify({ type: 'revert', ...c })).length;
 

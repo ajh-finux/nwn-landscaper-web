@@ -112,6 +112,13 @@ the way back, and lands in the copy in the Landscaper with that in it. It needs 
 debug build of it takes about 3 minutes.
 
 ```sh
+node tests/browser/history.js [OUT]           # history-*.png
+```
+
+`history.js` takes one hill of two back through the History panel and puts it back, undoes everything after a reload, goes back to
+a step, folds the steps before one, then shares the area live with a second browser and takes back the other's step there.
+
+```sh
 node tests/browser/buildings.js [OUT] [--export]   # buildings-*.png
 ```
 

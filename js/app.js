@@ -133,7 +133,8 @@ import { setProjectShortSurface, setProjectSurface, settingsOf } from './exports
 import { initMissingModels, showMissingModels } from './missingmodels.js';
 import { initGraphics } from './gpu.js';
 import { edit, editsFor } from './edits.js';
-import { initShare, joinIfLive, share } from './shareui.js';
+import { initShare, joinIfLive, lookAt, share } from './shareui.js';
+import { historyArea, initHistory, undoFurther } from './historyui.js';
 import { redrawOf } from './share.js';
 import { initGeomorphs, toggleGeomorphs, geomorphsOpen, refresh as refreshGeomorphs } from './geomorphui.js';
 
@@ -1096,6 +1097,7 @@ function setArea(a, blank = false, keep = false) {
     area = a;
     // (with ?debug, the area as it opens is kept, to replay its edits onto: window.landscaper.replay())
     editsFor(a, { keepStart: new URLSearchParams(location.search).has('debug') });
+    historyArea(a);
     view.setArea(a);
     thingsTool.selectedId = null;
     tileSwap?.areaChanged();
@@ -1291,9 +1293,9 @@ function refreshAll() {
 
 /** `cmd` applied as one edit, as a tool applies its own, and all it may have changed redrawn as after undo or a live session's
  *  commands: the ground, the palette, the water, the objects (?debug's window.landscaper.apply, for tests/browser/driver.js). */
-function applyAll(cmd) {
+function applyAll(cmd, note) {
     if (!area || locked()) throw new Error('the area is read-only here');
-    const out = edit(area, cmd);
+    const out = edit(area, cmd, note);
     // (undo and redo keep their own lastChange)
     if (cmd.type !== 'undo' && cmd.type !== 'redo') area.lastChange = redrawOf(area, null, out, cmd);
     refreshAll();
@@ -1314,6 +1316,16 @@ initShare({
         inviteEnded(why);
         showWho();
     },
+});
+initHistory({
+    area: () => area,
+    view,
+    me: () => me,
+    readOnly: locked,
+    share,
+    apply: applyAll,
+    refresh: refreshAll,
+    look: lookAt,
 });
 let areaLists = null;
 /** What Area settings needs from the engine, asked together. Asked when the Area menu opens: in a heavy area each answer
@@ -1408,10 +1420,11 @@ async function undoRedo(kind) {
         say(`Can't ${kind} the tile swap: ${e.message}`);
         return false;
     }
-    const done = edit(area, { type: kind }).done;
+    const { done, none = !share.has(area) } = edit(area, { type: kind });
     if (done) refreshAll();
     await tileSwap.afterStep(swap);
-    return done;
+    // (past the steps held in memory: the area's history)
+    return done || (none && !locked() && undoFurther(kind));
 }
 $('btnUndo').onclick = async () => {
     if (!(await undoRedo('undo'))) return;

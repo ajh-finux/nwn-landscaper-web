@@ -798,6 +798,8 @@ export class Area {
         const back = this.apply(s);
         // (a tile swap's undo and redo ask the engine for the tile first: tileswap.js)
         if (s.tileSwap) back.tileSwap = s.tileSwap;
+        // (the steps of the area's history it is: edits.js)
+        if (s.history) back.history = s.history;
         to.push(back);
         return true;
     }

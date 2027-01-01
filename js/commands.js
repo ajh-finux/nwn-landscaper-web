@@ -1467,6 +1467,33 @@ export function curveDefinition(c) {
     return d;
 }
 
+/**
+ * How undo and redo put back own Draw curve command `p` (applied: its `run`) when what it changed is too big for one command
+ * to carry (a coast's sea across the area): `{ id, b, a, atB, atA, rest }`, the curve's definition before and after
+ * (curveDefinition; null where there was none), its place in the curves before and after, and the rest of the change (its
+ * layers and groups, as carried). share.js curveCommand makes a curveBack of it, a few hundred bytes, which every editor lays over
+ * the area as it has it, and which goes back as a carried change does: never over what others changed since. null for any
+ * other command, or a curve without a stack (a forest's edge, a waterfall).
+ */
+export function curveSteps(p) {
+    const { cmd, run } = p,
+        st = run.state;
+    if ((cmd.type !== 'curve' && cmd.type !== 'curveRemove') || !st.plan) return null;
+    const id = st.old?.id ?? st.id,
+        made = cmd.type === 'curve' ? st.plan.curves.find(c => c.id === id) : null,
+        records = {};
+    for (const f of ['layers', 'groups']) if (p.change?.records?.[f]) records[f] = p.change.records[f];
+    const rest = Object.keys(records).length ? { records } : {};
+    return {
+        id,
+        b: st.old ? curveDefinition(st.old) : null,
+        a: made ? curveDefinition(made) : null,
+        atB: st.at ?? null,
+        atA: made ? st.plan.curves.indexOf(made) : null,
+        rest: rest.records ? rest : null,
+    };
+}
+
 /** The record of curve `cmd` (a stream, a cliff or a road) as the curve command makes it, its id `id` (`old`: the one it
  *  changes, or null), its bed, water and paint still to be laid. Throws what the command refuses. */
 function curveRecord(area, cmd, old, id) {
